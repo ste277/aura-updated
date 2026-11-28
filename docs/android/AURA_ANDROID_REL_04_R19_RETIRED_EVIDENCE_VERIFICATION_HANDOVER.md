@@ -1,0 +1,106 @@
+# AURA-ANDROID-REL-04 R19 — Complete Retired Evidence Discovery: Focused Verification Handover (39268)
+
+**Ticket:** 39267. **Responds to:** 39266 (R18 NO-GO: G10 / G11 partial, new G12 / G13). **Architecture:** online-first and the single authoritative decision, unchanged.
+
+## 1. Revisions
+
+| | Commit | Tree |
+|---|---|---|
+| Reviewed R18 head (39266) | `01ac6019497497ec756f51f884627816e9243c65` | `3e8f168` |
+| **R19 implementation** | `111cd4ef0789f30e50f3036e3a4e160d8eb7a5a5` | `50ec492` |
+| Main | `45e9cca9e1ea01f583313fbf6e5960c8433ad9af` (unchanged since R18; no merge needed) | |
+
+Runtime delta: **`apps/web/lib/offlineHabitQueue.ts` only.** No server, API, PostgreSQL schema, IndexedDB schema, service-worker, page or component change.
+
+## 2. Discovery and aggregation boundary — review
+
+The whole boundary between stored evidence and `decideOperations` was reviewed before any change. It covers IndexedDB records, decision markers, and the retired v2 / aura_q3 / aura_q4 localStorage sources read by `inspectQuarantine`. Places where evidence could be lost or concealed:
+
+| # | Where | Defect | R19 correction |
+|---|---|---|---|
+| 1 | Retired unattributed evidence | All entries of one storage key shared one projection id (`retired:<key>`); each insertion overwrote the previous intent (39266 **G12**). | One item per entry: `retired:<key>#<fingerprint>` (FNV-1a over the entry's JSON). Identical entries are the same evidence; distinct entries never collide; order is irrelevant. |
+| 2 | Terminal branch | A receipt / refusal / discard compared only active IndexedDB copies, so retired copies under the same id were ignored (39266 **G13** and the supplemental refusal / discard findings). | A terminal **fact** accounts only for live copies carrying exactly its payload. Any other surviving copy naming the id keeps the operation an open **conflict**: a live copy with another body, a blocked (damaged / contradictory / incomplete) IndexedDB copy, a retired entry of any format, anything beside a null-payload discard. The fact is retained. |
+| 3 | R18 "concealed" path | Blocked IndexedDB copies beside a terminal decision were surfaced by a separate mechanism. | Removed; covered by rule 2 (one rule for every copy type). |
+| 4 | Unattributable evidence naming several ids | Treated as represented when **one** candidate id was discovered, so the other ids lost their fence (found by `rel04R5QueueLifecycle` T2 during R19). | Represented only when **every** candidate id is a discovered operation; otherwise it also stays its own item and fences each remaining candidate. |
+| 5 | Retired entry metadata | Entries without a resolved id inherited the whole source's candidate list; entries without a readable intent were not evidence items. | Each entry carries its own candidates, intent (or none), payload and fingerprint (`RetiredEvidence`). |
+| 6 | Settlement of the claimed record | A definitive refusal of a body whose stored value fails full validation (invalid timestamp) left the claimed record behind as a "damaged" copy; under rule 2 that surviving copy would read as a conflict. | Settlement also removes the record the claim was taken on, only while it still resolves to the same identity (valid or merely damaged, never contradictory), names the same account and carries exactly the claimed payload. |
+| 7 | Withheld-operation match | Tie-break among equally recent open operations depended on iteration order. | Deterministic (most recent, then request id). |
+
+Unattributed evidence still never authorizes dispatch or cleanup (`dispatchPayload: null`, status `unresolved`). Every consumer (ordinary Save inside the claiming transaction, Retry, Check again, enqueue recovery, settlement, UI) reads the same `decideOperations` result through `stateForPayload`.
+
+## 3. Witnesses
+
+| Probe (unmodified) | R18 `01ac601` | R19 `111cd4e` |
+|---|---|---|
+| review-39266-retired: earlier-entry (G12) | **FAIL** — fresh id, 2 rows | **OK** |
+| review-39266-retired: last-entry control | OK | **OK** |
+| review-39266-retired: terminal-retired (G13) | **FAIL** — fresh id, 2 rows | **OK** |
+| review-39266-terminal: refusal / discard-exact / discard-null | fresh submission **confirmed** (duplicate) for all three | fresh submission **refused**, 0 POSTs, for all three |
+| review-39266-retry, -postsubmit (R18 guarantees) | OK | **OK** (all checks) |
+
+Logs: `docs/android/evidence/rel04-r19/baseline-r18-01ac601/`, `…/reviewer-probes-on-r19/`.
+
+## 4. Verification
+
+**`test/rel04R19RetiredEvidence.test.ts`** (jsdom; CI math-core): 17/17.
+- **W G12**: on R18, with the matching entry first, only the second intent survives and an identical Save is sent under a new id (2 rows); reversed, it is withheld. On R19 both intents are evidence in both orders; the Save is withheld; 0 POSTs; v2 bytes unchanged.
+- **W G13**: on R18 a receipt, a validated refusal, an exact-payload discard and a null-payload discard each conceal a surviving retired q3 copy, and a matching fresh submission duplicates. On R19 all four are open conflicts with the fact kept; Retry and the fresh submission send nothing; retired bytes and IndexedDB unchanged.
+- **Every candidate fenced**: a contradictory retired entry beside a discard of its key's id — neither id can be queued, nothing is sent.
+- Negative controls:
+  - **N14** restores the per-key collapse → duplicate.
+  - **N15** lets a receipt conceal the retired copy → duplicate.
+  - **N16** treats one candidate as representing all → the other id is queued.
+- **Generative cross-format matrix: 558/558** combinations. Active state (none / live Alpha / contradictory IndexedDB copy) × marker (none / receipt / refusal / exact discard / null discard / proofless) × retired source (none; v2 arrays of 1–3 entries in **every permutation**; aura_q3; aura_q4; two q3 keys in both insertion orders). Entries: same request same body, same request other body, unattributable matching, unattributable other activity, unrelated identified request, untitled. Oracles:
+  - complete discovery (every readable intent represented; distinct unattributed entries stay distinct);
+  - unattributed evidence never authorizes;
+  - retired / blocked / conflicting evidence never dispatchable;
+  - no terminal concealment;
+  - a matching ordinary Save is withheld if and only if open matching evidence exists (with an independent oracle);
+  - **positive control**: an unrelated activity is always saved normally;
+  - explicit Retry sends only the decision's dispatch payload;
+  - Check again is read-only;
+  - retired bytes are untouched.
+- **Order independence: 366 evidence sets**, each decided identically in every array / key order.
+- R18 guarantees at the same boundary: no automatic dispatch, the REL-05 legacy queue byte-identical and never sent, unrelated Save available, account isolation (another account's retired array never withholds).
+
+**`test/rel04R19RetiredEvidenceChromiumDb.test.ts`** (production build, Chromium, PostgreSQL; CI `rel04-next-app-rendering`). The reported duplicate schedules must keep **exactly one** committed activity:
+- G12, restored client with an account-scoped v2 array: two entries both ways and three entries in all six orders. The matching entry is shown and the Save withheld in every order; 1 row; v2 bytes unchanged.
+- G13, a real validated receipt (explicit Retry) followed by a retired q3 copy with another body: conflict shown, Save withheld, 1 row, receipt and retired bytes kept.
+- G13, exact-payload discard beside a surviving retired copy: Save withheld, 1 row.
+- Positive control in every state: an unrelated activity saves normally (1 request, 1 new row).
+
+**Existing tests adjusted** (only where the new rule applies; no-send / no-deletion / preserved-copy predicates kept):
+1. `rel04ActivityOperationContract` C: a null-payload discard beside a copy is refused as an open conflict, not `not-stored:discarded`.
+2. `rel04R12QueueConcurrency` N3: the answer settles the claimed payload, but the surviving contradictory copy keeps the operation unresolved (`outcome-unknown`, not `confirmed`); copy preserved, 1 row.
+3. `rel04R5QueueLifecycle` T2: the discard cannot conceal the surviving retired entry, so the key's id is refused as a conflict (was `settled`); the value's id stays paused.
+4. `rel04R17RecoveryDecision` matrix: null-payload discard + live copy → conflict.
+5. `rel04R18OnlineFirst`: the N10 / N11 mutants patch the R19 lines; the generative oracle treats a null-payload discard beside a copy as open.
+6. `rel04R18OnlineFirstChromiumDb` two-tab case polls for convergence instead of a fixed 2.5 s wait. 39266 recorded a first local run at 6/7 where the fixed wait ended before the Retry POST (repeat 7/7); that observation is preserved in the reviewer's evidence.
+
+## 5. Preserved R18 guarantees
+
+Zero automatic POSTs (single disabled replay boundary). Offline Save refusal. Read-only Check again. Explicit Retry with exact identity and payload. Multi-tab claims. Account isolation. Stale-read and discard fencing. The REL-05 legacy queue stays untouched. All are exercised again: §4 above, the R18 suites and the reviewer's retry / postsubmit probes.
+
+## 6. CI and local results
+
+Local on `111cd4e` (clean tree; PostgreSQL 16, Chromium 151.0.7922.34, Node v26.5.0):
+
+| Suite | Result |
+|---|---|
+| math-core job sweep | **278/278** |
+| Chromium multi-tab job | 30/30 |
+| DB job sweep | 89/91 — the two failures are **CI-DEBT-13** (IST Sunday, 2026-11-29): `goalRhythmWeeklyAcceptanceDb` and `weeklyPlanReviewClientDb` refuse to run on the last day of the local week ("re-run on a non-Sunday"). Both are clock preconditions, unrelated to R19 (neither touches the queue). |
+| R19 jsdom | 17/17 (558/558 generative; 366 order-independent sets) |
+| R19 Chromium + PostgreSQL | **7/7** |
+| R18 / R17 / R16 / R15 browser regressions | 7/7, 11/11, 15/15, 15/15 |
+| Reviewer probes (retired, terminal, retry, postsubmit) | all pass |
+
+Logs: `docs/android/evidence/rel04-r19/local-*-111cd4e/`, `local-r19/`, `reviewer-probes-on-r19/`.
+
+Hosted CI: see §6.1 (added after the run). Because of CI-DEBT-13, the DB job cannot pass on an IST Sunday, so the hosted run is taken on a non-Sunday.
+
+## 7. Limitations and release conditions
+
+- A conflicting or unattributed operation is never sent and is not resolved by Check again (read-only). The user can log a separate activity or discard at sign-out. Retired-format entries remain quarantined and discard-only.
+- **39243 stays OPEN**: rollback allowlist, writer-free origin, account-scoped unreadable-v2 recovery, physical Android acceptance.
+- No merge, deployment, migration or activation. Auto-merge and Auto-fix are off. Production remains REL-05 `dpl_x9NB8` (`a39f398`).
