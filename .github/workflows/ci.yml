@@ -1419,6 +1419,13 @@ jobs:
           AURA_MCP_OAUTH_DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci_mcp_oauth
           AUTH_SECRET: ci-i2r4-synthetic-session-secret-0123456789
         run: npx ts-node test/authSessionI2R4Db.test.ts
+      # AURA-AUTH-SESSION-01-I2-R5 (39269) F2: a COMMIT acknowledgement after the
+      # absolute deadline (timer still pending) authorizes nothing; the sign-in
+      # connection is discarded and no session is issued.
+      - name: Run session I2-R5 late COMMIT acknowledgement DB test (AUTH-SESSION-01-I2-R5)
+        env:
+          AUTH_SECRET: ci-i2r5-synthetic-session-secret-0123456789
+        run: npx ts-node test/authSessionI2R5Db.test.ts
       - name: Verify every repository migration was recorded as applied
         run: |
           set -euo pipefail

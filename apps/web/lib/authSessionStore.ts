@@ -296,7 +296,11 @@ export async function commitAuthSessionTransaction(
   provisionalStates.set(provisional, 'committing'); // synchronous: a second call cannot pass the check above
   const clock = opts.clock ?? SYSTEM_SESSION_CLOCK;
   // I2-R1: min(COMMIT maximum, what remains of the caller's shared deadline).
-  const commitWaitMs = Math.min(SESSION_WRITE_BOUNDS.deadlineMs, (opts.deadlineAt ?? Number.POSITIVE_INFINITY) - clock.now());
+  const startedAt = clock.now();
+  const commitWaitMs = Math.min(SESSION_WRITE_BOUNDS.deadlineMs, (opts.deadlineAt ?? Number.POSITIVE_INFINITY) - startedAt);
+  // I2-R5 (39248 F2): the ABSOLUTE instant this COMMIT must be acknowledged by. The timer below is
+  // only a wake-up; a stalled event loop runs it late, so the instant is rechecked explicitly.
+  const commitDeadlineAt = startedAt + commitWaitMs;
   let handle: unknown;
   const deadline = new Promise<'deadline'>((resolve) => {
     handle = clock.setTimer(() => resolve('deadline'), Math.max(0, commitWaitMs));
@@ -339,6 +343,9 @@ export async function commitAuthSessionTransaction(
   if (!Array.isArray(reply) || reply.length !== 2) return finish({ outcome: 'ambiguous', reason: 'unexpected_reply' });
   if (last?.command === 'ROLLBACK') return finish({ outcome: 'rolled_back', reason: 'aborted_transaction' });
   if (last?.command !== 'COMMIT') return finish({ outcome: 'ambiguous', reason: 'unexpected_reply' });
+  // I2-R5 (39248 F2): an acknowledgement that arrived at or after the deadline -- even with the
+  // timer still pending -- authorizes nothing: 'ambiguous', so the caller discards the connection.
+  if (!(clock.now() < commitDeadlineAt)) return finish({ outcome: 'ambiguous', reason: 'deadline' });
   const authorization = Object.freeze({ kind: 'commit_authorization', idHash: provisional.idHash, userId: provisional.userId }) as unknown as CommitAuthorization;
   authorizedSids.set(authorization, sid);
   provisionalSids.delete(provisional);
