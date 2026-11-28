@@ -243,7 +243,8 @@ async function main() {
       const r1 = t1.locator(`[data-operation-id="${original}"]`).getByRole('button', { name: 'Retry', exact: true });
       const r2 = t2.locator(`[data-operation-id="${original}"]`).getByRole('button', { name: 'Retry', exact: true });
       await Promise.all([r1.click(), r2.click()]);
-      await t1.waitForTimeout(2500);
+      // R19: poll for convergence (39266 recorded a first-run miss where the fixed 2.5 s wait ended before the Retry POST)
+      for (let i = 0; i < 80; i++) { const x = await inspect(t1); if (S.posts.length > 0 && x.records.length === 0 && x.claims.length === 0) break; await t1.waitForTimeout(250); }
       const rows = await S.rows(), st = await inspect(t1);
       console.log('R18-two-tabs ' + JSON.stringify({ posts: S.posts.map((x: any) => x.body.clientRequestId), rows, copies: st.records.length }));
       check('two tabs press Retry together: every request carries the original id; exactly 1 PostgreSQL row; no copy left', S.posts.every((x: any) => x.body.clientRequestId === original) && rows.length === 1 && st.records.length === 0);

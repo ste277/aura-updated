@@ -196,7 +196,7 @@ async function main() {
   // ================================================================ N3
   { const b = await n3(R11), a = await n3(CUR); console.log('N3', JSON.stringify({ R11: b, current: a }));
     check('N3 R11 reproduces: a successful response settles (deletes) a copy that became contradictory while the response was held', b.kind === 'confirmed' && b.contradictoryKept === false);
-    check('N3 CORRECTED: settlement is bound to the claim and re-resolves identity: the contradictory copy is preserved; 1 server row', a.kind === 'confirmed' && a.contradictoryKept === true && a.rowsA === 1); }
+    check('N3 CORRECTED: settlement is bound to the claim and re-resolves identity: the contradictory copy is preserved; 1 server row', /* R19 (39267 G13): the answer settles the claimed payload, but the surviving contradictory copy keeps the operation an open conflict -- reported unresolved, never "confirmed" */ a.kind === 'outcome-unknown' && a.contradictoryKept === true && a.rowsA === 1); }
   // ================================================================ N4
   for (const type of ['readable-nested-id', 'missing-record-id-after-colon', 'outer-owner-absent'] as const) {
     const b = await n4(R11, type), a = await n4(CUR, type);

@@ -228,7 +228,9 @@ async function main() {
       ['receipt bound to another payload', (s, id) => acceptedMarker(s, id, fullRow(id), s.q.canonicalPayload(item(id)) + 'x'), 'outcome-unknown'],
       ['rejection after a possible earlier send', (s, id) => { const pl = s.q.canonicalPayload(item(id)); return { recordId: s.q.decisionKey(A, id), ownerUserId: A, clientRequestId: id, payload: pl, decision: 'settled', serverOutcome: 'rejected', at: 1, fmt: 'r8', receipt: { v: 2, kind: 'rejected', owner: A, crid: id, payload: pl, status: 400, reason: 'missing-title', afterPossibleSend: true, at: 1 } }; }, 'outcome-unknown'],
       ['VALID matching accepted receipt (D)', (s, id) => acceptedMarker(s, id, fullRow(id)), 'already-recorded'],
-      ['valid discard fence with a DAMAGED (null) payload', (s, id) => ({ recordId: s.q.decisionKey(A, id), ownerUserId: A, clientRequestId: id, payload: null, decision: 'discarded', at: 1, fmt: 'r8', possiblySent: true }), 'not-stored:discarded'],
+      // R19 (39267 G13): a null-payload discard is a fact about the discarded request only; it never conceals the copy
+      // beside it -- the operation is an open conflict (refused, never sent, the copy preserved).
+      ['valid discard fence with a DAMAGED (null) payload', (s, id) => ({ recordId: s.q.decisionKey(A, id), ownerUserId: A, clientRequestId: id, payload: null, decision: 'discarded', at: 1, fmt: 'r8', possiblySent: true }), 'not-stored'],
     ];
     for (const [label, mk, expect] of markerCases) {
       await fresh();
@@ -243,7 +245,7 @@ async function main() {
       const op = (await s.q.readActivityOperations(A))?.find((o: any) => o.clientRequestId === id);
       const success = expect === 'already-recorded';
       check(`${success ? 'D' : 'C'} ${label} -> ${expect}; ${posts() - p0} POSTs, ${rows(A).length} rows; the copy beside it ${success ? 'is outside the operation' : 'is preserved (no cleanup authority)'}; operation ${op?.status}`,
-        got === expect && posts() === p0 && rows(A).length === 0 && rp.attempted === 0 && (success || (await copies(id)) === 1) && op?.status === (success ? 'confirmed' : expect.startsWith('not-stored') ? 'discarded' : 'unresolved') && (!success || r.serverLog?.id === 'srv-1'));
+        got === expect && posts() === p0 && rows(A).length === 0 && rp.attempted === 0 && (success || (await copies(id)) === 1) && op?.status === (success ? 'confirmed' : expect.startsWith('not-stored:') ? 'discarded' : 'unresolved') /* R19: 'not-stored' alone = refused as a conflict (open, unresolved) */ && (!success || r.serverLog?.id === 'srv-1'));
     }
     {
       // C: Check again on a proofless marker: GET absence is inconclusive (stays unresolved); a matching server row upgrades it.

@@ -172,7 +172,7 @@ async function main() {
 
   // ================================================================ negative controls (each R18 rule removed in turn)
   {
-    const noUnattributed = mutant('N10-no-unattributed-evidence', 'q', [['      if (!concealed.includes(r) && (id.crid || id.candidates.some((c) => crids.has(c)))) continue;\n      unattributed(', '      if (true as boolean) continue;\n      unattributed(']]);
+    const noUnattributed = mutant('N10-no-unattributed-evidence', 'q', [['      if (id.crid || (id.candidates.length > 0 && id.candidates.every((c) => crids.has(c)))) continue;\n      unattributed(', '      if (true as boolean) continue;\n      unattributed(']]);
     await fresh();
     const s = await tab(noUnattributed);
     await s.sync.submitActivityLog(body('n10', 'Review exact original') as any, 't', htmlAck);
@@ -181,7 +181,7 @@ async function main() {
     const r = await s.sync.submitActivityLog(body('n10-new', 'Review exact original') as any, 't2', dev.fetch as any, undefined, { newOperation: { activityTitle: 'Review exact original' } });
     check(`N10 dropping unattributed evidence from discovery is detected: the identical new entry is sent (${r.kind}; 2 rows)`, r.kind === 'confirmed' && rows(A).length === 2);
 
-    const receiptFirst = mutant('N11-receipt-first', 'q', [['      if (livePayloads.some((p) => p !== fact.payload)) { out.set(crid, op(\'conflict\', null, single)); continue; }\n', '']]);
+    const receiptFirst = mutant('N11-receipt-first', 'q', [["      if (unaccounted) { out.set(crid, op('conflict', null, single)); continue; }\n", '']]);
     await fresh();
     const s2 = await tab(receiptFirst);
     const b1 = body('n11', 'Review exact original');
@@ -298,8 +298,8 @@ async function main() {
       const open = (((await s.q.readRecoveryDecision(A)) ?? []) as any[]).some((o) => ['pending', 'unresolved', 'conflict'].includes(o.status) && o.intents.some((i: any) => i.activityTitle === 'Alpha'));
       // independent oracle: any stored copy or marker body naming Alpha that is not a validated terminal decision of Alpha alone
       const oracle = block !== 'none' // a blocked copy naming Alpha is never concealed, whatever the marker says
-        || (live === 'AB' && mark !== 'discardNull') // two bodies: open unless the user's discard fenced every payload
-        || (live === 'A' && !['receiptA', 'discardNull', 'discardA'].includes(mark)) // an Alpha copy without a terminal decision for Alpha
+        || live === 'AB' // two bodies: always open (R19: no terminal marker, not even a null-payload discard, conceals a copy)
+        || (live === 'A' && !['receiptA', 'discardA'].includes(mark)) // an Alpha copy not accounted for by a terminal fact for Alpha
         || (live === 'none' && ['prooflessA', 'unboundA'].includes(mark)); // a marker naming Alpha that proves nothing
       p0 = posts();
       const fr = await s.sync.submitActivityLog(body(`gen-new-${combos}`, 'Alpha') as any, 'fresh', dev.fetch as any, undefined, { newOperation: { activityTitle: 'Alpha' } });

@@ -149,7 +149,16 @@ export interface QueueRecord {
  *   `blocked`      every request id it may stand for, incl. conflicting candidates: never eligible;
  *   `payloads`     crid -> canonical payload, only for a COMPLETE valid entry.
  */
-export interface QuarantinedSource { key: string; raw: string; entries: number; crids: string[]; unidentified: number; blocked: string[]; payloads?: Record<string, string>; /** R14: entries that name NO request id (unparseable / id-less): they may hold any request -- physical absence can never be concluded while they exist. */ unattributable?: number; /** R18: the activity intent of each readable entry, with its request id when it resolves (null: unattributable). */ intents?: Array<{ crid: string | null; intent: RecoveryIntent }> }
+export interface QuarantinedSource { key: string; raw: string; entries: number; crids: string[]; unidentified: number; blocked: string[]; payloads?: Record<string, string>; /** R14: entries that name NO request id (unparseable / id-less): they may hold any request -- physical absence can never be concluded while they exist. */ unattributable?: number; /** R18/R19: EVERY entry of the source as evidence (one item per entry, never collapsed): its request id when it resolves (null: unattributable), its candidate ids, its activity intent (null: none readable), its canonical payload when complete, and a content fingerprint (order-independent identity). */ intents?: Array<RetiredEvidence> }
+/** R19 (39266 G12): one retired entry as decision evidence. */
+export interface RetiredEvidence { crid: string | null; candidates: string[]; intent: RecoveryIntent | null; payload: string | null; fp: string }
+/** R19: an order-independent fingerprint of a stored value (FNV-1a over its JSON; identical entries are the same evidence). */
+function fingerprint(v: unknown): string {
+  let json: string; try { json = JSON.stringify(v) ?? String(v); } catch { json = String(v); }
+  let h = 0x811c9dc5;
+  for (let i = 0; i < json.length; i++) { h ^= json.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0') + json.length.toString(16);
+}
 
 export type QueueRead =
   | {
@@ -548,12 +557,12 @@ function inspectQuarantine(owner: string): Quarantine {
     let opaque = false;
     const classify = (key: string, raw: string, values: unknown[], outer: string | null | undefined, partial?: string): QuarantinedSource => {
       const crids = new Set<string>(), blocked = new Set<string>(), payloads: Record<string, string> = {};
-      const intents: Array<{ crid: string | null; intent: RecoveryIntent }> = [];
+      const intents: RetiredEvidence[] = [];
       let unidentified = 0, unattributable = 0;
       for (const v of values) {
         const id = resolveIdentity(owner, owner, outer, v, partial);
-        const intent = intentOf(v);
-        if (intent) intents.push({ crid: id.kind === 'valid' || id.kind === 'damaged' ? id.crid : null, intent });
+        const identified = id.kind === 'valid' || id.kind === 'damaged';
+        intents.push({ crid: identified ? id.crid : null, candidates: id.candidates, intent: intentOf(v), payload: identified && isQueuedHabitLog(v) && v.clientRequestId === id.crid ? canonicalPayload(v) : null, fp: fingerprint(v) });
         for (const c of id.candidates) blocked.add(c);
         if (id.kind === 'valid' || id.kind === 'damaged') { crids.add(id.crid!); if (isQueuedHabitLog(v) && v.clientRequestId === id.crid) payloads[id.crid!] = canonicalPayload(v); }
         else { unidentified++; if (id.candidates.length === 0) unattributable++; }
@@ -584,8 +593,8 @@ function inspectQuarantine(owner: string): Quarantine {
         const nested = v && typeof v === 'object' && nonEmptyId((v as { clientRequestId?: unknown }).clientRequestId) ? [(v as { clientRequestId: string }).clientRequestId] : [];
         const i = rest.lastIndexOf(':');
         const variants = [rest, rest.replace(/:+$/, ''), i > 0 ? rest.slice(0, i) : ''].filter(nonEmptyId);
-        const intent = intentOf(v);
-        sources.push({ key, raw, entries: 1, crids: [], unidentified: 1, blocked: [...new Set([...variants, ...nested])], payloads: {}, intents: intent ? [{ crid: null, intent }] : [] });
+        const blockedIds = [...new Set([...variants, ...nested])];
+        sources.push({ key, raw, entries: 1, crids: [], unidentified: 1, blocked: blockedIds, payloads: {}, intents: [{ crid: null, candidates: blockedIds, intent: intentOf(v), payload: null, fp: fingerprint(v) }] });
       }
     }
     return { state: 'ok', sources, crids: new Set(sources.flatMap((x) => x.blocked)), identified: new Set(sources.flatMap((x) => x.crids)), opaque };
@@ -865,15 +874,18 @@ async function decideOperations(st: Stores, owner: string, q: Extract<Quarantine
     for (const r of records) { const id = recordIdentity(owner, r); if (id.crid) crids.add(id.crid); }
     for (const c of q.identified) crids.add(c);
   }
-  const retiredIntents = (crid: string) => q.sources.flatMap((src) => (src.intents ?? []).filter((x) => x.crid === crid).map((x) => x.intent));
+  // R19 (39266 G12/G13): every retired entry is evidence for each id it names (its resolved id or, unattributable,
+  // its own candidates) -- never collapsed per storage key, never overwritten, never dependent on array order.
+  const retiredFor = (crid: string) => q.sources.flatMap((src) => (src.intents ?? []).filter((x) => x.crid === crid || (x.crid === null && x.candidates.includes(crid))));
   const out = new Map<string, RecoveryOperation>();
-  const concealed: Stored[] = []; // blocked copies beside a terminal decision: surfaced as unattributed evidence below
   for (const crid of crids) {
     const marker = markers.get(crid);
     const a = decisionAuthority(marker, owner, crid);
     const live: Stored[] = [];
     let blocked = q.opaque || q.crids.has(crid); // a quarantined / blocked retired copy
-    const intents: RecoveryIntent[] = [...retiredIntents(crid)];
+    const retired = retiredFor(crid);
+    const intents: RecoveryIntent[] = retired.flatMap((x) => (x.intent ? [x.intent] : []));
+    if (retired.length) blocked = true;
     const blockedRecords: Stored[] = [];
     let at = typeof marker?.at === 'number' ? marker.at : 0;
     for (const r of records) {
@@ -899,14 +911,16 @@ async function decideOperations(st: Stores, owner: string, q: Extract<Quarantine
       evidenceOf.set(o, { blocked, marker: a.kind !== 'none', named: [...new Set([...livePayloads, ...(markerPayload !== null ? [markerPayload] : [])])] });
       return o;
     };
-    if (fact && fact.payload !== null) {
-      // A validated decision is final for ITS payload; a surviving copy with another payload under the same id is a conflict.
-      if (livePayloads.some((p) => p !== fact.payload)) { out.set(crid, op('conflict', null, single)); continue; }
+    if (fact) {
+      // R19 (39266 G13): a validated receipt / refusal / discard is a FACT about its own bound identity and payload only.
+      // It accounts for live copies carrying exactly that payload; ANY other surviving copy naming this id -- a live copy
+      // with another body, a blocked (damaged / contradictory / incomplete) copy, a retired entry of any format, or
+      // anything beside a null-payload discard -- keeps the operation an open CONFLICT: shown, matched, never sent.
+      const unaccounted = live.some((r) => fact.payload === null || canonicalPayload(r.item) !== fact.payload) || blockedRecords.length > 0 || retired.length > 0 || q.opaque;
+      if (unaccounted) { out.set(crid, op('conflict', null, single)); continue; }
       out.set(crid, op(fact.outcome === 'accepted' ? 'confirmed' : fact.outcome === 'rejected' ? 'failed' : 'discarded', null, fact.payload));
-      concealed.push(...blockedRecords); // R18: a terminal decision never conceals a surviving copy it cannot account for
       continue;
     }
-    if (a.kind === 'discarded') { out.set(crid, op('discarded', null, single)); concealed.push(...blockedRecords); continue; } // a null-payload discard fences every payload
     // No validated outcome (no marker, or a marker that proves nothing): the evidence is evaluated together.
     const named = new Set(livePayloads);
     if (markerPayload !== null) named.add(markerPayload);
@@ -929,10 +943,16 @@ async function decideOperations(st: Stores, owner: string, q: Extract<Quarantine
     };
     for (const r of records) {
       const id = recordIdentity(owner, r);
-      if (!concealed.includes(r) && (id.crid || id.candidates.some((c) => crids.has(c)))) continue;
+      // represented only when EVERY id it may stand for is a discovered operation (else it also fences the others)
+      if (id.crid || (id.candidates.length > 0 && id.candidates.every((c) => crids.has(c)))) continue;
       unattributed(`record:${r.recordId}`, intentOf(r.item), typeof r.queuedAt === 'number' ? r.queuedAt : 0, id.candidates);
     }
-    for (const src of q.sources) for (const x of src.intents ?? []) if (x.crid === null || !crids.has(x.crid)) unattributed(`retired:${src.key}`, x.intent, 0, x.crid ? [x.crid] : [...src.blocked]);
+    // R19 (39266 G12): ONE item per retired entry (keyed by its source and content), so several unattributed entries in
+    // one array stay distinct and their order is irrelevant.
+    for (const src of q.sources) for (const x of src.intents ?? []) {
+      if (x.crid !== null || (x.candidates.length > 0 && x.candidates.every((c) => crids.has(c)))) continue; // represented by every id it names
+      unattributed(`retired:${src.key}#${x.fp}`, x.intent, 0, x.candidates);
+    }
   }
   return out;
 }
@@ -977,7 +997,8 @@ export async function readRecoveryDecision(owner: string): Promise<RecoveryOpera
 /** R17: the most recent OPEN operation of the decision that matches a new activity (the shared match rule). */
 function openFor(ops: Iterable<RecoveryOperation>, next: RecoveryIntent): RecoveryOperation | undefined {
   let best: RecoveryOperation | undefined;
-  for (const op of ops) if (isOpenRecovery(op) && matchesActivityIntent(op.intents, next) && (!best || op.at > best.at)) best = op;
+  // R19: deterministic (independent of storage order) -- most recent, then request id.
+  for (const op of ops) if (isOpenRecovery(op) && matchesActivityIntent(op.intents, next) && (!best || op.at > best.at || (op.at === best.at && op.clientRequestId < best.clientRequestId))) best = op;
   return best;
 }
 
@@ -1197,7 +1218,16 @@ export async function settleRecords(recordIds: Iterable<string>, token?: ClaimTo
         // R16: a receipt that does not validate for THIS identity grants no settlement and no deletion authority.
         if (opts.receipt && !receipt) { out.paused!++; continue; }
         const serverOutcome = receipt ? (receipt.kind === 'accepted' ? 'accepted' : 'rejected') : opts.serverOutcome;
-        for (const copy of await activeCopies(st, o, crid, payload)) { await asPromise(st.records.delete(copy.recordId)); out.removed++; }
+        const removedIds = new Set<string>();
+        for (const copy of await activeCopies(st, o, crid, payload)) { await asPromise(st.records.delete(copy.recordId)); removedIds.add(copy.recordId); out.removed++; }
+        // R19: the record THIS claim was taken on is part of what the answer concerns even when its stored value does not
+        // pass full validation (e.g. the invalid timestamp a definitive refusal names) -- removed only while it still
+        // carries exactly the claimed account, request id and payload (a copy changed since the claim is preserved).
+        if (token?.recordId && token.crid === crid && token.payload === payload && !removedIds.has(token.recordId)) {
+          const claimed = (await asPromise(st.records.get(token.recordId))) as Stored | undefined;
+          const cid = claimed ? recordIdentity(o, claimed) : null; // same identity only: valid or merely damaged, never contradictory
+          if (claimed && cid && (cid.kind === 'valid' || cid.kind === 'damaged') && cid.crid === crid && claimed.ownerUserId === o && (claimed.item as { ownerUserId?: unknown } | undefined)?.ownerUserId === o && isActive(claimed) && canonicalPayload(claimed.item) === payload) { await asPromise(st.records.delete(claimed.recordId)); out.removed++; }
+        }
         await writeDecision(st, o, crid, payload, 'settled', now, true, serverOutcome, receipt);
       }
       if (token) {
