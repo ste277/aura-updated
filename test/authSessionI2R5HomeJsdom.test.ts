@@ -99,8 +99,11 @@ async function until(cond: () => boolean, ms = 5000) {
 // ---- reading the mounted page -------------------------------------------------------------------
 const Page = require('../apps/web/app/page').default;
 function rootFiber(container: HTMLElement): any {
+  // The container keeps the HostRoot fiber created at mount, which alternates with its work-in-progress
+  // twin; the FiberRoot (its stateNode) always points at the CURRENT tree.
   const key = Object.keys(container).find((k) => k.startsWith('__reactContainer$'));
-  return key ? (container as any)[key] : null;
+  const hostRoot = key ? (container as any)[key] : null;
+  return hostRoot?.stateNode?.current ?? hostRoot;
 }
 function findFiber(container: HTMLElement, pred: (f: any) => boolean): any {
   const stack = [rootFiber(container)];
@@ -211,7 +214,6 @@ async function main() {
   {
     const h = await freshHome();
     const root = h.container as HTMLElement;
-    const sessionChecksBefore = () => calls.filter((c) => c.url === '/api/auth/session').length;
     handlers.set('POST /api/auth/logout', () => ({ status: 503, body: {} }));
     const firstAttempt = held();
     let attempts = 0;
@@ -228,14 +230,18 @@ async function main() {
     await click(buttonByText(root, '✨Plan')!);
     await settle(10);
     check('H6 while the logout is pending no other view (and none of its own writes) can be opened: still on the sign-out screen', !!signOutButton(root), (root.textContent ?? '').slice(0, 80));
-    const checksAtFailure = sessionChecksBefore();
+    const recheck = held();
+    handlers.set('GET /api/auth/session', recheck.handler);
     await act(async () => firstAttempt.release({ status: 503, body: {} }));
     await until(() => (root.textContent ?? '').includes("Couldn't sign out. Try again."), 6000);
-    await until(() => posts().length > 0, 4000);
+    await until(() => recheck.started(), 4000);
+    await settle(20);
     check('H3 a failed logout (one bounded retry) keeps the signed-in state and shows the error', (root.textContent ?? '').includes("Couldn't sign out. Try again.") && !(root.textContent ?? '').includes('Sign in with your email') && attempts === 2, { attempts });
-    const recheck = calls.find((c) => c.url === '/api/auth/session' && calls.filter((x) => x.url === '/api/auth/session').indexOf(c) >= checksAtFailure);
-    const firstPost = posts()[0];
-    check('H3 after the failed logout the replay resumes only AFTER the definitive session re-check', !!recheck && !!firstPost && firstPost.at > recheck.at, { recheck, firstPost });
+    check('H3 while the post-failure session re-check is still pending, the replay still starts no write', recheck.started() && posts().length === 0, posts());
+    await act(async () => recheck.release(signedIn));
+    handlers.set('GET /api/auth/session', () => signedIn);
+    const resumed = await until(() => posts().length > 0, 4000);
+    check('H3 the replay resumes only after the re-check DEFINITIVELY confirmed the session', resumed, posts());
     await settle(20);
     check('H3 the confirmed replay removed the item from the queue (normal behaviour restored)', !store.has('offline_habit_queue'), store.get('offline_habit_queue'));
     await click(buttonByText(root, '🏠Home')!);
