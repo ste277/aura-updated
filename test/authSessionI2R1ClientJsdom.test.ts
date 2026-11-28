@@ -179,7 +179,7 @@ async function f5() {
   const awaits = (load.match(/\bawait\b/g) ?? []).length;
   const guards = (load.match(/if \(!current\(\)\) return;/g) ?? []).length;
   check('F5-6 app/page.tsx: Home refresh takes a fence ticket and re-checks it after every await', /authFenceRef\.current\.begin\(\)/.test(load) && /if \(ticket === null\) return;/.test(load) && guards >= awaits && awaits >= 4, { awaits, guards });
-  check('F5-7 app/page.tsx: sign-out starts and (in finally) ends the fence', /authFenceRef\.current\.startSignOut\(\)/.test(logout) && /finally\s*{\s*authFenceRef\.current\.endSignOut\(\)/.test(logout));
+  check('F5-7 app/page.tsx: sign-out starts and (in finally) ends the fence', /authFenceRef\.current\.startSignOut\(\)/.test(logout) && /finally\s*{\s*authFenceRef\.current\.endSignOut\((?:outcome)?\)/.test(logout));
 }
 
 // ---------------------------------------------------------------- F6 -------------------

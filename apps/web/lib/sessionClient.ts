@@ -77,26 +77,133 @@ export interface AuthFence {
   begin(): number | null;
   isCurrent(ticket: number | null): boolean;
   startSignOut(): void;
-  endSignOut(): void;
+  /**
+   * I2-R5 (39248 F5): `outcome` says how the sign-out ended. 'signed_out' (the
+   * server confirmed the revocation) starts a new session generation; anything
+   * else ('failed', the default) leaves the session UNVERIFIED until a
+   * definitive session check (`confirmSignedIn` / `confirmSignedOut`).
+   */
+  endSignOut(outcome?: 'signed_out' | 'failed'): void;
   readonly signingOut: boolean;
+  /** I2-R5: where the session lifecycle stands (see `createFencedFetch`). */
+  readonly lifecycle: AuthLifecycle;
+  /** I2-R5: advances exactly when the client learns the session ended (a confirmed sign-out or a definitive "signed out"). */
+  readonly generation: number;
+  /** I2-R5: a definitive session check said "signed in". */
+  confirmSignedIn(): void;
+  /** I2-R5: a definitive session check said "signed out". */
+  confirmSignedOut(): void;
+  /** I2-R5: resolves once authenticated work may start (not while signing out or unverified). */
+  whenUsable(): Promise<void>;
 }
+
+/**
+ * I2-R5 (39248 F5): 'active' -- signed in, or not yet contradicted (initial);
+ * 'signing_out' -- a sign-out is in flight; 'unverified' -- a sign-out failed
+ * and no definitive session check has happened since; 'signed_out'.
+ */
+export type AuthLifecycle = 'active' | 'signing_out' | 'unverified' | 'signed_out';
 
 export function createAuthFence(): AuthFence {
   let epoch = 0;
   let signingOut = false;
+  let generation = 0;
+  let lifecycle: AuthLifecycle = 'active';
+  const waiters = new Set<() => void>();
+  const usable = () => lifecycle === 'active' || lifecycle === 'signed_out';
+  const wake = () => {
+    if (!usable()) return;
+    for (const w of [...waiters]) w();
+    waiters.clear();
+  };
+  const endSession = () => {
+    if (lifecycle !== 'signed_out') generation++;
+    lifecycle = 'signed_out';
+  };
   return {
     begin: () => (signingOut ? null : epoch),
     isCurrent: (ticket) => ticket !== null && ticket === epoch && !signingOut,
     startSignOut: () => {
       signingOut = true;
       epoch++;
+      lifecycle = 'signing_out';
     },
-    endSignOut: () => {
+    endSignOut: (outcome = 'failed') => {
       signingOut = false;
       epoch++;
+      if (outcome === 'signed_out') endSession();
+      else lifecycle = 'unverified';
+      wake();
     },
     get signingOut() {
       return signingOut;
     },
+    get lifecycle() {
+      return lifecycle;
+    },
+    get generation() {
+      return generation;
+    },
+    confirmSignedIn: () => {
+      if (signingOut) return;
+      lifecycle = 'active';
+      wake();
+    },
+    confirmSignedOut: () => {
+      if (signingOut) return;
+      endSession();
+      wake();
+    },
+    whenUsable: () => (usable() ? Promise.resolve() : new Promise<void>((resolve) => waiters.add(resolve))),
   };
+}
+
+/** I2-R5: an authenticated request or its result was dropped because the session changed (or ended) around it. */
+export class SessionFencedError extends Error {
+  constructor() {
+    super('The session changed; this request was not started or its result was discarded.');
+    this.name = 'SessionFencedError';
+  }
+}
+export function isSessionFencedError(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { name?: unknown }).name === 'SessionFencedError';
+}
+
+/**
+ * AURA-AUTH-SESSION-01-I2-R5 (39248 F5) -- the ONE session boundary for the
+ * Home page's authenticated reads, writes, refreshes and delayed callbacks.
+ * A request is bound to the session generation current when it is CALLED:
+ *
+ * - it does not START while a sign-out is pending or after a failed sign-out
+ *   until a definitive session check (it waits; nothing is sent);
+ * - if the session ended in the meantime (confirmed sign-out, or a definitive
+ *   "signed out"), it is never sent: SessionFencedError;
+ * - a request already sent whose response (or body) arrives after the
+ *   session ended yields SessionFencedError instead of its result, so a
+ *   stale response can never repopulate the signed-out UI. The server-side
+ *   operation itself may still have completed: dispatched work is not
+ *   cancelled, only its result is discarded.
+ */
+export function createFencedFetch(fence: AuthFence, fetchImpl: typeof fetch): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const generation = fence.generation;
+    await fence.whenUsable();
+    if (fence.generation !== generation) throw new SessionFencedError();
+    const res = await fetchImpl(input, init);
+    if (fence.generation !== generation) throw new SessionFencedError();
+    const guard = <T>(read: () => Promise<T>) => async () => {
+      const value = await read();
+      if (fence.generation !== generation) throw new SessionFencedError();
+      return value;
+    };
+    return new Proxy(res, {
+      get(target, prop) {
+        if (prop === 'json' || prop === 'text' || prop === 'blob' || prop === 'arrayBuffer' || prop === 'formData') {
+          return guard(() => (target[prop] as () => Promise<unknown>).call(target));
+        }
+        const v = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+  }) as typeof fetch;
 }

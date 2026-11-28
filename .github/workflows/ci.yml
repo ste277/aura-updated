@@ -979,6 +979,12 @@ jobs:
       # an unknown session). jsdom; after "Install web deps". No database.
       - name: Run session client logout-race and unknown-state test (AUTH-SESSION-01-I2-R1)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/authSessionI2R1ClientJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2-R5 (39269) F5 -- the ACTUAL mounted Home page
+      # (app/page.tsx): post-completion refresh, offline replay, delayed
+      # responses, successful / failed (503) logout, unavailable re-check and
+      # recovery around the session boundary. jsdom; no database.
+      - name: Run Home sign-out fencing mounted-page test (AUTH-SESSION-01-I2-R5)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R5HomeJsdom.test.ts
       # AURA-AUTH-SESSION-01-I1 R1 (39233) -- controlled-clock tests of the single
       # absolute caller deadline / outcome classification / revoke retry, and the
       # compile-time provisional-vs-committed result contract. No database.

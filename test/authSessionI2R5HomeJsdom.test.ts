@@ -1,0 +1,282 @@
+/**
+ * AURA-AUTH-SESSION-01-I2-R5 (39269) F5 -- Home sign-out fencing on the
+ * ACTUAL mounted Home page (apps/web/app/page.tsx default export, real child
+ * components, real effects), with a scripted network: every request is
+ * recorded and any response can be held and released in a chosen order.
+ *
+ *   H1  post-completion refresh (the page's own onPlanCompleted, invoked the
+ *       way HomeDashboard does after a confirmed completion) whose responses
+ *       arrive AFTER a successful logout applies nothing: no stale plan,
+ *       My Day or update reaches any Home state or the DOM;
+ *   H2  offline replay while logout is pending starts NO write; after the
+ *       successful logout it still starts none, and the queued item is kept
+ *       (not deleted, not replayed under the signed-out state);
+ *   H3  failed logout (503, its one bounded retry, 503): signed-in state and
+ *       the error message are kept; the deferred replay waits for the
+ *       definitive session re-check and only then writes;
+ *   H4  failed logout whose re-check is ALSO unavailable (503): nothing
+ *       writes until a later re-check is definitive (the existing bounded
+ *       session retry), then it resumes;
+ *   H5  a successful logout clears the authenticated state (sign-in screen);
+ *   H6  while a logout is pending no other view can be opened (so none of its
+ *       own writes can start); navigation works again once it settles.
+ *
+ *   npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R5HomeJsdom.test.ts
+ */
+import { React, mount, click, act } from './jsdomReactHarness';
+
+// jsdom here has no URL, hence no Web Storage: an in-memory Storage for the offline queue.
+const store = new Map<string, string>();
+const ls = {
+  getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+  setItem: (k: string, v: string) => void store.set(k, String(v)),
+  removeItem: (k: string) => void store.delete(k),
+  clear: () => store.clear(),
+  key: (i: number) => [...store.keys()][i] ?? null,
+  get length() {
+    return store.size;
+  },
+};
+Object.defineProperty(global, 'localStorage', { value: ls, configurable: true });
+Object.defineProperty((global as any).window, 'localStorage', { value: ls, configurable: true });
+
+let passes = 0;
+let failures = 0;
+function check(label: string, ok: boolean, note: unknown = '') {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && note !== '' ? ' -- ' + JSON.stringify(note).slice(0, 400) : ''}`);
+  if (ok) passes++;
+  else failures++;
+}
+
+// ---- scripted network ---------------------------------------------------------------------------
+type Reply = { status: number; body: unknown };
+type Handler = (method: string, url: string) => Reply | Promise<Reply>;
+const calls: Array<{ method: string; url: string; at: number }> = [];
+let seq = 0;
+const handlers = new Map<string, Handler>();
+const USER = { id: 'u-r5', email: 'r5@example.test', cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata' };
+const signedIn: Reply = { status: 200, body: { user: USER, onboardingResolved: true } };
+function defaults(): void {
+  handlers.clear();
+  handlers.set('GET /api/auth/session', () => signedIn);
+  for (const u of ['/api/plans', '/api/habit-logs', '/api/habits']) handlers.set(`GET ${u}`, () => ({ status: 200, body: [] }));
+  handlers.set('POST /api/habit-logs', () => ({ status: 201, body: { ok: true } }));
+  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { ok: true } }));
+}
+(global as any).fetch = async (input: string, init?: { method?: string }) => {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const url = String(input);
+  calls.push({ method, url, at: ++seq });
+  const h = handlers.get(`${method} ${url.split('?')[0]}`);
+  const r = h ? await h(method, url) : { status: 404, body: {} };
+  return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
+};
+/** A response the test releases later. */
+function held(): { handler: Handler; release: (r: Reply) => void; started: () => boolean } {
+  let release!: (r: Reply) => void;
+  let started = false;
+  const p = new Promise<Reply>((r) => (release = r));
+  return {
+    handler: () => {
+      started = true;
+      return p;
+    },
+    release: (r) => release(r),
+    started: () => started,
+  };
+}
+const posts = () => calls.filter((c) => c.method === 'POST' && c.url === '/api/habit-logs');
+
+async function settle(n = 25) {
+  for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+}
+async function until(cond: () => boolean, ms = 5000) {
+  const t0 = Date.now();
+  while (!cond() && Date.now() - t0 < ms) await settle(2);
+  return cond();
+}
+
+// ---- reading the mounted page -------------------------------------------------------------------
+const Page = require('../apps/web/app/page').default;
+function rootFiber(container: HTMLElement): any {
+  const key = Object.keys(container).find((k) => k.startsWith('__reactContainer$'));
+  return key ? (container as any)[key] : null;
+}
+function findFiber(container: HTMLElement, pred: (f: any) => boolean): any {
+  const stack = [rootFiber(container)];
+  while (stack.length) {
+    const f = stack.pop();
+    if (!f) continue;
+    if (pred(f)) return f;
+    if (f.sibling) stack.push(f.sibling);
+    if (f.child) stack.push(f.child);
+  }
+  return null;
+}
+/** Every hook state of the mounted Home page component, serialized. */
+function homeState(container: HTMLElement): string {
+  const page = findFiber(container, (f) => f.type === Page);
+  const out: string[] = [];
+  for (let h = page?.memoizedState; h; h = h.next) {
+    try {
+      out.push(JSON.stringify(h.memoizedState) ?? '');
+    } catch {
+      /* refs to DOM nodes etc. */
+    }
+  }
+  return out.join('\n');
+}
+const buttonByText = (root: HTMLElement, text: string) =>
+  [...root.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === text) as HTMLButtonElement | undefined;
+async function openYou(root: HTMLElement) {
+  await click(buttonByText(root, '👤You')!);
+  await settle();
+}
+const signOutButton = (root: HTMLElement) => buttonByText(root, 'Sign out') ?? buttonByText(root, 'Signing out…');
+const queueItem = (id: string) => ({ tempId: id, clientRequestId: id, activityTitle: `R5 queued ${id}`, loggedAt: new Date().toISOString(), source: 'MANUAL' });
+
+async function freshHome() {
+  defaults();
+  calls.length = 0;
+  store.clear();
+  const h = await mount(React.createElement(Page));
+  await settle(40);
+  return h;
+}
+
+async function main() {
+  // ---- H1 + H5 post-completion refresh vs successful logout -------------------------------------
+  {
+    const h = await freshHome();
+    const root = h.container as HTMLElement;
+    check('H1 setup: the real Home page mounted signed in', (root.textContent ?? '').includes('Good') && !!buttonByText(root, '👤You'));
+    const dash = findFiber(root, (f) => typeof f.memoizedProps?.onPlanCompleted === 'function');
+    check('H1 setup: HomeDashboard received the page\'s onPlanCompleted', !!dash);
+    const plans = held();
+    const myDay = held();
+    const updates = held();
+    handlers.set('GET /api/plans', plans.handler);
+    handlers.set('GET /api/my-day', myDay.handler);
+    handlers.set('GET /api/aura-updates', updates.handler);
+    let refresh: Promise<unknown> | undefined;
+    await act(async () => {
+      refresh = Promise.resolve(dash.memoizedProps.onPlanCompleted());
+    });
+    await until(() => plans.started() && myDay.started());
+    check('H1 setup: the post-completion refresh is in flight (plans + My Day requested)', plans.started() && myDay.started());
+    await openYou(root);
+    await click(signOutButton(root)!);
+    await settle(40);
+    const signedOutView = (root.textContent ?? '').includes('Sign in with your email');
+    check('H5 a successful logout shows the signed-out (sign-in) screen', signedOutView);
+    const MARK = 'R5-STALE-MARKER';
+    await act(async () => {
+      plans.release({ status: 200, body: [{ id: 'stale-plan', title: `${MARK} plan`, status: 'UPCOMING', startAt: new Date().toISOString(), endAt: new Date(Date.now() + 3600e3).toISOString() }] });
+      myDay.release({ status: 200, body: { date: '2026-11-29', agenda: [{ id: 'x', title: `${MARK} agenda` }], story: { headline: `${MARK} story` } } });
+      updates.release({ status: 200, body: { items: [{ id: 'u', title: `${MARK} update` }], unreadCount: 1 } });
+      await refresh?.catch(() => undefined);
+    });
+    await settle(40);
+    const state = homeState(root);
+    check('H1 stale post-completion results arriving after the logout reach NO Home state (plans, My Day, updates)', !state.includes(MARK), state.split('\n').filter((l) => l.includes(MARK)).map((l) => l.slice(0, 120)));
+    check('H1 ...and nothing stale is rendered: the signed-out screen stays', !(root.textContent ?? '').includes(MARK) && (root.textContent ?? '').includes('Sign in with your email'));
+    check('H5 the authenticated user state was cleared (no signed-in user in Home state)', !state.includes('"u-r5"'));
+    await h.unmount();
+  }
+
+  // ---- H2 offline replay while logout is pending, then a successful logout -----------------------
+  {
+    const h = await freshHome();
+    const root = h.container as HTMLElement;
+    const logout = held();
+    handlers.set('POST /api/auth/logout', logout.handler);
+    await openYou(root);
+    await click(signOutButton(root)!);
+    await until(() => logout.started());
+    store.set('offline_habit_queue', JSON.stringify([queueItem('q-h2')]));
+    await act(async () => {
+      window.dispatchEvent(new (window as any).Event('online'));
+    });
+    await settle(30);
+    check('H2 while logout is pending, the offline replay starts NO authenticated write', posts().length === 0, posts());
+    await act(async () => logout.release({ status: 200, body: { ok: true } }));
+    await settle(40);
+    check('H2 after the successful logout no replay write was started under the signed-out state', posts().length === 0, posts());
+    const q = JSON.parse(store.get('offline_habit_queue') ?? '[]');
+    check('H2 the queued item is kept intact (not deleted, not reassigned)', Array.isArray(q) && q.length === 1 && q[0].clientRequestId === 'q-h2', q);
+    await h.unmount();
+  }
+
+  // ---- H3 failed logout: signed-in state kept; replay resumes only after the definitive re-check --
+  {
+    const h = await freshHome();
+    const root = h.container as HTMLElement;
+    const sessionChecksBefore = () => calls.filter((c) => c.url === '/api/auth/session').length;
+    handlers.set('POST /api/auth/logout', () => ({ status: 503, body: {} }));
+    const firstAttempt = held();
+    let attempts = 0;
+    handlers.set('POST /api/auth/logout', (m, u) => (++attempts === 1 ? firstAttempt.handler(m, u) : { status: 503, body: {} }));
+    await openYou(root);
+    await click(signOutButton(root)!);
+    await until(() => firstAttempt.started());
+    store.set('offline_habit_queue', JSON.stringify([queueItem('q-h3')]));
+    await act(async () => {
+      window.dispatchEvent(new (window as any).Event('online'));
+    });
+    await settle(20);
+    check('H3 while the (failing) logout is pending, the replay starts no write', posts().length === 0, posts());
+    await click(buttonByText(root, '✨Plan')!);
+    await settle(10);
+    check('H6 while the logout is pending no other view (and none of its own writes) can be opened: still on the sign-out screen', !!signOutButton(root), (root.textContent ?? '').slice(0, 80));
+    const checksAtFailure = sessionChecksBefore();
+    await act(async () => firstAttempt.release({ status: 503, body: {} }));
+    await until(() => (root.textContent ?? '').includes("Couldn't sign out. Try again."), 6000);
+    await until(() => posts().length > 0, 4000);
+    check('H3 a failed logout (one bounded retry) keeps the signed-in state and shows the error', (root.textContent ?? '').includes("Couldn't sign out. Try again.") && !(root.textContent ?? '').includes('Sign in with your email') && attempts === 2, { attempts });
+    const recheck = calls.find((c) => c.url === '/api/auth/session' && calls.filter((x) => x.url === '/api/auth/session').indexOf(c) >= checksAtFailure);
+    const firstPost = posts()[0];
+    check('H3 after the failed logout the replay resumes only AFTER the definitive session re-check', !!recheck && !!firstPost && firstPost.at > recheck.at, { recheck, firstPost });
+    await settle(20);
+    check('H3 the confirmed replay removed the item from the queue (normal behaviour restored)', !store.has('offline_habit_queue'), store.get('offline_habit_queue'));
+    await click(buttonByText(root, '🏠Home')!);
+    await settle(10);
+    check('H6 after the sign-out settled (failed), navigation works again', !signOutButton(root) && (root.textContent ?? '').includes('Good'));
+    await h.unmount();
+  }
+
+  // ---- H4 failed logout + unavailable re-check (503) -> no write until a definitive re-check -------
+  {
+    const h = await freshHome();
+    const root = h.container as HTMLElement;
+    handlers.set('POST /api/auth/logout', () => ({ status: 503, body: {} }));
+    const logoutHeld = held();
+    let attempts = 0;
+    handlers.set('POST /api/auth/logout', (m, u) => (++attempts === 1 ? logoutHeld.handler(m, u) : { status: 503, body: {} }));
+    await openYou(root);
+    await click(signOutButton(root)!);
+    await until(() => logoutHeld.started());
+    store.set('offline_habit_queue', JSON.stringify([queueItem('q-h4')]));
+    await act(async () => {
+      window.dispatchEvent(new (window as any).Event('online'));
+    });
+    handlers.set('GET /api/auth/session', () => ({ status: 503, body: {} }));
+    await act(async () => logoutHeld.release({ status: 503, body: {} }));
+    await until(() => (root.textContent ?? '').includes("Couldn't sign out. Try again."), 6000);
+    await settle(40);
+    check('H4 failed logout with an UNAVAILABLE re-check (503): still signed in, no write started', posts().length === 0 && !(root.textContent ?? '').includes('Sign in with your email'), posts());
+    handlers.set('GET /api/auth/session', () => signedIn);
+    const resumed = await until(() => posts().length > 0, 8000);
+    check('H4 recovery: once a later re-check is definitive (signed in), the replay resumes', resumed, posts());
+    await h.unmount();
+  }
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    failures++;
+  })
+  .finally(() => {
+    console.log(`\n${passes} passed, ${failures} failed`);
+    process.exit(failures === 0 ? 0 : 1);
+  });

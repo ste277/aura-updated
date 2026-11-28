@@ -59,7 +59,7 @@ import { resolveTzOffsetMinutes, getDatePartsInTimezone } from '../lib/timezone'
 import { formatDisplayName } from '../lib/displayName';
 import { trackEvent } from '../lib/trackEvent';
 import { generateClientRequestId } from '../lib/clientId';
-import { createAuthFence, fetchSessionBootstrap, signOutDurably, SIGN_OUT_FAILED_MESSAGE } from '../lib/sessionClient';
+import { createAuthFence, createFencedFetch, fetchSessionBootstrap, isSessionFencedError, signOutDurably, SIGN_OUT_FAILED_MESSAGE } from '../lib/sessionClient';
 import { useAndroidBackButton } from '../lib/useAndroidBackButton';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import type { PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
@@ -137,6 +137,12 @@ export default function DashboardPage() {
   const [signingOut, setSigningOut] = useState(false);
   // I2-R1 (39246-05): fences authenticated refreshes around sign-out (lib/sessionClient.ts).
   const authFenceRef = useRef(createAuthFence());
+  // I2-R5 (39248 F5): the ONE session boundary for every authenticated Home request below (reads, writes,
+  // refreshes, delayed callbacks): nothing starts while a sign-out is pending or unverified, and a result that
+  // arrives after the session ended is discarded (lib/sessionClient.ts createFencedFetch).
+  const authFetch = useMemo(() => createFencedFetch(authFenceRef.current, (input, init) => fetch(input, init)), []);
+  // I2-R5: a sign-out failed; until a definitive session check, the bounded session retry below keeps checking.
+  const [reverifyAfterSignOut, setReverifyAfterSignOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   // Onboarding V1 PR 1 -- Location Trust Foundation: lets the global
   // disclosure banner's action land directly on the already-expanded
@@ -309,11 +315,17 @@ export default function DashboardPage() {
   // they received) is redirected to `/?tab=plan` rather than the guest
   // wizard. This is the one place that redirect needs to land on a specific
   // tab; every other entry to '/' keeps defaulting to Home, unaffected.
-  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+  const [activeTab, setActiveTabState] = useState<AppTab>(() => {
     if (typeof window === 'undefined') return 'home';
     const requested = new URLSearchParams(window.location.search).get('tab');
     return (VALID_TABS as string[]).includes(requested ?? '') ? (requested as AppTab) : 'home';
   });
+  // I2-R5 (39248 F5): while a sign-out is pending, no other view (and none of its own authenticated
+  // writes) can be opened; the user stays on the sign-out screen until it settles.
+  const setActiveTab = useCallback<React.Dispatch<React.SetStateAction<AppTab>>>((next) => {
+    if (authFenceRef.current.signingOut) return;
+    setActiveTabState(next);
+  }, []);
   // AURA-MOBILE-01-M2-B/AND-02 -- Android hardware back button: no-op on
   // web/iOS, see lib/useAndroidBackButton.ts for the full rationale.
   useAndroidBackButton(activeTab, setActiveTab, Boolean(user));
@@ -423,13 +435,16 @@ export default function DashboardPage() {
         return;
       }
       setSessionUnavailable(false);
+      setReverifyAfterSignOut(false);
       if (boot.kind === 'signed_out') {
+        authFenceRef.current.confirmSignedOut();
         setUser(null);
         setPlannedActivities([]);
         return;
       }
       const sessionData = boot.data;
 
+      authFenceRef.current.confirmSignedIn();
       setUser(sessionData.user);
 
       // Onboarding V1 PR 2 -- captured exactly once per page load (see
@@ -507,10 +522,10 @@ export default function DashboardPage() {
     lastBriefingFetchStartedAtRef.current = Date.now();
     try {
       const [briefingRes, insightRes, reflectionRes, goalReportingRes] = await Promise.all([
-        fetch('/api/daily-assistant/briefing'),
-        fetch('/api/daily-assistant/insights'),
-        fetch('/api/daily-assistant/reflection'),
-        fetch('/api/insights/reporting'),
+        authFetch('/api/daily-assistant/briefing'),
+        authFetch('/api/daily-assistant/insights'),
+        authFetch('/api/daily-assistant/reflection'),
+        authFetch('/api/insights/reporting'),
       ]);
 
       // PA-3C-C1B-03: an older in-flight request resolving after a newer
@@ -757,7 +772,7 @@ export default function DashboardPage() {
   // #104's own contract.
   const loadGuidance = useCallback(async () => {
     try {
-      const res = await fetch('/api/daily-assistant/guidance');
+      const res = await authFetch('/api/daily-assistant/guidance');
       if (res.ok) {
         setGuidance(await res.json());
       } else {
@@ -800,7 +815,7 @@ export default function DashboardPage() {
       }
     };
     try {
-      const res = await fetch('/api/daily-assistant/goal-rhythm');
+      const res = await authFetch('/api/daily-assistant/goal-rhythm');
       if (!res.ok) {
         onFailure();
         return;
@@ -839,7 +854,7 @@ export default function DashboardPage() {
   // without a background timer.
   const loadAuraUpdates = useCallback(async () => {
     try {
-      const res = await fetch('/api/aura-updates');
+      const res = await authFetch('/api/aura-updates');
       if (res.ok) setAuraUpdates(await res.json());
     } catch {
       // Best-effort -- Home/You already render fine with no updates data.
@@ -859,7 +874,7 @@ export default function DashboardPage() {
   const lastLoadedMyDayDateKeyRef = useRef<string | null>(null);
   const loadMyDay = useCallback(async () => {
     try {
-      const res = await fetch('/api/my-day');
+      const res = await authFetch('/api/my-day');
       if (res.ok) {
         const data = await res.json();
         setMyDay({ agenda: data.agenda, story: data.story, reflection: data.reflection ?? null, tomorrowPreview: data.tomorrowPreview ?? null });
@@ -980,7 +995,7 @@ export default function DashboardPage() {
     // for it (handleOpenReminder below already gets this right). Matching
     // that convention: never blocks the navigation on the POST, but the
     // refetch now always happens after it settles.
-    fetch(`/api/aura-moments/${momentToken}/seen`, { method: 'POST' }).catch(() => {}).finally(() => loadAuraUpdates());
+    authFetch(`/api/aura-moments/${momentToken}/seen`, { method: 'POST' }).catch(() => {}).finally(() => loadAuraUpdates());
   }, [loadAuraUpdates]);
 
   // Moment View Navigation Fix -- the SEPARATE, explicit "View invitation"
@@ -1023,7 +1038,7 @@ export default function DashboardPage() {
     } else {
       setActiveTab('plan');
     }
-    fetch('/api/reminders/seen', {
+    authFetch('/api/reminders/seen', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1077,7 +1092,7 @@ export default function DashboardPage() {
   const handleRemindersEnabledChange = useCallback(async (next: boolean) => {
     setUser((current) => (current ? { ...current, remindersEnabled: next } : current));
     try {
-      const res = await fetch('/api/users/reminder-preferences', {
+      const res = await authFetch('/api/users/reminder-preferences', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ remindersEnabled: next }),
@@ -1105,7 +1120,7 @@ export default function DashboardPage() {
   }>) => {
     setUser((current) => (current ? { ...current, ...next } : current));
     try {
-      await fetch('/api/users/day-builder-preferences', {
+      await authFetch('/api/users/day-builder-preferences', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(next),
@@ -1146,38 +1161,61 @@ export default function DashboardPage() {
       }
       if (!Array.isArray(queue) || queue.length === 0) return;
 
-      const remaining: any[] = [];
       let anyConfirmed = false;
+      // I2-R5 (39248 F5): ids this replay settled (confirmed or permanently rejected). Everything else stays queued.
+      const settled = new Set<string>();
+      const idOf = (item: any) => String(item?.clientRequestId ?? item?.tempId ?? '');
+      let stoppedAtSessionBoundary = false;
 
       for (const queuedItem of queue) {
         const { tempId, ...payload } = queuedItem;
         try {
-          const res = await fetch('/api/habit-logs', {
+          // I2-R5: authFetch waits while a sign-out is pending / unverified and never sends after the
+          // session ended -- the item (and every later one) then stays queued, untouched.
+          const res = await authFetch('/api/habit-logs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
+          if (res.status === 401) {
+            // Not signed in: never a permanent failure of the item itself -- keep it and stop.
+            stoppedAtSessionBoundary = true;
+            break;
+          }
           const outcome = classifyHabitLogSyncOutcome(res.status);
           if (outcome === 'confirmed') {
             anyConfirmed = true;
-          } else if (outcome === 'retry') {
-            // Transient-looking server failure -- keep for a later retry.
-            remaining.push(queuedItem);
+            settled.add(idOf(queuedItem));
+          } else if (outcome === 'permanent-failure') {
+            // 'permanent-failure' (a 4xx) -- removed so it stops being retried, but it was never
+            // counted in anyConfirmed, so it's never treated as a success.
+            settled.add(idOf(queuedItem));
           }
-          // 'permanent-failure' (a 4xx) here -- deliberately NOT pushed back
-          // onto `remaining`, so it stops being retried, but it was also never
-          // counted in anyConfirmed, so it's never treated as a success.
-        } catch {
+          // 'retry' (transient-looking server failure) -- kept for a later retry.
+        } catch (err) {
+          if (isSessionFencedError(err)) {
+            stoppedAtSessionBoundary = true;
+            break;
+          }
           // Genuine network failure mid-replay -- still ambiguous, keep it.
-          remaining.push(queuedItem);
         }
       }
 
+      // Rewrite from the CURRENT queue (items may have been added meanwhile), removing only what was settled.
+      let current: any[] = [];
+      try {
+        const latest = JSON.parse(localStorage.getItem('offline_habit_queue') ?? '[]');
+        current = Array.isArray(latest) ? latest : [];
+      } catch {
+        current = queue;
+      }
+      const remaining = current.filter((item) => !settled.has(idOf(item)));
       if (remaining.length > 0) {
         localStorage.setItem('offline_habit_queue', JSON.stringify(remaining));
       } else {
         localStorage.removeItem('offline_habit_queue');
       }
+      if (stoppedAtSessionBoundary) return;
 
       // Refresh whenever anything was attempted, not only on a confirmed
       // success -- a permanently-discarded 4xx entry still needs the stale
@@ -1520,12 +1558,17 @@ export default function DashboardPage() {
       // this catch, never queued as if it were a connectivity problem.
       let res: Response;
       try {
-        res = await fetch('/api/habit-logs', {
+        res = await authFetch('/api/habit-logs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-      } catch {
+      } catch (err) {
+        // I2-R5: the session ended around this write -- not an offline condition, never queued.
+        if (isSessionFencedError(err)) {
+          setLogEntries((prev) => prev.filter((item) => item.id !== tempId));
+          throw new Error('Signed out: this activity was not logged.');
+        }
         // Pending Activity Reload Visibility V1 -- clientRequestId is
         // stamped here (it already exists as a local variable, generated
         // above) so this live, in-session pending entry carries the same
@@ -1624,7 +1667,7 @@ export default function DashboardPage() {
     try {
       outcome = await signOutDurably((input, init) => fetch(input, init));
     } finally {
-      authFenceRef.current.endSignOut();
+      authFenceRef.current.endSignOut(outcome);
       setSigningOut(false);
     }
     if (outcome === 'signed_out') {
@@ -1634,6 +1677,8 @@ export default function DashboardPage() {
       // Still signed in (the revocation was not confirmed): show the error and
       // re-check, so state refreshed during the attempt is current again.
       setSignOutError(SIGN_OUT_FAILED_MESSAGE);
+      // I2-R5: authenticated work stays paused until this re-check is definitive (bounded retry below).
+      setReverifyAfterSignOut(true);
       loadUserDataAndLogs();
     }
   }, [loadUserDataAndLogs]);
@@ -1642,13 +1687,14 @@ export default function DashboardPage() {
   // retry a bounded number of times (every 3 s, at most 10) without ever
   // showing the sign-in screen.
   useEffect(() => {
-    if (!sessionUnavailable || user !== undefined || sessionRetryTick >= 10) return;
+    // I2-R5: also after a failed sign-out whose re-check was unavailable (reverifyAfterSignOut).
+    if (!sessionUnavailable || (user !== undefined && !reverifyAfterSignOut) || sessionRetryTick >= 10) return;
     const t = setTimeout(() => {
       setSessionRetryTick((n) => n + 1);
       loadUserDataAndLogs();
     }, 3000);
     return () => clearTimeout(t);
-  }, [sessionUnavailable, user, sessionRetryTick, loadUserDataAndLogs]);
+  }, [sessionUnavailable, user, reverifyAfterSignOut, sessionRetryTick, loadUserDataAndLogs]);
 
   // My Day Timing Location Change Refresh V1 -- LocationPicker only ever
   // calls onChanged (routed here) after PATCH /api/users/location has
@@ -1705,7 +1751,7 @@ export default function DashboardPage() {
   // regardless of the request's outcome.
   const handleExitOnboarding = useCallback(() => {
     setOnboardingActive(false);
-    fetch('/api/users/onboarding', { method: 'PATCH' }).catch(() => {});
+    authFetch('/api/users/onboarding', { method: 'PATCH' }).catch(() => {});
   }, []);
 
   const handleTimingSearch = useCallback(async (request: {
@@ -1723,7 +1769,7 @@ export default function DashboardPage() {
     checkNearbyWindowMinutes?: number;
     candidateStarts?: string[];
   }): Promise<TimingSearchResponseWithDailyRhythm> => {
-    const res = await fetch('/api/timing-search', {
+    const res = await authFetch('/api/timing-search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...request, clientNow: new Date().toISOString() }),
@@ -1768,7 +1814,7 @@ export default function DashboardPage() {
   const handleHomePlanCompleted = useCallback(
     () =>
       Promise.all([refreshAfterHomeCompletion({
-        fetchImpl: (...args) => fetch(...args),
+        fetchImpl: authFetch,
         applyLogs: (json) => applyConfirmedLogs(json as any[]),
         applyHabits: (json) => setHabits(json as any),
         applyPlans: (json) => setPlannedActivities(json as any),
@@ -1868,14 +1914,14 @@ export default function DashboardPage() {
     outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW',
     followedGuidance: boolean
   ) => {
-    const res = await fetch('/api/daily-assistant/reflection', {
+    const res = await authFetch('/api/daily-assistant/reflection', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ outputLevel, followedGuidance }),
     });
     if (!res.ok) throw new Error('Unable to save reflection.');
 
-    const insightRes = await fetch('/api/daily-assistant/insights');
+    const insightRes = await authFetch('/api/daily-assistant/insights');
     if (insightRes.ok) setAssistantInsight(await insightRes.json());
     setTodayReflection({ outputLevel, followedGuidance });
   }, []);
