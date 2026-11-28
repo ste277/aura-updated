@@ -99,8 +99,6 @@ const E1_APP_IMPORT = "import { generateConfirmedScannerReading } from '../../..
 // as before, so any real import, any second copy and any other reference there is still a consumer (B2c negatives).
 const G6_GUARD_TEST = 'packages/palm-reading-engine/prototype/test/isolation.test.mjs';
 const G6_GUARD_ASSERTION = `line: "${E1_APP_IMPORT}",`;
-/** The scan's view of a file: the G6 guard test without its one approved assertion string; every other file as is. */
-const scanView = (f: Src): Src => (f.rel === G6_GUARD_TEST && f.text.split(G6_GUARD_ASSERTION).length === 2 ? { rel: f.rel, text: f.text.replace(G6_GUARD_ASSERTION, '') } : f);
 const LIB_REF = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*lib\/palm-analysis\/[^'"]*['"]/g;
 type Src = { rel: string; text: string };
 // AURA-PALM-D6-I1-R1 (50369 F2): every module specifier a source names -- SYNTAX-AWARE via the TypeScript scanner
@@ -115,23 +113,55 @@ const tsScanner = require('typescript');
 // export or require is scanned with the same syntax-aware scanner. Bounded to static syntax and static text: template
 // literals with substitutions, concatenation and computed strings are not evaluated (no JavaScript evaluator).
 const scriptKind = (rel: string) => (/\.tsx$/.test(rel) ? tsScanner.ScriptKind.TSX : /\.ts$/.test(rel) ? tsScanner.ScriptKind.TS : /\.jsx$/.test(rel) ? tsScanner.ScriptKind.JSX : tsScanner.ScriptKind.JS);
-function decodedStringSpecifiers(rel: string, text: string): string[] {
-  const out: string[] = [];
-  const sf = tsScanner.createSourceFile(rel || 'x.ts', text, tsScanner.ScriptTarget.Latest, false, scriptKind(rel || 'x.ts'));
+// AURA-PALM-D6-I1-R3 (50374 F2): ONE occurrence-level scanner for EVERY file in scope (the authorized consumer and the
+// G6 guard test included -- no file is excluded or rewritten). From the TypeScript AST it records each
+//   - EXECUTABLE import: import / export ... from, import x = require(), import() and require() with a literal path;
+//     `raw` is the exact source text of the statement or call;
+//   - STATIC IMPORT TEXT: every string literal and no-substitution template literal (other than an executable
+//     specifier) whose DECODED value (escaped quotes, \x, \u, \u{...}) mentions import / export / require, scanned
+//     with ts.preProcessFile; `raw` is the literal's exact source text and `ctx` its enclosing property assignment.
+// Any further import ts.preProcessFile finds in the file beyond the AST's executable ones is recorded too (raw '' --
+// it can never match an approved occurrence). Exceptions are applied per OCCURRENCE (approvedRemoved below).
+// Bounded: static syntax and static text only; nothing is evaluated.
+type Occ = { spec: string; kind: 'executable' | 'string'; raw: string; ctx: string };
+// Memoised per (path, exact text): a file's occurrences depend only on those, so repeated scans (the matrix and the
+// negatives re-scan the whole tree with one file changed) parse each distinct file text once. Callers get a copy.
+const occurrenceCache = new Map<string, Occ[]>();
+function importOccurrences(rel: string, text: string): Occ[] {
+  const key = `${rel}\u0000${text}`;
+  const hit = occurrenceCache.get(key);
+  if (hit) return hit.map((o) => ({ ...o }));
+  const fresh = scanOccurrences(rel, text);
+  occurrenceCache.set(key, fresh);
+  return fresh.map((o) => ({ ...o }));
+}
+function scanOccurrences(rel: string, text: string): Occ[] {
+  const ts = tsScanner;
+  const sf = ts.createSourceFile(rel || 'x.ts', text, ts.ScriptTarget.Latest, true, scriptKind(rel || 'x.ts'));
+  const out: Occ[] = [];
+  const specNodes = new Set<unknown>();
+  const exec = (node: any, lit: any) => { specNodes.add(lit); out.push({ spec: lit.text, kind: 'executable', raw: node.getText(sf), ctx: '' }); };
+  const isLit = (n: any) => !!n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n));
   const visit = (n: any) => {
-    if ((tsScanner.isStringLiteral(n) || tsScanner.isNoSubstitutionTemplateLiteral(n)) && /\b(import|export|require)\b/.test(n.text)) {
-      for (const f of tsScanner.preProcessFile(n.text, true, true).importedFiles) out.push(f.fileName);
+    if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && isLit(n.moduleSpecifier)) exec(n, n.moduleSpecifier);
+    else if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference) && isLit(n.moduleReference.expression)) exec(n, n.moduleReference.expression);
+    else if (ts.isCallExpression(n) && n.arguments.length >= 1 && isLit(n.arguments[0]) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === 'require'))) exec(n, n.arguments[0]);
+    if (isLit(n) && !specNodes.has(n) && /\b(import|export|require)\b/.test(n.text)) {
+      for (const f of ts.preProcessFile(n.text, true, true).importedFiles) out.push({ spec: f.fileName, kind: 'string', raw: n.getText(sf), ctx: ts.isPropertyAssignment(n.parent) ? n.parent.getText(sf) : '' });
     }
-    tsScanner.forEachChild(n, visit);
+    ts.forEachChild(n, visit);
   };
   visit(sf);
+  const counted = new Map<string, number>();
+  for (const o of out) if (o.kind === 'executable') counted.set(o.spec, (counted.get(o.spec) ?? 0) + 1);
+  for (const f of ts.preProcessFile(text, true, true).importedFiles) {
+    const left = counted.get(f.fileName) ?? 0;
+    if (left > 0) counted.set(f.fileName, left - 1); else out.push({ spec: f.fileName, kind: 'executable', raw: '', ctx: '' });
+  }
   return out;
 }
 function moduleSpecifiers(text: string, rel = ''): string[] {
-  const syntax: string[] = tsScanner.preProcessFile(text, true, true).importedFiles.map((f: { fileName: string }) => f.fileName);
-  const textual = [...strip(text).matchAll(/(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g)].map((m) => m[1]);
-  const decoded = decodedStringSpecifiers(rel, text);
-  return [...new Set([...syntax, ...textual, ...decoded])];
+  return [...new Set(importOccurrences(rel, text).map((o) => o.spec))];
 }
 /** B2 with the E1-R3 exception: files outside palm-scan that reference lib/palm-analysis (static, dynamic or require). */
 const LIB_ROOT = 'apps/web/lib/palm-analysis/';
@@ -176,26 +206,66 @@ function importersClosure(files: Src[], target: string): string[] {
   return [...reached].sort();
 }
 const e1Pkg = 'packages/palm-reading-engine/e1/';
-/** D6-I1: reach of the E1 interface with the one designated app module as the sink (its own importers are expected). */
-const reachersExceptApp = (files: Src[]) => importersClosure(files.filter((f) => f.rel !== E1_APP_CONSUMER).map(scanView), E1_READING).filter((f) => !f.startsWith(e1Pkg));
-check('B2b-g6. (D6-I1) the G6 guard test carries the approved assertion string exactly once (the only scan exception)', read(G6_GUARD_TEST).split(G6_GUARD_ASSERTION).length === 2);
-/** D6-I1: the designated app module's E1 references -- exactly the one approved import statement, nothing else. */
-function appImportViolations(files: Src[]): string[] {
-  const out: string[] = [];
-  const app = files.find((f) => f.rel === E1_APP_CONSUMER);
-  const lines = app ? app.text.split('\n').filter((l) => /palm-reading-engine|e1\/src\/reading|generateSyntheticReading/.test(l) && !/^\s*(\/\/|\*)/.test(l)) : [];
-  if (lines.length !== 1 || lines[0].trim() !== E1_APP_IMPORT) out.push(`${E1_APP_CONSUMER}: ${JSON.stringify(lines)}`);
-  return out;
+/** Whether a specifier written in `fromRel` names the E1 reading interface (resolved, or by its unambiguous path). */
+function namesE1(fromRel: string, spec: string): boolean {
+  const n = spec.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec)) : path.posix.normalize(spec);
+  return [n, `${n}.ts`].includes(E1_READING) || /(^|\/)palm-reading-engine\/e1\/src\/reading(\.ts)?$/.test(n);
 }
-check('B2b-app. (D6-I1) the designated app module imports the E1 interface with exactly one approved statement (confirmed-scanner entry only)', appImportViolations(realSources).length === 0);
+/**
+ * D6-I1-R3: the occurrences of a file AFTER the two approved occurrence-level exceptions -- each removed at most once,
+ * byte-exact, and only in its one file:
+ *   - in PalmImageInput.tsx, the executable import whose exact source text is E1_APP_IMPORT;
+ *   - in the G6 guard test, the string literal whose exact property assignment is `line: "<E1_APP_IMPORT>"`.
+ * Everything else in those files (any other import, any import text in any spelling) is scanned like any other file.
+ */
+function approvedRemoved(f: Src): Occ[] {
+  const occ = importOccurrences(f.rel, f.text);
+  const drop = (pred: (o: Occ) => boolean) => { const k = occ.findIndex(pred); if (k >= 0) occ.splice(k, 1); };
+  if (f.rel === E1_APP_CONSUMER) drop((o) => o.kind === 'executable' && o.raw === E1_APP_IMPORT);
+  if (f.rel === G6_GUARD_TEST) drop((o) => o.kind === 'string' && o.raw === JSON.stringify(E1_APP_IMPORT) && o.ctx === `line: ${JSON.stringify(E1_APP_IMPORT)}`);
+  return occ;
+}
+/** Every file (none excluded) that reaches the E1 interface through an unapproved occurrence, directly or transitively. */
+function e1Reachers(files: Src[]): string[] {
+  const byRel = new Set(files.map((f) => f.rel));
+  const resolve = (from: string, spec: string): string | null => {
+    if (namesE1(from, spec)) return E1_READING;
+    if (!spec.startsWith('.')) return null;
+    const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
+    for (const c of [base, `${base}.ts`, `${base}.tsx`, `${base}.mjs`, `${base}.js`, `${base}/index.ts`, `${base}/index.mjs`]) if (byRel.has(c)) return c;
+    return base;
+  };
+  const deps = new Map<string, string[]>();
+  for (const f of files) deps.set(f.rel, approvedRemoved(f).map((o) => resolve(f.rel, o.spec)).filter((x): x is string => !!x));
+  const reached = new Set<string>([E1_READING]);
+  let grew = true;
+  while (grew) { grew = false; for (const [k, ds] of deps) if (!reached.has(k) && ds.some((d) => reached.has(d))) { reached.add(k); grew = true; } }
+  reached.delete(E1_READING);
+  return [...reached].filter((f) => !f.startsWith(e1Pkg)).sort();
+}
+/** Whether a specifier names ANY module of the E1 package (used for the authorized consumer: one approved import only). */
+function namesE1Package(fromRel: string, spec: string): boolean {
+  const n = spec.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec)) : path.posix.normalize(spec);
+  return namesE1(fromRel, spec) || n.startsWith(e1Pkg) || /(^|\/)palm-reading-engine\/e1(\/|$)/.test(n);
+}
+check('B2b-g6. (D6-I1) the G6 guard test carries the approved assertion string exactly once (the only scan exception there)', read(G6_GUARD_TEST).split(G6_GUARD_ASSERTION).length === 2);
+/** D6-I1-R3: the authorized consumer names E1 in EXACTLY one occurrence -- the approved executable import -- and nothing
+ *  else in any form or spelling (decoded strings and fixed templates included). */
+function appImportViolations(files: Src[]): string[] {
+  const app = files.find((f) => f.rel === E1_APP_CONSUMER);
+  if (!app) return [`${E1_APP_CONSUMER}: missing`];
+  const e1 = importOccurrences(app.rel, app.text).filter((o) => namesE1Package(app.rel, o.spec));
+  return e1.length === 1 && e1[0].kind === 'executable' && e1[0].raw === E1_APP_IMPORT ? [] : [`${E1_APP_CONSUMER}: ${JSON.stringify(e1.map((o) => `${o.kind}:${o.raw}`))}`];
+}
+check('B2b-app. (D6-I1) the designated app module names E1 in exactly one occurrence: the approved executable import (no other import or import text, any spelling)', appImportViolations(realSources).length === 0);
 if (appImportViolations(realSources).length) console.log('  app import:', appImportViolations(realSources));
-const productionReachers = reachersExceptApp(realSources);
+const productionReachers = e1Reachers(realSources);
 check('B2b. compensating: no application or other production-facing module in apps/web or packages imports the E1 reading interface, directly or indirectly', productionReachers.length === 0);
 if (productionReachers.length) console.log('  reachers:', productionReachers);
 const testDir = path.join(ROOT, 'test');
 // this file's own negative fixtures contain import strings, so it is excluded from the consumer scan
 const testSources: Src[] = fs.readdirSync(testDir).filter((n) => /\.(ts|tsx|js|mjs|cjs)$/.test(n) && n !== path.basename(__filename)).map((n) => ({ rel: `test/${n}`, text: fs.readFileSync(path.join(testDir, n), 'utf8') }));
-const testConsumers = reachersExceptApp([...realSources, ...testSources]);
+const testConsumers = e1Reachers([...realSources, ...testSources]);
 check('B2b. only explicitly scoped development/test consumers import the E1 reading interface', JSON.stringify(testConsumers) === JSON.stringify(E1_READING_CONSUMERS));
 if (JSON.stringify(testConsumers) !== JSON.stringify(E1_READING_CONSUMERS)) console.log('  consumers:', testConsumers);
 // R5/R6: reading.ts IS the single pipeline -- it binds the I1 builder at load and requires an OWN data property
@@ -257,12 +327,68 @@ const neg2 = neg;
 for (const [name, files, kind] of neg2) {
   const all = [...realSources.filter((f) => !files.some((g) => g.rel === f.rel)), ...files];
   if (kind === 'clean') { // a POSITIVE control: must NOT be flagged
-    const flagged = reachersExceptApp([...all, ...testSources]).filter((f) => !E1_READING_CONSUMERS.includes(f));
+    const flagged = e1Reachers([...all, ...testSources]).filter((f) => !E1_READING_CONSUMERS.includes(f));
     check(`B2c. positive: ${name} -> accepted`, flagged.length === 0);
     continue;
   }
-  const failed = kind === 'b2' ? b2Violations(all).length > 0 : kind === 'app' ? appImportViolations(all).length > 0 : reachersExceptApp([...all, ...testSources]).filter((f) => !E1_READING_CONSUMERS.includes(f)).length > 0;
+  const failed = kind === 'b2' ? b2Violations(all).length > 0 : kind === 'app' ? appImportViolations(all).length > 0 : e1Reachers([...all, ...testSources]).filter((f) => !E1_READING_CONSUMERS.includes(f)).length > 0;
   check(`B2c. negative: ${name} -> fails`, failed);
+}
+// ============================================================ B2m. D6-I1-R3 bounded matrix (50374 F2)
+// Every location in scope x every executable form and every static spelling of import text naming E1 must be rejected;
+// unrelated imports and text, and the two exact approved occurrences, must stay accepted. The fixture lines are built
+// here from the relative path for each location (test data, not guarded code).
+{
+  const BS = '\\';
+  const locations: Array<[string, string]> = [
+    ['ordinary app module', 'apps/web/lib/r3-matrix.ts'],
+    ['the authorized consumer', E1_APP_CONSUMER],
+    ['the G6 assertion test', G6_GUARD_TEST],
+    ['a test module (test/)', 'test/r3-matrix.test.ts'],
+    ['a package test module', 'packages/palm-reading-engine/prototype/test/r3-matrix.test.mjs'],
+  ];
+  const specFor = (rel: string) => { const r = path.posix.relative(path.posix.dirname(rel), 'packages/palm-reading-engine/e1/src/reading'); return r.startsWith('.') ? r : `./${r}`; };
+  const escU = (x: string) => x.replace(/-/g, `${BS}u002d`);
+  const escX = (x: string) => x.replace(/\//g, `${BS}x2f`);
+  const escCp = (x: string) => x.replace(/-/g, `${BS}u{2d}`);
+  const forms = (sp: string): Array<[string, string]> => [
+    ['named import', `import { generateConfirmedScannerReading as m1 } from '${sp}';`],
+    ['default import', `import m2 from '${sp}';`],
+    ['namespace import', `import * as m3 from '${sp}';`],
+    ['side-effect import', `import '${sp}';`],
+    ['dynamic import (literal)', `export const m4 = () => import('${sp}');`],
+    ['require (literal)', `const m5 = require('${sp}');`],
+    ['star re-export', `export * from '${sp}';`],
+    ['named re-export', `export { generateSyntheticReading as m6 } from '${sp}';`],
+    ['plain string', `const m7 = "import '${sp}';";`],
+    ['escaped-quote string', `const m8 = "import ${BS}"${sp}${BS}";";`],
+    ['single-quoted escaped string', `const m9 = 'import ${BS}'${sp}${BS}';';`],
+    ['unicode-escaped string', `const m10 = "import '${escU(sp)}';";`],
+    ['hex-escaped string', `const m11 = "import '${escX(sp)}';";`],
+    ['code-point-escaped string', `const m12 = "import '${escCp(sp)}';";`],
+    ['fixed template literal', `const m13 = ${'`'}import '${sp}';${'`'};`],
+    ['escaped executable specifier', `import * as m14 from '${escU(sp)}';`],
+  ];
+  const withFile = (list: Src[], rel: string, line: string): Src[] => {
+    const cur = list.find((f) => f.rel === rel);
+    return [...list.filter((f) => f.rel !== rel), { rel, text: `${cur ? cur.text : ''}\n${line}\n` }];
+  };
+  const violated = (rel: string, line: string): boolean => {
+    const prod = rel.startsWith('test/') ? realSources : withFile(realSources, rel, line);
+    const tests = rel.startsWith('test/') ? withFile(testSources, rel, line) : testSources;
+    return appImportViolations(prod).length > 0 || e1Reachers(prod).length > 0 || JSON.stringify(e1Reachers([...prod, ...tests])) !== JSON.stringify(E1_READING_CONSUMERS);
+  };
+  let cells = 0, detected = 0;
+  const missed: string[] = [];
+  for (const [where, rel] of locations) for (const [form, line] of forms(specFor(rel))) { cells++; if (violated(rel, line)) detected++; else missed.push(`${where} x ${form}`); }
+  check(`B2m. matrix: all ${cells} cells (5 locations x ${forms('.').length} forms) are rejected -- executable forms and every static spelling, the authorized consumer and the G6 test included`, detected === cells && cells === 5 * 16);
+  if (missed.length) console.log('  missed:', missed);
+  const acceptedPositives = locations.filter(([, rel]) => !violated(rel, `import { x } from './r3-unrelated';\nconst t1 = "import the reading from the engine";\nconst t2 = ${'`'}import './r3-unrelated';${'`'};\nconst t3 = "${BS}u0072eading";`));
+  check('B2m. positive: unrelated imports and unrelated (escaped) text are accepted in every location', acceptedPositives.length === locations.length);
+  if (acceptedPositives.length !== locations.length) console.log('  positives flagged:', locations.filter((l) => !acceptedPositives.includes(l)).map((l) => l[0]));
+  check('B2m. positive: the two exact approved occurrences are accepted, each exactly once (clean tree passes every B2b check)', appImportViolations(realSources).length === 0 && e1Reachers(realSources).length === 0 && JSON.stringify(e1Reachers([...realSources, ...testSources])) === JSON.stringify(E1_READING_CONSUMERS));
+  check('B2m. negative: the approved import a second time in the authorized consumer is rejected', violated(E1_APP_CONSUMER, E1_APP_IMPORT));
+  check('B2m. negative: the approved G6 assertion a second time (same bytes) is rejected', violated(G6_GUARD_TEST, `const again = { ${G6_GUARD_ASSERTION} };`));
 }
 check('B3. @mediapipe/tasks-vision is imported in exactly one module, lazily (dynamic import)', JSON.stringify(importersOf(/(from|import\(|require\()\s*['"]@mediapipe\/tasks-vision['"]/)) === JSON.stringify([`${LIB_DIR}/mediapipeDetector.ts`]) && /await import\('@mediapipe\/tasks-vision'\)/.test(read(`${LIB_DIR}/mediapipeDetector.ts`)) && !/^import .*@mediapipe/m.test(read(`${LIB_DIR}/mediapipeDetector.ts`)));
 check('B4. the build exclusion still swaps exactly components/PalmistryView (which roots the whole image-input subtree)', (() => { const { PALMISTRY_VIEW_REQUEST } = require('../apps/web/palmistry-build-exclusion'); return PALMISTRY_VIEW_REQUEST.test('../components/PalmistryView') && !PALMISTRY_VIEW_REQUEST.test('./palm-scan/PalmImageInput'); })());

@@ -17,14 +17,21 @@ const check = (name: string, cond: boolean, detail?: unknown) => {
 };
 const TS_NODE = path.join(ROOT, 'node_modules/ts-node/dist/bin.js');
 const PRELOAD = path.join(__dirname, 'palm04I5R1ControlPreload.cjs');
-function runSuite(control: string, suite: string, jsdom: boolean): { code: number | null; failed: string[] } {
-  const args = ['-r', PRELOAD, TS_NODE, ...(jsdom ? ['--project', 'tsconfig.jsdom-tests.json'] : []), suite];
-  const r = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', env: { ...process.env, PALM_I5_CONTROL: control }, timeout: 280000 });
+function runSuite(control: string, suite: string, jsdom: boolean, nodeTest = false): { code: number | null; failed: string[] } {
+  // nodeTest: a node:test file (the G6 prototype guard), run from its package directory
+  const args = nodeTest ? ['-r', PRELOAD, '--test', '--test-reporter=tap', path.basename(suite)] : ['-r', PRELOAD, TS_NODE, ...(jsdom ? ['--project', 'tsconfig.jsdom-tests.json'] : []), suite];
+  const cwd = nodeTest ? path.join(ROOT, path.dirname(path.dirname(suite))) : ROOT;
+  // node --test runs each file in a child process, so the preload travels in NODE_OPTIONS for that mode
+  const env = { ...process.env, PALM_I5_CONTROL: control, ...(nodeTest ? { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require=${PRELOAD}`.trim() } : {}) };
+  const r = spawnSync(process.execPath, nodeTest ? args.map((a) => (a === path.basename(suite) ? path.join('test', a) : a)) : args, { cwd, encoding: 'utf8', env, timeout: 280000 });
   const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
   if (/target not found|unknown control/.test(out)) throw new Error(`control ${control} did not apply: ${out.slice(0, 300)}`);
-  return { code: r.status, failed: out.split('\n').filter((l) => l.startsWith('FAIL ')).map((l) => l.slice(5)) };
+  const failed = nodeTest
+    ? out.split('\n').map((l) => /^\s*not ok \d+ - (.*)$/.exec(l)?.[1]).filter((x): x is string => !!x)
+    : out.split('\n').filter((l) => l.startsWith('FAIL ')).map((l) => l.slice(5));
+  return { code: r.status, failed };
 }
-const CASES: Array<{ control: string; suite: string; jsdom?: boolean; expect: RegExp[]; why: string }> = [
+const CASES: Array<{ control: string; suite: string; jsdom?: boolean; nodeTest?: boolean; expect: RegExp[]; why: string }> = [
   { control: 'd6-app-interpretation', suite: 'test/palmD6I1ReadingJsdom.test.ts', jsdom: true, expect: [/^R7\./], why: 'app-authored interpretation text added to a reading item' },
   { control: 'd6-stale-reading', suite: 'test/palmD6I1ReadingJsdom.test.ts', jsdom: true, expect: [/^R14\./], why: 'the reading outlives a changed confirmation' },
   { control: 'd6-keep-input', suite: 'test/palmD6I1Reading.test.ts', expect: [/^A3\./], why: 'the E1 input (with landmarks) kept after confirmation' },
@@ -33,11 +40,14 @@ const CASES: Array<{ control: string; suite: string; jsdom?: boolean; expect: Re
   { control: 'd6r1-retain-landmarks', suite: 'test/palmD6I1R1RetentionJsdom.test.ts', jsdom: true, expect: [/^M5\./], why: 'R1 F1: the tracing panel keeps the 21 landmarks after confirmation' },
   { control: 'd6r1-textual-only-scan', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^B2c\. negative: F2 bypass/], why: 'R1 F2: the B2b scan reverted to the textual pattern that missed side-effect imports' },
   { control: 'd6r2-no-decoded-strings', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^B2c\. negative: R2: the 50372 escaped-quote fixture/, /^B2c\. negative: R2: a \\u escape spelling/], why: 'R2 F2: decoded string-literal values no longer scanned (the 50372 bypass returns)' },
+  { control: 'd6r3-consumer-skips-decoded', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^B2m\. matrix/], why: 'R3 F2: the authorized consumer bypasses decoded-string inspection (privacy gate)' },
+  { control: 'g6r3-no-decode', suite: 'packages/palm-reading-engine/prototype/test/isolation.test.mjs', nodeTest: true, expect: [/D6-I1-R3: bounded matrix/], why: 'R3 F2: the G6 guard matches raw text only' },
+  { control: 'g6r3-consumer-exempt', suite: 'packages/palm-reading-engine/prototype/test/isolation.test.mjs', nodeTest: true, expect: [/D6-I1-R3: bounded matrix/, /one-line exception is exact/], why: 'R3 F2: the G6 guard exempts the authorized consumer as a whole file' },
   { control: 'dr1-timeout-removed', suite: 'test/palm04I5CameraAdapter.test.ts', expect: [/^K2\./], why: 'DR-1 start-up timer never armed' },
   { control: 'dr1-timeout-unguarded', suite: 'test/palm04I5CameraAdapter.test.ts', expect: [/^K5\./], why: 'a stale start-up timer may stop a newer session' },
 ];
 for (const k of CASES) {
-  const r = runSuite(k.control, k.suite, !!k.jsdom);
+  const r = runSuite(k.control, k.suite, !!k.jsdom, !!k.nodeTest);
   const hit = k.expect.every((re) => r.failed.some((f) => re.test(f)));
   check(`${k.control} -> ${path.basename(k.suite)}: DETECTED (${k.why}; expected failing ${k.expect.map(String).join(', ')})`, r.code !== 0 && hit, { code: r.code, failed: r.failed.slice(0, 6) });
 }

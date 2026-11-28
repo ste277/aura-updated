@@ -54,6 +54,18 @@ const APPROVED_E1_IMPORT = Object.freeze({
   line: "import { generateConfirmedScannerReading } from '../../../../packages/palm-reading-engine/e1/src/reading';",
 });
 const ISOLATION_PATTERN = /AURA_PALM_G6_D0|palm-g6|reading-engine|g6d0/i;
+// AURA-PALM-D6-I1-R3 (50374 F2): the pattern is applied to the raw text AND to the same text with every JavaScript
+// escape decoded (\uXXXX, \u{...}, \xHH, escaped characters, line continuations), so a statically represented
+// reference counts in any spelling, in every file in scope -- PalmImageInput.tsx included. Static text only: nothing
+// is evaluated. (Zero-dependency: this package's tests do not load a parser.)
+const SIMPLE_ESCAPES = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
+const decodeEscapes = (t) => t.replace(/\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))/g, (_m, cp, u4, x2, ch) => {
+  if (cp) { const n = parseInt(cp, 16); return n <= 0x10ffff ? String.fromCodePoint(n) : ''; }
+  if (u4) return String.fromCharCode(parseInt(u4, 16));
+  if (x2) return String.fromCharCode(parseInt(x2, 16));
+  if (ch === '\n' || ch === '\r\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029') return ''; // line continuation
+  return SIMPLE_ESCAPES[ch] ?? ch;
+});
 /** Files (repo-relative) outside the engine package whose text references the engine, after the one approved line. */
 function isolationViolations(files) {
   const hits = [];
@@ -65,7 +77,7 @@ function isolationViolations(files) {
       const k = lines.findIndex((l) => l === APPROVED_E1_IMPORT.line);
       if (k >= 0) { lines.splice(k, 1); t = lines.join('\n'); }
     }
-    if (ISOLATION_PATTERN.test(t)) hits.push(rel);
+    if (ISOLATION_PATTERN.test(t) || ISOLATION_PATTERN.test(decodeEscapes(t))) hits.push(rel);
   }
   return hits;
 }
@@ -105,6 +117,51 @@ test('D6-I1: the one-line exception is exact -- every other reference is still d
   assert.deepEqual(variant(APPROVED_E1_IMPORT.file, `${scanner}\nimport { generateReading } from '../../../../packages/palm-reading-engine/prototype/src/engine.mjs';`), [APPROVED_E1_IMPORT.file]);
   assert.deepEqual(variant('apps/web/app/page.tsx', `${files.get('apps/web/app/page.tsx')}\n// see AURA_PALM_G6_D0`), ['apps/web/app/page.tsx']);
   assert.deepEqual(variant('apps/web/lib/x.ts', "export const id = 'palm-g6';"), ['apps/web/lib/x.ts']);
+});
+
+test('D6-I1-R3: bounded matrix -- every location, every static spelling is detected; unrelated text and the approved line are not', () => {
+  const files = productionFiles();
+  const scanner = files.get(APPROVED_E1_IMPORT.file);
+  const locations = [
+    ['ordinary app module', 'apps/web/lib/r3-matrix.ts', ''],
+    ['the authorized consumer (PalmImageInput.tsx)', APPROVED_E1_IMPORT.file, scanner],
+    ['the palmistry view', 'apps/web/components/PalmistryView.tsx', files.get('apps/web/components/PalmistryView.tsx')],
+    ['another package', 'packages/palmistry/src/r3-matrix.ts', ''],
+  ];
+  const SPEC = '../../../../packages/palm-reading-engine/e1/src/reading';
+  const escU = (x) => x.replace(/-/g, '\\u002d');
+  const escX = (x) => x.replace(/-/g, '\\x2d');
+  const forms = [
+    ['executable named import of E1', `import { g } from '${SPEC}';`],
+    ['side-effect import of E1', `import '${SPEC}';`],
+    ['dynamic import of E1', `export const l = () => import('${SPEC}');`],
+    ['require of E1', `const r = require('${SPEC}');`],
+    ['re-export of E1', `export * from '${SPEC}';`],
+    ['import of the G6-D0 prototype', "import { generateReading } from '../../../../packages/palm-reading-engine/prototype/src/engine.mjs';"],
+    ['plain string', `const s = "${SPEC}";`],
+    ['escaped-quote string', `const s = "import \\"${SPEC}\\";";`],
+    ['\\u-escaped string', `const s = "${escU(SPEC)}";`],
+    ['\\x-escaped string', `const s = "${escX(SPEC)}";`],
+    ['\\u{...}-escaped string', `const s = "${SPEC.replace(/-/g, '\\u{2d}')}";`],
+    ['fixed template literal', `const s = \`import '${SPEC}';\`;`],
+    ['escaped executable specifier', `import * as e from '${escU(SPEC)}';`],
+    ['escaped G6-D0 name', 'const n = "AURA\\x5fPALM\\x5fG6\\x5fD0";'],
+  ];
+  for (const [where, rel, base] of locations) {
+    for (const [form, line] of forms) {
+      const m = new Map(files); m.set(rel, `${base}\n${line}\n`);
+      assert.ok(isolationViolations(m).includes(rel), `${where} x ${form}: must be detected`);
+    }
+    // positive controls: unrelated imports and text stay accepted
+    const m = new Map(files); m.set(rel, `${base}\nimport { x } from './other';\nconst t = "reading the engine room \\u0072ules";\nconst u = \`import './unrelated';\`;\n`);
+    assert.ok(!isolationViolations(m).includes(rel), `${where}: unrelated imports and text must stay accepted`);
+  }
+  // the approved line is accepted exactly once, in exactly its file, byte-exact
+  assert.deepEqual(isolationViolations(files), []);
+  const twice = new Map(files); twice.set(APPROVED_E1_IMPORT.file, `${scanner}\n${APPROVED_E1_IMPORT.line}`);
+  assert.deepEqual(isolationViolations(twice), [APPROVED_E1_IMPORT.file]);
+  const elsewhere = new Map(files); elsewhere.set('apps/web/lib/r3-matrix.ts', APPROVED_E1_IMPORT.line);
+  assert.deepEqual(isolationViolations(elsewhere), ['apps/web/lib/r3-matrix.ts']);
 });
 
 test('prototype lives outside production import paths', () => {
