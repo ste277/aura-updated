@@ -15,7 +15,7 @@
  * "solar noon" is shown as the daylight midpoint (the calculation is the
  * midpoint between sunrise and sunset).
  * No new interpretation, no festival or observance claims, no unsourced
- * traditional exceptions. The PX-7 glossary replaces this with reviewed
+ * traditional exceptions. The PX-4 Educational Knowledge Library replaces this with reviewed
  * content.
  */
 
