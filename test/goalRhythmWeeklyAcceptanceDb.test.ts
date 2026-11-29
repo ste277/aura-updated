@@ -32,7 +32,7 @@ import { movePlannedActivity } from '../apps/web/lib/planMove';
 
 import { getDatePartsInTimezone } from '../apps/web/lib/timezone';
 import { localCalendarWeekBounds } from '../apps/web/lib/goalActivityRhythm';
-import { addCivilDays } from './lifecycleFixtureCalendar';
+import { addCivilDays, civilWeekday, fixtureAnchorMonday, realClockReferenceForFixture } from './lifecycleFixtureCalendar';
 import { POST as weeklyAcceptRoute } from '../apps/web/app/api/daily-assistant/goal-rhythm/weekly-accept/route';
 import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
 
@@ -44,11 +44,23 @@ function check(label: string, condition: boolean) {
 
 const TZ = 'Asia/Kolkata'; // UTC+5:30
 
-const fakeReq = (cookie: string | undefined, body: unknown): any => ({
+// AURA-CI-DEBT-13 -- a FROZEN "now", threaded into every route call via the
+// repo's own existing, production-inert x-e2e-now/E2E_TIME_OVERRIDE_ENABLED
+// seam (testTimeOverride.ts, already honored by the weekly-accept route --
+// not a new mechanism). Set once in main(), before any route call.
+let frozenNowIso = '';
+
+// `nowIso` (optional) overrides the frozen "now" for ONE request -- used only by the CI-DEBT-13 weekday matrix.
+const fakeReq = (cookie: string | undefined, body: unknown, nowIso: string = frozenNowIso): any => ({
   cookies: { get: (n: string) => (cookie !== undefined && n === TEST_SESSION_COOKIE ? { value: cookie } : undefined) },
   json: async () => body,
-  headers: new Headers(),
+  headers: new Headers(nowIso ? { 'x-e2e-now': nowIso } : {}),
 });
+
+/** `hh:mm` Asia/Kolkata wall time on civil `localDate`, as an ISO instant (fixed UTC+5:30, no DST). */
+function istInstantIso(localDate: string, hhmm: string): string {
+  return new Date(Date.parse(`${localDate}T${hhmm}:00.000Z`) - 5.5 * 3600000).toISOString();
+}
 
 async function sql(text: string, params: unknown[] = []): Promise<any[]> {
   const c = await beginTransaction();
@@ -71,15 +83,27 @@ function approvedSession(localDate: string) {
 }
 
 async function main() {
-  const now = new Date();
-  const planningLocalDate = getDatePartsInTimezone(TZ, now).dateStr;
+  // AURA-CI-DEBT-13 -- this suite used to derive "today" and the planning
+  // week from the REAL clock, so on every local Sunday (the last day of a
+  // Monday-start week) no future date remained and the suite hard-failed
+  // its own precondition; on Saturday/Friday two later sections silently
+  // SKIPPED. The planning clock is now FROZEN at 06:00 Asia/Kolkata on the
+  // shared fixture anchor Monday (lifecycleFixtureCalendar.ts: the first
+  // Monday >= 28 days ahead of the real clock) and sent through the
+  // existing x-e2e-now seam on every request. The weekday structure is
+  // therefore identical on every execution date (frozen "today" = Monday,
+  // six genuinely future dates Tuesday..Sunday), while every fixture
+  // instant stays in the future of the real wall clock and the database
+  // clock that the persistence/move paths consult. Production scheduling
+  // code is unchanged.
+  process.env.E2E_TIME_OVERRIDE_ENABLED = 'true';
+  const ANCHOR_MONDAY = fixtureAnchorMonday(realClockReferenceForFixture(), TZ);
+  frozenNowIso = istInstantIso(ANCHOR_MONDAY, '06:00');
+  const planningLocalDate = getDatePartsInTimezone(TZ, new Date(frozenNowIso)).dateStr;
   const weekBounds = localCalendarWeekBounds(planningLocalDate);
-  // The REST of the current local week, starting from (but excluding)
-  // today -- so these are genuinely FUTURE dates, never REMAINING_TODAY's
-  // own convenience path. Computed from the real clock at run time (no
-  // hard-coded week, so this test is never stale) -- see
-  // lifecycleFixtureCalendar.ts's own header comment for why a fixed
-  // calendar date eventually breaks a DB test like this one.
+  // The REST of the frozen local week, starting from (but excluding)
+  // frozen today -- so these are genuinely FUTURE dates, never
+  // REMAINING_TODAY's own convenience path.
   const futureDatesThisWeek: string[] = [];
   for (let d = addCivilDays(planningLocalDate, 1); d <= weekBounds.endDate; d = addCivilDays(d, 1)) futureDatesThisWeek.push(d);
 
@@ -102,16 +126,25 @@ async function main() {
   // resubmitted). The dedicated HGR3-C1 section below mints its own
   // explicit, distinct ids by name.
   const DEFAULT_ACCEPTANCE_ID = 'db-test-default';
-  const accept = async (tok: string, goalActivityId: string, sessions: { localDate: string; start: string; end: string }[], acceptanceId: string = DEFAULT_ACCEPTANCE_ID) => {
-    const res = await weeklyAcceptRoute(fakeReq(tok, { goalActivityId, acceptanceId, sessions }));
+  const accept = async (tok: string, goalActivityId: string, sessions: { localDate: string; start: string; end: string }[], acceptanceId: string = DEFAULT_ACCEPTANCE_ID, nowIso: string = frozenNowIso) => {
+    const res = await weeklyAcceptRoute(fakeReq(tok, { goalActivityId, acceptanceId, sessions }, nowIso));
     return { status: res.status, body: await res.json() };
   };
 
   try {
-    if (futureDatesThisWeek.length === 0) {
-      check('precondition: at least one genuinely future date remains in the current local week (today is not Sunday)', false);
-      throw new Error('today is the last day of its local week -- this run cannot exercise the future-date gate; re-run on a non-Sunday.');
-    }
+    // AURA-CI-DEBT-13 -- fixture invariants. These hold by construction on
+    // every execution date; if one ever fails, the suite fails (it never
+    // skips or degrades to a partial run).
+    const fixtureOk =
+      civilWeekday(planningLocalDate) === 1 &&
+      weekBounds.startDate === planningLocalDate &&
+      futureDatesThisWeek.length === 6 &&
+      futureDatesThisWeek[0] === addCivilDays(planningLocalDate, 1) &&
+      futureDatesThisWeek[5] === weekBounds.endDate &&
+      civilWeekday(weekBounds.endDate) === 7 &&
+      Date.parse(frozenNowIso) > Date.now() + 27 * 24 * 3600000;
+    check(`fixture (CI-DEBT-13): frozen "now" is 06:00 Asia/Kolkata on Monday ${planningLocalDate}, >= 27 days ahead of the real clock, with exactly six future dates (Tuesday..Sunday ${weekBounds.endDate}) left in its local week -- independent of the execution date`, fixtureOk);
+    if (!fixtureOk) throw new Error('CI-DEBT-13 fixture invariants violated -- refusing to run a partial suite.');
 
     const A = await mkUser('a');
     const B = await mkUser('b');
@@ -178,13 +211,12 @@ async function main() {
     }
 
     // ---------- 6/18. weekly target already fully met (real capacity enforcement, after a real write) ----------
-    if (futureDatesThisWeek.length >= 2) {
+    // AURA-CI-DEBT-13: always runs (the frozen week always has six future dates) -- previously SKIPPED on Saturdays.
+    {
       const secondDate = futureDatesThisWeek[1];
       const second = await accept(A.tok, activity.id, [approvedSession(secondDate)]);
       check('6/18. with target 1 already fully satisfied by the FIRST real acceptance, a second DISTINCT future date is rejected NOT_ELIGIBLE by fresh, authoritative capacity enforcement -- never a second commitment', second.status === 200 && second.body.failedCount === 1 && second.body.sessions[0].reason === 'NOT_ELIGIBLE');
       check('6/18. the rejected second session created no Plan at all', (await plansOf(A.U.id)).length === 1);
-    } else {
-      console.log('SKIP  6/18. only one future date remains in the current local week on this run date -- capacity-after-a-real-write check needs a second distinct date (covered deterministically every run by goalRhythmWeeklyAcceptance.test.ts\'s own check 14 regardless)');
     }
 
     // ---------- 5/18. cross-user GoalActivity is rejected, non-disclosing ----------
@@ -315,9 +347,8 @@ async function main() {
       // session for the SAME activity on the SAME day would hit that
       // unrelated daily cap first and never exercise the weekly-capacity
       // scenario this block actually targets. --
-      if (futureDatesThisWeek.length < 3) {
-        console.log('SKIP  F-1 scenario 5 -- fewer than 3 distinct future dates remain in the current local week on this run date (needs 3 to stay clear of the default once-per-day cap); covered deterministically every run by goalRhythmWeeklyAcceptance.test.ts\'s own pure-level F-1 checks regardless');
-      } else {
+      // AURA-CI-DEBT-13: always runs (the frozen week always has six future dates) -- previously SKIPPED on Fridays and Saturdays.
+      {
         const { goal: goalF1d } = await createGoalWithActivities({ userId: A.U.id, title: 'Meditate (F-1d fixture)', targetDate: null, activities: [] });
         const activityF1d = await addGoalActivity(A.U.id, goalF1d.id, { title: 'Meditate', activityId: 'deep-work', rhythm: { kind: 'N_PER_WEEK', targetPerWeek: 2 } });
         if (!activityF1d) throw new Error('fixture setup failed: addGoalActivity (activityF1d) returned null');
@@ -415,6 +446,56 @@ async function main() {
       const reusedBind = await accept(A.tok, activityBind.id, [slot2], 'acc-bind-conflict');
       check('HGR3-C1: reusing the SAME acceptanceId for a DIFFERENT approved time on the same (goalActivityId, localDate), against a real database, is rejected ACCEPTANCE_IDENTITY_CONFLICT -- never silently processed as an independent fresh session, and never misreported as a replay', reusedBind.status === 200 && reusedBind.body.sessions[0].outcome === 'FAILED' && reusedBind.body.sessions[0].reason === 'ACCEPTANCE_IDENTITY_CONFLICT');
       check('HGR3-C1: the rejected conflict created no second real row', (await plansOf(A.U.id)).filter((p: any) => p.activityId === 'workout' && new Date(p.plannedStartAt).getTime() === new Date(slot2.start).getTime()).length === 0);
+    }
+
+    // ============================================================
+    // AURA-CI-DEBT-13 -- the remaining-week gate on EVERY weekday as
+    // "today", including Sunday (the day this suite could previously never
+    // run). For each date of the frozen anchor week, the planning clock is
+    // 06:00 Asia/Kolkata on that date; each weekday gets its own isolated
+    // user + GoalActivity (target 1) so no step can collide with another
+    // weekday's booking or capacity. Per weekday, through the real route:
+    //   (a) yesterday (local)                        -> OUTSIDE_CURRENT_WEEK
+    //   (b) next Monday (the following local week)   -> OUTSIDE_CURRENT_WEEK
+    //   (c) today 05:00 IST (23:30Z the PREVIOUS UTC day, already elapsed)
+    //                                                -> TIME_ALREADY_ELAPSED
+    //   (d) this week's Sunday 18:00 IST (12:30Z)    -> ACCEPTED, persisted on
+    //       that Sunday at the exact approved instant (on Sunday itself this
+    //       is the same-day, later-today case).
+    // ============================================================
+    {
+      const weekDates = [planningLocalDate, ...futureDatesThisWeek];
+      const weekSunday = weekBounds.endDate;
+      const nextMonday = addCivilDays(weekSunday, 1);
+      check('CI-DEBT-13 matrix fixture: the frozen anchor week covers all seven ISO weekdays Monday..Sunday exactly once', weekDates.length === 7 && weekDates.every((d, i) => civilWeekday(d) === i + 1));
+      for (const today of weekDates) {
+        const dayLabel = `CI-DEBT-13 [today=${today}, ISO weekday ${civilWeekday(today)}]`;
+        const nowIso = istInstantIso(today, '06:00');
+        const M = await mkUser(`wd${civilWeekday(today)}`);
+        const { goal: goalM } = await createGoalWithActivities({ userId: M.U.id, title: `Run (CI-DEBT-13 weekday ${civilWeekday(today)} fixture)`, targetDate: null, activities: [] });
+        const activityM = await addGoalActivity(M.U.id, goalM.id, { title: 'Run', activityId: 'workout', rhythm: { kind: 'N_PER_WEEK', targetPerWeek: 1 } });
+        if (!activityM) throw new Error(`fixture setup failed: addGoalActivity (${dayLabel}) returned null`);
+        check(`${dayLabel} fixture: the request clock resolves to ${today} in Asia/Kolkata`, getDatePartsInTimezone(TZ, new Date(nowIso)).dateStr === today);
+
+        const yesterday = addCivilDays(today, -1);
+        const past = await accept(M.tok, activityM.id, [approvedSession(yesterday)], `acc-ci13-${today}-yesterday`, nowIso);
+        check(`${dayLabel} (a): a session on yesterday (${yesterday}) is rejected OUTSIDE_CURRENT_WEEK`, past.status === 200 && past.body.failedCount === 1 && past.body.sessions[0].outcome === 'FAILED' && past.body.sessions[0].reason === 'OUTSIDE_CURRENT_WEEK');
+
+        const nextWeek = await accept(M.tok, activityM.id, [approvedSession(nextMonday)], `acc-ci13-${today}-nextweek`, nowIso);
+        check(`${dayLabel} (b): a session on the following week's Monday (${nextMonday}) is rejected OUTSIDE_CURRENT_WEEK -- the week ends on Sunday ${weekSunday}`, nextWeek.status === 200 && nextWeek.body.failedCount === 1 && nextWeek.body.sessions[0].outcome === 'FAILED' && nextWeek.body.sessions[0].reason === 'OUTSIDE_CURRENT_WEEK');
+
+        const elapsed = { localDate: today, start: istInstantIso(today, '05:00'), end: istInstantIso(today, '05:30') };
+        check(`${dayLabel} (c) fixture: 05:00 IST on ${today} is ${elapsed.start} -- the previous UTC calendar day, still the same Asia/Kolkata date`, elapsed.start.slice(0, 10) === yesterday && getDatePartsInTimezone(TZ, new Date(elapsed.start)).dateStr === today);
+        const elapsedRes = await accept(M.tok, activityM.id, [elapsed], `acc-ci13-${today}-elapsed`, nowIso);
+        check(`${dayLabel} (c): an already-elapsed session earlier today (05:00 IST, before the 06:00 IST clock) is rejected TIME_ALREADY_ELAPSED`, elapsedRes.status === 200 && elapsedRes.body.failedCount === 1 && elapsedRes.body.sessions[0].outcome === 'FAILED' && elapsedRes.body.sessions[0].reason === 'TIME_ALREADY_ELAPSED');
+        check(`${dayLabel} (a-c): none of the rejected requests created a Plan`, (await plansOf(M.U.id)).length === 0);
+
+        const sundaySlot = approvedSession(weekSunday);
+        const sundayRes = await accept(M.tok, activityM.id, [sundaySlot], `acc-ci13-${today}-sunday`, nowIso);
+        check(`${dayLabel} (d): a session on this week's Sunday (${weekSunday}) 18:00 IST is ACCEPTED`, sundayRes.status === 200 && sundayRes.body.acceptedCount === 1 && sundayRes.body.sessions[0].outcome === 'ACCEPTED');
+        const plansM = await plansOf(M.U.id);
+        check(`${dayLabel} (d): exactly one Plan exists, on Sunday ${weekSunday} local, at the EXACT approved start/end`, plansM.length === 1 && getDatePartsInTimezone(TZ, new Date(plansM[0].plannedStartAt)).dateStr === weekSunday && new Date(plansM[0].plannedStartAt).getTime() === Date.parse(sundaySlot.start) && new Date(plansM[0].plannedEndAt).getTime() === Date.parse(sundaySlot.end));
+      }
     }
   } finally {
     console.log(allPassed ? '\nALL GOAL RHYTHM WEEKLY ACCEPTANCE DB CHECKS PASSED' : '\nSOME GOAL RHYTHM WEEKLY ACCEPTANCE DB CHECKS FAILED');
