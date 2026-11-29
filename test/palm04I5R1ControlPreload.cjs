@@ -62,6 +62,13 @@ const CONTROLS = {
   'r5-collector-shallow': [GATE, '      if (dir) { if (recursive) go(q); }', '      if (dir) { if (recursive && d === baseAbs) go(q); }'],
   // the size limit measured in JavaScript characters instead of bytes (the 50383 multibyte gap)
   'r5-size-by-chars': [SCANNER, '  const size = sourceBytes(text, bytes);', '  const size = text.length;'],
+  // R6 (50385 / 50386) controls
+  // a directory symlink in a protected scope is silently skipped again (the 50385 link-dir gap)
+  'r6-dir-symlink-skipped': [GATE, "        else { problems.push(`${toRel(ROOT, q)}: symlink to a ${st.isDirectory() ? 'directory' : 'non-regular file'} inside a protected scope (fail closed)`); continue; }", '        else { continue; }'],
+  // a dangling or cyclic symlink is silently skipped
+  'r6-unresolvable-symlink-skipped': [GATE, '        try { st = fs.statSync(q); } catch (err) { problems.push(', '        try { st = fs.statSync(q); } catch (err) { continue; problems.push('],
+  // malformed JSON accepted by the scanner again (the 50385 public-manifest gap)
+  'r6-json-lenient': [SCANNER, '    if (bad !== null) { scan.incomplete.push(', "    if (bad !== null && rel === '') { scan.incomplete.push("],
   // R3: G6 applies its pattern to the raw text only (no decoding)
   'g6r3-no-decode': [G6, '    if (ISOLATION_PATTERN.test(t) || ISOLATION_PATTERN.test(decodeEscapes(t))) hits.push(rel);', '    if (ISOLATION_PATTERN.test(t)) hits.push(rel);'],
   // R3: G6 exempts the authorized consumer as a whole file instead of the one approved line

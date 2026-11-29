@@ -71,6 +71,24 @@ export function decodeFixpoint(t: string): string | null {
 }
 
 const scriptKind = (rel: string) => (/\.tsx$/.test(rel) ? ts.ScriptKind.TSX : /\.[cm]?ts$/.test(rel) ? ts.ScriptKind.TS : /\.jsx$/.test(rel) ? ts.ScriptKind.JSX : /\.json$/.test(rel) ? ts.ScriptKind.JSON : ts.ScriptKind.JS);
+// R6 (50385): every in-scope JSON file is parsed STRICTLY (RFC 8259, JSON.parse). The one dialect in scope is the
+// TypeScript configuration file (tsconfig*.json), whose only extension used here is comments: comments -- located by the
+// TypeScript scanner, so never inside a string -- are blanked and the remainder must still parse strictly (trailing
+// commas and every other malformation are rejected). Nothing is skipped; references are still scanned in full.
+export const JSONC_COMMENTS_ONLY = /^tsconfig[\w.-]*\.json$/;
+function blankComments(text: string): string {
+  const sc = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text);
+  let out = '';
+  for (let k = sc.scan(); k !== ts.SyntaxKind.EndOfFileToken; k = sc.scan()) {
+    const tok: string = sc.getTokenText();
+    out += k === ts.SyntaxKind.SingleLineCommentTrivia || k === ts.SyntaxKind.MultiLineCommentTrivia ? tok.replace(/[^\n]/g, ' ') : tok;
+  }
+  return out;
+}
+/** null when the JSON source parses strictly; otherwise the parser's message. */
+export function strictJsonProblem(rel: string, text: string): string | null {
+  try { JSON.parse(JSONC_COMMENTS_ONLY.test(path.posix.basename(rel)) ? blankComments(text) : text); return null; } catch (e) { return String((e as Error).message); }
+}
 const isLit = (n: any) => !!n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n));
 /** Static text-bearing nodes: string literals, no-substitution templates and the static parts of templates. */
 const isStaticText = (n: any) => isLit(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n);
@@ -100,6 +118,11 @@ export function scanFile(rel: string, text: string, bytes?: number): FileScan {
 function scanText(scan: FileScan, rel: string, text: string, depth: number, anchor: { start: number; end: number } | null): void {
   if (depth > LIMITS.maxDepth) { scan.incomplete.push(`static literal nesting deeper than ${LIMITS.maxDepth}`); return; }
   const kind = depth === 0 ? scriptKind(rel) : ts.ScriptKind.TS;
+  if (depth === 0 && kind === ts.ScriptKind.JSON) {
+    // strict JSON first (the byte limit was already enforced in scanFile): malformed JSON is never accepted
+    const bad = strictJsonProblem(rel, text);
+    if (bad !== null) { scan.incomplete.push(`malformed JSON: ${bad}`); return; }
+  }
   const sf = kind === ts.ScriptKind.JSON ? ts.parseJsonText(rel, text) : ts.createSourceFile(depth === 0 ? rel || 'x.ts' : 'nested.ts', text, ts.ScriptTarget.Latest, true, kind);
   if (depth === 0) {
     scan.sf = sf;

@@ -10,7 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { spawnSync } from 'child_process';
-import { scanFile, sourceBytes, bindException, occurrencesExcept, referenceHits, decodeFixpoint, LIMITS, UNIVERSE_DIRS, UNIVERSE_SKIP, UNIVERSE_EXT, MANIFEST_NAME, toRel, type ApprovedException, type Binding, type Occurrence, type ReferenceTarget } from './support/palmImportIsolation';
+import { scanFile, sourceBytes, strictJsonProblem, bindException, occurrencesExcept, referenceHits, decodeFixpoint, LIMITS, UNIVERSE_DIRS, UNIVERSE_SKIP, UNIVERSE_EXT, MANIFEST_NAME, toRel, type ApprovedException, type Binding, type Occurrence, type ReferenceTarget } from './support/palmImportIsolation';
 
 let passed = 0;
 let failed = 0;
@@ -150,7 +150,12 @@ function readSource(abs: string): Src {
   try { disk = fs.statSync(abs).size; } catch { /* an in-memory review fixture has no on-disk size: its UTF-8 size counts */ }
   return { rel: toRel(ROOT, abs), text, bytes: sourceBytes(text, disk) };
 }
-function collect(baseAbs: string, accept: (name: string) => boolean, recursive = true): Src[] {
+// R6 (50385) symlink policy, applied by this one collector to every protected scope: a symlink to a regular FILE
+// (directly or through a chain of links) is followed and scanned under its own path; ANY other symlink -- to a
+// directory, dangling, cyclic, or otherwise unresolvable -- is a fail-closed scope problem: it is never silently
+// skipped, and the gate fails. (node_modules, .next and .git are outside the scopes and are skipped by name first.)
+const scopeProblems: string[] = [];
+function collect(baseAbs: string, accept: (name: string) => boolean, recursive = true, problems: string[] = scopeProblems): Src[] {
   const out: Src[] = [];
   // recursive = false lists only baseAbs's own files (no subdirectory at all); the gate always passes true
   const go = (d: string) => {
@@ -158,7 +163,13 @@ function collect(baseAbs: string, accept: (name: string) => boolean, recursive =
       if (UNIVERSE_SKIP.includes(e.name)) continue;
       const q = path.join(d, e.name);
       let dir = e.isDirectory(), file = e.isFile();
-      if (e.isSymbolicLink()) { try { const st = fs.statSync(q); dir = false; file = st.isFile(); } catch { file = false; dir = false; } }
+      if (e.isSymbolicLink()) {
+        dir = false; file = false;
+        let st: fs.Stats | null = null;
+        try { st = fs.statSync(q); } catch (err) { problems.push(`${toRel(ROOT, q)}: unresolvable symlink (${(err as NodeJS.ErrnoException).code ?? 'error'}: dangling or cyclic)`); continue; }
+        if (st.isFile()) file = true;
+        else { problems.push(`${toRel(ROOT, q)}: symlink to a ${st.isDirectory() ? 'directory' : 'non-regular file'} inside a protected scope (fail closed)`); continue; }
+      }
       if (dir) { if (recursive) go(q); } else if (file && accept(e.name)) out.push(readSource(q));
     }
   };
@@ -411,7 +422,7 @@ function authoritativeVerdict(prod: Src[], tests: Src[] = testSources, manifests
     ...referenceViolations([...prod, ...manifests.filter((m) => !prodRels.has(m.rel))]).map((x) => `reference: ${x}`),
   ];
 }
-const realVerdict = authoritativeVerdict(realSources);
+const realVerdict = [...scopeProblems.map((x) => `scope: ${x}`), ...authoritativeVerdict(realSources)];
 check('R4-0. the authoritative scanner accepts the real tree: every exception binds, no unapproved import or reference, no incomplete scan', realVerdict.length === 0);
 if (realVerdict.length) console.log('  verdict:', realVerdict.slice(0, 12));
 check(`R4-0b. the scanner covered the whole universe: ${realSources.length} files under apps/ and packages/ (JSON included) plus ${realManifests.length} repository manifests, none incomplete`, realSources.length > 600 && realSources.some((f) => f.rel.endsWith('.json')) && incompleteScans([...realSources, ...testSources, ...realManifests]).length === 0);
@@ -617,6 +628,78 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     const [src] = collect(tmpB, (n) => n.endsWith('.ts'));
     check('R5-B. on disk: the collector records the actual source bytes of a multibyte file just over the limit, and the scan rejects it', !!src && src.bytes === L + 1 && src.text.length < L && scanOf(src).incomplete.length > 0);
   } finally { fs.rmSync(tmpB, { recursive: true, force: true }); }
+}
+// ============================================================ R6. D6-I1-R6 (50386): symlink policy and strict JSON
+{
+  // ---- R6-L: the collector's symlink policy, exercised on a real temporary tree
+  /** Independent of the collector: every symlink find(1) lists (outside node_modules/.next/.git) must be either a
+   *  followed-and-scanned link to a regular file or a reported scope problem -- never silently omitted. */
+  const unaccountedLinks = (rootAbs: string, scannedAbs: Set<string>, problems: string[], accept: (n: string) => boolean): string[] => {
+    const fr = spawnSync('find', ['.', '(', '-name', 'node_modules', '-o', '-name', '.next', '-o', '-name', '.git', ')', '-prune', '-o', '-type', 'l', '-print'], { cwd: rootAbs, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (fr.status !== 0) return ['find failed'];
+    const out: string[] = [];
+    for (const p of fr.stdout.split('\n').filter(Boolean)) {
+      const abs = path.join(rootAbs, p);
+      let st: fs.Stats | null = null;
+      try { st = fs.statSync(abs); } catch { st = null; }
+      const rel = toRel(ROOT, abs);
+      const reported = problems.some((x) => x.startsWith(`${rel}: `));
+      if (st && st.isFile()) { if (accept(path.basename(p)) && !scannedAbs.has(abs)) out.push(`${p}: file link not scanned`); }
+      else if (!reported) out.push(`${p}: ${st ? 'directory/non-file' : 'unresolvable'} link not reported`);
+    }
+    return out;
+  };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'palm-r6-links-'));
+  try {
+    const w = (rel: string, text = 'export const x = 1;\n') => { fs.mkdirSync(path.join(tmp, path.dirname(rel)), { recursive: true }); fs.writeFileSync(path.join(tmp, rel), text); };
+    const ln = (target: string, rel: string) => { fs.mkdirSync(path.join(tmp, path.dirname(rel)), { recursive: true }); fs.symlinkSync(target, path.join(tmp, rel)); };
+    w('a.ts'); w('real/leaf.ts', "import '../e1/src/reading';\n");
+    ln('a.ts', 'fileLink.ts'); ln('fileLink.ts', 'chained.ts'); // a file link, and a chain of links ending at a file
+    ln('real', 'dirLink'); ln('../real', 'deeper/nestedDirLink'); ln('dirLink', 'chainDir'); // directory, nested, chained-to-directory
+    ln('missing.ts', 'dangling.ts'); ln('loopB', 'loopA'); ln('loopA', 'loopB'); // dangling, cyclic
+    ln('real', 'node_modules'); // outside the scopes by name
+    const problems: string[] = [];
+    const got = collect(tmp, (n) => TEST_EXT.test(n), true, problems);
+    const rels = got.map((f) => path.relative(tmp, path.join(ROOT, f.rel)).split(path.sep).join('/')).sort();
+    const flagged = problems.map((x) => path.relative(tmp, path.join(ROOT, x.slice(0, x.indexOf(': ')))).split(path.sep).join('/')).sort();
+    const wantScanned = ['a.ts', 'chained.ts', 'fileLink.ts', 'real/leaf.ts'];
+    const wantFlagged = ['chainDir', 'dangling.ts', 'deeper/nestedDirLink', 'dirLink', 'loopA', 'loopB'];
+    check('R6-L. symlink policy: links to regular files (direct and chained) are followed and scanned; directory, nested, chained-to-directory, dangling and cyclic links are reported as fail-closed scope problems; node_modules is out of scope by name', JSON.stringify(rels) === JSON.stringify(wantScanned) && JSON.stringify(flagged) === JSON.stringify(wantFlagged));
+    if (JSON.stringify(rels) !== JSON.stringify(wantScanned) || JSON.stringify(flagged) !== JSON.stringify(wantFlagged)) console.log('  scanned:', rels, 'flagged:', flagged);
+    check('R6-L. the leaf behind a directory link is NOT scanned through the link (it is a reported problem instead)', !rels.includes('dirLink/leaf.ts') && flagged.includes('dirLink'));
+    const scannedTmp = new Set(got.map((f) => path.join(ROOT, f.rel)));
+    check('R6-COV. independent symlink verification (find -type l) accounts for every link in the temporary tree, and catches an omission when a reported problem is withheld', unaccountedLinks(tmp, scannedTmp, problems, (n) => TEST_EXT.test(n)).length === 0 && unaccountedLinks(tmp, scannedTmp, problems.filter((x) => !x.includes('dirLink')), (n) => TEST_EXT.test(n)).some((x) => x.startsWith('./dirLink')));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  const realScannedAbs = new Set([...realSources, ...testSources, ...realManifests].map((f) => path.join(ROOT, f.rel)));
+  const realUnaccounted = unaccountedLinks(ROOT, realScannedAbs, scopeProblems, (n) => UNIVERSE_EXT.test(n) || MANIFEST_NAME.test(n));
+  check(`R6-L. the real protected scopes: ${scopeProblems.length} scope problem(s), and every symlink find(1) lists is accounted for (the gate verdict R4-0 includes scope problems)`, scopeProblems.length === 0 && realUnaccounted.length === 0);
+  if (scopeProblems.length || realUnaccounted.length) console.log('  scope:', [...scopeProblems, ...realUnaccounted].slice(0, 10));
+
+  // ---- R6-J: every in-scope JSON file is parsed strictly by the authoritative scanner
+  const swap = (list: Src[], rel: string, text: string): Src[] => [...list.filter((f) => f.rel !== rel), { rel, text }];
+  const realText = (rel: string) => { const f = [...realSources, ...realManifests].find((x) => x.rel === rel); if (!f) throw new Error(`R6 fixture: ${rel} missing`); return f.text; };
+  const verdictWith = (rel: string, text: string) => authoritativeVerdict(swap(realSources, rel, text).filter((f) => /^(apps|packages)\//.test(f.rel) || f.rel !== rel), testSources, swap(realManifests, rel, text)).length > 0 || (!/^(apps|packages)\//.test(rel) && referenceViolations([{ rel, text }]).length > 0) || scanFile(rel, text).incomplete.length > 0;
+  const closeBrace = (t: string, insert: string) => { const i = t.lastIndexOf('}'); return `${t.slice(0, i)}${insert}${t.slice(i)}`; };
+  const jsonFiles: Array<[string, string]> = [['application manifest', 'apps/web/package.json'], ['package manifest', 'packages/palm-reading-engine/prototype/package.json'], ['repository manifest', 'package.json'], ['public web manifest (the 50385 file)', 'apps/web/public/manifest.json'], ['TypeScript configuration', 'apps/web/tsconfig.json']];
+  const malformed = (t: string): Array<[string, string]> => [
+    ['trailing comma (the 50385 form)', `${t.trimEnd().slice(0, -1)},\n}\n`],
+    ['single-quoted string', t.replace(/"/, "'").replace(/"/, "'")],
+    ['unquoted key', closeBrace(t, ',\n  r6Unquoted: 1\n')],
+    ['truncated document', t.slice(0, Math.floor(t.length / 2))],
+    ['trailing garbage', `${t}\nx`],
+    ['NaN value', closeBrace(t, ',\n  "r6": NaN\n')],
+  ];
+  let cells = 0, rejectedCells = 0; const missedJ: string[] = [];
+  for (const [what, rel] of jsonFiles) for (const [how, text] of malformed(realText(rel))) { cells++; if (verdictWith(rel, text)) rejectedCells++; else missedJ.push(`${what} x ${how}`); }
+  check(`R6-J. malformed JSON: all ${cells} cells (${jsonFiles.length} protected JSON kinds x ${malformed('{}').length} malformations) are rejected by the authoritative scanner`, cells === jsonFiles.length * 6 && rejectedCells === cells);
+  if (missedJ.length) console.log('  accepted:', missedJ);
+  const comment = (t: string) => t.replace('{', '{\n  // r6 comment\n');
+  check('R6-J. comments are rejected in strict JSON files (package and public manifests) and accepted only in TypeScript configuration files (comments only: a tsconfig trailing comma is still rejected)', verdictWith('apps/web/package.json', comment(realText('apps/web/package.json'))) && verdictWith('apps/web/public/manifest.json', comment(realText('apps/web/public/manifest.json'))) && !verdictWith('apps/web/tsconfig.json', comment(realText('apps/web/tsconfig.json'))) && strictJsonProblem('apps/web/tsconfig.json', '{"a": 1,}') !== null && strictJsonProblem('apps/mcp/tsconfig.json', realText('apps/mcp/tsconfig.json')) === null);
+  check('R6-J. positive: every real in-scope JSON file parses strictly and is accepted', [...realSources, ...realManifests].filter((f) => f.rel.endsWith('.json')).every((f) => strictJsonProblem(f.rel, f.text) === null && !scanOf(f).incomplete.length));
+  check('R6-J. prohibited references inside VALID JSON are still detected (public manifest, MCP application manifest, tsconfig comment)', verdictWith('apps/web/public/manifest.json', closeBrace(realText('apps/web/public/manifest.json'), ',\n  "r6": "palm-reading-engine/e1"\n')) && verdictWith('apps/mcp/package.json', closeBrace(realText('apps/mcp/package.json'), ',\n  "r6": "reading-engine"\n')) && verdictWith('apps/web/tsconfig.json', realText('apps/web/tsconfig.json').replace('{', '{\n  // palm-reading-engine/e1\n')));
+  const bigJson = `{"k": "${'a'.repeat(LIMITS.maxFileBytes)}",}`;
+  const bigScan = scanFile('apps/web/public/r6-big.json', bigJson);
+  check('R6-J. the byte limit is still enforced first: an oversized (and malformed) JSON file is rejected on size, before any JSON parse', bigScan.incomplete.length === 1 && bigScan.incomplete[0].startsWith(`file larger than ${LIMITS.maxFileBytes} bytes`) && bigScan.sf === null);
 }
 check('B3. @mediapipe/tasks-vision is imported in exactly one module, lazily (dynamic import)', JSON.stringify(importersOf(/(from|import\(|require\()\s*['"]@mediapipe\/tasks-vision['"]/)) === JSON.stringify([`${LIB_DIR}/mediapipeDetector.ts`]) && /await import\('@mediapipe\/tasks-vision'\)/.test(read(`${LIB_DIR}/mediapipeDetector.ts`)) && !/^import .*@mediapipe/m.test(read(`${LIB_DIR}/mediapipeDetector.ts`)));
 check('B4. the build exclusion still swaps exactly components/PalmistryView (which roots the whole image-input subtree)', (() => { const { PALMISTRY_VIEW_REQUEST } = require('../apps/web/palmistry-build-exclusion'); return PALMISTRY_VIEW_REQUEST.test('../components/PalmistryView') && !PALMISTRY_VIEW_REQUEST.test('./palm-scan/PalmImageInput'); })());
