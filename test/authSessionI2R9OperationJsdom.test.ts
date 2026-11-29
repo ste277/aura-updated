@@ -242,6 +242,14 @@ async function multiStep() {
     check(`O1 [${step}] an operation from A never dispatches its next request under B (it is not sent)`, underB.length === 0 && r === 'SessionNotDispatchedError', { underB, r, generation: store.generation });
   }
   {
+    // The bulk-skip sequence helper itself ENDS when its originating session is no longer current.
+    const { collectSkipAllOutcomes } = require('../apps/web/lib/homeMissedRecovery');
+    let current = true;
+    const attempted: string[] = [];
+    const outcomes = await collectSkipAllOutcomes(['a', 'b', 'c'], () => false, async (id: string) => { attempted.push(id); current = false; return 'SKIPPED'; }, () => current);
+    check('O4 the bulk sequence ends once its session is no longer current: remaining items NOT_SENT, never attempted', attempted.join() === 'a' && JSON.stringify(outcomes) === JSON.stringify(['SKIPPED', 'NOT_SENT', 'NOT_SENT']), { attempted, outcomes });
+  }
+  {
     // Control: the R8 AMBIENT form re-acquires the current session -- the defect the operation removes.
     const store = new SessionStore();
     store.confirmSignedIn();
@@ -502,7 +510,7 @@ function guards() {
         if (ts.isPropertyAccessExpression(c) && c.name.text === 'open' && isGlobalObj(c.expression) && r !== 'lib/sessionOperation.tsx') navigation.push(`${r}: window.open`);
         if (ts.isPropertyAccessExpression(c) && ['assign', 'replace'].includes(c.name.text) && c.expression.getText(sf) === 'window.location' && r !== 'lib/sessionOperation.tsx') navigation.push(`${r}: location.${c.name.text}`);
         if (ts.isIdentifier(c) && (c.text === 'useSessionFetch' || c.text === 'useSessionOperation')) usesOperation = true;
-        if (ts.isIdentifier(c) && c.text === 'useState') plain.push(`${r}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+        if ((ts.isIdentifier(c) && c.text === 'useState') || (ts.isPropertyAccessExpression(c) && c.name.text === 'useState')) plain.push(`${r}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
         if (ts.isPropertyAccessExpression(c) && ['confirmSignedIn', 'confirmSignedOut'].includes(c.name.text) && r !== 'lib/sessionStore.ts') directConfirm.push(`${r}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
       }
       if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
@@ -514,6 +522,8 @@ function guards() {
       if (ts.isImportDeclaration(n) && /apiTransport'?$/.test(n.moduleSpecifier.text) && n.importClause?.namedBindings && ts.isNamedImports(n.importClause.namedBindings)) {
         for (const el of n.importClause.namedBindings.elements) if (el.name.text === 'apiFetch' || el.name.text === 'apiRequest') ambient.push(`${r}: imports ${el.name.text}`);
       }
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'require' && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0]) && /apiTransport$/.test(n.arguments[0].text)) ambient.push(`${r}: require()s the transport`);
+      if (ts.isPropertyAccessExpression(n) && ['apiFetch', 'ambientApiFetch', 'apiRequest'].includes(n.name.text) && r !== 'lib/apiTransport.ts') ambient.push(`${r}: .${n.name.text}`);
       if (ts.isIdentifier(n) && n.text === 'ambientApiFetch' && !ts.isImportSpecifier(n.parent) && r !== 'lib/apiTransport.ts') {
         // Allowed ONLY as a helper's default (parameter initializer, or `?? ambientApiFetch`).
         const p = n.parent;

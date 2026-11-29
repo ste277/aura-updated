@@ -1000,6 +1000,10 @@ jobs:
       # transport (synchronous dispatch gate, session-bound outcomes), session-keyed Home tree, source guards.
       - name: Run unified client session transport test (AUTH-SESSION-01-I2-R8)
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R8TransportJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2-R9 (39280) -- session operation ownership: verification tickets, operations
+      # bound to their originating generation, effect-point enforcement, Plan write outcomes, AST guards.
+      - name: Run session operation ownership test (AUTH-SESSION-01-I2-R9)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R9OperationJsdom.test.ts
       # AURA-AUTH-SESSION-01-I1 R1 (39233) -- controlled-clock tests of the single
       # absolute caller deadline / outcome classification / revoke retry, and the
       # compile-time provisional-vs-committed result contract. No database.
