@@ -71,54 +71,68 @@ export async function signOutDurably(
  * - after a sign-out ends (success, or failure with one retry already spent),
  *   work resumes: a re-authentication or a re-check takes a fresh ticket.
  *
+ * AURA-AUTH-SESSION-01-I2-R6 (39271) -- THE client session lifecycle contract.
+ *
+ *   unverified  -- initially, and after a sign-out the server did not confirm,
+ *                  until a definitive session check;
+ *   active      -- a definitive session check said "signed in";
+ *   signing_out -- a sign-out is in flight;
+ *   signed_out  -- the server confirmed the sign-out, or a definitive check
+ *                  said "signed out".
+ *
+ * Authenticated work (requests, navigation into authenticated views, their
+ * interactive controls) is USABLE only while `active`. `unverified` and
+ * `signing_out` hold it; `signed_out` is never usable. The generation
+ * advances whenever a session ends or a new one is confirmed after it, so
+ * work called in one session can never dispatch or deliver in another. Only
+ * the session check (`fetchSessionBootstrap`) and logout (`signOutDurably`)
+ * bypass the lifecycle -- they are what resolve it.
+ *
  * Framework-free; the Home page keeps one instance per mount.
  */
+export type AuthLifecycle = 'unverified' | 'active' | 'signing_out' | 'signed_out';
+export type SignOutOutcome = 'signed_out' | 'failed';
+
 export interface AuthFence {
   begin(): number | null;
   isCurrent(ticket: number | null): boolean;
   startSignOut(): void;
   /**
-   * I2-R5 (39248 F5): `outcome` says how the sign-out ended. 'signed_out' (the
-   * server confirmed the revocation) starts a new session generation; anything
-   * else ('failed', the default) leaves the session UNVERIFIED until a
-   * definitive session check (`confirmSignedIn` / `confirmSignedOut`).
+   * `outcome` is REQUIRED: only 'signed_out' (the server confirmed the
+   * revocation) ends the session. Anything else -- including a missing
+   * outcome -- leaves the session `unverified`, never signed out or verified.
    */
-  endSignOut(outcome?: 'signed_out' | 'failed'): void;
+  endSignOut(outcome: SignOutOutcome): void;
   readonly signingOut: boolean;
-  /** I2-R5: where the session lifecycle stands (see `createFencedFetch`). */
   readonly lifecycle: AuthLifecycle;
-  /** I2-R5: advances exactly when the client learns the session ended (a confirmed sign-out or a definitive "signed out"). */
   readonly generation: number;
-  /** I2-R5: a definitive session check said "signed in". */
+  /** `lifecycle === 'active'`: authenticated work may dispatch / be delivered / be navigated to. */
+  readonly usable: boolean;
+  /** A definitive session check said "signed in" (ignored while a sign-out is in flight). */
   confirmSignedIn(): void;
-  /** I2-R5: a definitive session check said "signed out". */
+  /** A definitive session check said "signed out" (ignored while a sign-out is in flight). */
   confirmSignedOut(): void;
-  /** I2-R5: resolves once authenticated work may start (not while signing out or unverified). */
-  whenUsable(): Promise<void>;
+  /** Resolves at the next lifecycle or generation transition. */
+  nextChange(): Promise<void>;
+  /** Called after every transition; returns the unsubscribe function. */
+  subscribe(listener: () => void): () => void;
 }
-
-/**
- * I2-R5 (39248 F5): 'active' -- signed in, or not yet contradicted (initial);
- * 'signing_out' -- a sign-out is in flight; 'unverified' -- a sign-out failed
- * and no definitive session check has happened since; 'signed_out'.
- */
-export type AuthLifecycle = 'active' | 'signing_out' | 'unverified' | 'signed_out';
 
 export function createAuthFence(): AuthFence {
   let epoch = 0;
   let signingOut = false;
   let generation = 0;
-  let lifecycle: AuthLifecycle = 'active';
-  const waiters = new Set<() => void>();
-  const usable = () => lifecycle === 'active' || lifecycle === 'signed_out';
-  const wake = () => {
-    if (!usable()) return;
-    for (const w of [...waiters]) w();
-    waiters.clear();
-  };
-  const endSession = () => {
-    if (lifecycle !== 'signed_out') generation++;
-    lifecycle = 'signed_out';
+  let lifecycle: AuthLifecycle = 'unverified';
+  let waiters: Array<() => void> = [];
+  const listeners = new Set<() => void>();
+  const transition = (next: AuthLifecycle, newGeneration: boolean) => {
+    if (next === lifecycle && !newGeneration) return;
+    lifecycle = next;
+    if (newGeneration) generation++;
+    const wake = waiters;
+    waiters = [];
+    for (const w of wake) w();
+    for (const l of [...listeners]) l();
   };
   return {
     begin: () => (signingOut ? null : epoch),
@@ -126,14 +140,13 @@ export function createAuthFence(): AuthFence {
     startSignOut: () => {
       signingOut = true;
       epoch++;
-      lifecycle = 'signing_out';
+      transition('signing_out', false);
     },
-    endSignOut: (outcome = 'failed') => {
+    endSignOut: (outcome: SignOutOutcome) => {
       signingOut = false;
       epoch++;
-      if (outcome === 'signed_out') endSession();
-      else lifecycle = 'unverified';
-      wake();
+      if (outcome === 'signed_out') transition('signed_out', lifecycle !== 'signed_out');
+      else transition('unverified', false);
     },
     get signingOut() {
       return signingOut;
@@ -144,21 +157,26 @@ export function createAuthFence(): AuthFence {
     get generation() {
       return generation;
     },
+    get usable() {
+      return lifecycle === 'active';
+    },
     confirmSignedIn: () => {
       if (signingOut) return;
-      lifecycle = 'active';
-      wake();
+      transition('active', lifecycle === 'signed_out');
     },
     confirmSignedOut: () => {
       if (signingOut) return;
-      endSession();
-      wake();
+      transition('signed_out', lifecycle !== 'signed_out');
     },
-    whenUsable: () => (usable() ? Promise.resolve() : new Promise<void>((resolve) => waiters.add(resolve))),
+    nextChange: () => new Promise<void>((resolve) => waiters.push(resolve)),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
 }
 
-/** I2-R5: an authenticated request or its result was dropped because the session changed (or ended) around it. */
+/** An authenticated request was not dispatched, or its outcome was discarded, because its session ended. */
 export class SessionFencedError extends Error {
   constructor() {
     super('The session changed; this request was not started or its result was discarded.');
@@ -170,30 +188,57 @@ export function isSessionFencedError(err: unknown): boolean {
 }
 
 /**
- * AURA-AUTH-SESSION-01-I2-R5 (39248 F5) -- the ONE session boundary for the
- * Home page's authenticated reads, writes, refreshes and delayed callbacks.
- * A request is bound to the session generation current when it is CALLED:
+ * Waits until authenticated work called in `generation` may proceed: returns
+ * once the lifecycle is `active` in that generation; throws
+ * SessionFencedError once it is `signed_out` or a newer generation. Rechecked
+ * after EVERY wait, and the caller acts in the same synchronous step as the
+ * return -- nothing can change in between.
+ */
+async function awaitUsable(fence: AuthFence, generation: number): Promise<void> {
+  for (;;) {
+    if (fence.generation !== generation || fence.lifecycle === 'signed_out') throw new SessionFencedError();
+    if (fence.lifecycle === 'active') return;
+    await fence.nextChange();
+  }
+}
+
+/**
+ * AURA-AUTH-SESSION-01-I2-R5/R6 -- the ONE session boundary for the Home
+ * page's authenticated reads, writes, refreshes and delayed callbacks. A
+ * request is bound to the generation current when it is CALLED:
  *
- * - it does not START while a sign-out is pending or after a failed sign-out
- *   until a definitive session check (it waits; nothing is sent);
- * - if the session ended in the meantime (confirmed sign-out, or a definitive
- *   "signed out"), it is never sent: SessionFencedError;
- * - a request already sent whose response (or body) arrives after the
- *   session ended yields SessionFencedError instead of its result, so a
- *   stale response can never repopulate the signed-out UI. The server-side
- *   operation itself may still have completed: dispatched work is not
- *   cancelled, only its result is discarded.
+ * - DISPATCH happens only while `active` in that generation, checked
+ *   immediately before the request is sent (after any wait); a request called
+ *   while signed out, or whose session ended while it waited, is never sent;
+ * - its OUTCOME -- the response, a body read, or a REJECTION (network
+ *   failure) -- is delivered only under the same rule: while a sign-out is
+ *   pending or unverified it is held; if the session ended it becomes
+ *   SessionFencedError, so a late failure can never look like "offline" and
+ *   trigger a queue write, and a late success can never repopulate state;
+ * - already-dispatched server work is NOT cancelled; only its outcome is
+ *   withheld.
  */
 export function createFencedFetch(fence: AuthFence, fetchImpl: typeof fetch): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const generation = fence.generation;
-    await fence.whenUsable();
-    if (fence.generation !== generation) throw new SessionFencedError();
-    const res = await fetchImpl(input, init);
-    if (fence.generation !== generation) throw new SessionFencedError();
+    await awaitUsable(fence, generation);
+    let res: Response;
+    try {
+      res = await fetchImpl(input, init);
+    } catch (err) {
+      await awaitUsable(fence, generation);
+      throw err;
+    }
+    await awaitUsable(fence, generation);
     const guard = <T>(read: () => Promise<T>) => async () => {
-      const value = await read();
-      if (fence.generation !== generation) throw new SessionFencedError();
+      let value: T;
+      try {
+        value = await read();
+      } catch (err) {
+        await awaitUsable(fence, generation);
+        throw err;
+      }
+      await awaitUsable(fence, generation);
       return value;
     };
     return new Proxy(res, {

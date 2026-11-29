@@ -69,6 +69,12 @@ interface YouViewProps {
   signingOut?: boolean;
   /** AURA-AUTH-SESSION-01-I2 (D8): shown when the server could not confirm the sign-out. */
   signOutError?: string | null;
+  /**
+   * AURA-AUTH-SESSION-01-I2-R6 (39271): the session is not verified (a sign-out is pending or could not
+   * be confirmed). Everything on this screen stays visible but inert -- no setting, panel or link can
+   * start an authenticated request -- except Sign out, the designated recovery path.
+   */
+  sessionLocked?: boolean;
   /** Aura Updates V1 -- unread moment-response count (brief section 9: "a
    * subtle unread indicator... a small dot" on the existing Shared Moments
    * entry, NOT a new nav item). Omitted or 0 renders no badge at all. */
@@ -102,6 +108,7 @@ export function YouView({
   onSignOut,
   signingOut = false,
   signOutError = null,
+  sessionLocked = false,
   sharedMomentsUnreadCount,
 }: YouViewProps) {
   // AURA-PREF-01: `/?tab=you&section=availability|work-hours` (from Find a
@@ -143,6 +150,15 @@ export function YouView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
       <PageHeader title="You" subtitle="Your profile and Aura preferences." />
+      {/* I2-R6: inert while the session is not verified (see `sessionLocked`); Sign out below stays live. */}
+      <div
+        data-session-locked={sessionLocked ? 'true' : undefined}
+        aria-disabled={sessionLocked || undefined}
+        onClickCapture={sessionLocked ? blockWhileLocked : undefined}
+        onKeyDownCapture={sessionLocked ? blockActivationKeyWhileLocked : undefined}
+        style={sessionLockedRegionStyle}
+      >
+      <fieldset disabled={sessionLocked} style={sessionLockedFieldsetStyle}>
 
       {/* Profile (brief section 56) -- identity first: avatar, name,
        * location (secondary), email (muted, tertiary). */}
@@ -328,6 +344,9 @@ export function YouView({
         </div>
       </div>
 
+      </fieldset>
+      </div>
+
       {signOutError && (
         <div role="alert" style={{ color: colors.textPrimary, fontSize: 13, marginBottom: spacing.sm, textAlign: 'center' }}>
           {signOutError}
@@ -339,6 +358,17 @@ export function YouView({
     </div>
   );
 }
+
+// I2-R6: capture-phase block for the locked region (covers buttons, links and keyboard activation).
+function blockWhileLocked(event: React.SyntheticEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+function blockActivationKeyWhileLocked(event: React.KeyboardEvent) {
+  if (event.key === 'Enter' || event.key === ' ') blockWhileLocked(event);
+}
+const sessionLockedRegionStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 16 };
+const sessionLockedFieldsetStyle: React.CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 };
 
 const settingsPanelStyle: React.CSSProperties = {
   borderBottom: '1px solid rgba(255, 255, 255, 0.06)',

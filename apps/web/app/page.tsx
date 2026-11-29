@@ -143,6 +143,9 @@ export default function DashboardPage() {
   const authFetch = useMemo(() => createFencedFetch(authFenceRef.current, (input, init) => fetch(input, init)), []);
   // I2-R5: a sign-out failed; until a definitive session check, the bounded session retry below keeps checking.
   const [reverifyAfterSignOut, setReverifyAfterSignOut] = useState(false);
+  // I2-R6 (39271): the lifecycle, mirrored for rendering. Authenticated surfaces are interactive only while 'active'.
+  const [sessionLifecycle, setSessionLifecycle] = useState(authFenceRef.current.lifecycle);
+  useEffect(() => authFenceRef.current.subscribe(() => setSessionLifecycle(authFenceRef.current.lifecycle)), []);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   // Onboarding V1 PR 1 -- Location Trust Foundation: lets the global
   // disclosure banner's action land directly on the already-expanded
@@ -320,10 +323,12 @@ export default function DashboardPage() {
     const requested = new URLSearchParams(window.location.search).get('tab');
     return (VALID_TABS as string[]).includes(requested ?? '') ? (requested as AppTab) : 'home';
   });
-  // I2-R5 (39248 F5): while a sign-out is pending, no other view (and none of its own authenticated
-  // writes) can be opened; the user stays on the sign-out screen until it settles.
+  // I2-R5/R6 (39271): authenticated navigation happens only while the session is verified ('active').
+  // While a sign-out is pending or unverified no other view can be opened -- so no view (Plan, People,
+  // Ask, ...) can mount and dispatch its own requests; the user stays on You with the signed-in
+  // presentation and the designated recovery paths (Sign out, the session re-check).
   const setActiveTab = useCallback<React.Dispatch<React.SetStateAction<AppTab>>>((next) => {
-    if (authFenceRef.current.signingOut) return;
+    if (!authFenceRef.current.usable) return;
     setActiveTabState(next);
   }, []);
   // AURA-MOBILE-01-M2-B/AND-02 -- Android hardware back button: no-op on
@@ -456,10 +461,11 @@ export default function DashboardPage() {
         setOnboardingActive(sessionData.onboardingResolved === false);
       }
 
+      // I2-R6: through the same session boundary as every other authenticated Home request (and the ticket).
       const [logsRes, habitsRes, plansRes] = await Promise.all([
-        fetch('/api/habit-logs'),
-        fetch('/api/habits'),
-        fetch('/api/plans'),
+        authFetch('/api/habit-logs'),
+        authFetch('/api/habits'),
+        authFetch('/api/plans'),
       ]);
       if (!current()) return;
 
@@ -1678,7 +1684,9 @@ export default function DashboardPage() {
       // re-check, so state refreshed during the attempt is current again.
       setSignOutError(SIGN_OUT_FAILED_MESSAGE);
       // I2-R5: authenticated work stays paused until this re-check is definitive (bounded retry below).
+      // I2-R6: each failed sign-out gets the full bounded re-check budget.
       setReverifyAfterSignOut(true);
+      setSessionRetryTick(0);
       loadUserDataAndLogs();
     }
   }, [loadUserDataAndLogs]);
@@ -2216,6 +2224,7 @@ export default function DashboardPage() {
             onOpenSharedMoments={handleOpenMomentsFromYou}
             onSignOut={handleLogout}
             signingOut={signingOut}
+            sessionLocked={sessionLifecycle !== 'active'}
             signOutError={signOutError}
             // Deliberately the MOMENT-only unread count, not the combined
             // Bell badge total (auraUpdates.unreadCount now also folds in

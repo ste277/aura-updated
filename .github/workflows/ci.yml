@@ -985,6 +985,10 @@ jobs:
       # recovery around the session boundary. jsdom; no database.
       - name: Run Home sign-out fencing mounted-page test (AUTH-SESSION-01-I2-R5)
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R5HomeJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2-R6 (39271) -- the client session lifecycle contract and the actual
+      # mounted Home / Plan navigation: unverified sign-out, dispatch race, late rejection, queue integrity.
+      - name: Run session lifecycle contract mounted-page test (AUTH-SESSION-01-I2-R6)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R6LifecycleJsdom.test.ts
       # AURA-AUTH-SESSION-01-I1 R1 (39233) -- controlled-clock tests of the single
       # absolute caller deadline / outcome classification / revoke retry, and the
       # compile-time provisional-vs-committed result contract. No database.

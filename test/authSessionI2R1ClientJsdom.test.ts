@@ -69,7 +69,7 @@ function HomeAuthProbe(props: { expose: (api: { refresh(): Promise<void>; logout
     try {
       outcome = await signOutDurably((u: string, i: unknown) => routeFetch(u, i as never), async () => undefined);
     } finally {
-      fence.current.endSignOut();
+      fence.current.endSignOut(outcome as 'signed_out' | 'failed');
     }
     if (outcome === 'signed_out') {
       setUser(null);
@@ -179,7 +179,8 @@ async function f5() {
   const awaits = (load.match(/\bawait\b/g) ?? []).length;
   const guards = (load.match(/if \(!current\(\)\) return;/g) ?? []).length;
   check('F5-6 app/page.tsx: Home refresh takes a fence ticket and re-checks it after every await', /authFenceRef\.current\.begin\(\)/.test(load) && /if \(ticket === null\) return;/.test(load) && guards >= awaits && awaits >= 4, { awaits, guards });
-  check('F5-7 app/page.tsx: sign-out starts and (in finally) ends the fence', /authFenceRef\.current\.startSignOut\(\)/.test(logout) && /finally\s*{\s*authFenceRef\.current\.endSignOut\((?:outcome)?\)/.test(logout));
+  // I2-R6 (39271): the outcome is mandatory -- an argument-free completion anywhere in the page is rejected.
+  check('F5-7 app/page.tsx: sign-out starts and (in finally) ends the fence WITH its outcome', /authFenceRef\.current\.startSignOut\(\)/.test(logout) && /finally\s*{\s*authFenceRef\.current\.endSignOut\(outcome\);/.test(logout) && !/endSignOut\(\s*\)/.test(page));
 }
 
 // ---------------------------------------------------------------- F6 -------------------
