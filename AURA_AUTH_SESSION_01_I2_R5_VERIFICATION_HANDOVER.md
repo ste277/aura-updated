@@ -83,6 +83,10 @@ This corrects the two remaining 39248 findings, F2 and F5, on PR #407 (reviewed 
 - **Problem:** a queued offline item carries no account. If a different account later signs in on the same browser, the mount-time replay sends the earlier account's items under the new session.
 - **Status:** the behaviour pre-dates I2 and R5 does not change it (no unrelated corrections in R5).
 - **Resolution:** to be coordinated with Android #392 (online-first). The #392 correction is **not** assumed to protect an AUTH-only release. The web queue must be resolved or explicitly re-dispositioned before I2 ships.
+- **#392 coordination (reported by the Android session, not verified here):** #392 R19 disables automatic replay and adds server refusals: an unbound body gets `503 client_upgrade_required` and an account mismatch gets `409 account_mismatch`. It is tested by `rel04R19CrossAccountReplayChromiumDb`. A trial merge with R5 conflicts in 28 files, including the Home replay hunk. Conditions for whichever PR merges second:
+  1. Take #392's Home replay side; no app code POSTs, rewrites or removes `offline_habit_queue`.
+  2. Keep `refuseUnboundWrite` and `refuseAccountMismatch` in `api/habit-logs` together with the I2 session lookup and `SESSION_UNAVAILABLE`, and `authFetch` adds no `X-Aura-Expected-Account` header.
+  3. Run the R19 test, R18 automatic and R3 Q8 on the integrated revision with fresh hosted CI.
 
 ## Recorded separately (not changed in R5)
 
