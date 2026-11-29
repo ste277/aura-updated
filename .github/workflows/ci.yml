@@ -1090,6 +1090,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R19RetiredEvidence.test.ts
+      - name: Run REL-04 R20 retired evidence identity test (jsdom; fingerprint collisions, canonical-content deduplication, permutations, discard, negative controls N17-N19)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R20EvidenceIdentity.test.ts
       - name: Run REL-04 R3-head (b323d2a) reproduction test
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
@@ -1351,6 +1355,10 @@ jobs:
         env:
           REL04_SKIP_BUILD: '1'
         run: npx ts-node test/rel04R19CrossAccountReplayChromiumDb.test.ts
+      - name: Run REL-04 R20 retired evidence identity test (production build, real Chromium, PostgreSQL; colliding retired entries in every order, identical copies, unrelated Save)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R20EvidenceIdentityChromiumDb.test.ts
   web-build:
     name: Next.js production build
     runs-on: ubuntu-latest

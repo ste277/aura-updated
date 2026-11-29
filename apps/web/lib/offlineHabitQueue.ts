@@ -151,14 +151,30 @@ export interface QueueRecord {
  */
 export interface QuarantinedSource { key: string; raw: string; entries: number; crids: string[]; unidentified: number; blocked: string[]; payloads?: Record<string, string>; /** R14: entries that name NO request id (unparseable / id-less): they may hold any request -- physical absence can never be concluded while they exist. */ unattributable?: number; /** R18/R19: EVERY entry of the source as evidence (one item per entry, never collapsed): its request id when it resolves (null: unattributable), its candidate ids, its activity intent (null: none readable), its canonical payload when complete, and a content fingerprint (order-independent identity). */ intents?: Array<RetiredEvidence> }
 /** R19 (39266 G12): one retired entry as decision evidence. */
-export interface RetiredEvidence { crid: string | null; candidates: string[]; intent: RecoveryIntent | null; payload: string | null; fp: string }
-/** R19: an order-independent fingerprint of a stored value (FNV-1a over its JSON; identical entries are the same evidence). */
-function fingerprint(v: unknown): string {
-  let json: string; try { json = JSON.stringify(v) ?? String(v); } catch { json = String(v); }
-  let h = 0x811c9dc5;
-  for (let i = 0; i < json.length; i++) { h ^= json.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return h.toString(16).padStart(8, '0') + json.length.toString(16);
+export interface RetiredEvidence { crid: string | null; candidates: string[]; intent: RecoveryIntent | null; payload: string | null; /** R20: the entry's canonical content -- its IDENTITY (two entries are the same evidence only when equal) */ canon: string; /** R20: an index into the evidence (FNV-1a of `canon`); it never establishes equality */ fp: string }
+/**
+ * R20 (39268 G10): the canonical content of one stored entry -- object keys sorted at every depth, arrays in order;
+ * an unparseable value is represented by its raw text. Equal canonical content is the ONLY ground for treating two
+ * entries as the same evidence.
+ */
+function canonicalContent(v: unknown, raw?: string): string {
+  if (v === undefined) return 'raw:' + (raw ?? '');
+  const walk = (x: unknown): string => {
+    if (Array.isArray(x)) return '[' + x.map(walk).join(',') + ']';
+    if (x && typeof x === 'object') return '{' + Object.keys(x as object).sort().map((k) => JSON.stringify(k) + ':' + walk((x as Record<string, unknown>)[k])).join(',') + '}';
+    return JSON.stringify(x) ?? 'null';
+  };
+  try { return 'json:' + walk(v); } catch { return 'raw:' + (raw ?? String(v)); }
 }
+/** R19/R20: a 32-bit index over canonical content (FNV-1a + length). Collisions are expected; identity is `canon`. */
+function fingerprint(canon: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < canon.length; i++) { h ^= canon.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0') + canon.length.toString(16);
+}
+/** R20: test seam -- the same two functions the decision uses (tests build deliberate fingerprint collisions with them). */
+export const __retiredEvidenceIdentityForTests = { canonicalContent: (v: unknown, raw?: string) => canonicalContent(v, raw), fingerprint: (canon: string) => fingerprint(canon) };
+const evidenceOfEntry = (e: Omit<RetiredEvidence, 'canon' | 'fp'>, v: unknown, raw?: string): RetiredEvidence => { const canon = canonicalContent(v, raw); return { ...e, canon, fp: fingerprint(canon) }; };
 
 export type QueueRead =
   | {
@@ -562,7 +578,7 @@ function inspectQuarantine(owner: string): Quarantine {
       for (const v of values) {
         const id = resolveIdentity(owner, owner, outer, v, partial);
         const identified = id.kind === 'valid' || id.kind === 'damaged';
-        intents.push({ crid: identified ? id.crid : null, candidates: id.candidates, intent: intentOf(v), payload: identified && isQueuedHabitLog(v) && v.clientRequestId === id.crid ? canonicalPayload(v) : null, fp: fingerprint(v) });
+        intents.push(evidenceOfEntry({ crid: identified ? id.crid : null, candidates: id.candidates, intent: intentOf(v), payload: identified && isQueuedHabitLog(v) && v.clientRequestId === id.crid ? canonicalPayload(v) : null }, v, values.length === 1 ? raw : undefined));
         for (const c of id.candidates) blocked.add(c);
         if (id.kind === 'valid' || id.kind === 'damaged') { crids.add(id.crid!); if (isQueuedHabitLog(v) && v.clientRequestId === id.crid) payloads[id.crid!] = canonicalPayload(v); }
         else { unidentified++; if (id.candidates.length === 0) unattributable++; }
@@ -594,7 +610,7 @@ function inspectQuarantine(owner: string): Quarantine {
         const i = rest.lastIndexOf(':');
         const variants = [rest, rest.replace(/:+$/, ''), i > 0 ? rest.slice(0, i) : ''].filter(nonEmptyId);
         const blockedIds = [...new Set([...variants, ...nested])];
-        sources.push({ key, raw, entries: 1, crids: [], unidentified: 1, blocked: blockedIds, payloads: {}, intents: [{ crid: null, candidates: blockedIds, intent: intentOf(v), payload: null, fp: fingerprint(v) }] });
+        sources.push({ key, raw, entries: 1, crids: [], unidentified: 1, blocked: blockedIds, payloads: {}, intents: [evidenceOfEntry({ crid: null, candidates: blockedIds, intent: intentOf(v), payload: null }, v, raw)] });
       }
     }
     return { state: 'ok', sources, crids: new Set(sources.flatMap((x) => x.blocked)), identified: new Set(sources.flatMap((x) => x.crids)), opaque };
@@ -947,11 +963,16 @@ async function decideOperations(st: Stores, owner: string, q: Extract<Quarantine
       if (id.crid || (id.candidates.length > 0 && id.candidates.every((c) => crids.has(c)))) continue;
       unattributed(`record:${r.recordId}`, intentOf(r.item), typeof r.queuedAt === 'number' ? r.queuedAt : 0, id.candidates);
     }
-    // R19 (39266 G12): ONE item per retired entry (keyed by its source and content), so several unattributed entries in
-    // one array stay distinct and their order is irrelevant.
-    for (const src of q.sources) for (const x of src.intents ?? []) {
-      if (x.crid !== null || (x.candidates.length > 0 && x.candidates.every((c) => crids.has(c)))) continue; // represented by every id it names
-      unattributed(`retired:${src.key}#${x.fp}`, x.intent, 0, x.candidates);
+    // R19 (39266 G12) / R20 (39268 G10): ONE item per DISTINCT retired entry. The fingerprint only indexes a bucket;
+    // inside it, entries are the same evidence only when their canonical content is EQUAL, and distinct contents get
+    // a rank from their sorted canonical order -- so a fingerprint collision never merges or overwrites evidence, and
+    // neither the array order nor the insertion order changes any item.
+    for (const src of q.sources) {
+      const buckets = new Map<string, string[]>();
+      const pending = (src.intents ?? []).filter((x) => !(x.crid !== null || (x.candidates.length > 0 && x.candidates.every((c) => crids.has(c))))); // represented by every id it names
+      for (const x of pending) { const b = buckets.get(x.fp) ?? []; if (!b.includes(x.canon)) b.push(x.canon); buckets.set(x.fp, b); }
+      for (const b of buckets.values()) b.sort();
+      for (const x of pending) unattributed(`retired:${src.key}#${x.fp}.${buckets.get(x.fp)!.indexOf(x.canon)}`, x.intent, 0, x.candidates);
     }
   }
   return out;
@@ -1530,7 +1551,8 @@ export async function discardOwned(owner: string, snap: DiscardSnapshot, { tab }
         const sent = Boolean(await asPromise(st.dispatches.get(key))) || Boolean(prior?.possiblySent);
         const payloads = new Set<string>();
         for (const r of mine) if (isQueuedHabitLog(r.item)) payloads.add(canonicalPayload(r.item));
-        for (const src of sources) if (src.payloads?.[crid]) payloads.add(src.payloads[crid]);
+        // R20: every entry's own payload (never one per id: two retired bodies under one id must not read as one)
+        for (const src of sources) { for (const x of src.intents ?? []) if (x.crid === crid && x.payload !== null) payloads.add(x.payload); if (!src.intents && src.payloads?.[crid]) payloads.add(src.payloads[crid]); }
         for (const r of mine) await asPromise(st.records.delete(r.recordId));
         await writeDecision(st, owner, crid, payloads.size === 1 ? [...payloads][0] : null, 'discarded', now, sent);
         // The dispatch mark stays while ANY copy still names this request (e.g. a preserved contradictory copy).

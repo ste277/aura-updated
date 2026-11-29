@@ -157,7 +157,7 @@ async function main() {
 
   // ================================================================ negative controls: restore each original defect
   {
-    const collapse = mutant('N14-collapse-per-storage-key', 'q', [['      unattributed(`retired:${src.key}#${x.fp}`, x.intent, 0, x.candidates);', '      unattributed(`retired:${src.key}`, x.intent, 0, x.candidates);']]);
+    const collapse = mutant('N14-collapse-per-storage-key', 'q', [['      for (const x of pending) unattributed(`retired:${src.key}#${x.fp}.${buckets.get(x.fp)!.indexOf(x.canon)}`, x.intent, 0, x.candidates);', '      for (const x of pending) unattributed(`retired:${src.key}`, x.intent, 0, x.candidates);']] /* R20: re-pointed at the R20 line */);
     await fresh();
     const s = await tab(collapse);
     await committedElsewhere(s, 'n14');
@@ -192,7 +192,7 @@ async function main() {
       return { k: k.status, nested: nRes.status, sent: sent.kind, posts: posts() - p0, records: (await queueDump()).records.length };
     };
     const cur = await fenced(CUR);
-    const loose = await fenced(mutant('N16-one-candidate-represents-all', 'q', [["      if (x.crid !== null || (x.candidates.length > 0 && x.candidates.every((c) => crids.has(c)))) continue;", "      if (x.crid !== null || x.candidates.some((c) => crids.has(c))) continue;"]]));
+    const loose = await fenced(mutant('N16-one-candidate-represents-all', 'q', [["(src.intents ?? []).filter((x) => !(x.crid !== null || (x.candidates.length > 0 && x.candidates.every((c) => crids.has(c)))));", "(src.intents ?? []).filter((x) => !(x.crid !== null || x.candidates.some((c) => crids.has(c))));"]] /* R20: re-pointed at the R20 line */));
     console.log('FENCE', JSON.stringify({ cur, loose }));
     check(`every candidate of a contradictory retired entry stays fenced: beside a discard of the key's id, neither the key's id (${cur.k}) nor the value's id (${cur.nested}) can be queued, and nothing is sent (${cur.sent}; 0 POSTs, 0 records)`, cur.k === 'conflict' && cur.nested === 'paused' && cur.posts === 0 && cur.records === 0);
     check(`N16 treating an entry as represented by ONE of its candidate ids is detected: the other id is queued (${loose.nested})`, loose.nested === 'stored');
@@ -352,7 +352,7 @@ async function main() {
   // ================================================================ source: one per-entry key, no terminal concealment
   {
     const q = src('offlineHabitQueue.ts');
-    const perEntry = /unattributed\(`retired:\$\{src\.key\}#\$\{x\.fp\}`/.test(q) && !/unattributed\(`retired:\$\{src\.key\}`/.test(q);
+    const perEntry = /unattributed\(`retired:\$\{src\.key\}#\$\{x\.fp\}\.\$\{buckets\.get\(x\.fp\)!\.indexOf\(x\.canon\)\}`/.test(q) /* R20: per DISTINCT entry */ && !/unattributed\(`retired:\$\{src\.key\}`/.test(q);
     const noConceal = /const unaccounted = live\.some\(\(r\) => fact\.payload === null \|\| canonicalPayload\(r\.item\) !== fact\.payload\) \|\| blockedRecords\.length > 0 \|\| retired\.length > 0 \|\| q\.opaque;/.test(q) && !/concealed/.test(q);
     check(`source: retired evidence is keyed per entry (${perEntry}); a terminal fact accounts only for live copies with its exact payload (${noConceal})`, perEntry && noConceal);
   }
