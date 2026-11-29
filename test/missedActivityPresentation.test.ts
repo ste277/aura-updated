@@ -107,7 +107,7 @@ async function main() {
   // 6. Independent expansion controls -- two distinct state variables in
   // source, and toggling one leaves the other's visible set unchanged.
   // ============================================================
-  check('6. showAllPlans and showAllMissed are two distinct useState calls (no shared/combined flag)', /const \[showAllPlans, setShowAllPlans\] = useState\(false\)/.test(stripped) && /const \[showAllMissed, setShowAllMissed\] = useState\(false\)/.test(stripped));
+  check('6. showAllPlans and showAllMissed are two distinct useState calls (no shared/combined flag)', /const \[showAllPlans, setShowAllPlans\] = useSessionState\(false\)/.test(stripped) && /const \[showAllMissed, setShowAllMissed\] = useSessionState\(false\)/.test(stripped) /* I2-R9: session-bound state */);
   const future = plan('f1', iso(istToUtc(2026, 10, 20, 20, 0)), iso(istToUtc(2026, 10, 20, 20, 30)));
   const bothCollapsed = planTabSections([...missed3, future], NOW, false, false);
   const onlyMissedExpanded = planTabSections([...missed3, future], NOW, false, true);
@@ -134,9 +134,9 @@ async function main() {
   // ============================================================
   check('11. Logging a missed activity reuses the existing handleLogPlan (same function the Upcoming card itself uses, not a second log path)', /onLog=\{\(\) => handleLogPlan\(plan\)\}/.test(missedCallSite));
   check('11. A logged plan (status LOGGED) naturally drops out of the missed collection via the unchanged isMissedPlan check (no separate removal bookkeeping)', !isMissedPlan({ status: 'LOGGED', plannedStartAt: plan('x', iso(istToUtc(2026, 10, 9, 7, 0)), iso(istToUtc(2026, 10, 9, 7, 20))).plannedStartAt, plannedEndAt: iso(istToUtc(2026, 10, 9, 7, 20)) }, NOW));
-  check('12. Skipping reuses POST /api/plans/[planId]/skip verbatim (the existing skipPlannedActivity route), not a new endpoint', /\bapiFetch\(`\/api\/plans\/\$\{plan\.id\}\/skip`, \{ method: 'POST' \}\)/.test(strip(read('../apps/web/components/PlanWithAuraView.tsx'))));
+  check('12. Skipping reuses POST /api/plans/[planId]/skip verbatim (the existing skipPlannedActivity route), not a new endpoint', /classifyFetchWrite\(apiFetch, `\/api\/plans\/\$\{plan\.id\}\/skip`, \{ method: 'POST' \}\)/.test(strip(read('../apps/web/components/PlanWithAuraView.tsx'))));
   check('12. A skipped plan (status SKIPPED) naturally drops out of the missed collection the same way', !isMissedPlan({ status: 'SKIPPED', plannedStartAt: iso(istToUtc(2026, 10, 9, 7, 0)), plannedEndAt: iso(istToUtc(2026, 10, 9, 7, 20)) }, NOW));
-  check('12. handleSkipPlan introduces no new status and no goal/HabitLog field -- it only threads the server\'s own returned plan through the existing mapPlanRow', /const handleSkipPlan = async[\s\S]{0,600}mapPlanRow\(result\.plan, timezone\)/.test(stripped) && !/handleSkipPlan[\s\S]{0,800}(goalId|GoalActivity|HabitLog)/.test(stripped));
+  check('12. handleSkipPlan introduces no new status and no goal/HabitLog field -- it only threads the server\'s own returned plan through the existing mapPlanRow', /const handleSkipPlan = async[\s\S]{0,1400}mapPlanRow\(result\.plan, timezone\)/.test(stripped) /* I2-R9: the classified-outcome branches precede it */ && !/handleSkipPlan[\s\S]{0,800}(goalId|GoalActivity|HabitLog)/.test(stripped));
   // AURA DR4-F1 superseded this check's original scope pin (at DR4-E2 time,
   // reschedule was still the old save-new + DELETE-old flow with no Move/
   // lineage). DR4-F1 deliberately moved the Plan tab's reschedule flow onto
@@ -197,7 +197,7 @@ async function main() {
   // ============================================================
   const skipAllBlock = stripped.slice(stripped.indexOf('const handleSkipAllMissed'), stripped.indexOf('const handleFindTime'));
   check('HPG4-2. the eligible set is recomputed fresh from savedPlans/isMissedPlan at click time, never read from the missedPlans memo (which only recomputes when savedPlans itself changes, and could otherwise go stale purely from the clock advancing)', /savedPlans\.filter\(\(plan\) => isMissedPlan\(plan\)\)/.test(skipAllBlock) && !/missedPlans\.filter|visibleMissedPlans\.filter/.test(skipAllBlock));
-  check('HPG4-2. the bulk action calls the EXACT same POST /api/plans/[id]/skip route handleSkipPlan uses -- no new endpoint, no second mutation', (skipAllBlock.match(/\bapiFetch\(`\/api\/plans\/\$\{plan\.id\}\/skip`, \{ method: 'POST' \}\)/g) ?? []).length === 1);
+  check('HPG4-2. the bulk action calls the EXACT same POST /api/plans/[id]/skip route handleSkipPlan uses -- no new endpoint, no second mutation', (skipAllBlock.match(/classifyFetchWrite\(apiFetch, `\/api\/plans\/\$\{plan\.id\}\/skip`, \{ method: 'POST' \}\)/g) ?? []).length === 1);
   check('HPG4-2. a second run cannot start while one is active: a synchronous ref is checked before any state write or await, same idiom as Home\'s own guard', /if \(skipAllMissedRunningRef\.current\) return;/.test(skipAllBlock) && /skipAllMissedRunningRef\.current = true;/.test(skipAllBlock));
   check('HPG4-2. each item is tracked through the EXISTING planActionStates busy map (the same one MissedActivityCard\'s actionState prop already reads) -- not a new busy-tracking mechanism', /setPlanActionStates\(\(states\) => \(\{ \.\.\.states, \[plan\.id\]: 'SKIPPING' \}\)\)/.test(skipAllBlock));
   check('HPG4-2. success/failure are counted independently per item (partial success is representable), never a single all-or-nothing boolean', /return 'SKIPPED';/.test(skipAllBlock) && /return 'FAILED';/.test(skipAllBlock) && /succeeded: number; failed: number/.test(stripped));
@@ -255,7 +255,7 @@ async function main() {
   check('72. Plan tab: an already-busy item (e.g. an individual Skip/Done/Move already in flight on it via planActionStates) is collected as BUSY and never attempted', JSON.stringify(busyPlan) === JSON.stringify(['SKIPPED', 'BUSY']) && busyPlanCalls.join() === 'p1');
   check(
     '73. the success return is reachable only after the real fetch response is confirmed ok (if (!res.ok) throw) and the result is parsed from the real response body -- never a hardcoded success regardless of what the server actually returned; unit-testing collectSkipAllOutcomes in isolation (checks 69-72 above) cannot catch a per-item callback that ignores res.ok and claims success unconditionally, which is the precise caller-side wiring bug an independent review\'s own Control B demonstrated on Home and applies equally here',
-    /if \(!res\.ok\) throw new Error\('Unable to skip plan\.'\);\s*const result = await res\.json\(\);\s*const updated = mapPlanRow\(result\.plan, timezone\);\s*setSavedPlans\(\(plans\) => plans\.map\(\(item\) => item\.id === plan\.id \? updated : item\)\);\s*return 'SKIPPED';/.test(skipAllBlock)
+    /* I2-R9: classified outcomes -- SKIPPED only after a CONFIRMED 2xx, parsed from the real response */ /if \(outcome\.kind === 'not_dispatched'\) return 'NOT_SENT';\s*if \(outcome\.kind === 'unconfirmed'\) return 'UNCONFIRMED';\s*if \(outcome\.kind === 'confirmed_failure'\) return 'FAILED';\s*try \{\s*const result = await outcome\.response\.json\(\);\s*const updated = mapPlanRow\(result\.plan, timezone\);\s*setSavedPlans\(\(plans\) => plans\.map\(\(item\) => item\.id === plan\.id \? updated : item\)\);[\s\S]{0,200}?return 'SKIPPED';/.test(skipAllBlock)
   );
 
   // ============================================================

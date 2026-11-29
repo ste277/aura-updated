@@ -378,6 +378,19 @@ function getHorizonHelper(horizon: PlanningHorizon, timezone?: string): string {
  * what each option does.
  */
 
+/**
+ * I2-R9 (39280): the bulk-skip notice when some items are UNCONFIRMED (sent, no definitive answer) or
+ * NOT SENT -- never reported as failed. Null when every outcome is definitive (the existing texts apply).
+ */
+function skipAllUnresolvedText(n: { succeeded: number; failed: number; unconfirmed?: number; notSent?: number }): string | null {
+  if (!n.unconfirmed && !n.notSent) return null;
+  const parts = [`Skipped ${n.succeeded}.`];
+  if (n.unconfirmed) parts.push(`Couldn't confirm ${n.unconfirmed}; check before trying again.`);
+  if (n.notSent) parts.push(`${n.notSent} not sent.`);
+  if (n.failed) parts.push(`${n.failed} failed.`);
+  return parts.join(' ');
+}
+
 /** I2-R9: a confirmed Plan write whose body could not be shown because the session ended. */
 const PLAN_CONFIRMED_NOT_SHOWN = 'Done. You were signed out before Aura could show the update.';
 
@@ -2515,13 +2528,11 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 // own alert-vs-status convention); success and
                 // partial-success stay role="status", unchanged.
                 <span role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.meta, color: colors.textMuted }}>
-                  {skipAllMissedNotice.unconfirmed || skipAllMissedNotice.notSent
-                    ? `Skipped ${skipAllMissedNotice.succeeded}. ${skipAllMissedNotice.unconfirmed ? `Couldn't confirm ${skipAllMissedNotice.unconfirmed}. ` : ''}${skipAllMissedNotice.notSent ? `${skipAllMissedNotice.notSent} not sent. ` : ''}${skipAllMissedNotice.failed ? `${skipAllMissedNotice.failed} failed.` : ''}`.trim()
-                    : skipAllMissedNotice.failed === 0
+                  {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
                     ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
                     : skipAllMissedNotice.succeeded === 0
                       ? "Couldn't skip those. Try again."
-                      : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`}
+                      : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
                 </span>
               )}
             </div>

@@ -181,10 +181,10 @@ function main() {
   // ============================================================
   {
     const pageSrc = read('apps/web/app/page.tsx');
-    const handoffStateLine = pageSrc.match(/const \[pendingAskAuraHandoff, setPendingAskAuraHandoff\] = useState[^;]*;/)?.[0] ?? '';
+    const handoffStateLine = pageSrc.match(/const \[pendingAskAuraHandoff, setPendingAskAuraHandoff\] = useSessionState[^;]*;/) /* I2-R9: session-bound in-memory state */?.[0] ?? '';
     check(
       '12. [STRUCTURAL + REASONED] pendingAskAuraHandoff is plain in-memory useState with no persistence call anywhere near it (localStorage/sessionStorage/cookie) -- a refresh naturally discards it, nothing to replay',
-      /useState<AskAuraHandoffRequest \| null>\(null\)/.test(handoffStateLine) && !/localStorage|sessionStorage|document\.cookie/.test(pageSrc.slice(pageSrc.indexOf('pendingAskAuraHandoff') - 200, pageSrc.indexOf('pendingAskAuraHandoff') + 400))
+      /useSessionState<AskAuraHandoffRequest \| null>\(null\)/.test(handoffStateLine) && !/localStorage|sessionStorage|document\.cookie/.test(pageSrc.slice(pageSrc.indexOf('pendingAskAuraHandoff') - 200, pageSrc.indexOf('pendingAskAuraHandoff') + 400))
     );
   }
 
