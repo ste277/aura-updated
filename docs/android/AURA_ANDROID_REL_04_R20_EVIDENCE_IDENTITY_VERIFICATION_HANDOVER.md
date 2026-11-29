@@ -9,7 +9,8 @@
 | Reviewed R19 head (39268) | `9b8fc4c9980971f395e0c191d3f106ae864a9544` (integration `b0011de`) |
 | R19 implementation (vendored as the negative control) | `111cd4ef0789f30e50f3036e3a4e160d8eb7a5a5` |
 | **R20 implementation** | `0f3b12d3` |
-| Housekeeping (R16 logs removed, reused-DB note corrected) | `a928de1d` |
+| Housekeeping | the R16 log removal is **in `0f3b12d3`** (the deletions were already staged when it was committed); `a928de1d` holds only the R19 handover's reused-DB correction. Both commit messages are kept as written (no rewrite). |
+| R20 handover and evidence | `1751b566` |
 | Main | `3a5a571207927053f526bc95ec61911b28ceba31` (unchanged since R19; no merge needed) |
 
 Runtime delta: **`apps/web/lib/offlineHabitQueue.ts` only.** There is no server, API, PostgreSQL schema, IndexedDB schema, service-worker, page or component change.
@@ -99,9 +100,22 @@ Local results are on `a928de1d` (clean tree; PostgreSQL 16 with a fresh database
 
 **Real-path baseline note.** The R20 Chromium suite was first run by mistake with `REL04_SKIP_BUILD=1` against the build left from the R19 baseline. In that run W failed in the forward order (sent 1, 2 rows) and passed in reverse; the C/D cases passed because R20's colliding titles do not collide under R19's fingerprint. After a rebuild on R20, all 7 checks pass. That run's full log was overwritten. The recorded W line is in `baseline-r19-9b8fc4c/README.md`, and the reviewer's unchanged browser probe on the same R19 build is preserved in full.
 
+### 6.1 Hosted CI
+
+**Run 46237659732, attempt 1, on head `1751b566`: 9/9 success.** Vercel and Preview Comments also pass. Every job checked out integration `b630a93` (main `3a5a571` + `1751b566`), whose tree equals the head tree. Main is unchanged at `3a5a571`.
+
+| Job | Result |
+|---|---|
+| Ephemeris / panchang (math-core) | success. R20 jsdom: 23 checks passed (the 4 fixture-provenance checks skip in the shallow clone and pass locally). R19 jsdom: 13 passed (4 skipped likewise). |
+| REL-04 Next.js app rendering | success. **R20 Chromium + PostgreSQL 7/7**, R19 cross-account 11/11, R19 retired 7/7, R18 7/7 and the R15–R17 suites. |
+| Day Constructor acceptance DB | success, including both weekly suites |
+| REL-04 Chromium multi-tab, Database migration validation, Next.js production build, MCP Server, MCP Server (Node 20), Palmistry G5 | success |
+
+No reruns. Off-repo archive: `~/Desktop/Claude/AuraEvidence/REL-04-R20-CI-46237659732/` (9 job logs, `run.json`, `SHA256SUMS`).
+
 ## 7. Repository housekeeping (39268)
 
-- `docs/android/evidence/rel04-r16/integration/local-db-e94a863/` (87 files) and `local-math-core-e94a863/` (273 files) were added by mistake in `9b8fc4c`. They were removed from the branch in `a928de1d`.
+- `docs/android/evidence/rel04-r16/integration/local-db-e94a863/` (87 files) and `local-math-core-e94a863/` (273 files) were added by mistake in `9b8fc4c`. They were removed from the branch in `0f3b12d3` (see §1).
   - They are preserved byte-identically off-repo, with a checksum manifest, at `~/Desktop/Claude/AuraEvidence/REL-04-R16-local-e94a863/` (360 files).
   - The R16 manifest (`rel04-r16/SHA256SUMS`) still verifies. No other evidence was removed.
 - **Reused-database sweep (R19 §6.1), corrected:**
