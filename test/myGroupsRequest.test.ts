@@ -170,6 +170,26 @@ const membersRouteSrc = read('apps/web/app/api/groups/[groupId]/members/route.ts
 check('7m. both id routes reject a malformed group id right after the session check, before any database call',
   (groupRouteSrc.match(/if \(!isCanonicalId\(params\.groupId\)\) return notFound\(\);/g) ?? []).length === 3 && /if \(!isCanonicalId\(params\.groupId\)\) return NextResponse\.json\(\{ error: 'Group not found\.' \}, \{ status: 404 \}\);/.test(membersRouteSrc)
   && [groupRouteSrc, membersRouteSrc].every((src) => [...src.matchAll(/if \(!session\)[^\n]*\n[^\n]*\n([^\n]*)\n([^\n]*)/g)].every((m) => /isCanonicalId/.test(m[1]))));
+// ---------------- 9. R1 refinements: noncharacters in every plane; no invisible-only names ----------------
+{
+  const { isNoncharacter } = require('../apps/web/lib/peopleGroupRequest');
+  const nonchars: number[] = [];
+  for (let cp = 0; cp <= 0x10ffff; cp++) if (isNoncharacter(cp)) nonchars.push(cp);
+  const expected = [...Array.from({ length: 32 }, (_, i) => 0xfdd0 + i), ...Array.from({ length: 17 }, (_, pl) => [pl * 0x10000 + 0xfffe, pl * 0x10000 + 0xffff]).flat()].sort((a, b) => a - b);
+  check('9a. exactly the 66 Unicode noncharacters are classified (U+FDD0-FDEF + U+nFFFE/nFFFF, planes 0-16)', nonchars.length === 66 && JSON.stringify(nonchars) === JSON.stringify(expected), nonchars.length);
+  const rejectedAll = expected.every((cp) => !nm(`Fam${String.fromCodePoint(cp)}ily`).ok);
+  check('9b. every one of the 66 noncharacters is rejected inside a name (incl. U+1FFFF, U+10FFFE, U+10FFFF)', rejectedAll && !nm('Fam\u{1FFFF}ily').ok && !nm('Fam\u{10FFFE}').ok && !nm('\u{10FFFF}').ok);
+  check('9c. neighbours of noncharacters stay allowed (U+FDCF, U+FDF0, U+1FFFD, U+20000)', ['\uFDCF', '\uFDF0', '\u{1FFFD}', '\u{20000}'].every((c) => nm(`Fam${c}ily`).ok));
+  const invisibleOnly = ['\u0301', '\u0301\u0308', '\u0bcd', '\u200d', '\u200c', '\u200d\u200c', '\ufe0f', '\u034f', '\u3164', '\u115f\u1160', '\uffa0', '\u2800', ' \u0301 ', '\u20dd', '\u{E0100}'];
+  check('9d. names made ONLY of combining marks or invisible characters are rejected (marks, ZWJ/ZWNJ, VS16, CGJ, Hangul fillers, Braille blank, enclosing mark)',
+    invisibleOnly.every((v) => { const r: any = nm(v); return !r.ok && /visible|name/.test(r.error); }), invisibleOnly.map((v) => [v.codePointAt(0)!.toString(16), nm(v).ok]));
+  const keep = ['Équipe', 'E\u0301quipe', 'குடும்பம்', 'می\u200cخواهم', '👨\u200d👩\u200d👧', 'Love \u2764\ufe0f', '🇮🇳', 'A\u0301', '1', '★', '\u0915\u094d\u0937'];
+  check('9e. names with at least one visible character stay allowed (marks, ZWNJ, ZWJ, VS16 inside a name)', keep.every((v) => nm(v).ok), keep.map((v) => nm(v).ok));
+  check('9f. the other policy decisions are unchanged: tag-sequence flags and LRM/RLM still rejected; unassigned code points still allowed',
+    !nm('\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}').ok && !nm('Fam\u200eily').ok && !nm('Fam\u200fily').ok && nm('Fam\u0378ily').ok);
+  check('9g. invisible-only rejection also applies to PATCH', !parsePeopleGroupPatch({ name: '\u200d' }).ok && !parsePeopleGroupPatch({ name: '\u0301' }).ok && parsePeopleGroupPatch({ name: 'A\u0301' }).ok);
+}
+
 // ---------------- 8. R1 (63004) F1: export contract ----------------
 const exportFn = dbSrc.slice(dbSrc.indexOf('export function toPeopleGroupsExportPayload'), dbSrc.indexOf('export function toPeopleGroupsExportPayload') + 600);
 check('8a. export payload is allow-listed to exactly {name, kind, members: [personName]} (no spread, no ids, no timestamps)',

@@ -55,18 +55,41 @@ const UNKNOWN_FIELD = 'The request contains a field that is not supported.';
 
 /** Characters a group name may not contain (R1 F2): control characters
  * (C0, DEL, C1 -- tab / newline / carriage return are whitespace and are
- * collapsed first), lone surrogates, private-use characters, the Unicode
- * noncharacters, and invisible format characters EXCEPT zero-width
- * non-joiner / joiner (U+200C / U+200D), which Indic and Perso-Arabic
- * scripts and emoji sequences need. Letters, marks, digits, punctuation,
- * symbols and emoji of every script stay allowed. */
-const UNSUPPORTED_NAME_CHARS = /[\p{Cc}\p{Cs}\p{Co}\uFDD0-\uFDEF\uFFFE\uFFFF]|(?![\u200C\u200D])\p{Cf}/u;
+ * collapsed first), lone surrogates, private-use characters, and invisible
+ * format characters EXCEPT zero-width non-joiner / joiner (U+200C / U+200D),
+ * which Indic and Perso-Arabic scripts and emoji sequences need. Letters,
+ * marks, digits, punctuation, symbols and emoji of every script stay
+ * allowed. Noncharacters are checked separately (isNoncharacter). */
+const UNSUPPORTED_NAME_CHARS = /[\p{Cc}\p{Cs}\p{Co}]|(?![\u200C\u200D])\p{Cf}/u;
+
+/** R1 refinement (63005 prep): the 66 Unicode noncharacters, in EVERY plane
+ * -- U+FDD0..U+FDEF, and U+nFFFE / U+nFFFF for planes 0..16 (the last two
+ * code points of each plane). A fixed arithmetic definition (Unicode
+ * Chapter 23.7), so it never depends on the Node.js Unicode version. */
+export function isNoncharacter(codePoint: number): boolean {
+  return (codePoint >= 0xfdd0 && codePoint <= 0xfdef) || (codePoint & 0xfffe) === 0xfffe;
+}
+
+/** R1 refinement: a character that shows nothing on its own -- combining
+ * marks (Mn / Mc / Me), default-ignorable code points (ZWJ, ZWNJ, variation
+ * selectors, combining grapheme joiner, Hangul fillers U+115F / U+1160 /
+ * U+3164 / U+FFA0, ...), white space, and the Braille blank U+2800. A name
+ * made ONLY of these is rejected; inside a name they stay allowed (a
+ * combining accent, ZWNJ in Persian, a ZWJ emoji sequence). */
+const INVISIBLE_ON_ITS_OWN = /^[\p{M}\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800]$/u;
+
+function hasVisibleCharacter(name: string): boolean {
+  for (const ch of name) if (!INVISIBLE_ON_ITS_OWN.test(ch)) return true;
+  return false;
+}
 
 export function normalizePeopleGroupName(raw: unknown): Result<string> {
   if (typeof raw !== 'string') return fail('Give the group a name.');
   if (UNSUPPORTED_NAME_CHARS.test(raw.replace(/[\t\n\r]/g, ' '))) return fail('The group name contains characters that are not allowed.');
+  for (const ch of raw) if (isNoncharacter(ch.codePointAt(0)!)) return fail('The group name contains characters that are not allowed.');
   const name = raw.normalize('NFC').replace(/\s+/g, ' ').trim();
   if (name.length === 0) return fail('Give the group a name.');
+  if (!hasVisibleCharacter(name)) return fail('Give the group a name with at least one visible letter, number or symbol.');
   if (Array.from(name).length > PEOPLE_GROUP_NAME_MAX) return fail(`Keep the group name to ${PEOPLE_GROUP_NAME_MAX} characters or fewer.`);
   return { ok: true, value: name };
 }
