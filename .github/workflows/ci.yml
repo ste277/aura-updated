@@ -1347,6 +1347,10 @@ jobs:
         env:
           REL04_SKIP_BUILD: '1'
         run: npx ts-node test/rel04R19RetiredEvidenceChromiumDb.test.ts
+      - name: Run REL-04 R19 cross-account replay test (production build, real Chromium, PostgreSQL; unscoped REL-05 legacy queue + account A operation, account B in the same browser, server binding refusals, negative control)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R19CrossAccountReplayChromiumDb.test.ts
   web-build:
     name: Next.js production build
     runs-on: ubuntu-latest

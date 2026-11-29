@@ -104,3 +104,35 @@ Hosted CI: see §6.1 (added after the run). Because of CI-DEBT-13, the DB job ca
 - A conflicting or unattributed operation is never sent and is not resolved by Check again (read-only). The user can log a separate activity or discard at sign-out. Retired-format entries remain quarantined and discard-only.
 - **39243 stays OPEN**: rollback allowlist, writer-free origin, account-scoped unreadable-v2 recovery, physical Android acceptance.
 - No merge, deployment, migration or activation. Auto-merge and Auto-fix are off. Production remains REL-05 `dpl_x9NB8` (`a39f398`).
+
+## 8. AUTH #407 coordination — unscoped offline queue, cross-account replay
+
+**Risk, as AUTH I2-R5 records it (owner-approved release blocker):** an entry in the pre-REL-04 unscoped queue (`localStorage['offline_habit_queue']`) carries no account. On `main` and on the I2-R5 head (`b318861a`, local, not pushed), Home's mount-time `syncOfflineLogs` POSTs every entry under whichever session is current. If another account later signs in on the same browser, the first account's entries are written to the second account. I2-R5 hardens session boundaries (`authFetch`, a 401 stops the replay, the current queue is merged) but keeps this replay.
+
+**#392 (R19 `111cd4e`)**: verified by `test/rel04R19CrossAccountReplayChromiumDb.test.ts` (production build, Chromium, PostgreSQL; CI `rel04-next-app-rendering`), **11/11 locally**. The test uses one browser profile: account A leaves an unscoped legacy queue and an A-owned unresolved operation, and then B's session replaces A's with no sign-out.
+
+| Guarantee | Evidence |
+|---|---|
+| Legacy unscoped entries are never sent under another account | X1: startup, offline→online, visibility and reload send **0** activity requests; no legacy entry reaches PostgreSQL; the array stays byte-identical. P: no app or component code reads the key (comments only). |
+| Account switching cannot reassign earlier activity | X1: A's operation is not shown to B and remains A's (same owner, id and body). X2: B's own Save is the only request, bound to B with a fresh id. X3: back on A, the operation is shown again under its original id and nothing is re-sent. |
+| Online-first boundary stops automatic replay | P: `replayOfflineQueue` returns `disabled` unless the test-harness flag is set. Also covered by R18 *automatic* and R3 Q8. |
+| Server second barrier | X4: under B's session, a legacy body with no account binding (the shape of the main / I2 replay) gets **503** `client_upgrade_required`. The same body bound to A gets **409** `account_mismatch`. No row is written for either account. |
+| Oracle sensitivity (negative control) | N: a client that *does* replay the array bound to the **current** account succeeds, and both of A's legacy entries land in B's history. The server cannot tell whose entry it was. The guarantee therefore rests on the client's single disabled dispatch boundary. |
+
+Log: `docs/android/evidence/rel04-r19/cross-account-111cd4e/`.
+
+**Combined AUTH + Android: not verifiable yet.** No integrated revision exists. A trial merge of I2-R5 `b318861a` into `4d51055` was done locally (discarded, nothing committed). Both share the base `45e9cca`, and the merge conflicts in **28 files**:
+- the auth routes (logout, session, verify-code);
+- `api/habit-logs` and `api/plans`;
+- Home (7 hunks), Plan Day, Goals, Captures and Find;
+- 17 DB tests.
+
+One Home hunk is exactly this replay: #392 has no replay, and I2 has the hardened `syncOfflineLogs`. **Integration conditions, whichever PR merges second:**
+1. Keep #392's side of the Home replay hunk. No app code may POST, rewrite or remove `offline_habit_queue`. I2's F5 replay changes do not carry over. `authFetch` may wrap #392's operation dispatch only if the dispatch keeps its exact owner, id and payload.
+2. Keep both server barriers in `api/habit-logs` (and every bound route): `refuseUnboundWrite` before authentication and `refuseAccountMismatch` after it, joined with I2's `getSessionWithUserFromRequest` and its `SESSION_UNAVAILABLE` handling. `authFetch` must not add `X-Aura-Expected-Account` to a request that does not already carry it (the negative control shows a bound replay is accepted).
+3. Run this test, the R18 *automatic* case, R3 Q8 and I2's session-boundary suites on the integrated revision, with fresh full hosted CI.
+
+**Release dependency:**
+- I2 must not ship on its own while its legacy replay exists, as AUTH already records.
+- #392 does not protect an AUTH-only release.
+- The combined revision needs its own focused verification.
