@@ -72,11 +72,16 @@ const CONTROLS = {
   // R7 (50387 / 50388): the R6 regular-file exception restored (links to regular files followed and scanned)
   'r7-file-link-exception': [GATE, "      if (e.isSymbolicLink()) { problems.push(`${toRel(ROOT, q)}: symlink inside a protected scope (rejected; never followed or resolved)`); continue; }", "      if (e.isSymbolicLink()) { let st: fs.Stats | null = null; try { st = fs.statSync(q); } catch { st = null; } if (st && st.isFile()) { if (accept(e.name)) out.push(readSource(q)); continue; } problems.push(`${toRel(ROOT, q)}: symlink inside a protected scope (rejected; never followed or resolved)`); continue; }"],
   // R8 (50389 / 50390) controls
-  'r8-preflight-skipped': [GATE, "  const problems = preflight(ROOT, gitIndexed(ROOT));", "  const problems: string[] = [];"],
+  'r8-preflight-skipped': [GATE, "  const problems = preflight(ROOT, evidence.files, evidence.problems);", "  const problems: string[] = [];"],
   'r8-root-link-followed': [GATE, "    try { st = fs.lstatSync(path.join(rootAbs, r)); } catch { st = null; }", "    try { st = fs.statSync(path.join(rootAbs, r)); } catch { st = null; }"],
   'r8-tracked-excluded-ignored': [GATE, "  else for (const p of indexed) if (p.split('/').slice(0, -1).some(", "  else for (const p of indexed) if (p === '' && p.split('/').slice(0, -1).some("],
   'r8-index-unavailable-accepted': [GATE, "  if (indexed === null) problems.push(", "  if (indexed === null) return problems; if (indexed === null) problems.push("],
   'r8-cov-drops-tracked': [GATE, "[...cached.filter((p) => inScope(p)), ", "[...cached.filter((p) => inScope(p) && !skipped(p)), "],
+  // R9 (50391 / 50392) controls
+  // the index-existence check skipped: a missing index is accepted again (the 50391 physical-index witness)
+  'r9-index-existence-unchecked': [GATE, "    if (!st) { problems.push(`checkout: the Git index does not exist at ${indexPath} -- a successful git ls-files is not evidence of an index (fail closed)`); }", "    if (!st) { void (`checkout: the Git index does not exist at ${indexPath} -- a successful git ls-files is not evidence of an index (fail closed)`); }"],
+  // the pinned commit tree ignored as a source of tracked paths
+  'r9-tree-ignored': [GATE, "  const files = [...new Set([...ls.stdout.split('\\0').filter(Boolean), ...tree!.stdout.split('\\0').filter(Boolean)])];", "  const files = [...new Set([...ls.stdout.split('\\0').filter(Boolean)])];"],
   // R3: G6 applies its pattern to the raw text only (no decoding)
   'g6r3-no-decode': [G6, '    if (ISOLATION_PATTERN.test(t) || ISOLATION_PATTERN.test(decodeEscapes(t))) hits.push(rel);', '    if (ISOLATION_PATTERN.test(t)) hits.push(rel);'],
   // R3: G6 exempts the authorized consumer as a whole file instead of the one approved line

@@ -35,7 +35,7 @@ const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s
 const PROTECTED_ROOTS = ['apps', 'packages', 'test'];
 const indexedForCoverageRef: { fn: (cached: string[], others: string[]) => string[] } = { fn: () => [] }; // R5-COV's tracked/untracked filter (tested in R8-COV)
 let preflightOrder = -1; // checks already run when preflight ran on the real repository root (must be 0)
-function preflight(rootAbs: string, indexed: string[] | null): string[] {
+function preflight(rootAbs: string, indexed: string[] | null, checkoutProblems: string[] = []): string[] {
   if (rootAbs === ROOT) preflightOrder = passed + failed;
   const problems: string[] = [];
   const rel = (abs: string) => path.relative(rootAbs, abs).split(path.sep).join('/');
@@ -56,14 +56,55 @@ function preflight(rootAbs: string, indexed: string[] | null): string[] {
     }
   };
   go(rootAbs);
+  for (const p of checkoutProblems) problems.push(p);
   if (indexed === null) problems.push('git index unavailable: tracked files inside excluded directories cannot be verified (fail closed)');
   else for (const p of indexed) if (p.split('/').slice(0, -1).some((seg) => UNIVERSE_SKIP.includes(seg))) problems.push(`${p}: Git-indexed file inside an excluded directory (rejected: directory names never exempt tracked code)`);
   return problems;
 }
-const gitIndexed = (rootAbs: string): string[] | null => { const g = spawnSync('git', ['ls-files', '-z', '--cached'], { cwd: rootAbs, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }); return g.status === 0 ? g.stdout.split('\0').filter(Boolean) : null; };
+// R9 (50391): the checkout evidence behind the tracked-file check. A successful `git ls-files` is NOT evidence that an
+// index exists (with no index file it lists nothing and exits 0), so the evidence is established explicitly:
+//   1. the effective index location is resolved by Git itself (`rev-parse --git-path index`: GIT_INDEX_FILE and linked
+//      worktrees included) and must be an existing, readable regular file with a valid index header (DIRC, v2-v4);
+//   2. Git must then read that index successfully;
+//   3. HEAD must resolve to a commit, and the pinned commit TREE is listed as a second authoritative source of tracked
+//      paths (the tracked set is the union of the index and the tree).
+// Anything that cannot be established is a fail-closed preflight problem.
+type CheckoutEvidence = { files: string[] | null; problems: string[] };
+function checkoutTracked(rootAbs: string, env: NodeJS.ProcessEnv = process.env): CheckoutEvidence {
+  const problems: string[] = [];
+  const git = (...a: string[]) => spawnSync('git', a, { cwd: rootAbs, encoding: 'utf8', env, maxBuffer: 256 * 1024 * 1024 });
+  const ip = git('rev-parse', '--path-format=absolute', '--git-path', 'index');
+  const indexPath = ip.status === 0 ? ip.stdout.trim() : '';
+  if (!indexPath) problems.push('checkout: Git cannot resolve the index location (fail closed)');
+  else {
+    let st: fs.Stats | null = null;
+    try { st = fs.lstatSync(indexPath); } catch { st = null; }
+    if (!st) { problems.push(`checkout: the Git index does not exist at ${indexPath} -- a successful git ls-files is not evidence of an index (fail closed)`); }
+    else if (!st.isFile()) problems.push(`checkout: the Git index at ${indexPath} is not a regular file (fail closed)`);
+    else {
+      let header: Buffer | null = null, readable = true;
+      try { const fd = fs.openSync(indexPath, 'r'); try { const b = Buffer.alloc(12); header = fs.readSync(fd, b, 0, 12, 0) === 12 ? b : null; } finally { fs.closeSync(fd); } } catch { readable = false; }
+      if (!readable) problems.push(`checkout: the Git index at ${indexPath} is not readable (fail closed)`);
+      else if (!header || header.toString('latin1', 0, 4) !== 'DIRC' || ![2, 3, 4].includes(header.readUInt32BE(4))) problems.push(`checkout: the Git index at ${indexPath} has no valid index header (fail closed)`);
+    }
+  }
+  const ls = git('ls-files', '-z', '--cached');
+  if (ls.status !== 0) problems.push(`checkout: Git could not read the index (${String(ls.stderr || '').trim().split('\n')[0]}) (fail closed)`);
+  const hc = git('rev-parse', '--verify', '--quiet', 'HEAD^{commit}');
+  const tree = hc.status === 0 ? git('ls-tree', '-r', '-z', '--name-only', hc.stdout.trim()) : null;
+  if (hc.status !== 0) problems.push('checkout: HEAD does not resolve to a commit, so the pinned commit tree is unavailable (fail closed)');
+  else if (!tree || tree.status !== 0) problems.push('checkout: the pinned commit tree cannot be listed (fail closed)');
+  if (problems.length) return { files: null, problems };
+  const files = [...new Set([...ls.stdout.split('\0').filter(Boolean), ...tree!.stdout.split('\0').filter(Boolean)])];
+  return files.length ? { files, problems } : { files: null, problems: ['checkout: neither the index nor the pinned commit tree lists any file (fail closed)'] };
+}
+const gitIndexed = (rootAbs: string, env?: NodeJS.ProcessEnv): string[] | null => checkoutTracked(rootAbs, env).files;
+/** For temporary fixture repositories only: the environment without variables that redirect Git elsewhere. */
+const cleanGitEnv = (): NodeJS.ProcessEnv => { const e = { ...process.env }; for (const k of ['GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR']) delete e[k]; return e; };
 {
-  const problems = preflight(ROOT, gitIndexed(ROOT));
-  check('P0. preflight: every protected scope root is a real directory, no symlink exists in the protected scopes, and no Git-indexed file hides in an excluded directory -- validated before any traversal or content read', problems.length === 0);
+  const evidence = checkoutTracked(ROOT);
+  const problems = preflight(ROOT, evidence.files, evidence.problems);
+  check('P0. preflight: every protected scope root is a real directory, no symlink exists in the protected scopes, the checkout evidence is established (an existing, readable, valid index and the pinned commit tree), and no tracked file hides in an excluded directory -- validated before any traversal or content read', problems.length === 0);
   if (problems.length) { console.log('  preflight:', problems.slice(0, 20)); console.log(`\n${passed} passed, ${failed} failed (stopped at preflight)`); process.exit(1); }
 }
 
@@ -780,14 +821,15 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     fs.writeFileSync(path.join(t1, bridge), "module.exports = require('../../../../../packages/palm-reading-engine/e1/src/reading');\n");
     fs.mkdirSync(path.join(t1, 'apps/web/.next/server'), { recursive: true });
     fs.writeFileSync(path.join(t1, 'apps/web/.next/server/chunk.js'), 'module.exports = 1;\n');
-    const git = (...a: string[]) => spawnSync('git', a, { cwd: t1, encoding: 'utf8' });
+    const git = (...a: string[]) => spawnSync('git', ['-c', 'user.name=r8', '-c', 'user.email=r8@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: t1, encoding: 'utf8', env: cleanGitEnv() });
     git('init', '-q');
     git('add', '--', 'apps/web/lib/ok.ts', 'packages/p/index.mjs', 'test/t.test.ts');
-    const untracked = preflight(t1, gitIndexed(t1));
-    check('R8-X. positive: untracked dependency/generated content under node_modules and .next stays excluded (legitimate installs and build output)', gitIndexed(t1) !== null && untracked.length === 0);
+    git('commit', '-q', '-m', 'r8 fixture');
+    const untracked = preflight(t1, gitIndexed(t1, cleanGitEnv()));
+    check('R8-X. positive: untracked dependency/generated content under node_modules and .next stays excluded (legitimate installs and build output)', gitIndexed(t1, cleanGitEnv()) !== null && untracked.length === 0);
     git('add', '-f', '--', bridge);
     git('add', '-f', '--', 'apps/web/.next/server/chunk.js');
-    const tracked = preflight(t1, gitIndexed(t1));
+    const tracked = preflight(t1, gitIndexed(t1, cleanGitEnv()));
     check('R8-X. a Git-indexed application file inside node_modules (the 50389 bridge) and one inside .next are rejected: directory names never exempt tracked code', tracked.some((x) => x.startsWith(`${bridge}: Git-indexed file inside an excluded directory`)) && tracked.some((x) => x.startsWith('apps/web/.next/server/chunk.js: Git-indexed file inside an excluded directory')) && tracked.length === 2);
     check('R8-X. an unavailable Git index fails closed', preflight(t1, null).some((x) => x.startsWith('git index unavailable')));
   } finally { fs.rmSync(t1, { recursive: true, force: true }); }
@@ -795,6 +837,59 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   const hidden = 'apps/web/lib/node_modules/r8-bridge/index.js';
   const cov = indexedForCoverageRef.fn([hidden, 'apps/web/lib/ok.ts'], [hidden.replace('r8-bridge', 'installed-pkg'), 'apps/web/lib/new.ts']);
   check('R8-COV. the independent git enumeration (R5-COV) keeps every TRACKED entry regardless of directory name (so a hidden tracked file is reported as not scanned); only untracked dependency installs are skipped', cov.includes(hidden) && cov.includes('apps/web/lib/ok.ts') && cov.includes('apps/web/lib/new.ts') && !cov.some((p) => p.includes('installed-pkg')) && (gitIndexed(ROOT) ?? ['x/node_modules/y']).every((p) => !p.split('/').slice(0, -1).some((seg) => UNIVERSE_SKIP.includes(seg))));
+}
+// ============================================================ R9. D6-I1-R9 (50392): checkout evidence for the tracked-file preflight
+{
+  check('R9-0. the real checkout evidence is established: the effective index exists, is readable and valid, HEAD resolves to the pinned commit, and the tracked set comes from the index and the commit tree', (() => { const ev = checkoutTracked(ROOT); return ev.problems.length === 0 && !!ev.files && ev.files.length > 1000; })());
+  const t = fs.mkdtempSync(path.join(os.tmpdir(), 'palm-r9-'));
+  const wt = `${t}-worktree`;
+  try {
+    const repo = path.join(t, 'repo');
+    for (const f of ['apps/web/lib/ok.ts', 'packages/p/index.mjs', 'test/t.test.ts']) { fs.mkdirSync(path.join(repo, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), 'export const x = 1;\n'); }
+    const git = (cwd: string, ...a: string[]) => spawnSync('git', ['-c', 'user.name=r9', '-c', 'user.email=r9@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', env: cleanGitEnv() });
+    git(repo, 'init', '-q'); git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'r9 fixture');
+    const ev = (dir: string, env: NodeJS.ProcessEnv = cleanGitEnv()) => checkoutTracked(dir, env);
+    const has = (e: CheckoutEvidence, re: RegExp) => e.files === null && e.problems.some((x) => re.test(x));
+    check('R9-C. positive: a normal checkout is accepted (index and pinned commit tree)', ev(repo).problems.length === 0 && (ev(repo).files ?? []).includes('apps/web/lib/ok.ts'));
+    git(repo, 'worktree', 'add', '-q', '--detach', wt);
+    const wtIndex = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: wt, encoding: 'utf8', env: cleanGitEnv() }).stdout.trim();
+    check('R9-C. positive: a linked worktree is accepted -- its index is resolved by Git under the main repository\'s worktrees directory', ev(wt).problems.length === 0 && (ev(wt).files ?? []).includes('packages/p/index.mjs') && wtIndex.includes(`${path.sep}worktrees${path.sep}`) && fs.existsSync(wtIndex));
+    const idx = path.join(repo, '.git', 'index');
+    const saved = fs.readFileSync(idx);
+    // the exact 50391 shape: the physical index removed, HEAD intact -- git ls-files still exits 0
+    fs.renameSync(idx, `${idx}.r9`);
+    const lsStillOk = spawnSync('git', ['ls-files', '--cached'], { cwd: repo, encoding: 'utf8', env: cleanGitEnv() }).status === 0;
+    check('R9-M. the physically missing index (the 50391 witness: HEAD intact, git ls-files exits 0) is rejected by the preflight', lsStillOk && has(ev(repo), /the Git index does not exist/) && preflight(repo, ev(repo).files, ev(repo).problems).length > 0);
+    fs.renameSync(`${idx}.r9`, idx);
+    check('R9-M. GIT_INDEX_FILE pointing to a missing file is rejected (the effective index is the one Git resolves)', has(ev(repo, { ...cleanGitEnv(), GIT_INDEX_FILE: path.join(t, 'no-such-index') }), /the Git index does not exist/));
+    fs.writeFileSync(idx, 'not a valid git index\n');
+    check('R9-M. a corrupt index is rejected', has(ev(repo), /no valid index header|could not read the index/));
+    fs.writeFileSync(idx, saved.subarray(0, 8));
+    check('R9-M. a truncated index is rejected', has(ev(repo), /no valid index header|could not read the index/));
+    fs.writeFileSync(idx, saved);
+    const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+    fs.chmodSync(idx, 0o000);
+    const unreadable = ev(repo);
+    fs.chmodSync(idx, 0o644);
+    check(`R9-M. an unreadable index is rejected${isRoot ? ' (running as root: the read-permission case cannot be produced, so a directory in place of the index is used)' : ''}`, isRoot ? (() => { fs.renameSync(idx, `${idx}.r9`); fs.mkdirSync(idx); const r = has(ev(repo), /is not a regular file/); fs.rmdirSync(idx); fs.renameSync(`${idx}.r9`, idx); return r; })() : has(unreadable, /is not readable|could not read the index/));
+    check('R9-C. positive: the restored index is accepted again', ev(repo).problems.length === 0);
+    // the pinned commit tree is an additional authoritative source of tracked paths
+    const bridge = 'apps/web/lib/node_modules/r9-bridge/index.js';
+    fs.mkdirSync(path.join(repo, path.dirname(bridge)), { recursive: true });
+    fs.writeFileSync(path.join(repo, bridge), "module.exports = require('../../../../../packages/palm-reading-engine/e1/src/reading');\n");
+    git(repo, 'add', '-f', '--', bridge); git(repo, 'commit', '-q', '-m', 'bridge'); git(repo, 'rm', '-q', '--cached', '--', bridge);
+    const treeOnly = ev(repo);
+    const indexHasIt = spawnSync('git', ['ls-files', '--cached', '--', bridge], { cwd: repo, encoding: 'utf8', env: cleanGitEnv() }).stdout.trim() !== '';
+    check('R9-T. a tracked file present only in the pinned commit tree (removed from the index) inside node_modules is still rejected', !indexHasIt && (treeOnly.files ?? []).includes(bridge) && preflight(repo, treeOnly.files, treeOnly.problems).some((x) => x.startsWith(`${bridge}: Git-indexed file inside an excluded directory`)));
+    const unborn = path.join(t, 'unborn');
+    fs.mkdirSync(path.join(unborn, 'apps'), { recursive: true }); fs.writeFileSync(path.join(unborn, 'apps', 'a.ts'), 'export {};\n');
+    git(unborn, 'init', '-q'); git(unborn, 'add', '-A');
+    check('R9-M. a checkout whose HEAD does not resolve to a commit (no pinned tree) fails closed', has(ev(unborn), /HEAD does not resolve to a commit/));
+    check('R9-M. a directory that is not a Git checkout fails closed', has(ev(os.tmpdir()), /cannot resolve the index location|could not read the index|HEAD does not resolve/));
+  } finally {
+    spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: path.join(t, 'repo'), env: cleanGitEnv() });
+    fs.rmSync(t, { recursive: true, force: true }); fs.rmSync(wt, { recursive: true, force: true });
+  }
 }
 check('B3. @mediapipe/tasks-vision is imported in exactly one module, lazily (dynamic import)', JSON.stringify(importersOf(/(from|import\(|require\()\s*['"]@mediapipe\/tasks-vision['"]/)) === JSON.stringify([`${LIB_DIR}/mediapipeDetector.ts`]) && /await import\('@mediapipe\/tasks-vision'\)/.test(read(`${LIB_DIR}/mediapipeDetector.ts`)) && !/^import .*@mediapipe/m.test(read(`${LIB_DIR}/mediapipeDetector.ts`)));
 check('B4. the build exclusion still swaps exactly components/PalmistryView (which roots the whole image-input subtree)', (() => { const { PALMISTRY_VIEW_REQUEST } = require('../apps/web/palmistry-build-exclusion'); return PALMISTRY_VIEW_REQUEST.test('../components/PalmistryView') && !PALMISTRY_VIEW_REQUEST.test('./palm-scan/PalmImageInput'); })());
