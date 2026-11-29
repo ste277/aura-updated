@@ -1334,7 +1334,8 @@ model AuthSession {
 // owner's own My People records (design AURA-MG-01). Members are
 // SavedPerson rows, so members never need an Aura account. Owner-scoped on
 // every query (lib/db.ts). The case-insensitive unique name index
-// ("PeopleGroup_owner_name_ci_key", on lower(name COLLATE "und-x-icu")), the
+// ("PeopleGroup_owner_name_ci_key", on public.people_group_name_key(name)
+// COLLATE "C" -- Unicode 15.0 simple case folding + NFC), the
 // NFC CHECK and the CHECKs on kind
 // and name are raw-SQL-only, same convention as the 0056 partial index.
 model PeopleGroup {

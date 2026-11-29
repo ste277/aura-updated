@@ -11,9 +11,14 @@
  *      a rhythm linked to a person), THEN 0059 applied; existing rows must
  *      be untouched and the new rules must hold.
  *
- * In-test negative control: the pre-R1 index expression lower(name) is
- * created on a scratch copy and must ACCEPT the Équipe / équipe duplicate
- * on C, proving this suite detects the original defect.
+ * In-test negative controls: the pre-R1 index expression lower(name) must
+ * ACCEPT Équipe / équipe on C, and the R1 expression lower(name COLLATE
+ * "und-x-icu") must ACCEPT Σ / ς (the 63005 witness), proving this suite
+ * detects both defects.
+ *
+ * R2 (63006): every Unicode 15.0.0 C+S simple case-fold mapping (1454) and
+ * every unmapped code point (1,110,609) is evaluated by the database's own
+ * public.people_group_name_key(), plus NFC, STRICT and catalog properties.
  *
  * Needs a role that may CREATE DATABASE (the CI service user does).
  *
@@ -66,6 +71,57 @@ async function main() {
     try { await fresh.query(`INSERT INTO mg1_nc VALUES ('o', 'Équipe'), ('o', 'équipe')`); } catch { ncAccepted = false; }
     check('1d. NEGATIVE CONTROL: the original lower(name) index accepts Équipe + équipe on C (the defect this suite must catch)', ncAccepted);
     await fresh.query(`DROP TABLE mg1_nc`);
+    // R2 negative control: the R1 index (ICU root lowercasing) accepts Σ + ς.
+    await fresh.query(`CREATE TABLE mg1_nc_r1 (owner text, name text)`);
+    let r1Accepted = true;
+    try {
+      await fresh.query(`CREATE UNIQUE INDEX mg1_nc_r1_idx ON mg1_nc_r1 (owner, lower(name COLLATE "und-x-icu"))`);
+      await fresh.query(`INSERT INTO mg1_nc_r1 VALUES ('o', 'Σ'), ('o', 'ς')`);
+    } catch { r1Accepted = false; }
+    let r2Refused = false;
+    try {
+      await fresh.query(`CREATE UNIQUE INDEX mg1_nc_r2_idx ON mg1_nc_r1 (owner, (public.people_group_name_key(name)) COLLATE "C")`);
+    } catch (e: any) { r2Refused = e.code === '23505'; }
+    check('1d2. NEGATIVE CONTROL (63005 witness): the R1 ICU lower() index accepts Σ + ς, while the R2 folded key refuses the same rows', r1Accepted && r2Refused, { r1Accepted, r2Refused });
+    await fresh.query(`DROP TABLE mg1_nc_r1`);
+
+    // R2: EVERY applicable Unicode 15.0.0 simple case-fold mapping, and EVERY
+    // unmapped code point, evaluated by the database function itself.
+    const foldGen = require('../apps/web/scripts/generate-people-group-name-fold.js');
+    const mappings = JSON.stringify(foldGen.simpleCaseFoldMappings());
+    const mapped = (await fresh.query(`
+      WITH m AS (SELECT (e->>0)::int AS s, (e->>1)::int AS t FROM jsonb_array_elements($1::jsonb) e)
+      SELECT count(*)::int AS n,
+             count(*) FILTER (WHERE public.people_group_name_key(chr(s)) = pg_catalog.normalize(chr(t), 'NFC'))::int AS ok,
+             count(*) FILTER (WHERE public.people_group_name_key(chr(s)) = public.people_group_name_key(chr(t)))::int AS same_as_target,
+             count(*) FILTER (WHERE public.people_group_name_key(upper(chr(s) COLLATE "C") || 'x' || chr(s)) IS NULL)::int AS nulls
+        FROM m`, [mappings])).rows[0];
+    check('1l. all 1454 C+S mappings: key(source) = NFC(target) and key(source) = key(target), in the database', mapped.n === 1454 && mapped.ok === 1454 && mapped.same_as_target === 1454 && mapped.nulls === 0, mapped);
+    const unmapped = (await fresh.query(`
+      WITH m AS (SELECT (e->>0)::int AS s FROM jsonb_array_elements($1::jsonb) e)
+      SELECT count(*)::int AS n,
+             count(*) FILTER (WHERE public.people_group_name_key(chr(cp)) = pg_catalog.normalize(chr(cp), 'NFC'))::int AS ok
+        FROM generate_series(1, 1114111) cp
+       WHERE cp NOT BETWEEN 55296 AND 57343 AND cp NOT IN (SELECT s FROM m)`, [mappings])).rows[0];
+    check('1m. every one of the 1,110,609 unmapped code points (all planes, surrogates excluded) is left unchanged apart from NFC', unmapped.n === 1110609 && unmapped.ok === 1110609, unmapped);
+    const nfc = (await fresh.query(`SELECT public.people_group_name_key('E' || chr(769) || 'QUIPE') = public.people_group_name_key('équipe') AS decomposed,
+                                           public.people_group_name_key(chr(8491)) = 'å' AS angstrom_singleton,
+                                           public.people_group_name_key(pg_catalog.normalize('Α' || chr(837), 'NFC')) = public.people_group_name_key('ᾳ') AS ypogegrammeni,
+                                           public.people_group_name_key('ΣΊΓΜΑ') = public.people_group_name_key('σίγμα') AND public.people_group_name_key('σίγμα') = public.people_group_name_key('ςίγμα') AS sigma,
+                                           public.people_group_name_key('Straße') <> public.people_group_name_key('STRASSE') AS sharp_s_distinct,
+                                           public.people_group_name_key('Équipe') <> public.people_group_name_key('Equipe') AS accent_distinct,
+                                           public.people_group_name_key(NULL) IS NULL AS strict`)).rows[0];
+    check('1n. key is NFC after folding (decomposed input, U+212B Angstrom singleton, stored-NFC Α+ypogegrammeni = ᾳ); Σ/σ/ς one key; ß/ss and accents distinct; STRICT',
+      Object.values(nfc).every((v) => v === true), nfc);
+    const fnRow = (await fresh.query(`SELECT p.provolatile, p.proparallel, p.proisstrict, n.nspname, p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'sql') AS is_sql
+                                         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.proname = 'people_group_name_key'`)).rows;
+    check('1o. one function, public.people_group_name_key: SQL, IMMUTABLE, PARALLEL SAFE, STRICT', fnRow.length === 1 && fnRow[0].provolatile === 'i' && fnRow[0].proparallel === 's' && fnRow[0].proisstrict === true && fnRow[0].nspname === 'public' && fnRow[0].is_sql === true, fnRow);
+    const icu = (await fresh.query(`SELECT count(*)::int n FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+                                      WHERE c.relname = 'PeopleGroup_owner_name_ci_key' AND EXISTS (SELECT 1 FROM unnest(i.indcollation) coll WHERE coll IN (SELECT oid FROM pg_collation WHERE collprovider = 'i'))`)).rows[0].n;
+    const idxColl = (await fresh.query(`SELECT array_agg(coalesce(cl.collname::text, '-') ORDER BY k.ord)::text[] AS c FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+                                       CROSS JOIN LATERAL unnest(i.indcollation) WITH ORDINALITY k(coll, ord) LEFT JOIN pg_collation cl ON cl.oid = k.coll
+                                      WHERE c.relname = 'PeopleGroup_owner_name_ci_key'`)).rows[0].c;
+    check('1p. the unique index uses no ICU collation; its key column is COLLATE "C"', icu === 0 && Array.isArray(idxColl) && idxColl[1] === 'C', { icu, idxColl });
 
     // Real routes against the fresh C database (modules read DATABASE_URL at load).
     process.env.DATABASE_URL = urlFor(FRESH);
@@ -94,6 +150,8 @@ async function main() {
     check('1g. C collation: accents stay significant (Equipe is a different name) and the display name is kept',
       (await post('Equipe')).status === 201 && (await fresh.query(`SELECT name FROM "PeopleGroup" WHERE id = $1`, [first.body.id])).rows[0].name === 'Équipe');
     check('1h. C collation: account-scoped (another owner may use équipe)', (await post('équipe', ot)).status === 201);
+    const sig = [await post('Σ'), await post('ς'), await post('σ')];
+    check('1h2. C collation, real API: the 63005 witness Σ / ς / σ -> 201, 409, 409', JSON.stringify(sig.map((r) => r.status)) === '[201,409,409]', sig.map((r) => r.status));
     const burst = await Promise.all(['Ñandú', 'ñandú', 'ÑANDÚ', 'ñANDÚ'].map((n) => post(n)));
     check('1i. C collation: 4 concurrent creates of case variants -> exactly one 201', burst.filter((r) => r.status === 201).length === 1 && burst.filter((r) => r.status === 409).length === 3, burst.map((r) => r.status));
     const ga = (await post('Race A')).body.id;
@@ -136,9 +194,10 @@ async function main() {
     const sqlErr = async (text: string, values: unknown[]) => { try { await pop.query(text, values); return null; } catch (e: any) { return `${e.code}:${e.constraint}`; } };
     check('2c. populated C database: case duplicate, non-NFC name and cross-account membership are all refused by SQL', [
       await sqlErr(`INSERT INTO "PeopleGroup" (id, "ownerUserId", name) VALUES (gen_random_uuid()::text, $1, 'équipe')`, [u1]),
+      await sqlErr(`INSERT INTO "PeopleGroup" (id, "ownerUserId", name) VALUES (gen_random_uuid()::text, $1, 'ÉQUIPE')`, [u1]),
       await sqlErr(`INSERT INTO "PeopleGroup" (id, "ownerUserId", name) VALUES (gen_random_uuid()::text, $1, $2)`, [u1, 'Équipe 2']),
       await sqlErr(`INSERT INTO "PeopleGroupMember" ("ownerUserId", "groupId", "savedPersonId") VALUES ($1, 'eeeeeeee-0000-4000-8000-000000000001', $2)`, [u1, p3]),
-    ].join(',') === '23505:PeopleGroup_owner_name_ci_key,23514:PeopleGroup_name_nfc_check,23503:PeopleGroupMember_person_owner_fkey');
+    ].join(',') === '23505:PeopleGroup_owner_name_ci_key,23505:PeopleGroup_owner_name_ci_key,23514:PeopleGroup_name_nfc_check,23503:PeopleGroupMember_person_owner_fkey');
     check('2d. populated C database: another account may still use équipe', (await sqlErr(`INSERT INTO "PeopleGroup" (id, "ownerUserId", name) VALUES (gen_random_uuid()::text, $1, 'équipe')`, [u2])) === null);
     await pop.query(`DELETE FROM "User" WHERE id = $1`, [u1]);
     const left = (await pop.query(`SELECT (SELECT count(*) FROM "PeopleGroup" WHERE "ownerUserId" = $1)::int g, (SELECT count(*) FROM "PeopleGroupMember" WHERE "ownerUserId" = $1)::int m, (SELECT count(*) FROM "SavedPerson" WHERE "ownerUserId" = $1)::int p`, [u1])).rows[0];

@@ -184,7 +184,7 @@ async function main() {
     check('0c. membership FKs are composite (x, ownerUserId) -> (id, ownerUserId)',
       JSON.stringify(compositeCols.map((r: any) => r.cols)) === JSON.stringify([['groupId', 'ownerUserId'], ['savedPersonId', 'ownerUserId']]), compositeCols);
     const idx = (await q(`SELECT indexdef FROM pg_indexes WHERE indexname = 'PeopleGroup_owner_name_ci_key'`)).rows[0]?.indexdef ?? '';
-    check('0d. case-insensitive unique name index exists, on lower(name COLLATE "und-x-icu")', /UNIQUE INDEX/.test(idx) && /lower\(\(name COLLATE "und-x-icu"\)\)/.test(idx), idx);
+    check('0d. case-insensitive unique name index exists, on people_group_name_key(name) COLLATE "C"', /UNIQUE INDEX/.test(idx) && /people_group_name_key\(name\) COLLATE "C"/.test(idx) && !/icu/i.test(idx), idx);
     const applied = (await q(`SELECT migration_name FROM "_prisma_migrations" WHERE migration_name = '0059_people_groups' AND finished_at IS NOT NULL`)).rows.length;
     check('0e. 0059_people_groups recorded as applied', applied === 1);
   }
@@ -600,7 +600,42 @@ async function main() {
       await sqlErr(`INSERT INTO "PeopleGroup" (id, "ownerUserId", name) VALUES (gen_random_uuid()::text, $1, $2)`, [user.id, 'Decomposed E\u0301']),
     ].join(',') === '23505:PeopleGroup_owner_name_ci_key,23514:PeopleGroup_name_nfc_check');
     const idx = (await q(`SELECT indexdef FROM pg_indexes WHERE indexname = 'PeopleGroup_owner_name_ci_key'`)).rows[0].indexdef;
-    check('12j. the index expression names the ICU root collation explicitly', /lower\(\(name COLLATE "und-x-icu"\)\)/.test(idx), idx);
+    check('12j. the index expression is the folded key compared under COLLATE "C"', /people_group_name_key\(name\) COLLATE "C"/.test(idx), idx);
+  }
+
+  // ================= 13. R2 (63006) F3: Unicode simple case folding (Greek sigma and friends) =================
+  {
+    const post = (name: string, as = token) => call(groupsRoute.POST(req(as, { name })));
+    const sig = [await post('Σ'), await post('ς'), await post('σ')];
+    check('13a. 63005 witness B: Σ then ς then σ -> 201, 409, 409', JSON.stringify(sig.map((r) => r.status)) === '[201,409,409]', sig.map((r) => r.status));
+    const w = [await post('Ομάδας'), await post('ΟμάδαΣ'), await post('ΟΜΆΔΑΣ'), await post('ομάδασ')];
+    check('13b. 63005 witness A and variants: Ομάδας / ΟμάδαΣ / ΟΜΆΔΑΣ / ομάδασ -> one name', JSON.stringify(w.map((r) => r.status)) === '[201,409,409,409]', w.map((r) => r.status));
+    const greekAccent = await post('Ομαδας');
+    check('13c. accent distinction kept in Greek (Ομαδας without tonos is a different name)', greekAccent.status === 201, greekAccent);
+    const more: Array<[string, string]> = [['Straße', 'STRAẞE'], ['Ꭰꭱ cherokee', 'ꭰᎡ CHEROKEE'], ['𐐀𐐩 deseret', '𐐨𐐁 DESERET'], ['Ǆemal', 'ǆEMAL'], ['ΐ ϐ', 'ΐ Β']];
+    const rr: unknown[] = [];
+    let ok = true;
+    for (const [a, b] of more) { const ra = await post(a); const rb = await post(b); rr.push([a, ra.status, b, rb.status]); ok &&= rb.status === 409 && (ra.status === 201 || ra.status === 409); }
+    check('13d. simple folds collide: Straße/STRAẞE (S: ẞ→ß), Cherokee, Deseret (supplementary), titlecase Ǆ/ǆ, Greek ϐ/β', ok, rr);
+    const kept = [await post('Fußball'), await post('FUSSBALL'), await post('İstanbul'), await post('ıstanbul'), await post('istanbul'), await post('ﬁve'), await post('fіve')];
+    check('13e. no full or Turkic folds: Fußball and FUSSBALL distinct (ß/ss, as Straße/STRASSE in 12d); İ, ı and i distinct; ﬁ ligature and Cyrillic і not merged',
+      kept.every((r) => r.status === 201), kept.map((r) => [r.status, r.body?.error]));
+    const burst = await Promise.all(['Σίγμα', 'σίγμα', 'ςίγμα', 'ΣΊΓΜΑ', 'σΊΓΜΑ'].map((n) => post(n)));
+    check('13f. 5 concurrent creates of sigma case variants -> exactly one 201, four 409', burst.filter((r) => r.status === 201).length === 1 && burst.filter((r) => r.status === 409).length === 4, burst.map((r) => r.status));
+    const ra = (await post('Rename sigma A')).body.id;
+    const rb = (await post('Rename sigma B')).body.id;
+    const ren = await Promise.all([
+      call(groupRoute.PATCH(req(token, { name: 'Λέσχη Σ' }), { params: { groupId: ra } })),
+      call(groupRoute.PATCH(req(token, { name: 'λέσχη ς' }), { params: { groupId: rb } })),
+    ]);
+    check('13g. 2 concurrent renames to Σ/ς variants -> one 200, one 409', ren.filter((r) => r.status === 200).length === 1 && ren.filter((r) => r.status === 409).length === 1, ren.map((r) => r.status));
+    const sqlErr = async (text: string, values: unknown[]) => { try { await q(text, values); return null; } catch (e: any) { return `${e.code}:${e.constraint}`; } };
+    check('13h. direct SQL: ς INSERT and an UPDATE to ΣΊΓΜΑ are refused by the index (no client-supplied key exists)', [
+      await sqlErr(`INSERT INTO "PeopleGroup" (id, "ownerUserId", name) VALUES (gen_random_uuid()::text, $1, 'ς')`, [user.id]),
+      await sqlErr(`UPDATE "PeopleGroup" SET name = 'ΣΊΓΜΑ' WHERE id = $1`, [ra]),
+    ].join(',') === '23505:PeopleGroup_owner_name_ci_key,23505:PeopleGroup_owner_name_ci_key');
+    check('13i. account-scoped: another owner may create ς', (await post('ς', otherToken)).status === 201);
+    check('13j. display names are stored exactly as normalized input (ΟμάδαΣ was refused; Ομάδας kept with its final sigma)', (await q(`SELECT count(*)::int n FROM "PeopleGroup" WHERE "ownerUserId" = $1 AND name = 'Ομάδας'`, [user.id])).rows[0].n === 1);
   }
 
     // ================= 10. account-deletion compatibility (ACCOUNT-01) =================

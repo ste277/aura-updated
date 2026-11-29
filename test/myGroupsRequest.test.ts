@@ -128,7 +128,7 @@ check('6d. composite same-account FKs to PeopleGroup and SavedPerson, both CASCA
   /FOREIGN KEY \("groupId", "ownerUserId"\) REFERENCES "PeopleGroup"\(id, "ownerUserId"\) ON DELETE CASCADE/.test(sqlCode)
   && /FOREIGN KEY \("savedPersonId", "ownerUserId"\) REFERENCES "SavedPerson"\(id, "ownerUserId"\) ON DELETE CASCADE/.test(sqlCode));
 check('6e. both tables cascade from User (account deletion)', (sqlCode.match(/FOREIGN KEY \("ownerUserId"\) REFERENCES "User"\(id\) ON DELETE CASCADE/g) ?? []).length === 2);
-check('6f. R1 F3: case-insensitive unique name index uses the explicit ICU root collation, never the database default', /CREATE UNIQUE INDEX "PeopleGroup_owner_name_ci_key" ON "PeopleGroup" \("ownerUserId", lower\(name COLLATE "und-x-icu"\)\)/.test(sqlCode) && !/lower\(name\)/.test(sqlCode));
+check('6f. R2 F3: unique index is (ownerUserId, public.people_group_name_key(name) COLLATE "C") -- no lower(), no ICU', /CREATE UNIQUE INDEX "PeopleGroup_owner_name_ci_key"\s+ON "PeopleGroup" \("ownerUserId", \(public\.people_group_name_key\(name\)\) COLLATE "C"\);/.test(sqlCode) && !/lower\(/.test(sqlCode) && !/und-x-icu|icu/i.test(sqlCode));
 check('6f2. R1 F3: the database requires NFC names', /CONSTRAINT "PeopleGroup_name_nfc_check" CHECK \(name IS NFC NORMALIZED\)/.test(sqlCode));
 check('6f3. R1 F3: no extension, no collation creation, no database/cluster collation change', !/CREATE\s+(EXTENSION|COLLATION)|ALTER\s+(DATABASE|SYSTEM)|\bcitext\b/i.test(sqlCode));
 const schema = read('apps/web/prisma/schema.prisma');
@@ -188,6 +188,37 @@ check('7m. both id routes reject a malformed group id right after the session ch
   check('9f. the other policy decisions are unchanged: tag-sequence flags and LRM/RLM still rejected; unassigned code points still allowed',
     !nm('\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}').ok && !nm('Fam\u200eily').ok && !nm('Fam\u200fily').ok && nm('Fam\u0378ily').ok);
   check('9g. invisible-only rejection also applies to PATCH', !parsePeopleGroupPatch({ name: '\u200d' }).ok && !parsePeopleGroupPatch({ name: '\u0301' }).ok && parsePeopleGroupPatch({ name: 'A\u0301' }).ok);
+}
+
+// ---------------- 10. R2 (63006) F3: pinned Unicode 15.0.0 simple case folding ----------------
+{
+  const crypto = require('crypto');
+  const uniDir = path.join(root, 'apps/web/prisma/unicode');
+  const cfBytes = fs.readFileSync(path.join(uniDir, 'CaseFolding-15.0.0.txt'));
+  const lic = fs.readFileSync(path.join(uniDir, 'LICENSE-UNICODE.txt'));
+  const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+  check('10a. pinned CaseFolding-15.0.0.txt: exact official bytes (SHA-256) and version header', sha(cfBytes) === 'cdd49e55eae3bbf1f0a3f6580c974a0263cb86a6a08daa10fbf705b4808a56f7' && cfBytes.length === 84690 && cfBytes.toString('utf8').startsWith('# CaseFolding-15.0.0.txt'));
+  check('10b. Unicode License V3 kept beside it (SHA-256) and the README records source URLs and both checksums', sha(lic) === 'e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96' && /UNICODE LICENSE V3/.test(lic.toString('utf8'))
+    && /https:\/\/www\.unicode\.org\/Public\/15\.0\.0\/ucd\/CaseFolding\.txt/.test(read('apps/web/prisma/unicode/README.md')) && /cdd49e55eae3bbf1f0a3f6580c974a0263cb86a6a08daa10fbf705b4808a56f7/.test(read('apps/web/prisma/unicode/README.md')));
+  // Independent re-derivation (not the generator): C + S lines only.
+  const lines = cfBytes.toString('utf8').split('\n').map((l) => l.replace(/#.*$/, '').trim()).filter(Boolean).map((l) => l.split(';').map((x) => x.trim()));
+  const cs = lines.filter(([, st]) => st === 'C' || st === 'S').map(([c, , m]) => [parseInt(c, 16), m.split(/\s+/).map((h) => parseInt(h, 16))] as [number, number[]]);
+  const counts = { C: lines.filter((l) => l[1] === 'C').length, S: lines.filter((l) => l[1] === 'S').length, F: lines.filter((l) => l[1] === 'F').length, T: lines.filter((l) => l[1] === 'T').length };
+  check('10c. the pinned file has 1454 C+S, 104 F and 2 T entries; every C/S mapping is exactly one code point', cs.length === 1454 && counts.F === 104 && counts.T === 2 && cs.every(([, t]) => t.length === 1), counts);
+  cs.sort((a, b) => a[0] - b[0]);
+  const from = cs.map(([sc]) => String.fromCodePoint(sc)).join('');
+  const to = cs.map(([, [tc]]) => String.fromCodePoint(tc)).join('');
+  const m = sql.match(/pg_catalog\.translate\(\$1, '([^']*)', '([^']*)'\), 'NFC'\)/);
+  check('10d. the migration translate() strings are EXACTLY the C+S table, in code-point order (no hand patches, no omissions)', !!m && m[1] === from && m[2] === to, m ? [Array.from(m[1]).length, Array.from(m[2]).length] : null);
+  const gen = require('../apps/web/scripts/generate-people-group-name-fold.js');
+  check('10e. the committed generator produces the same table', JSON.stringify(gen.simpleCaseFoldMappings()) === JSON.stringify(cs.map(([sc, [tc]]) => [sc, tc])) && gen.sqlLiterals().from === from && gen.sqlLiterals().to === to);
+  const srcSet = new Set(cs.map(([sc]) => sc));
+  const tgt = new Map(cs.map(([sc, [tc]]) => [sc, tc]));
+  check('10f. F and T are excluded: U+00DF ß and U+0130 İ have no fold; U+1E9E ẞ folds to ß (S), U+0049 I to i (C, not Turkic ı)', !srcSet.has(0xdf) && !srcSet.has(0x130) && tgt.get(0x1e9e) === 0xdf && tgt.get(0x49) === 0x69 && ![...tgt.values()].includes(0x131));
+  check('10g. Σ (U+03A3) and ς (U+03C2) both fold to σ (U+03C3)', tgt.get(0x3a3) === 0x3c3 && tgt.get(0x3c2) === 0x3c3 && !srcSet.has(0x3c3));
+  const fn = sqlCode.slice(sqlCode.indexOf('CREATE FUNCTION'), sqlCode.indexOf('COMMENT ON FUNCTION'));
+  check('10h. schema-qualified IMMUTABLE STRICT PARALLEL SAFE SQL function; built-ins pg_catalog-qualified (search_path independent)',
+    /CREATE FUNCTION public\.people_group_name_key\(name text\) RETURNS text\s+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE/.test(fn) && /pg_catalog\.normalize\(pg_catalog\.translate\(/.test(fn) && !/\b(?<!pg_catalog\.)(normalize|translate|lower|upper)\(/.test(fn.replace(/pg_catalog\.(normalize|translate)\(/g, '')));
 }
 
 // ---------------- 8. R1 (63004) F1: export contract ----------------
