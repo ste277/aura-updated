@@ -5,7 +5,10 @@ import { CITY_OPTIONS } from '../lib/cities';
 import type { CityOption } from '../lib/cities';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
-import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptyState, FieldLabel, FieldHint, TextInput, TextAreaInput, SelectInput } from './ui';
+import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptyState, FieldLabel, FieldHint, TextInput, TextAreaInput, SelectInput, SegmentedControl } from './ui';
+import { GroupDetailView, GroupForm, MyGroupsList, PersonGroupsSection } from './MyGroups';
+import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
+import { groupRequestErrorMessage, type GroupDetail, type GroupListItem } from '../lib/myGroupsUi';
 import { KeepInTouchSection } from './MyPeopleRhythms';
 import { BirthplaceField, BIRTHPLACE_CHOSEN_VALUE, type BirthplacePlace } from './BirthplaceField';
 import { ComingUpList, SpecialDaysSection, KIND_ICON, birthdayFromChartDate, formatSavedDay, occasionTitle, type OccasionRow, type UpcomingRow } from './MyPeopleOccasions';
@@ -49,6 +52,8 @@ interface SavedPersonDetail extends SavedPersonRow {
   // AURA-MP-2: My People detail fields (absent while My People is off).
   notes?: string | null;
   occasions?: OccasionRow[];
+  // AURA-MG-02: present only while My Groups is enabled on the server.
+  groups?: Array<{ id: string; name: string; kind: string }>;
 }
 
 /** AURA-MP-2: "Friend", "Friend · Best friend", or the label alone for Other. */
@@ -94,7 +99,17 @@ const RELATIONSHIP_OPTIONS: Array<{ value: RelationshipType; label: string; icon
 export const RELATIONSHIP_LABEL: Record<RelationshipType, string> = Object.fromEntries(RELATIONSHIP_OPTIONS.map((o) => [o.value, o.label])) as Record<RelationshipType, string>;
 export const RELATIONSHIP_ICON: Record<RelationshipType, string> = Object.fromEntries(RELATIONSHIP_OPTIONS.map((o) => [o.value, o.icon])) as Record<RelationshipType, string>;
 
-type ViewMode = { kind: 'LIST' } | { kind: 'ADD' } | { kind: 'DETAIL'; personId: string } | { kind: 'EDIT'; personId: string };
+// AURA-MG-02: DETAIL may be opened from a group (back returns there); the
+// GROUP_* modes exist only while My Groups is effective.
+type ViewMode =
+  | { kind: 'LIST' }
+  | { kind: 'ADD' }
+  | { kind: 'DETAIL'; personId: string; fromGroupId?: string }
+  | { kind: 'EDIT'; personId: string; fromGroupId?: string }
+  | { kind: 'GROUP_ADD' }
+  | { kind: 'GROUP_DETAIL'; groupId: string }
+  | { kind: 'GROUP_EDIT'; group: GroupDetail };
+type ListTab = 'PEOPLE' | 'GROUPS';
 
 export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const [mode, setMode] = useState<ViewMode>({ kind: 'LIST' });
@@ -108,6 +123,33 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // AURA-MP-2: upcoming special days (My People only): 60 days for the list's
   // leap-day annotation; Coming up shows the first 30.
   const [upcoming, setUpcoming] = useState<UpcomingRow[]>([]);
+  // AURA-MG-02: My Groups -- effective only with the public flag AND the
+  // server's x-aura-my-groups: enabled (the server also requires My People).
+  // With the public flag off, nothing here runs: no request, no UI.
+  const [groupsEffective, setGroupsEffective] = useState(false);
+  const [groups, setGroups] = useState<GroupListItem[] | null>(null);
+  const [groupsError, setGroupsError] = useState('');
+  const [listTab, setListTab] = useState<ListTab>('PEOPLE');
+
+  const loadGroups = async () => {
+    setGroupsError('');
+    let res: Response;
+    try {
+      res = await fetch('/api/groups');
+    } catch {
+      setGroupsError(groupRequestErrorMessage(null, null, 'load'));
+      return;
+    }
+    // 404 = switched off on the server: hide Groups entirely.
+    if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return; }
+    // Any other failure came from the ENABLED path (a disabled server answers
+    // 404 before anything else), so keep Groups visible with a retry.
+    if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return; }
+    const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
+    setGroupsEffective(effective);
+    if (!effective) { setListTab('PEOPLE'); return; }
+    setGroups(await res.json());
+  };
 
   const loadPeople = async () => {
     setError('');
@@ -121,8 +163,10 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       if (effective) {
         const up = await fetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
         setUpcoming(up && up.ok ? await up.json() : []);
+        if (isMyGroupsPresentationEnabled()) await loadGroups();
       } else {
         setUpcoming([]);
+        setGroupsEffective(false);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load people.');
@@ -134,12 +178,29 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     loadPeople();
   }, []);
 
+  const toGroupsList = () => { setListTab('GROUPS'); setMode({ kind: 'LIST' }); };
+  // Back: a group screen returns to the Groups list; a person opened from a
+  // group returns to that group; everything else returns to the list.
+  const goBack = () => {
+    if (mode.kind === 'LIST') return onBack();
+    if (mode.kind === 'GROUP_DETAIL' || mode.kind === 'GROUP_ADD') return toGroupsList();
+    if (mode.kind === 'GROUP_EDIT') return setMode({ kind: 'GROUP_DETAIL', groupId: mode.group.id });
+    if (mode.kind === 'DETAIL' && mode.fromGroupId) return setMode({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId });
+    if (mode.kind === 'EDIT') return setMode({ kind: 'DETAIL', personId: mode.personId, fromGroupId: mode.fromGroupId });
+    setMode({ kind: 'LIST' });
+  };
+  const backLabel = mode.kind === 'LIST' ? 'You'
+    : mode.kind === 'GROUP_EDIT' || (mode.kind === 'DETAIL' && mode.fromGroupId) ? 'Group'
+    : mode.kind === 'GROUP_DETAIL' || mode.kind === 'GROUP_ADD' ? 'Groups'
+    : myPeopleEffective ? 'My People' : 'People';
+  const pickable = useMemo(() => (people ?? []).map((p) => ({ id: p.id, name: p.name, relationshipLabel: p.relationshipLabel ?? null })), [people]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <button type="button" onClick={mode.kind === 'LIST' ? onBack : () => setMode({ kind: 'LIST' })} aria-label="Back" style={backButtonStyle}>
+        <button type="button" onClick={goBack} aria-label="Back" style={backButtonStyle}>
           <span style={{ fontSize: 16, lineHeight: 1 }}>←</span>
-          {mode.kind === 'LIST' ? 'You' : myPeopleEffective ? 'My People' : 'People'}
+          {backLabel}
         </button>
         <div>
           <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, lineHeight: 1.2 }}>{myPeopleEffective ? 'My People' : 'People'}</h1>
@@ -149,7 +210,56 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
 
       {mode.kind === 'LIST' && error && <div style={errorBoxStyle}>{error}</div>}
 
-      {mode.kind === 'LIST' && (
+      {mode.kind === 'LIST' && groupsEffective && (
+        <SegmentedControl<ListTab>
+          ariaLabel="My People sections"
+          options={[{ value: 'PEOPLE', label: 'People' }, { value: 'GROUPS', label: 'Groups' }]}
+          value={listTab}
+          onChange={setListTab}
+        />
+      )}
+
+      {mode.kind === 'LIST' && groupsEffective && listTab === 'GROUPS' && (
+        <MyGroupsList
+          groups={groups}
+          error={groupsError}
+          onNewGroup={() => setMode({ kind: 'GROUP_ADD' })}
+          onOpenGroup={(id) => setMode({ kind: 'GROUP_DETAIL', groupId: id })}
+          onRetry={loadGroups}
+        />
+      )}
+
+      {mode.kind === 'GROUP_ADD' && (
+        <GroupForm
+          mode="ADD"
+          onSaved={(g) => { loadGroups(); setMode({ kind: 'GROUP_DETAIL', groupId: g.id }); }}
+          onCancel={toGroupsList}
+        />
+      )}
+
+      {mode.kind === 'GROUP_EDIT' && (
+        <GroupForm
+          mode="EDIT"
+          group={mode.group}
+          onSaved={(g) => { loadGroups(); setMode({ kind: 'GROUP_DETAIL', groupId: g.id }); }}
+          onCancel={() => setMode({ kind: 'GROUP_DETAIL', groupId: mode.group.id })}
+        />
+      )}
+
+      {mode.kind === 'GROUP_DETAIL' && (
+        <GroupDetailView
+          key={mode.groupId}
+          groupId={mode.groupId}
+          people={people === null ? null : pickable}
+          onEdit={(g) => setMode({ kind: 'GROUP_EDIT', group: g })}
+          onDeleted={toGroupsList}
+          onOpenPerson={(personId) => setMode({ kind: 'DETAIL', personId, fromGroupId: mode.groupId })}
+          onChanged={loadGroups}
+          onAddPeopleInMyPeople={() => setMode({ kind: 'ADD' })}
+        />
+      )}
+
+      {mode.kind === 'LIST' && (!groupsEffective || listTab === 'PEOPLE') && (
         <PeopleList
           people={people}
           myPeopleEffective={myPeopleEffective}
@@ -174,12 +284,16 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
 
       {mode.kind === 'DETAIL' && (
         <PersonDetail
+          key={mode.personId}
           personId={mode.personId}
           onPlanWithPerson={onPlanWithPerson}
-          onEdit={() => setMode({ kind: 'EDIT', personId: mode.personId })}
+          onEdit={() => setMode({ kind: 'EDIT', personId: mode.personId, fromGroupId: mode.fromGroupId })}
+          onOpenGroup={groupsEffective ? (groupId) => setMode({ kind: 'GROUP_DETAIL', groupId }) : undefined}
           onDeleted={() => {
+            // loadPeople also refreshes the groups' member counts.
             loadPeople();
-            setMode({ kind: 'LIST' });
+            if (mode.fromGroupId) setMode({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId });
+            else setMode({ kind: 'LIST' });
           }}
         />
       )}
@@ -191,9 +305,9 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           personId={mode.personId}
           onSaved={() => {
             loadPeople();
-            setMode({ kind: 'DETAIL', personId: mode.personId });
+            setMode({ kind: 'DETAIL', personId: mode.personId, fromGroupId: mode.fromGroupId });
           }}
-          onCancel={() => setMode({ kind: 'DETAIL', personId: mode.personId })}
+          onCancel={() => setMode({ kind: 'DETAIL', personId: mode.personId, fromGroupId: mode.fromGroupId })}
         />
       )}
     </div>
@@ -283,13 +397,15 @@ function MyPeopleList({ people, upcoming, onAddPerson, onViewPerson }: { people:
   );
 }
 
-function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson }: { personId: string; onEdit: () => void; onDeleted: () => void; onPlanWithPerson?: (handoff: PersonPlanHandoff) => void }) {
+function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson, onOpenGroup }: { personId: string; onEdit: () => void; onDeleted: () => void; onPlanWithPerson?: (handoff: PersonPlanHandoff) => void; onOpenGroup?: (groupId: string) => void }) {
   const [person, setPerson] = useState<SavedPersonDetail | null>(null);
   const [error, setError] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   // AURA-MP-2: My People sections only when the server AND presentation flag allow it.
   const [effective, setEffective] = useState(false);
+  // AURA-MG-02: the person's groups -- only with the public flag AND the server's header.
+  const [groupsEffective, setGroupsEffective] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
@@ -297,7 +413,10 @@ function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson }: { perso
     fetch(`/api/people/${personId}`)
       .then(async (res) => {
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Unable to load this person.');
-        if (!cancelled) setEffective(effectiveFromResponse(res));
+        if (!cancelled) {
+          setEffective(effectiveFromResponse(res));
+          setGroupsEffective(isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null));
+        }
         return res.json();
       })
       .then((data: SavedPersonDetail) => {
@@ -399,6 +518,10 @@ function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson }: { perso
 
       {effective && <KeepInTouchSection personId={person.id} personName={person.name} />}
 
+      {effective && groupsEffective && Array.isArray(person.groups) && (
+        <PersonGroupsSection personName={person.name} groups={person.groups} onOpenGroup={onOpenGroup} />
+      )}
+
       {effective && person.notes && (
         <SurfaceCard>
           <div style={typography.sectionEyebrow}>Private note</div>
@@ -416,7 +539,7 @@ function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson }: { perso
           </button>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
-            <div style={{ fontSize: 12, color: colors.textSecondary }}>Remove {person.name}? Their details, notes and special days will be deleted. Your plans stay in your calendar. This can&apos;t be undone.</div>
+            <div style={{ fontSize: 12, color: colors.textSecondary }}>Remove {person.name}? Their details, notes and special days will be deleted{groupsEffective && person.groups && person.groups.length > 0 ? ', and they leave their groups' : ''}. Your plans stay in your calendar. This can&apos;t be undone.</div>
             <div style={{ display: 'flex', gap: spacing.sm }}>
               <DestructiveButton onClick={handleDelete} disabled={deleting}>
                 {deleting ? 'Removing…' : 'Yes, remove'}
