@@ -23,6 +23,11 @@ const personRoute = require('../apps/web/app/api/people/[personId]/route');
 const upcomingRoute = require('../apps/web/app/api/people/occasions/upcoming/route');
 const rhythmsRoute = require('../apps/web/app/api/people/[personId]/rhythms/route');
 const groupsRoute = require('../apps/web/app/api/groups/route');
+// AURA-ANDROID-REL-04 (#392 integration): My Groups writes are bound to the verified account (boundFetch), so the
+// screens run with a verified session answered by the real session route for the current token.
+const sessionRoute = require('../apps/web/app/api/auth/session/route');
+const accountSession = require('../apps/web/lib/accountSession');
+const verifyAccount = () => accountSession.fetchVerifiedSession();
 const groupRoute = require('../apps/web/app/api/groups/[groupId]/route');
 const membersRoute = require('../apps/web/app/api/groups/[groupId]/members/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
@@ -53,6 +58,7 @@ async function route(method: string, url: string, body?: unknown): Promise<Respo
   requests.push(`${method} ${path}`);
   let m: RegExpExecArray | null;
   if (method !== 'GET' && holdWrites) await holdWrites;
+  if (path === '/api/auth/session') return sessionRoute.GET(r);
   if (path === '/api/people') return method === 'POST' ? peopleRoute.POST(r) : peopleRoute.GET(r);
   if (path === '/api/people/occasions/upcoming') return upcomingRoute.GET(r);
   if ((m = /^\/api\/people\/([^/]+)\/rhythms$/.exec(path))) return rhythmsRoute.GET(r, { params: { personId: m[1] } });
@@ -118,6 +124,7 @@ async function main() {
   const stranger = await mk('Stranger');
   await route('POST', '/api/groups', { name: 'Their group', memberIds: [stranger] });
   token = createSessionToken(user.id, user.email);
+  await verifyAccount();
 
   // ============ 1. switch isolation ============
   for (const [label, flags] of [
@@ -291,6 +298,7 @@ async function main() {
   // A fresh account with no people: picker explains, offers to add someone.
   const lone = await db.upsertUserByEmail({ email: `${tag}-l@mg2.aura.local`, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata' });
   token = createSessionToken(lone.id, lone.email);
+  await verifyAccount();
   await route('POST', '/api/groups', { name: 'Someday' });
   ({ h, root } = await open());
   await openGroupsTab(root);
