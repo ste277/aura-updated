@@ -83,15 +83,38 @@ function hasVisibleCharacter(name: string): boolean {
   return false;
 }
 
+/**
+ * AURA-MG-03-I1: the ONE display-text rule shared by group names and Moment
+ * titles / descriptions -- the approved character policy (R1/R2), NFC, and
+ * the visible-character requirement. `multiline` keeps line breaks (CR/LF
+ * normalized to LF, at most one blank line, spaces collapsed within lines);
+ * otherwise all whitespace collapses to one space. Messages are the caller's.
+ */
+export function normalizeDisplayText(
+  raw: unknown,
+  opts: { max: number; multiline?: boolean; empty: string; unsupported: string; invisible: string; tooLong: string }
+): Result<string> {
+  if (typeof raw !== 'string') return fail(opts.empty);
+  if (UNSUPPORTED_NAME_CHARS.test(raw.replace(/[\t\n\r]/g, ' '))) return fail(opts.unsupported);
+  for (const ch of raw) if (isNoncharacter(ch.codePointAt(0)!)) return fail(opts.unsupported);
+  const nfc = raw.normalize('NFC');
+  const text = opts.multiline
+    ? nfc.replace(/\r\n?/g, '\n').split('\n').map((line) => line.replace(/[^\S\n]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+    : nfc.replace(/\s+/g, ' ').trim();
+  if (text.length === 0) return fail(opts.empty);
+  if (!hasVisibleCharacter(text)) return fail(opts.invisible);
+  if (Array.from(text).length > opts.max) return fail(opts.tooLong);
+  return { ok: true, value: text };
+}
+
 export function normalizePeopleGroupName(raw: unknown): Result<string> {
-  if (typeof raw !== 'string') return fail('Give the group a name.');
-  if (UNSUPPORTED_NAME_CHARS.test(raw.replace(/[\t\n\r]/g, ' '))) return fail('The group name contains characters that are not allowed.');
-  for (const ch of raw) if (isNoncharacter(ch.codePointAt(0)!)) return fail('The group name contains characters that are not allowed.');
-  const name = raw.normalize('NFC').replace(/\s+/g, ' ').trim();
-  if (name.length === 0) return fail('Give the group a name.');
-  if (!hasVisibleCharacter(name)) return fail('Give the group a name with at least one visible letter, number or symbol.');
-  if (Array.from(name).length > PEOPLE_GROUP_NAME_MAX) return fail(`Keep the group name to ${PEOPLE_GROUP_NAME_MAX} characters or fewer.`);
-  return { ok: true, value: name };
+  return normalizeDisplayText(raw, {
+    max: PEOPLE_GROUP_NAME_MAX,
+    empty: 'Give the group a name.',
+    unsupported: 'The group name contains characters that are not allowed.',
+    invisible: 'Give the group a name with at least one visible letter, number or symbol.',
+    tooLong: `Keep the group name to ${PEOPLE_GROUP_NAME_MAX} characters or fewer.`,
+  });
 }
 
 function parseKind(raw: unknown): Result<PeopleGroupKind> {
