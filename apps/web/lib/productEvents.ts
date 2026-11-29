@@ -15,6 +15,7 @@
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { GOAL_TEMPLATE_CATEGORIES } from './goals';
 import { createProductEvent } from './db';
+import { PEOPLE_GROUP_KINDS, PEOPLE_GROUP_MEMBER_LIMIT } from './peopleGroupRequest';
 
 export type ProductEventName =
   | 'AURA_HOME_VIEWED'
@@ -27,6 +28,7 @@ export type ProductEventName =
   | 'MUHURTHAM_SCOPE_SELECTED'
   | 'MUHURTHAM_SEARCH_COMPLETED'
   | 'SAVED_PERSON_CREATED'
+  | 'PEOPLE_GROUP_CREATED'
   | 'AURA_MOMENT_CREATED'
   | 'AURA_MOMENT_SHARE_INITIATED'
   | 'AURA_MOMENT_OPENED'
@@ -83,6 +85,7 @@ export const PRODUCT_EVENT_NAMES: ProductEventName[] = [
   'MUHURTHAM_SCOPE_SELECTED',
   'MUHURTHAM_SEARCH_COMPLETED',
   'SAVED_PERSON_CREATED',
+  'PEOPLE_GROUP_CREATED',
   'AURA_MOMENT_CREATED',
   'AURA_MOMENT_SHARE_INITIATED',
   'AURA_MOMENT_OPENED',
@@ -303,6 +306,14 @@ const FORBIDDEN_METADATA_KEYS = new Set<string>([
   'interests',
   'locationname',
   'savedpersonname',
+  // AURA-MG-01-I1: group and member names never reach an event.
+  'groupname',
+  'groupnames',
+  'membername',
+  'membernames',
+  'members',
+  'memberids',
+  'displaynamesnapshot',
   'recipientname',
   'senderdisplayname',
   'shareddisplayname',
@@ -318,6 +329,7 @@ const SCOPE_VALUES = new Set(['GENERAL', 'PERSONAL', 'SHARED']);
 const TIMING_MODE_VALUES = new Set(['FIND', 'CHECK', 'COMPARE']);
 const PREFERENCE_VALUES = new Set(['EARLIER', 'LATER', 'DIFFERENT_DAY', 'NO_PREFERENCE']);
 const SHARE_METHOD_VALUES = new Set(['native_share', 'copy_link']);
+const PEOPLE_GROUP_KIND_VALUES = new Set<string>(PEOPLE_GROUP_KINDS);
 const RELATIONSHIP_VALUES = new Set(['PARTNER', 'SPOUSE', 'FAMILY', 'FRIEND', 'OTHER', 'PARENT', 'CHILD', 'SIBLING']);
 // Product Structure V2 (brief section 31): "at minimum ensure we can
 // distinguish... source = PLAN | MUHURTHAM, planningMode = EVERYDAY |
@@ -448,6 +460,12 @@ const EVENT_METADATA_SCHEMAS: Record<ProductEventName, Record<string, FieldSchem
   },
   SAVED_PERSON_CREATED: {
     relationshipType: { type: 'enum', values: RELATIONSHIP_VALUES },
+  },
+  // AURA-MG-01-I1: the group's kind and size only -- never its name or any
+  // member's name (both forbidden keys below).
+  PEOPLE_GROUP_CREATED: {
+    kind: { type: 'enum', values: PEOPLE_GROUP_KIND_VALUES },
+    memberCount: { type: 'number', min: 0, max: PEOPLE_GROUP_MEMBER_LIMIT },
   },
   AURA_MOMENT_CREATED: {
     scope: scopeField,

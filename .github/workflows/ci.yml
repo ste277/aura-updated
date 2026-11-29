@@ -373,6 +373,13 @@ jobs:
       # (jsdom: after the apps/web dependency install.)
       - name: Run AURA-MP-3 My People plan with a person (jsdom) test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleMp3PlanJsdom.test.ts
+      # AURA-MG-01-I1 (63002) -- pure My Groups rules: both server switches
+      # (Groups requires My People), request validation, the privacy-safe
+      # product event, route/lock-order source guards and the 0059 migration
+      # guards. Imports lib/productEvents (-> lib/db -> pg), so it runs after
+      # the apps/web dependency install.
+      - name: Run AURA-MG-01-I1 My Groups rules test
+        run: npx ts-node test/myGroupsRequest.test.ts
       # AURA-REM-01 (PV-F03) -- mounted DeviceNotificationSettings in every
       # permission/availability state (never "on" without a running
       # scheduler), dispatch auth, too-late cutoff, no page-load prompt.
@@ -1803,3 +1810,12 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleMp4RhythmsDb.test.ts
       - name: Run AURA-MP-4 Keep in touch screen DB test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleMp4UiDb.test.ts
+      # AURA-MG-01-I1 (63002) -- My Groups with migration 0059: switch-off
+      # exposes nothing, CRUD, case-insensitive names, atomic membership
+      # replacement, limits under concurrency, same-account ownership (API +
+      # composite FKs), My People unchanged while off, person / group
+      # deletion, export, account-deletion compatibility, and forced
+      # interleavings in both orders (replace vs person delete, group delete
+      # vs replace, create vs person delete).
+      - name: Run AURA-MG-01-I1 My Groups DB test
+        run: npx ts-node test/myGroupsDb.test.ts
