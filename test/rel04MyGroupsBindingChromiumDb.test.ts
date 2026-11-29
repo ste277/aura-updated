@@ -1,10 +1,12 @@
 /**
- * AURA-ANDROID-REL-04 (#392 integration of MG-02-I1 #415; owner requirement) -- My Groups writes are bound to their
- * ORIGINATING account, on the ACTUAL product: a production build with My People and My Groups switched on (build and
+ * AURA-ANDROID-REL-04 (#392 integration of MG-02-I1 #415 and MG-03-I1 #418; owner requirement) -- My Groups and Moments
+ * writes are bound to their ORIGINATING account, on the ACTUAL product: a production build with My People and My Groups switched on (build and
  * server flags), real Chromium, the real routes and a disposable, fully migrated PostgreSQL.
  *
  *   B1  create, add members (PUT), rename (PATCH) and delete through the UI: every write carries the originating
  *       account's X-Aura-Expected-Account and lands for that account only
+ *   M1  Moments: create, change people (PUT), edit (PATCH) and delete through the UI -- every write carries the
+ *       originating account and lands for that account only
  *   B2  stale completion: a create held in flight while another tab announces a different account -- the screen shows
  *       NO result (no saved group, no error) and nothing is written for any other account
  *   B3  stale dispatch: while another tab is signing out (fresh transition marker), a write is refused before dispatch
@@ -150,9 +152,10 @@ async function main() {
     }
     const S = await session('a');
     const person = await prisma.savedPerson.create({ data: { ownerUserId: S.user.id, name: 'Bound person' } });
+    await prisma.savedPerson.create({ data: { ownerUserId: S.user.id, name: 'Second person' } });
     const groupWrites: any[] = [], groupReads: any[] = [];
     const watchGroups = (p: any) => p.on('request', (r: any) => {
-      const u = new URL(r.url()); if (!u.pathname.startsWith('/api/groups')) return;
+      const u = new URL(r.url()); if (!u.pathname.startsWith('/api/groups') && !u.pathname.startsWith('/api/moments')) return;
       (r.method() === 'GET' ? groupReads : groupWrites).push({ method: r.method(), path: u.pathname, account: r.headers()['x-aura-expected-account'], body: r.postData() });
     });
     const groups = async () => (await pg.query('select g.id, g.name, g."ownerUserId", (select count(*)::int from "PeopleGroupMember" m where m."groupId" = g.id) as members from "PeopleGroup" g where g."ownerUserId" = $1 order by g.name', [S.user.id])).rows;
@@ -186,6 +189,32 @@ async function main() {
     check('B1 create, add member (PUT), rename (PATCH) and delete through the UI: each landed for the originating account', created && added && renamed && deleted);
     check('B1 every My Groups write carried the ORIGINATING account (X-Aura-Expected-Account) -- POST, PUT, PATCH, DELETE', ['POST', 'PUT', 'PATCH', 'DELETE'].every((m) => groupWrites.some((w) => w.method === m)) && groupWrites.every((w) => w.account === S.user.id));
     check('B4 group reads carried the account through the global wrapper', groupReads.length > 0 && groupReads.every((r) => r.account === S.user.id));
+
+    // ================================================================ M1 Moments
+    const moments = async () => (await pg.query('select m.id, m.title, (select count(*)::int from "PlannedMomentPerson" x where x."plannedMomentId" = m.id) as people from "PlannedMoment" m where m."ownerUserId" = $1 order by m.title', [S.user.id])).rows;
+    const mw0 = groupWrites.length;
+    await p.getByRole('tab', { name: 'Moments' }).click({ timeout: 15000 });
+    await p.getByRole('button', { name: '+ New Moment' }).first().click();
+    await p.locator('#moment-title').fill('Bound Moment');
+    await p.locator('[data-testid="moment-person-option"]').filter({ hasText: 'Bound person' }).click();
+    await p.getByRole('button', { name: 'Save Moment' }).click();
+    const mCreated = await until(p, async () => (await moments()).some((m: any) => m.title === 'Bound Moment' && m.people === 1));
+    await p.getByRole('button', { name: 'Change people' }).click({ timeout: 10000 });
+    await p.locator('[data-testid="moment-person-option"]').filter({ hasText: 'Second person' }).click();
+    await p.getByRole('button', { name: 'Save people' }).click();
+    const mPeople = await until(p, async () => (await moments()).some((m: any) => m.title === 'Bound Moment' && m.people === 2));
+    await p.getByRole('button', { name: 'Edit', exact: true }).click();
+    await p.locator('#moment-title').fill('Bound Moment renamed');
+    await p.getByRole('button', { name: 'Save changes' }).click();
+    const mRenamed = await until(p, async () => (await moments()).some((m: any) => m.title === 'Bound Moment renamed'));
+    await p.getByRole('button', { name: 'Delete Moment →' }).click({ timeout: 10000 });
+    await p.getByRole('button', { name: 'Yes, delete Moment' }).click();
+    const mDeleted = await until(p, async () => (await moments()).length === 0);
+    const mw = groupWrites.slice(mw0).filter((w) => w.path.startsWith('/api/moments'));
+    console.log('MG-M1 ' + JSON.stringify({ mCreated, mPeople, mRenamed, mDeleted, writes: mw.map((w) => ({ method: w.method, path: w.path.replace(/[0-9a-f-]{36}/, ':id'), account: w.account === S.user.id ? 'A' : w.account })) }));
+    check('M1 Moments: create, change people (PUT), edit (PATCH) and delete through the UI each landed for the originating account', mCreated && mPeople && mRenamed && mDeleted);
+    check('M1 every Moments write carried the ORIGINATING account (X-Aura-Expected-Account) -- POST, PUT, PATCH, DELETE', ['POST', 'PUT', 'PATCH', 'DELETE'].every((m) => mw.some((w) => w.method === m)) && mw.every((w) => w.account === S.user.id));
+    await p.getByRole('tab', { name: 'Groups' }).click({ timeout: 15000 });
 
     // ================================================================ B2 stale completion
     let release: () => void = () => {};

@@ -44,18 +44,42 @@ import {
   type ParticipantSelection,
   type PreviewRow,
 } from '../lib/myMomentsUi';
+import { boundFetch, captureAccountBinding, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
+import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
 
 type Action = 'create' | 'update' | 'participants' | 'delete' | 'load';
 
-/** The one place Moments requests are sent. Throws an Error with the user-facing message. */
-async function momentsRequest<T>(method: string, url: string, action: Action, body?: unknown): Promise<T> {
+/**
+ * AURA-ANDROID-REL-04 (#392 integration of MG-03 #418; owner requirement): the account changed while a Moment write
+ * was being made -- refused before dispatch, aborted, or completed for another account. The caller shows NO result.
+ */
+class StaleMomentsOperation extends Error {}
+const isStale = (e: unknown) => e instanceof StaleMomentsOperation;
+/** The binding for a write, captured when the user acts, before any await (null: nothing is sent). */
+function bindWrite(): AccountBinding | null {
+  try { return captureAccountBinding(); } catch { return null; }
+}
+/** Shown when a write cannot be bound (signing in or out, or the account is not verified yet): nothing was sent. */
+const ACCOUNT_NOT_READY = 'Your sign-in is changing, so nothing was saved. Try again in a moment.';
+
+/** The one place Moments requests are sent. Throws an Error with the user-facing message.
+ *
+ * AURA-ANDROID-REL-04 (#392 integration): every WRITE (POST / PATCH / PUT / DELETE) is bound to the account captured
+ * when the operation started (`binding`, required) and sent with boundFetch; stale dispatch is refused and a stale
+ * completion -- success or error -- surfaces as StaleMomentsOperation (no UI effect). Reads use the global wrapper. */
+async function momentsRequest<T>(method: string, url: string, action: Action, body?: unknown, binding?: AccountBinding): Promise<T> {
+  const write = method !== 'GET';
+  if (write && !binding) throw new Error(momentRequestErrorMessage(null, null, action)); // never an unbound write
   let res: Response;
+  const init: RequestInit = { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined };
   try {
-    res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
-  } catch {
+    res = write ? await boundFetch(binding!, url, init) : await fetch(url, init);
+  } catch (e) {
+    if (write && (e instanceof StaleAccountCompletionError || e instanceof AccountUnavailableError || !isBindingCurrent(binding!))) throw new StaleMomentsOperation();
     throw new Error(momentRequestErrorMessage(null, null, action));
   }
   const data = await res.json().catch(() => null);
+  if (write && !isBindingCurrent(binding!)) throw new StaleMomentsOperation(); // the account changed while the body was read
   if (!res.ok) throw new Error(momentRequestErrorMessage(res.status, data?.error, action));
   return data as T;
 }
@@ -252,18 +276,21 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
     e.preventDefault();
     void run(async () => {
       setError('');
+      const binding = bindWrite(); // captured at initiation, before any await
+      if (!binding) { setError(ACCOUNT_NOT_READY); return; }
       try {
         if (mode === 'ADD') {
           if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
           const b = buildMomentCreateBody({ title, description, activityId }, preview, sel);
           if (!b.ok) { setError(b.error); return; }
-          onSaved(await momentsRequest<MomentDetailView>('POST', '/api/moments', 'create', b.body));
+          onSaved(await momentsRequest<MomentDetailView>('POST', '/api/moments', 'create', b.body, binding));
         } else if (moment) {
           const b = buildMomentPatchBody(moment, { title, description, activityId });
           if (!b.ok) { setError(b.error); return; }
-          onSaved(b.body ? await momentsRequest<MomentDetailView>('PATCH', `/api/moments/${moment.id}`, 'update', b.body) : moment);
+          onSaved(b.body ? await momentsRequest<MomentDetailView>('PATCH', `/api/moments/${moment.id}`, 'update', b.body, binding) : moment);
         }
       } catch (err) {
+        if (isStale(err)) return; // the account changed: no result for this screen
         setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, mode === 'ADD' ? 'create' : 'update'));
       }
     });
@@ -342,17 +369,20 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   const saveParticipants = () => run(async () => {
     if (!moment || !sel) return;
     setError('');
+    const binding = bindWrite(); // captured at initiation, before any await
+    if (!binding) { setError(ACCOUNT_NOT_READY); return; }
     if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
     const b = buildParticipantsBody(preview, sel);
     if (!b.ok) { setError(b.error); return; }
     if (!participantsChanged(moment, b.body)) { setEditingPeople(false); return; }
     try {
-      const updated = await momentsRequest<MomentDetailView>('PUT', `/api/moments/${moment.id}/participants`, 'participants', b.body);
+      const updated = await momentsRequest<MomentDetailView>('PUT', `/api/moments/${moment.id}/participants`, 'participants', b.body, binding);
       setMoment(updated);
       setEditingPeople(false);
       setNotice('Saved.');
       onChanged();
     } catch (err) {
+      if (isStale(err)) return; // the account changed: no result (and no reload) for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'participants'));
       setReloadKey((k) => k + 1);
     }
@@ -361,11 +391,14 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   const remove = () => run(async () => {
     if (!moment) return;
     setError('');
+    const binding = bindWrite(); // captured at initiation, before any await
+    if (!binding) { setError(ACCOUNT_NOT_READY); return; }
     try {
-      await momentsRequest('DELETE', `/api/moments/${moment.id}`, 'delete');
+      await momentsRequest('DELETE', `/api/moments/${moment.id}`, 'delete', undefined, binding);
       onChanged();
       onDeleted();
     } catch (err) {
+      if (isStale(err)) return; // the account changed: no result for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'delete'));
     }
   });
