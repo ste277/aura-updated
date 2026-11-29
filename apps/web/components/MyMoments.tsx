@@ -33,6 +33,7 @@ import {
   momentWithLine,
   orderedMomentActivities,
   participantsChanged,
+  previewSourceLabel,
   removeFromPreview,
   selectionFromMoment,
   toggleGroup,
@@ -208,7 +209,7 @@ function ParticipantPicker({ sel, setSel, people, groups, historical, preview, m
                 <span style={{ minWidth: 0, overflowWrap: 'anywhere', fontSize: 14, color: r.removed ? colors.textMuted : colors.textPrimary }}>
                   {r.name}
                   <span style={{ fontSize: 12, color: colors.textFaint }}>
-                    {r.removed ? ' · removed from My People' : r.via.length ? ` · ${r.via.map((v) => (v === 'chosen' ? 'chosen' : v)).join(', ')}` : ''}
+                    {r.removed ? ' · removed from My People' : r.via.length ? ` · ${r.via.map(previewSourceLabel).join(', ')}` : ''}
                   </span>
                 </span>
                 <button type="button" aria-label={`Take ${r.name} out`} onClick={() => setSel(removeFromPreview(sel, r))} style={smallButtonStyle}>Take out</button>

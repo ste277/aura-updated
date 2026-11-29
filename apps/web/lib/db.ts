@@ -5778,12 +5778,30 @@ export async function deletePlannedMoment(ownerUserId: string, momentId: string)
 }
 
 /** Export (owner-scoped, every switch state): each Moment with its snapshot
- * names -- the people and groups as they were planned, removed ones included. */
+ * names -- the people and groups as they were planned, removed ones included.
+ *
+ * R2 (63017) F2: ONE statement, so every Moment and all of its participant and
+ * group rows come from a single snapshot. A Moment deleted concurrently is
+ * either wholly present (deleted after the snapshot) or wholly absent (deleted
+ * before it); there is no list-then-fetch window in which it can vanish
+ * between steps. Nothing is caught here: a real database error still fails
+ * the export. Per-Moment ordering matches getPlannedMomentForOwner. */
 export async function listAllPlannedMomentsForExport(ownerUserId: string): Promise<PlannedMomentDetail[]> {
-  const ids = (await pool.query(`SELECT id FROM "PlannedMoment" WHERE "ownerUserId" = $1 ORDER BY "createdAt", id`, [ownerUserId])).rows;
-  const out: PlannedMomentDetail[] = [];
-  for (const { id } of ids) out.push((await getPlannedMomentForOwner(ownerUserId, id))!);
-  return out;
+  return (await pool.query(
+    `SELECT m.*,
+            COALESCE((SELECT json_agg(json_build_object('id', p.id, 'savedPersonId', p."savedPersonId", 'name', p."displayNameSnapshot")
+                                      ORDER BY lower(p."displayNameSnapshot"), p.id)
+                        FROM "PlannedMomentPerson" p
+                       WHERE p."plannedMomentId" = m.id AND p."ownerUserId" = m."ownerUserId"), '[]'::json) AS participants,
+            COALESCE((SELECT json_agg(json_build_object('id', g.id, 'peopleGroupId', g."peopleGroupId", 'name', g."groupNameSnapshot")
+                                      ORDER BY lower(g."groupNameSnapshot"), g.id)
+                        FROM "PlannedMomentGroup" g
+                       WHERE g."plannedMomentId" = m.id AND g."ownerUserId" = m."ownerUserId"), '[]'::json) AS groups
+       FROM "PlannedMoment" m
+      WHERE m."ownerUserId" = $1
+      ORDER BY m."createdAt", m.id`,
+    [ownerUserId]
+  )).rows;
 }
 
 /** Allow-listed export shape: no ids, no owner id, no timestamps. */

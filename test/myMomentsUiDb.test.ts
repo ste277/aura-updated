@@ -221,6 +221,39 @@ async function main() {
   check('7b. Try again recovers', /Plan something together/.test(text(root)));
   await h.unmount();
 
+  // 8. R2 (63017) F1: a valid group named exactly "chosen" through the REAL picker, routes and DB.
+  {
+    const meera = (await q(`SELECT id FROM "SavedPerson" WHERE "ownerUserId" = $1 AND name = 'Meera'`, [user.id])).rows[0].id;
+    const chosenRes = await route('POST', '/api/groups', { name: 'chosen', kind: 'FRIENDS', memberIds: [amma, meera] });
+    check('8a. "chosen" is a valid group name (created, not reserved)', chosenRes.status === 201, chosenRes.status);
+    ({ h, root } = await open());
+    await tab(root, 'Moments');
+    await click(btn(root, /^\+ New Moment$/)!); await settle();
+    await typeInto(root.querySelector('#moment-title') as HTMLInputElement, 'Chosen group test');
+    await click(chip(root, /^chosen \(2\)$/)!); await settle();
+    check('8b. selecting group "chosen" -> preview Amma, Meera (both labelled via the group)', JSON.stringify(previewNames(root)) === '["Amma","Meera"]', previewNames(root));
+    await click(buttons(root).find((b) => b.getAttribute('aria-label') === 'Take Meera out')!); await settle();
+    check('8c. Take out Meera (only via group "chosen") -> preview Amma only, "Who\'s in (1)"', JSON.stringify(previewNames(root)) === '["Amma"]' && /Who.s in \(1\)/.test(text(root)), previewNames(root));
+    requests.length = 0;
+    await submit(root.querySelector('[data-testid="moment-form"]') as HTMLFormElement);
+    const cm = (await q(`SELECT id FROM "PlannedMoment" WHERE "ownerUserId" = $1 AND title = 'Chosen group test'`, [user.id])).rows[0]?.id;
+    check('8d. saved Moment = Amma only, planned with group "chosen" (Meera NOT persisted)', !!cm && JSON.stringify((await names(cm)).map((r: any) => r.n)) === '["Amma"]'
+      && JSON.stringify((await q(`SELECT "groupNameSnapshot" n FROM "PlannedMomentGroup" WHERE "plannedMomentId" = $1`, [cm])).rows.map((r: any) => r.n)) === '["chosen"]', { cm, w: writes() });
+    // Change people: add Ravi individually, take Amma (via "chosen") out -> PUT persists Ravi only.
+    await click(btn(root, /^Change people$/)!); await settle();
+    await act(async () => { personOption(root, 'Ravi').click(); }); await settle();
+    await click(buttons(root).find((b) => b.getAttribute('aria-label') === 'Take Amma out')!); await settle();
+    // Meera is a current member of "chosen", so Change people offers her again (via the group).
+    const takeMeera = buttons(root).find((b) => b.getAttribute('aria-label') === 'Take Meera out');
+    check('8e0. Change people re-offers Meera via the live group "chosen"', !!takeMeera);
+    if (takeMeera) { await click(takeMeera); await settle(); }
+    check('8e. Change people: Take out Amma and Meera (via "chosen") -> preview Ravi only', JSON.stringify(previewNames(root)) === '["Ravi"]', previewNames(root));
+    requests.length = 0;
+    await click(btn(root, /^Save people$/)!); await settle();
+    check('8f. Save people: one PUT; persisted participants = Ravi only', JSON.stringify(writes()) === JSON.stringify([`PUT /api/moments/${cm}/participants`]) && JSON.stringify((await names(cm)).map((r: any) => r.n)) === '["Ravi"]', { w: writes(), n: await names(cm) });
+    await h.unmount();
+  }
+
   console.log(`\n${count} checks`);
   console.log(allPassed ? 'ALL MG-03 MOMENTS UI DB CHECKS PASSED' : 'SOME MG-03 MOMENTS UI DB CHECKS FAILED');
 }

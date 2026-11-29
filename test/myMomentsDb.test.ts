@@ -406,6 +406,140 @@ async function main() {
     check('8b. all three Moments tables reference "User" directly with CASCADE (ACCOUNT-01 enumeration-compatible)', rules.length === 3 && rules.every((r: any) => r.r === 'CASCADE'), rules);
   }
 
+  // ============ 9. R2 (63017) F2: export vs concurrent Moment deletion ============
+  // The export's Moments read is paused via the SAME pg Pool the app uses (the
+  // 63015 witness technique). The hook matches the export's first owner-scoped
+  // read of "PlannedMoment", so it pauses the old list-then-fetch loop and the
+  // corrected single-snapshot statement alike (it is also the negative control).
+  {
+    const WebPool = require('../apps/web/node_modules/pg').Pool;
+    const ex = await mkUser('export-race');
+    const et = createSessionToken(ex.id, ex.email);
+    const e1 = await addPerson(et, 'Export One');
+    const e2 = await addPerson(et, 'Export Two');
+    const eg = (await call(groupsRoute.POST(req(et, { name: 'Export group', memberIds: [e1, e2] })))).body.id;
+    const stable = (await call(momentsRoute.POST(req(et, { title: 'Keep in export', personIds: [e1, e2], groupIds: [eg] })))).body.id;
+    await call(personRoute.DELETE(req(et), { params: { personId: e2 } })); // history snapshot on the stable Moment
+    const mkDoomed = async (title: string) => (await call(momentsRoute.POST(req(et, { title, personIds: [e1], groupIds: [eg] })))).body.id as string;
+    const exportNow = async () => { const r = await call(exportRoute.GET(req(et))); return { status: r.status, moments: r.body?.moments as any[] | undefined, thrown: r.body?.thrown }; };
+    const stableOk = (ms: any[] | undefined) => !!ms && JSON.stringify(ms.find((m) => m.title === 'Keep in export')) === JSON.stringify({ title: 'Keep in export', description: null, activityId: null, groups: ['Export group'], people: ['Export One', 'Export Two'] });
+    const wholeDoomed = (ms: any[], title: string) => JSON.stringify(ms.find((m) => m.title === title)) === JSON.stringify({ title, description: null, activityId: null, groups: ['Export group'], people: ['Export One'] });
+    const del = (id: string) => call(momentRoute.DELETE(req(et), { params: { momentId: id } }));
+    const detail = (id: string) => call(momentRoute.GET(req(et), { params: { momentId: id } }));
+    /** Pause the export's first Moments read, 'before' it is sent or 'after' its rows return. */
+    const pauseExport = (when: 'before' | 'after') => {
+      const original = WebPool.prototype.query;
+      let reached!: () => void; const atBarrier = new Promise<void>((r) => { reached = r; });
+      let resume!: () => void; const gate = new Promise<void>((r) => { resume = r; });
+      let armed = true;
+      WebPool.prototype.query = function (this: any, sql: any, values?: any, ...rest: any[]) {
+        if (armed && typeof sql === 'string' && /FROM "PlannedMoment"/.test(sql) && Array.isArray(values) && values[0] === ex.id) {
+          armed = false;
+          if (when === 'before') return (async () => { reached(); await gate; return original.call(this, sql, values, ...rest); })();
+          return original.call(this, sql, values, ...rest).then(async (rows: any) => { reached(); await gate; return rows; });
+        }
+        return original.call(this, sql, values, ...rest);
+      };
+      const restore = () => { WebPool.prototype.query = original; resume(); };
+      return { atBarrier: Promise.race([atBarrier, new Promise<void>((_, rej) => setTimeout(() => rej(new Error('export Moments read did not reach the barrier')), 5000))]), restore };
+    };
+
+    const baseline = await exportNow();
+    check('9a0. baseline export 200 with the stable Moment and its history snapshot', baseline.status === 200 && stableOk(baseline.moments), baseline);
+
+    // 9a. the exact 63015 interleaving: export has read the owner's Moments; the Moment is deleted
+    // through the real DELETE route (200, then detail 404); export resumes.
+    {
+      const doomed = await mkDoomed('Delete during export');
+      const p = pauseExport('after');
+      let delStatus = 0, after = 0;
+      const running = exportNow();
+      try { await p.atBarrier; delStatus = (await del(doomed)).status; after = (await detail(doomed)).status; } finally { p.restore(); }
+      const r = await running;
+      check('9a. exact witness: delete (200, detail then 404) after the export read -> export still 200, nothing thrown, stable Moment + history intact',
+        delStatus === 200 && after === 404 && r.status === 200 && !r.thrown && stableOk(r.moments), { delStatus, after, r });
+      check('9a2. the concurrently deleted Moment is exported WHOLE from the snapshot (title, group and people), never partial or null',
+        !!r.moments && wholeDoomed(r.moments, 'Delete during export') && r.moments.every((m) => m && typeof m.title === 'string' && Array.isArray(m.people) && Array.isArray(m.groups)), r.moments);
+      const retry = await exportNow();
+      check('9a3. the next export omits the deleted Moment and keeps the stable one', retry.status === 200 && stableOk(retry.moments) && !retry.moments!.some((m) => m.title === 'Delete during export'), retry);
+    }
+    // 9b. deletion BEFORE the export's read is issued -> absent, 200.
+    {
+      const doomed = await mkDoomed('Delete before read');
+      const p = pauseExport('before');
+      let delStatus = 0;
+      const running = exportNow();
+      try { await p.atBarrier; delStatus = (await del(doomed)).status; } finally { p.restore(); }
+      const r = await running;
+      check('9b. deletion before the export read -> 200, deleted Moment absent, stable Moment intact', delStatus === 200 && r.status === 200 && stableOk(r.moments) && !r.moments!.some((m) => m.title === 'Delete before read'), { delStatus, r });
+    }
+    // 9c. deletion IN PROGRESS (paused inside its transaction, Moment row locked and being deleted) while
+    // the export runs: the export does not wait and sees the committed state; after commit it is gone.
+    await installBarriers();
+    try {
+      const doomed = await mkDoomed('Delete in progress');
+      const holder: PoolClient = await pool.connect();
+      await holder.query('SELECT pg_advisory_lock($1)', [GATE_KEY]);
+      await q('INSERT INTO mg3_gate (kind, id) VALUES ($1, $2)', ['moment-delete', doomed]);
+      let released = false;
+      const release = async () => { if (!released) { released = true; await holder.query('SELECT pg_advisory_unlock($1)', [GATE_KEY]); } };
+      try {
+        const deleting = del(doomed);
+        const paused = (await waitForLockWait('advisory', /DELETE FROM "PlannedMoment"/, 8000)) !== null;
+        const t0 = Date.now();
+        const r = await exportNow();
+        const ms = Date.now() - t0;
+        check('9c. export during an in-flight deletion: 200 without waiting on the deletion; Moment still whole (uncommitted)', paused && r.status === 200 && stableOk(r.moments) && wholeDoomed(r.moments!, 'Delete in progress') && ms < 4000, { paused, status: r.status, ms });
+        await release();
+        const d = await deleting;
+        const r2 = await exportNow();
+        check('9c2. once the deletion commits (200), the next export omits it; no orphans', d.status === 200 && r2.status === 200 && stableOk(r2.moments) && !r2.moments!.some((m) => m.title === 'Delete in progress') && await orphans() === 0, { d: d.status, r2 });
+      } finally {
+        await release();
+        holder.release();
+        await q('DELETE FROM mg3_gate WHERE kind = $1', ['moment-delete']);
+      }
+    } finally {
+      await removeBarriers();
+    }
+    // 9d. deletion AFTER the export.
+    {
+      const doomed = await mkDoomed('Delete after export');
+      const r1 = await exportNow();
+      const d = await del(doomed);
+      const r2 = await exportNow();
+      check('9d. deletion after export: first export has it whole, the next omits it', r1.status === 200 && wholeDoomed(r1.moments!, 'Delete after export') && d.status === 200 && r2.status === 200 && !r2.moments!.some((m) => m.title === 'Delete after export') && stableOk(r2.moments), { r1: r1.status, d: d.status, r2: r2.status });
+    }
+    // 9e. an unexpected database error in the Moments read is NOT suppressed.
+    {
+      const original = WebPool.prototype.query;
+      WebPool.prototype.query = function (this: any, sql: any, values?: any, ...rest: any[]) {
+        if (typeof sql === 'string' && /FROM "PlannedMoment"/.test(sql) && Array.isArray(values) && values[0] === ex.id) return Promise.reject(Object.assign(new Error('mg3r2 injected database failure'), { code: 'XX000' }));
+        return original.call(this, sql, values, ...rest);
+      };
+      let r;
+      try { r = await exportNow(); } finally { WebPool.prototype.query = original; }
+      check('9e. an unexpected database error in the Moments read fails the export (not a silent partial 200)', r.status !== 200 && r.thrown === 'XX000', r);
+    }
+    // 9f. the formatter stays strict: a malformed row is an error, not silently skipped.
+    {
+      let threw = false;
+      try { db.toPlannedMomentsExportPayload([null]); } catch { threw = true; }
+      check('9f. toPlannedMomentsExportPayload throws on a malformed (null) row -- no silent suppression', threw);
+    }
+    // 9g. isolation: another account's export never sees these Moments.
+    {
+      const r = await call(exportRoute.GET(req(otherToken)));
+      check('9g. the other account\'s export contains none of this account\'s Moments', r.status === 200 && !JSON.stringify(r.body?.moments ?? []).includes('export'), r.body?.moments);
+    }
+    // 9h. ordering and shape equal the per-Moment detail (snapshot names, removed included).
+    {
+      const r = await exportNow();
+      const d = (await detail(stable)).body;
+      check('9h. export people / groups equal the detail view\'s snapshot names in the same order', r.status === 200 && JSON.stringify(r.moments!.find((m) => m.title === 'Keep in export').people) === JSON.stringify(d.participants.map((x: any) => x.name)) && JSON.stringify(r.moments!.find((m) => m.title === 'Keep in export').groups) === JSON.stringify(d.groups.map((x: any) => x.name)), { r: r.moments, d });
+    }
+  }
+
   console.log(`\n${count} checks`);
   console.log(allPassed ? 'ALL MG-03 MOMENTS DB CHECKS PASSED' : 'SOME MG-03 MOMENTS DB CHECKS FAILED');
 }

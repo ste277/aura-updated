@@ -64,13 +64,28 @@ export interface ParticipantSelection {
   keepRemovedIds: string[];
 }
 
+/**
+ * R2 (63017) F1: why a person is in the preview. TYPED sources, keyed by
+ * stable ids -- never display text. A group is identified by its id; its name
+ * is carried only for display, so any valid group name (including "chosen")
+ * can never be mistaken for the individual-selection source.
+ */
+export type PreviewSource =
+  | { kind: 'group'; groupId: string; name: string }
+  | { kind: 'individual' };
+
 export interface PreviewRow {
   key: string;
   personId: string | null;
   name: string;
-  /** Why they are in: the selected groups they belong to, and/or "chosen". */
-  via: string[];
+  /** Why they are in: the selected groups they belong to, and/or chosen one by one. */
+  via: PreviewSource[];
   removed: boolean;
+}
+
+/** Display label for a source (UI text only; never used for decisions). */
+export function previewSourceLabel(s: PreviewSource): string {
+  return s.kind === 'group' ? s.name : 'chosen';
 }
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name) || 0;
@@ -94,8 +109,8 @@ export function buildParticipantPreview(
     const gName = groups.find((g) => g.id === gid)?.name ?? '';
     for (const m of groupMembers.get(gid) ?? []) {
       if (excluded.has(m.id)) continue;
-      const row = rows.get(m.id) ?? { key: m.id, personId: m.id, name: nameOf.get(m.id) ?? m.name, via: [], removed: false };
-      if (gName && !row.via.includes(gName)) row.via.push(gName);
+      const row: PreviewRow = rows.get(m.id) ?? { key: m.id, personId: m.id, name: nameOf.get(m.id) ?? m.name, via: [], removed: false };
+      if (!row.via.some((v) => v.kind === 'group' && v.groupId === gid)) row.via.push({ kind: 'group', groupId: gid, name: gName });
       rows.set(m.id, row);
     }
   }
@@ -103,25 +118,28 @@ export function buildParticipantPreview(
     if (excluded.has(pid)) continue;
     const name = nameOf.get(pid);
     if (name === undefined) continue; // no longer in My People
-    const row = rows.get(pid) ?? { key: pid, personId: pid, name, via: [], removed: false };
-    if (!row.via.includes('chosen')) row.via.push('chosen');
+    const row: PreviewRow = rows.get(pid) ?? { key: pid, personId: pid, name, via: [], removed: false };
+    if (!row.via.some((v) => v.kind === 'individual')) row.via.push({ kind: 'individual' });
     rows.set(pid, row);
   }
   const live = [...rows.values()].sort(byName);
   const kept = new Set(sel.keepRemovedIds);
-  const past = historical.filter((h) => h.removed && kept.has(h.id)).map((h) => ({ key: h.id, personId: null, name: h.name, via: [], removed: true })).sort(byName);
+  const past: PreviewRow[] = historical.filter((h) => h.removed && kept.has(h.id)).map((h) => ({ key: h.id, personId: null, name: h.name, via: [], removed: true })).sort(byName);
   return [...live, ...past];
 }
 
-/** Take one row out of the preview. A chosen person is un-chosen; a person
- * who came only through a group is excluded; a historical row is dropped. */
+/** Take one row out of the preview. The person is always un-chosen; if they
+ * are also in through any selected group they are excluded too (decided by
+ * the typed source kind, never by a name); a historical row is dropped.
+ * Post-condition: the row is absent from the next preview and payload. */
 export function removeFromPreview(sel: ParticipantSelection, row: PreviewRow): ParticipantSelection {
   if (row.removed) return { ...sel, keepRemovedIds: sel.keepRemovedIds.filter((id) => id !== row.key) };
   const pid = row.personId!;
+  const viaGroup = row.via.some((v) => v.kind === 'group');
   return {
     ...sel,
     personIds: sel.personIds.filter((id) => id !== pid),
-    excludedPersonIds: row.via.some((v) => v !== 'chosen') ? [...new Set([...sel.excludedPersonIds, pid])] : sel.excludedPersonIds,
+    excludedPersonIds: viaGroup ? [...new Set([...sel.excludedPersonIds, pid])] : sel.excludedPersonIds,
   };
 }
 

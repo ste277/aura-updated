@@ -83,19 +83,87 @@ const empty: ParticipantSelection = { groupIds: [], personIds: [], excludedPerso
 let sel = toggleGroup(toggleGroup(empty, 'F'), 'R');
 sel = togglePerson(sel, 'r');
 let prev = buildParticipantPreview(sel, people, groups, members);
-check('2a. Family + Friends + Ravi chosen -> 4 people, Ravi ONCE (via Family, Friends, chosen)', prev.length === 4 && prev.filter((r) => r.personId === 'r').length === 1 && JSON.stringify(prev.find((r) => r.personId === 'r')!.via) === '["Family","Friends","chosen"]', prev);
+check('2a. Family + Friends + Ravi chosen -> 4 people, Ravi ONCE (typed sources: group F, group R, individual)', prev.length === 4 && prev.filter((r) => r.personId === 'r').length === 1 && JSON.stringify(prev.find((r) => r.personId === 'r')!.via) === JSON.stringify([{ kind: 'group', groupId: 'F', name: 'Family' }, { kind: 'group', groupId: 'R', name: 'Friends' }, { kind: 'individual' }]), prev);
 sel = removeFromPreview(sel, prev.find((r) => r.personId === 'p')!);
 prev = buildParticipantPreview(sel, people, groups, members);
 check('2b. taking out Appa (came via a group) excludes him; the group stays selected', prev.length === 3 && !prev.some((r) => r.personId === 'p') && sel.groupIds.includes('F'));
 sel = togglePerson(sel, 'p');
 check('2c. choosing Appa again brings him back', buildParticipantPreview(sel, people, groups, members).some((r) => r.personId === 'p'));
-const onlyChosen = removeFromPreview(togglePerson(empty, 'y'), { key: 'y', personId: 'y', name: 'Priya', via: ['chosen'], removed: false });
+const onlyChosen = removeFromPreview(togglePerson(empty, 'y'), { key: 'y', personId: 'y', name: 'Priya', via: [{ kind: 'individual' }], removed: false });
 check('2d. taking out a person chosen one by one un-chooses them (no exclusion needed)', onlyChosen.personIds.length === 0 && onlyChosen.excludedPersonIds.length === 0);
 check('2e. a person no longer in My People is not offered even if still chosen', buildParticipantPreview(togglePerson(empty, 'gone'), people, groups, members).length === 0);
 const hist = [{ id: 'h1', personId: null, name: 'Old friend', removed: true }];
 const withHist = { ...empty, personIds: ['a'], keepRemovedIds: ['h1'] };
 const ph = buildParticipantPreview(withHist, people, groups, members, hist);
 check('2f. kept history appears last, marked removed; taking it out drops it from keepRemovedIds', ph.length === 2 && ph[1].removed && ph[1].name === 'Old friend' && removeFromPreview(withHist, ph[1]).keepRemovedIds.length === 0);
+
+// 2R. R2 (63017) F1: Take out never depends on display text. Selection
+// sources are TYPED and keyed by stable ids, so any valid group name --
+// including the old internal marker "chosen" -- behaves like any other.
+{
+  const takeOutAll = (s0: ParticipantSelection, pid: string, ppl: typeof people, gs: typeof groups, mm: typeof members) => {
+    const row = buildParticipantPreview(s0, ppl, gs, mm).find((r) => r.personId === pid)!;
+    return removeFromPreview(s0, row);
+  };
+  // The exact independent witness (63015): a group named exactly "chosen" with one person, selected, Take out.
+  const wPeople = [{ id: 'p1', name: 'Asha private' }, { id: 'p2', name: 'Ben private' }, { id: 'p3', name: 'Cleo private' }];
+  const wGroups = [{ id: 'gFam', name: 'Family private' }, { id: 'gFri', name: 'Friends private' }, { id: 'gCho', name: 'chosen' }];
+  const wMap = new Map([['gFam', [wPeople[0], wPeople[1]]], ['gFri', [wPeople[0]]], ['gCho', [wPeople[0]]]]);
+  const wSel: ParticipantSelection = { groupIds: ['gCho'], personIds: [], excludedPersonIds: [], keepRemovedIds: [] };
+  const wPrev = buildParticipantPreview(wSel, wPeople, [wGroups[2]], wMap);
+  const wAfter = removeFromPreview(wSel, wPrev[0]);
+  const wAfterPrev = buildParticipantPreview(wAfter, wPeople, [wGroups[2]], wMap);
+  check('2r1. independent witness: group named "chosen" is a GROUP source (by id), not the individual marker',
+    JSON.stringify(wPrev[0].via) === JSON.stringify([{ kind: 'group', groupId: 'gCho', name: 'chosen' }]), wPrev);
+  check('2r2. independent witness: Take out removes the person (excluded, preview empty, create refused for no people)',
+    wAfterPrev.length === 0 && JSON.stringify(wAfter.excludedPersonIds) === '["p1"]' && wAfter.groupIds.includes('gCho')
+    && !buildMomentCreateBody({ title: 'x', description: '', activityId: null }, wAfterPrev, wAfter).ok, { wAfter, wAfterPrev });
+  // "chosen" group + another person: the saved payload drops exactly the taken-out person.
+  const wSel2: ParticipantSelection = { ...wSel, personIds: ['p3'] };
+  const wAfter2 = takeOutAll(wSel2, 'p1', wPeople, wGroups, wMap);
+  const body2 = buildMomentCreateBody({ title: 'x', description: '', activityId: null }, buildParticipantPreview(wAfter2, wPeople, wGroups, wMap), wAfter2);
+  check('2r3. "chosen" group + Cleo chosen: Take out Asha -> payload personIds ["p3"], group kept', body2.ok && JSON.stringify(body2.body.personIds) === '["p3"]' && JSON.stringify(body2.body.groupIds) === '["gCho"]', body2);
+  // Group named "chosen" AND the same person chosen individually: one row, both sources, Take out removes both.
+  const wSel3: ParticipantSelection = { ...wSel, personIds: ['p1'] };
+  const wPrev3 = buildParticipantPreview(wSel3, wPeople, wGroups, wMap);
+  const wAfter3 = removeFromPreview(wSel3, wPrev3[0]);
+  check('2r4. "chosen" group + same person chosen: ONE row with group + individual sources; Take out un-chooses AND excludes',
+    wPrev3.length === 1 && wPrev3[0].via.length === 2 && wAfter3.personIds.length === 0 && JSON.stringify(wAfter3.excludedPersonIds) === '["p1"]'
+    && buildParticipantPreview(wAfter3, wPeople, wGroups, wMap).length === 0, { wPrev3, wAfter3 });
+  // Other names that look like markers or labels behave the same.
+  for (const name of ['chosen', 'Chosen', 'individual', 'group', ' chosen', 'removed from My People', '']) {
+    const gs = [{ id: 'gX', name }];
+    const mm = new Map([['gX', [wPeople[1]]]]);
+    const s1: ParticipantSelection = { groupIds: ['gX'], personIds: [], excludedPersonIds: [], keepRemovedIds: [] };
+    const after = takeOutAll(s1, 'p2', wPeople, gs, mm);
+    check(`2r5. group named ${JSON.stringify(name)}: Take out removes the member`, buildParticipantPreview(after, wPeople, gs, mm).length === 0 && after.excludedPersonIds.includes('p2'));
+  }
+  // Individual selection only.
+  const ind = takeOutAll({ ...empty, personIds: ['p2', 'p3'] }, 'p2', wPeople, wGroups, wMap);
+  check('2r6. individual selection: Take out un-chooses (no exclusion), other person stays', JSON.stringify(ind.personIds) === '["p3"]' && ind.excludedPersonIds.length === 0
+    && JSON.stringify(buildParticipantPreview(ind, wPeople, wGroups, wMap).map((r) => r.personId)) === '["p3"]');
+  // Multiple groups with overlapping membership (Asha is in Family, Friends and "chosen").
+  const multi: ParticipantSelection = { ...empty, groupIds: ['gFam', 'gFri', 'gCho'] };
+  const mPrev = buildParticipantPreview(multi, wPeople, wGroups, wMap);
+  const mAfter = takeOutAll(multi, 'p1', wPeople, wGroups, wMap);
+  const mBody = buildMomentCreateBody({ title: 'x', description: '', activityId: null }, buildParticipantPreview(mAfter, wPeople, wGroups, wMap), mAfter);
+  check('2r7. three overlapping groups: Asha appears ONCE with three group sources', mPrev.length === 2 && mPrev.filter((r) => r.personId === 'p1').length === 1 && mPrev.find((r) => r.personId === 'p1')!.via.length === 3, mPrev);
+  check('2r8. three overlapping groups: Take out Asha -> payload ["p2"], all three groups kept', mBody.ok && JSON.stringify(mBody.body.personIds) === '["p2"]' && JSON.stringify(mBody.body.groupIds) === '["gCho","gFam","gFri"]', mBody);
+  // Change people (frozen Moment) with a "chosen" group: Take out reaches the PUT body.
+  const frozen = { id: 'm', title: 'D', description: null, activityId: null, participants: [{ id: 'x1', personId: 'p1', name: 'Asha private', removed: false }, { id: 'x3', personId: 'p3', name: 'Cleo private', removed: false }], groups: [{ id: 'g9', groupId: 'gCho', name: 'chosen', removed: false }] };
+  const fSel = selectionFromMoment(frozen);
+  const fAfter = takeOutAll(fSel, 'p1', wPeople, wGroups, wMap);
+  const fBody = buildParticipantsBody(buildParticipantPreview(fAfter, wPeople, wGroups, wMap, frozen.participants), fAfter);
+  check('2r9. Change people with a "chosen" group: Take out Asha -> PUT personIds ["p3"], detected as a change', fBody.ok && JSON.stringify(fBody.body.personIds) === '["p3"]' && participantsChanged(frozen, fBody.body), fBody);
+  // Frozen behaviour preserved: unchanged edit is still a no-op.
+  const fSame = buildParticipantsBody(buildParticipantPreview(fSel, wPeople, wGroups, wMap, frozen.participants), fSel);
+  check('2r10. Change people unchanged with a "chosen" group -> no change (frozen list preserved)', fSame.ok && !participantsChanged(frozen, fSame.body), fSame);
+  // Source guard: no decision in the helpers compares a source with display text.
+  const uiSrc = fs.readFileSync(path.join(__dirname, '..', 'apps/web/lib/myMomentsUi.ts'), 'utf8');
+  const fnBody = (name: string) => { const i = uiSrc.indexOf(`export function ${name}(`); return uiSrc.slice(i, uiSrc.indexOf('\n}\n', i)); };
+  check('2r11. source guard: buildParticipantPreview / removeFromPreview decide by source kind + id, never by a name string',
+    !/'chosen'/.test(fnBody('buildParticipantPreview')) && !/'chosen'/.test(fnBody('removeFromPreview')) && /v\.kind === 'group'/.test(fnBody('removeFromPreview')) && /groupId === gid/.test(fnBody('buildParticipantPreview')));
+}
 
 // 3. bodies
 const cb = buildMomentCreateBody({ title: ' Dinner ', description: '', activityId: 'family-dinner' }, buildParticipantPreview(sel, people, groups, members), sel);
