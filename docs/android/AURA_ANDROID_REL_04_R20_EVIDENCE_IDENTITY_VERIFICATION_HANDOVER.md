@@ -12,6 +12,7 @@ This handover is updated for **R21** (ticket 39277, responding to 39274) in Part
 |---|---|
 | Reviewed R20 head (39274) | `e823897e1ef0375c2fa729062248f59468ada82e` (runtime = `0f3b12d3`) |
 | **R21 implementation** | `dde6e70a` |
+| R21 handover Part A and evidence | `b5e2ca08` |
 | Main | `3a5a571207927053f526bc95ec61911b28ceba31` (unchanged; no merge needed) |
 
 Runtime delta: **`apps/web/lib/offlineHabitQueue.ts` only.** No server, API, PostgreSQL schema, IndexedDB schema, service-worker, page or component change.
@@ -99,6 +100,19 @@ See A5.1 for hosted CI.
 | Chromium multi-tab | 1/1 step (30/30) |
 | REL-04 Next.js app rendering | 10/10 steps: R5 14/14, habit-log idempotency DB pass, Activity Operation Home 15/15, R16 15/15, R17 11/11, R18 7/7, R19 retired 7/7, R19 cross-account 11/11, R20 7/7, **R21 6/6** |
 | Day Constructor acceptance DB | **91/91** |
+
+### A5.1 Hosted CI
+
+**Run 46246390728, attempt 1, on head `b5e2ca08`: 9/9 success.** Vercel and Preview Comments also pass, along with all 11 PR checks. Every job checked out integration `b12e1df2` (main `3a5a571` + `b5e2ca08`), whose tree equals the head tree.
+
+| Job | Result |
+|---|---|
+| Ephemeris / panchang (math-core) | success. R21 jsdom 21 passed, R20 23, R19 13. In each, the 4 fixture-provenance checks skip in the shallow clone and pass locally. |
+| REL-04 Next.js app rendering | success. **R21 Chromium + PostgreSQL 6/6**, R20 7/7, R19 cross-account 11/11, R18 7/7, plus the R15–R19 suites. |
+| Day Constructor acceptance DB | success, including both weekly suites |
+| REL-04 Chromium multi-tab, Database migration validation, Next.js production build, MCP Server, MCP Server (Node 20), Palmistry G5 | success |
+
+No reruns. Off-repo archive: `~/Desktop/Claude/AuraEvidence/REL-04-R21-CI-46246390728/` (9 job logs, `run.json`, `SHA256SUMS`).
 
 ## A6. Preserved
 
