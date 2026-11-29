@@ -367,6 +367,14 @@ jobs:
       # People null-chart test above.)
       - name: Run AURA-MP-2 My People leap-day list (jsdom) test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleMp2LeapDayJsdom.test.ts
+      # AURA-LOCATION-01 (63012) -- the shared birthplace field in My People and
+      # the own Birth Profile: built-in, search, manual, unavailable fallback,
+      # edit/clear, cancel, time-zone correction, latitude bound, and no
+      # current-location or saved-place writes (real components, fetch stubbed).
+      - name: Run AURA-LOCATION-01 birthplace field (jsdom) test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/location01BirthplaceFieldJsdom.test.ts
       # AURA-MP-3 (62018) -- the real Plan tab planning with a person: main Find
       # route while My People is on (shared route unchanged while off), link
       # saved only on "Use this time", quick-add keeps the planning context.
@@ -890,6 +898,19 @@ jobs:
       # timeout, malformed) are told apart from a genuine empty result, with Retry.
       - name: Run Find a Time error-state component test (AURA-READY-02-F4)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/findATimeErrorStatesJsdom.test.ts
+      # AURA-PANCHANG-EXPLORE-01 PX-1 -- Explore -> Panchang Selected Day.
+      # (1) ranking-facing outputs (getPanchangForDate, Good for, month
+      # summaries) unchanged vs a golden captured on pre-PX-1 300acadd, over
+      # the PX-0 12-city reference set; (2) display-only extras + day/month
+      # API (structured errors, no raw message, no-store); (3) the mounted
+      # screen: cards, explanations, day navigation, missing Birth Profile,
+      # unavailable data, API errors, Find a Time hand-off.
+      - name: Run Panchang PX-1 ranking regression test
+        run: npx ts-node test/panchangPx1RankingRegression.test.ts
+      - name: Run Panchang PX-1 calendar day + API test
+        run: npx ts-node test/panchangPx1CalendarDay.test.ts
+      - name: Run Panchang PX-1 Selected Day component test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/panchangPx1SelectedDayJsdom.test.ts
       # AURA-HPG5-V2-I2 -- conflict copy names the proposed save and the
       # existing plan in the user's timezone (pure).
       - name: Run conflict presentation test (HPG5-V2-I2)

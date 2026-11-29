@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { SESSION_UNAVAILABLE, sessionUnavailableResponse, getSessionWithUserFromRequest } from '../../../../lib/session';
 import { getUserById } from '../../../../lib/db';
 import { getMonthOfPanchangSummaries } from '../../../../../../packages/panchang/src/panchangDay';
+import { solarErrorResponse } from '../../../../lib/solarErrorResponse';
 
 /**
  * GET /api/panchang/month?year=2026&month=8
@@ -40,6 +41,10 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json({ year, month, days });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'Unable to compute Panchang for that month.' }, { status: 400 });
+    // AURA-PANCHANG-EXPLORE-01 PX-1: same structured handling as the day
+    // route (PA-3C-C1A). The raw internal Error.message is never returned.
+    const solarResponse = solarErrorResponse(err);
+    if (solarResponse) return solarResponse;
+    return NextResponse.json({ error: 'Unable to compute Panchang for that month.' }, { status: 500 });
   }
 }

@@ -46,7 +46,7 @@ import { LocationTrustBanner } from '../components/LocationTrustBanner';
 import { OnboardingJourney } from '../components/OnboardingJourney';
 import { PlanWithAuraView } from '../components/PlanWithAuraView';
 import { YouView } from '../components/YouView';
-import { PanchangCalendarView } from '../components/PanchangCalendarView';
+import { PanchangCalendarView, type PanchangFindTimeHandoff } from '../components/PanchangCalendarView';
 import { MuhurthamFinderView } from '../components/MuhurthamFinderView';
 import { PeopleView } from '../components/PeopleView';
 import { ExploreView } from '../components/ExploreView';
@@ -1953,6 +1953,16 @@ function HomeApp() {
     setActiveTab('plan');
   }, []);
 
+  // AURA-PANCHANG-EXPLORE-01 PX-1 -- Panchang Selected Day -> Find a Time.
+  // Same prefill path as MP-3 (CUSTOM horizon, start = end = the selected
+  // date), with the Good-for activity when one was tapped. Location is the
+  // profile location in both screens, so nothing else needs carrying over.
+  const handleFindTimeFromPanchang = useCallback((handoff: PanchangFindTimeHandoff) => {
+    const activity = handoff.activityId ? FULL_ACTIVITY_CATALOG.find((a) => a.id === handoff.activityId) : undefined;
+    setPlanPrefill({ activity: activity?.title ?? '', activityId: activity?.id, key: Date.now(), horizon: 'CUSTOM', startDate: handoff.date, endDate: handoff.date });
+    setActiveTab('plan');
+  }, []);
+
   const handleViewFullPanchang = useCallback((dateStr: string) => {
     setPanchangDateJump({ date: dateStr, key: Date.now() });
     setActiveTab('panchang');
@@ -2345,6 +2355,8 @@ function HomeApp() {
             onOpenMuhurtham={() => setActiveTab('muhurtham')}
             initialSelectedDate={panchangDateJump?.date}
             initialSelectedDateKey={panchangDateJump?.key}
+            onFindTime={handleFindTimeFromPanchang}
+            onOpenBirthProfile={() => setActiveTab('chart')}
           />
         )}
 

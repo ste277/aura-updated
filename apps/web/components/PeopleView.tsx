@@ -12,6 +12,7 @@ import { GroupDetailView, GroupForm, MyGroupsList, PersonGroupsSection } from '.
 import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
 import { groupRequestErrorMessage, type GroupDetail, type GroupListItem } from '../lib/myGroupsUi';
 import { KeepInTouchSection } from './MyPeopleRhythms';
+import { BirthplaceField, BIRTHPLACE_CHOSEN_VALUE, type BirthplacePlace } from './BirthplaceField';
 import { ComingUpList, SpecialDaysSection, KIND_ICON, birthdayFromChartDate, formatSavedDay, occasionTitle, type OccasionRow, type UpcomingRow } from './MyPeopleOccasions';
 import { COMING_UP_DAYS, LIST_NEXT_OCCASION_DAYS, personNextOccasionLine, planHandoffForPerson, type PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
 import { isMyPeopleClientEffective, isMyPeoplePresentationEnabled, MY_PEOPLE_CAPABILITY_HEADER } from '../lib/myPeopleGate';
@@ -620,7 +621,10 @@ export interface PersonFormValues {
   birthDate: string;
   birthTime: string;
   birthTimezone: string; // '' = not chosen
-  birthCity: string; // SAVED_LOCATION | NO_CITY | a city name
+  birthCity: string; // SAVED_LOCATION | NO_CITY | a city name | BIRTHPLACE_CHOSEN_VALUE
+  // AURA-LOCATION-01: the place found through search or manual entry, used
+  // only while birthCity === BIRTHPLACE_CHOSEN_VALUE.
+  birthPlace?: BirthplacePlace | null;
   // AURA-MP-2: present only while My People is effective. Untouched / empty on
   // Add -> omitted; on Edit sent only when changed (emptied -> null = cleared).
   relationshipLabel?: string;
@@ -657,7 +661,12 @@ function chartFromValues(values: PersonFormValues, cities: CityOption[], locatio
   if (!values.birthDate || !values.birthTime) return { ok: false, error: 'Add both a birth date and a birth time, and a birth time zone -- or leave them all empty.' };
   if (!values.birthTimezone) return { ok: false, error: 'Choose a birth time zone.' };
   const chart: Record<string, unknown> = { birthDate: values.birthDate, birthTime: values.birthTime, birthTimezone: values.birthTimezone };
-  if (values.birthCity !== NO_CITY && values.birthCity !== SAVED_LOCATION) {
+  if (values.birthCity === BIRTHPLACE_CHOSEN_VALUE) {
+    // AURA-LOCATION-01: a searched or manually entered place -- its own name
+    // and coordinates, never matched against the list by name.
+    if (!values.birthPlace) return { ok: false, error: 'Choose a birth location, or no location.' };
+    Object.assign(chart, { birthCityName: values.birthPlace.cityName, birthLatitude: values.birthPlace.latitude, birthLongitude: values.birthPlace.longitude });
+  } else if (values.birthCity !== NO_CITY && values.birthCity !== SAVED_LOCATION) {
     const chosen = cities.find((c) => c.cityName === values.birthCity);
     if (!chosen) return { ok: false, error: 'Choose a birth location from the list, or no location.' };
     Object.assign(chart, { birthCityName: chosen.cityName, birthLatitude: chosen.latitude, birthLongitude: chosen.longitude });
@@ -775,6 +784,8 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
   const [birthTimezone, setBirthTimezone] = useSessionState('');
   // R2 F1 / R3: no city is pre-selected as a silent default.
   const [birthCity, setBirthCity] = useSessionState<string>(NO_CITY);
+  // AURA-LOCATION-01: a searched/manual place -- held here, saved only with the form.
+  const [birthPlace, setBirthPlace] = useSessionState<BirthplacePlace | null>(null);
   const [original, setOriginal] = useSessionState<OriginalPerson | null>(null);
   const [saving, setSaving] = useSessionState(false);
   const [error, setError] = useSessionState('');
@@ -840,7 +851,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
     () => [...CITY_OPTIONS, ...customCities.filter((cc) => !CITY_OPTIONS.some((co) => co.cityName === cc.cityName))],
     [customCities]
   );
-  const zones = useMemo(() => timezoneOptions([original?.birthTimezone, ...combinedCities.map((c) => c.timezone)]), [original, combinedCities]);
+  const zones = useMemo(() => timezoneOptions([original?.birthTimezone, birthPlace?.timezone, ...combinedCities.map((c) => c.timezone)]), [original, birthPlace, combinedCities]);
 
   /** Choosing a city fills in its timezone; choosing "no city" keeps the timezone. */
   const onCityChange = (value: string) => {
@@ -848,6 +859,13 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
     const chosen = combinedCities.find((c) => c.cityName === value);
     if (chosen) setBirthTimezone(chosen.timezone);
     else if (value === SAVED_LOCATION && original?.birthTimezone) setBirthTimezone(original.birthTimezone);
+  };
+
+  /** A searched/manual place fills in its timezone too; the Birth time zone control can still correct it. */
+  const onPlaceChange = (place: BirthplacePlace) => {
+    setBirthPlace(place);
+    setBirthCity(BIRTHPLACE_CHOSEN_VALUE);
+    setBirthTimezone(place.timezone);
   };
 
   const save = async (method: 'POST' | 'PATCH', url: string, body: Record<string, unknown>) => {
@@ -863,7 +881,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
     e.preventDefault();
     setSaving(true);
     setError('');
-    const values: PersonFormValues = { name, relationshipType, birthDate, birthTime, birthTimezone, birthCity, ...(myPeopleEnabled ? { relationshipLabel, notes } : {}) };
+    const values: PersonFormValues = { name, relationshipType, birthDate, birthTime, birthTimezone, birthCity, birthPlace, ...(myPeopleEnabled ? { relationshipLabel, notes } : {}) };
     try {
       if (mode === 'EDIT') {
         if (!original || !personId) throw new Error('Unable to load this person.');
@@ -954,16 +972,17 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
           </SelectInput>
         </div>
 
-        <div>
-          <FieldLabel htmlFor="person-birth-city">Birth location (optional)</FieldLabel>
-          <SelectInput id="person-birth-city" value={birthCity} onChange={(e) => onCityChange(e.target.value)}>
-            {original && hasSavedLocation(original) && <option value={SAVED_LOCATION}>{savedLocationLabel(original)}</option>}
-            <option value={NO_CITY}>No location</option>
-            {combinedCities.map((c) => (
-              <option key={c.cityName} value={c.cityName}>{c.cityName}</option>
-            ))}
-          </SelectInput>
-        </div>
+        <BirthplaceField
+          id="person-birth-city"
+          label="Birth location (optional)"
+          value={birthCity}
+          onValueChange={onCityChange}
+          leadingOptions={[...(original && hasSavedLocation(original) ? [{ value: SAVED_LOCATION, label: savedLocationLabel(original) }] : []), { value: NO_CITY, label: 'No location' }]}
+          quickOptions={combinedCities}
+          place={birthPlace}
+          onPlaceChange={onPlaceChange}
+          timezoneHint="Birth time zone set from this place. You can change it above."
+        />
 
         {birthdayOffer && (
           <label htmlFor="person-copy-birthday" style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 13, color: colors.textSecondary, lineHeight: 1.5, cursor: 'pointer' }}>

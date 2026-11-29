@@ -4,6 +4,10 @@ import { getUserById } from '../../../lib/db';
 import { getPanchangForDate } from '../../../../../packages/panchang/src/panchangDay';
 import { isValidCalendarDateString } from '../../../../../packages/panchang/src/localDate';
 import { solarErrorResponse } from '../../../lib/solarErrorResponse';
+import { buildPanchangCalendarDay, civilBirthDateString, type PanchangCalendarDay } from '../../../lib/panchangCalendarDay';
+
+/** PX-1: the response can carry the user's own Tara/Chandra Bala. */
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' } as const;
 
 /**
  * GET /api/panchang?date=YYYY-MM-DD
@@ -11,6 +15,12 @@ import { solarErrorResponse } from '../../../lib/solarErrorResponse';
  * The reusable arbitrary-date Panchang endpoint -- a thin wrapper around
  * getPanchangForDate(), no calculation logic of its own. Location/timezone
  * default to the authenticated user's profile, same as /api/panchang/today.
+ *
+ * AURA-PANCHANG-EXPLORE-01 PX-1: the PanchangDay fields are returned exactly
+ * as getPanchangForDate() produced them (ranking-facing, unchanged). The
+ * display-only Explore extras are added under a separate `calendar` key
+ * (apps/web/lib/panchangCalendarDay.ts). If those extras cannot be built,
+ * `calendar` is null and the day itself is still returned.
  */
 export async function GET(req: NextRequest) {
   const session = await getSessionWithUserFromRequest(req);
@@ -36,7 +46,25 @@ export async function GET(req: NextRequest) {
       longitude: user.longitude,
       timezone: user.timezone,
     });
-    return NextResponse.json(panchangDay);
+    let calendar: PanchangCalendarDay | null = null;
+    try {
+      calendar = buildPanchangCalendarDay({
+        day: panchangDay,
+        cityName: user.cityName,
+        birth: {
+          birthDate: user.birthDate ? civilBirthDateString(user.birthDate) : null,
+          birthTime: user.birthTime,
+          birthTimezone: user.birthTimezone,
+          birthLatitude: user.birthLatitude,
+          birthLongitude: user.birthLongitude,
+        },
+      });
+    } catch (extrasErr) {
+      // Display-only extras never block the day itself; log the error class only.
+      console.error('[api/panchang] calendar extras unavailable:', extrasErr instanceof Error ? extrasErr.name : 'unknown');
+      calendar = null;
+    }
+    return NextResponse.json({ ...panchangDay, calendar }, { headers: NO_STORE_HEADERS });
   } catch (err) {
     // PA-3C-C1A: no longer leaks the raw internal Error.message to the
     // client (confirmed pre-existing leak) -- a legitimate no-event

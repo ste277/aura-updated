@@ -3,6 +3,8 @@ import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 
 import { useEffect, useState, useMemo } from 'react';
+import { BirthplaceField, BIRTHPLACE_CHOSEN_VALUE, type BirthplacePlace } from './BirthplaceField';
+import { isValidIanaTimezone } from '../lib/timezone';
 import { CITY_OPTIONS } from '../lib/cities';
 import type { CityOption } from '../lib/cities';
 import { SouthIndianChart } from './SouthIndianChart';
@@ -62,12 +64,19 @@ export function BirthChartSection() {
   const [birthDate, setBirthDate] = useSessionState('');
   const [birthTime, setBirthTime] = useSessionState('');
   const [birthCity, setBirthCity] = useSessionState(CITY_OPTIONS[0]?.cityName || 'Chennai');
+  // AURA-LOCATION-01: a searched/manual birthplace, used only while
+  // birthCity === BIRTHPLACE_CHOSEN_VALUE and saved only with this form.
+  const [birthPlace, setBirthPlace] = useSessionState<BirthplacePlace | null>(null);
 
-  useEffect(() => {
+  function loadCustomCities() {
     apiFetch('/api/cities/custom')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: CityOption[]) => setCustomCities(data))
       .catch(() => {});
+  }
+
+  useEffect(() => {
+    loadCustomCities();
   }, []);
 
   const combinedCities: CityOption[] = [
@@ -105,15 +114,41 @@ export function BirthChartSection() {
       if (chartData.birthTime) setBirthTime(chartData.birthTime);
       if (chartData.birthCityName) setBirthCity(chartData.birthCityName);
     }
+    // Cancel/reopen discards an unsaved search or manual choice.
+    setBirthPlace(null);
+    setBirthCity((current) => (current === BIRTHPLACE_CHOSEN_VALUE ? chartData?.birthCityName || CITY_OPTIONS[0]?.cityName || 'Chennai' : current));
+    setError(null);
     setShowForm((v) => !v);
   };
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setError(null);
 
-    const city = combinedCities.find((c) => c.cityName === birthCity) || combinedCities[0];
+    // AURA-LOCATION-01: a searched/manual place is sent as chosen (its time
+    // zone possibly corrected). A list place is looked up by name as before --
+    // but an unresolved name is refused instead of silently saving the first
+    // city in the list in its place.
+    let city: CityOption | undefined;
+    if (birthCity === BIRTHPLACE_CHOSEN_VALUE) {
+      if (!birthPlace) {
+        setError('Choose your birth place.');
+        return;
+      }
+      if (!isValidIanaTimezone(birthPlace.timezone.trim())) {
+        setError('Choose a valid birth time zone.');
+        return;
+      }
+      city = { cityName: birthPlace.cityName, latitude: birthPlace.latitude, longitude: birthPlace.longitude, timezone: birthPlace.timezone.trim() };
+    } else {
+      city = combinedCities.find((c) => c.cityName === birthCity);
+    }
+    if (!city) {
+      setError(`We couldn't find "${birthCity}" in your places. Choose your birth place again.`);
+      return;
+    }
+
+    setSaving(true);
 
     const res = await apiFetch('/api/users/birth-profile', {
       method: 'PATCH',
@@ -131,6 +166,10 @@ export function BirthChartSection() {
 
     if (res.ok) {
       setShowForm(false);
+      // The save route also keeps the user's own birthplace among their saved
+      // places (unchanged behaviour); reload them so a later edit finds it.
+      if (birthCity === BIRTHPLACE_CHOSEN_VALUE) loadCustomCities();
+      setBirthPlace(null);
       await loadChartAndTransits();
     } else {
       const data = await res.json().catch(() => ({}));
@@ -251,13 +290,20 @@ export function BirthChartSection() {
           </div>
           <input required type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} style={formInputStyle} />
           <input required type="time" value={birthTime} onChange={(e) => setBirthTime(e.target.value)} style={formInputStyle} />
-          <select value={birthCity} onChange={(e) => setBirthCity(e.target.value)} style={formInputStyle}>
-            {combinedCities.map((c) => (
-              <option key={c.cityName} value={c.cityName}>
-                {c.cityName}
-              </option>
-            ))}
-          </select>
+          <BirthplaceField
+            id="birth-profile-city"
+            label="Birth place"
+            value={birthCity}
+            onValueChange={setBirthCity}
+            leadingOptions={combinedCities.some((c) => c.cityName === birthCity) || birthCity === BIRTHPLACE_CHOSEN_VALUE ? [] : [{ value: birthCity, label: birthCity }]}
+            quickOptions={combinedCities}
+            place={birthPlace}
+            onPlaceChange={(place) => {
+              setBirthPlace(place);
+              setBirthCity(BIRTHPLACE_CHOSEN_VALUE);
+            }}
+            timezoneEditable
+          />
           <button
             type="submit"
             disabled={saving}
@@ -291,7 +337,7 @@ export function BirthChartSection() {
                 📅 {chartData.birthDate || birthDate} · ⏰ {chartData.birthTime || birthTime}
               </span>
               <span style={{ color: 'var(--as-abhijit, #4ade80)', fontWeight: 600 }}>
-                📍 {chartData.birthCityName || birthCity}
+                📍 {chartData.birthCityName || (birthCity === BIRTHPLACE_CHOSEN_VALUE ? birthPlace?.cityName : birthCity)}
               </span>
             </div>
           )}
