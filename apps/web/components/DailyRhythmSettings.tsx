@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -50,13 +51,15 @@ function draftKey(draft: Draft): string {
 }
 
 export function DailyRhythmSettings() {
-  const [load, setLoad] = useState<LoadState>({ kind: 'LOADING' });
-  const [draft, setDraft] = useState<Draft>(createEmptyDraft());
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const [saved, setSaved] = useState(false);
-  const [clearConfirming, setClearConfirming] = useState(false);
-  const [clearing, setClearing] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [load, setLoad] = useSessionState<LoadState>({ kind: 'LOADING' });
+  const [draft, setDraft] = useSessionState<Draft>(createEmptyDraft());
+  const [saving, setSaving] = useSessionState(false);
+  const [saveError, setSaveError] = useSessionState('');
+  const [saved, setSaved] = useSessionState(false);
+  const [clearConfirming, setClearConfirming] = useSessionState(false);
+  const [clearing, setClearing] = useSessionState(false);
 
   useEffect(() => {
     (async () => {

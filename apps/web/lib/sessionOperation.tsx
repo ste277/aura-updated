@@ -1,0 +1,144 @@
+'use client';
+/**
+ * AURA-AUTH-SESSION-01-I2-R9 (39280) -- session-bound OPERATION context, over
+ * the one R8 session authority (lib/sessionStore.ts) and transport
+ * (lib/apiTransport.ts). It is not a second authority: it only remembers the
+ * generation an operation ORIGINATED in and checks the store synchronously.
+ *
+ * An operation captures its generation once, when it begins (Home: one per
+ * session-keyed tree, provided through React context). Everything it does
+ * later -- after awaits, Promise continuations, timers, callbacks, and
+ * multi-step requests -- is validated against THAT generation at the actual
+ * point of effect, never re-acquired from the current session:
+ *
+ *   fetch / request  -- a later request dispatches only while its originating
+ *                       session is active (an operation from A never runs under B);
+ *   setState         -- `useSessionState`: a setter applies only while the
+ *                       originating generation is live;
+ *   run              -- storage / queue mutation: only while active;
+ *   navigate / openWindow -- only while active;
+ *   track            -- authenticated telemetry: only while active;
+ *   deliver          -- user-facing outcome delivery: only while live.
+ *
+ * Each check is synchronous at the effect itself, so a Promise consumer that
+ * resumes after a logout is refused where it acts -- not by an earlier check
+ * before the Promise resolved.
+ */
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
+import { sessionStore, type SessionStore } from './sessionStore';
+import { isNotDispatchedError, sharedTransport, type ApiOutcome, type Transport } from './apiTransport';
+import { trackEvent } from './trackEvent';
+
+export interface SessionOperation {
+  /** The generation this operation originated in (never changes). */
+  readonly generation: number;
+  /** The originating generation has not been superseded (state / outcome delivery). */
+  isLive(): boolean;
+  /** The originating session is active right now (requests, storage, navigation, telemetry). */
+  isCurrent(): boolean;
+  /** fetch-shaped request bound to the originating generation. */
+  readonly fetch: typeof fetch;
+  /** Classified request bound to the originating generation. */
+  request(input: RequestInfo | URL, init?: RequestInit): Promise<ApiOutcome>;
+  /** Storage / queue mutation and other effects outside React: runs only while current. */
+  run(effect: () => void): boolean;
+  /** User-facing outcome delivery: runs only while live. */
+  deliver(effect: () => void): boolean;
+  navigate(url: string): boolean;
+  openWindow(url: string, target?: string, features?: string): boolean;
+  /** Authenticated telemetry: sent only while current. */
+  track(...args: Parameters<typeof trackEvent>): boolean;
+}
+
+export function createSessionOperation(store: SessionStore = sessionStore, transport: Transport = sharedTransport, generation: number = store.generation): SessionOperation {
+  const bound = transport.forGeneration(generation);
+  const isLive = () => store.generation === generation;
+  const isCurrent = () => store.isUsableIn(generation);
+  return {
+    generation,
+    isLive,
+    isCurrent,
+    fetch: bound.fetch,
+    request: bound.request,
+    run: (effect) => (isCurrent() ? (effect(), true) : false),
+    deliver: (effect) => (isLive() ? (effect(), true) : false),
+    navigate: (url) => (isCurrent() ? ((window.location.href = url), true) : false),
+    openWindow: (url, target, features) => (isCurrent() ? (window.open(url, target, features), true) : false),
+    track: (...args) => (isCurrent() ? (trackEvent(...args), true) : false),
+  };
+}
+
+const SessionOperationContext = createContext<SessionOperation | null>(null);
+
+export function SessionOperationProvider({ operation, children }: { operation: SessionOperation; children?: React.ReactNode }) {
+  return <SessionOperationContext.Provider value={operation}>{children}</SessionOperationContext.Provider>;
+}
+
+/**
+ * The operation of the enclosing session-keyed tree (Home). Outside one
+ * (standalone pages, isolated tests) the component's own operation, begun at
+ * its first render.
+ */
+export function useSessionOperation(): SessionOperation {
+  const provided = useContext(SessionOperationContext);
+  const own = useRef<SessionOperation | null>(null);
+  if (provided) return provided;
+  if (own.current === null) own.current = createSessionOperation();
+  return own.current;
+}
+
+/** The originating operation's fetch (bound; never re-acquires the current session). */
+export function useSessionFetch(): typeof fetch {
+  return useSessionOperation().fetch;
+}
+
+/** `useState` whose setter applies only while the originating session generation is live. */
+export function useSessionState<S>(initial: S | (() => S)): [S, Dispatch<SetStateAction<S>>];
+export function useSessionState<S = undefined>(): [S | undefined, Dispatch<SetStateAction<S | undefined>>];
+export function useSessionState<S>(initial?: S | (() => S)) {
+  const operation = useSessionOperation();
+  const [state, setState] = useState(initial as S);
+  const guarded = useCallback<Dispatch<SetStateAction<S>>>(
+    (next) => {
+      if (operation.isLive()) setState(next);
+    },
+    [operation]
+  );
+  return [state, guarded];
+}
+
+/** Classified write outcome for callers (I2-R9 section 5). */
+export type WriteOutcome =
+  | { readonly kind: 'not_dispatched' }
+  | { readonly kind: 'unconfirmed' }
+  | { readonly kind: 'confirmed_success'; readonly response: Response }
+  | { readonly kind: 'confirmed_failure'; readonly response: Response };
+
+/**
+ * The same classification for a fetch-shaped call (an operation's `fetch`): never sent, sent but
+ * unconfirmed (session ended, aborted, or no answer from the network), or a definitive answer.
+ */
+export async function classifyFetchWrite(fetchImpl: typeof fetch, input: RequestInfo | URL, init?: RequestInit): Promise<WriteOutcome> {
+  let response: Response;
+  try {
+    response = await fetchImpl(input, init);
+  } catch (err) {
+    if (isNotDispatchedError(err)) return { kind: 'not_dispatched' };
+    return { kind: 'unconfirmed' };
+  }
+  return response.ok ? { kind: 'confirmed_success', response } : { kind: 'confirmed_failure', response };
+}
+
+/** User-facing copy for a write that is not a confirmed success; never claims an unconfirmed write failed. */
+export function writeOutcomeMessage(kind: WriteOutcome['kind'], action: string, confirmedFailure: string): string {
+  if (kind === 'not_dispatched') return `Not sent: you were signed out, so nothing was ${action}.`;
+  if (kind === 'unconfirmed') return `Aura couldn't confirm whether this was ${action}. Check before trying again.`;
+  return confirmedFailure;
+}
+
+export function classifyWrite(outcome: ApiOutcome): WriteOutcome {
+  if (outcome.kind === 'not_dispatched') return { kind: 'not_dispatched' };
+  if (outcome.kind === 'unconfirmed') return { kind: 'unconfirmed' };
+  return outcome.response.ok ? { kind: 'confirmed_success', response: outcome.response } : { kind: 'confirmed_failure', response: outcome.response };
+}

@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useMemo, useRef, useState } from 'react';
 import { colors, radius, spacing, typography } from './theme';
@@ -53,22 +54,24 @@ export function PastActivityModal({
   onConfirmLog,
   onSuccess,
 }: PastActivityModalProps) {
-  const [selectedChip, setSelectedChip] = useState<string>('');
-  const [customTitle, setCustomTitle] = useState<string>('');
-  const [notes, setNotes] = useState<string>('');
-  const [durationMinutes, setDurationMinutes] = useState(30);
-  const [activitySignificance, setActivitySignificance] = useState<'AUTO' | 'LOW' | 'MEDIUM' | 'HIGH'>('AUTO');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [selectedChip, setSelectedChip] = useSessionState<string>('');
+  const [customTitle, setCustomTitle] = useSessionState<string>('');
+  const [notes, setNotes] = useSessionState<string>('');
+  const [durationMinutes, setDurationMinutes] = useSessionState(30);
+  const [activitySignificance, setActivitySignificance] = useSessionState<'AUTO' | 'LOW' | 'MEDIUM' | 'HIGH'>('AUTO');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const activityInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [logTime, setLogTime] = useState(() => {
+  const [logTime, setLogTime] = useSessionState(() => {
     const now = new Date();
     const hrs = String(now.getHours()).padStart(2, '0');
     const mins = String(now.getMinutes()).padStart(2, '0');
     return `${hrs}:${mins}`;
   });
 
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useSessionState(false);
   const baseDate = selectedDate || initialDate || new Date();
 
   useModalA11y({ isOpen, onClose, dialogRef, initialFocusRef: activityInputRef });

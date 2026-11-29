@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useState } from 'react';
 import { PageHeader, SectionHeader, SurfaceCard, ActivityChip, DurationChip, PrimaryButton, SecondaryButton, TextButton, EmptyState, StatusBadge } from './ui';
@@ -69,17 +70,19 @@ interface ForwardPlannerViewProps {
 }
 
 export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: ForwardPlannerViewProps) {
-  const [activityId, setActivityId] = useState<string | null>(null);
-  const [activityQuery, setActivityQuery] = useState('');
-  const [horizon, setHorizon] = useState<ForwardPlannerHorizon>('TOMORROW');
-  const [customDate, setCustomDate] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState<number | null>(null);
-  const [result, setResult] = useState<ForwardPlannerResult | null>(null);
-  const [error, setError] = useState('');
-  const [isSearching, setIsSearching] = useState(false);
-  const [scheduledRanks, setScheduledRanks] = useState<Set<number>>(new Set());
-  const [savingRank, setSavingRank] = useState<number | null>(null);
-  const [scheduleError, setScheduleError] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [activityId, setActivityId] = useSessionState<string | null>(null);
+  const [activityQuery, setActivityQuery] = useSessionState('');
+  const [horizon, setHorizon] = useSessionState<ForwardPlannerHorizon>('TOMORROW');
+  const [customDate, setCustomDate] = useSessionState('');
+  const [durationMinutes, setDurationMinutes] = useSessionState<number | null>(null);
+  const [result, setResult] = useSessionState<ForwardPlannerResult | null>(null);
+  const [error, setError] = useSessionState('');
+  const [isSearching, setIsSearching] = useSessionState(false);
+  const [scheduledRanks, setScheduledRanks] = useSessionState<Set<number>>(new Set());
+  const [savingRank, setSavingRank] = useSessionState<number | null>(null);
+  const [scheduleError, setScheduleError] = useSessionState('');
 
   const selectedActivity = activityId ? FULL_ACTIVITY_CATALOG.find((activity) => activity.id === activityId) : undefined;
   const matchingActivities = activityQuery.trim().length > 0 ? FULL_ACTIVITY_CATALOG.filter((activity) => activity.title.toLowerCase().includes(activityQuery.trim().toLowerCase())).slice(0, 8) : [];
@@ -132,7 +135,7 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
       const checkBody: TimingSearchResponse = await checkRes.json();
       const candidate = checkBody.requestedCandidate;
       if (!candidate) throw new Error('no-candidate');
-      await saveUpcomingPlanFromCandidate(candidate, effectiveDurationMinutes, { activityId });
+      await saveUpcomingPlanFromCandidate(candidate, effectiveDurationMinutes, { activityId, fetchImpl: apiFetch });
       setScheduledRanks((current) => new Set(current).add(option.rank));
     } catch {
       setScheduleError('Unable to schedule this time. Please try again.');

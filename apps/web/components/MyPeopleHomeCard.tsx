@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { colors, spacing } from './theme';
@@ -32,9 +33,11 @@ import {
  *   created only when the user picks and confirms a time there.
  */
 export function MyPeopleHomeCard({ onPlan, onOpenMyPeople }: { onPlan: (handoff: PersonPlanHandoff) => void; onOpenMyPeople: () => void }) {
-  const [upcoming, setUpcoming] = useState<UpcomingRow[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [upcoming, setUpcoming] = useSessionState<UpcomingRow[] | null>(null);
+  const [busy, setBusy] = useSessionState(false);
+  const [error, setError] = useSessionState('');
 
   const load = useCallback(async () => {
     if (!isMyPeoplePresentationEnabled()) return setUpcoming([]);

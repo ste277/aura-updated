@@ -1,5 +1,5 @@
 'use client';
-import { apiFetch } from './apiTransport';
+import { ambientApiFetch } from './apiTransport';
 
 /**
  * Web Push V1 -- client-side subscribe/unsubscribe helpers. Nothing here
@@ -68,9 +68,9 @@ function serviceWorkerReady(): Promise<ServiceWorkerRegistration> {
   });
 }
 
-async function fetchServerPushStatus(): Promise<{ hasActiveSubscription: boolean; backgroundDelivery: ServerBackgroundDelivery | null } | null> {
+async function fetchServerPushStatus(fetchImpl: typeof fetch): Promise<{ hasActiveSubscription: boolean; backgroundDelivery: ServerBackgroundDelivery | null } | null> {
   try {
-    const res = await apiFetch('/api/push-subscriptions');
+    const res = await fetchImpl('/api/push-subscriptions');
     if (!res.ok) return null;
     const body = await res.json();
     const delivery = body?.backgroundDelivery;
@@ -95,13 +95,13 @@ async function fetchServerPushStatus(): Promise<{ hasActiveSubscription: boolean
  * AURA-REM-01: also requires the server's background delivery to be
  * running before reporting SUBSCRIBED. Never prompts.
  */
-export async function getPushCapabilityState(): Promise<PushCapabilityState> {
+export async function getPushCapabilityState(fetchImpl: typeof fetch = ambientApiFetch): Promise<PushCapabilityState> {
   if (!isPushSupported() || isNativeShell()) {
     return !isNativeShell() && isIosBrowserTab() ? 'IOS_INSTALL_REQUIRED' : 'UNSUPPORTED';
   }
   if (Notification.permission === 'denied') return 'DENIED';
 
-  const server = await fetchServerPushStatus();
+  const server = await fetchServerPushStatus(fetchImpl);
   if (server?.backgroundDelivery === 'NOT_CONFIGURED') return 'NOT_CONFIGURED';
   if (Notification.permission === 'default') return 'NOT_ASKED';
 
@@ -135,7 +135,7 @@ export type SubscribeOutcome =
  * service worker and registers the subscription server-side. Called ONLY
  * from the "Enable notifications" button's onClick -- never automatically.
  */
-export async function subscribeToPush(options: { replaceExisting?: boolean } = {}): Promise<SubscribeOutcome> {
+export async function subscribeToPush(options: { replaceExisting?: boolean } = {}, fetchImpl: typeof fetch = ambientApiFetch): Promise<SubscribeOutcome> {
   if (!isPushSupported()) return { ok: false, reason: 'unsupported' };
 
   // Notification.permission is already 'granted' or 'default' by the time
@@ -147,7 +147,7 @@ export async function subscribeToPush(options: { replaceExisting?: boolean } = {
   if (permission !== 'granted') return { ok: false, reason: 'permission_denied' };
 
   try {
-    const keyRes = await apiFetch('/api/push/public-key');
+    const keyRes = await fetchImpl('/api/push/public-key');
     if (!keyRes.ok) return { ok: false, reason: 'not_configured' };
     const { publicKey } = await keyRes.json();
     if (!publicKey) return { ok: false, reason: 'not_configured' };
@@ -169,7 +169,7 @@ export async function subscribeToPush(options: { replaceExisting?: boolean } = {
     }
 
     const json = subscription.toJSON();
-    const res = await apiFetch('/api/push-subscriptions', {
+    const res = await fetchImpl('/api/push-subscriptions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys, userAgent: navigator.userAgent }),
@@ -184,7 +184,7 @@ export async function subscribeToPush(options: { replaceExisting?: boolean } = {
 /** Unsubscribes the browser's own PushManager subscription AND disables the
  * server-side record (brief section 28) -- never touches remindersEnabled
  * or the in-app Bell/Upcoming reminders, which are a separate concept. */
-export async function unsubscribeFromPush(): Promise<void> {
+export async function unsubscribeFromPush(fetchImpl: typeof fetch = ambientApiFetch): Promise<void> {
   if (!isPushSupported()) return;
   try {
     const registration = await serviceWorkerReady();
@@ -192,7 +192,7 @@ export async function unsubscribeFromPush(): Promise<void> {
     if (!subscription) return;
     const endpoint = subscription.endpoint;
     await subscription.unsubscribe().catch(() => {});
-    await apiFetch('/api/push-subscriptions', {
+    await fetchImpl('/api/push-subscriptions', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ endpoint }),

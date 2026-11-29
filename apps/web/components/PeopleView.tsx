@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { CITY_OPTIONS } from '../lib/cities';
@@ -97,17 +98,19 @@ export const RELATIONSHIP_ICON: Record<RelationshipType, string> = Object.fromEn
 type ViewMode = { kind: 'LIST' } | { kind: 'ADD' } | { kind: 'DETAIL'; personId: string } | { kind: 'EDIT'; personId: string };
 
 export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
-  const [mode, setMode] = useState<ViewMode>({ kind: 'LIST' });
-  const [people, setPeople] = useState<SavedPersonRow[] | null>(null);
-  const [error, setError] = useState('');
-  const [myPeopleEffective, setMyPeopleEffective] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [mode, setMode] = useSessionState<ViewMode>({ kind: 'LIST' });
+  const [people, setPeople] = useSessionState<SavedPersonRow[] | null>(null);
+  const [error, setError] = useSessionState('');
+  const [myPeopleEffective, setMyPeopleEffective] = useSessionState(false);
   // R3: the SERVER's state decides which creations are valid (name-only is
   // valid only when the server has My People enabled); presentation only
   // decides which options are shown.
-  const [serverEnabled, setServerEnabled] = useState(false);
+  const [serverEnabled, setServerEnabled] = useSessionState(false);
   // AURA-MP-2: upcoming special days (My People only): 60 days for the list's
   // leap-day annotation; Coming up shows the first 30.
-  const [upcoming, setUpcoming] = useState<UpcomingRow[]>([]);
+  const [upcoming, setUpcoming] = useSessionState<UpcomingRow[]>([]);
 
   const loadPeople = async () => {
     setError('');
@@ -284,13 +287,15 @@ function MyPeopleList({ people, upcoming, onAddPerson, onViewPerson }: { people:
 }
 
 function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson }: { personId: string; onEdit: () => void; onDeleted: () => void; onPlanWithPerson?: (handoff: PersonPlanHandoff) => void }) {
-  const [person, setPerson] = useState<SavedPersonDetail | null>(null);
-  const [error, setError] = useState('');
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [person, setPerson] = useSessionState<SavedPersonDetail | null>(null);
+  const [error, setError] = useSessionState('');
+  const [confirmingDelete, setConfirmingDelete] = useSessionState(false);
+  const [deleting, setDeleting] = useSessionState(false);
   // AURA-MP-2: My People sections only when the server AND presentation flag allow it.
-  const [effective, setEffective] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  const [effective, setEffective] = useSessionState(false);
+  const [reloadKey, setReloadKey] = useSessionState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -630,32 +635,34 @@ function timezoneOptions(extra: Array<string | null | undefined>): string[] {
 
 /** Also reused by Plan's "+ Add someone" quick-add (AURA-MP-3), which needs the new person's id. */
 export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffective: listEffective = false, serverEnabled: listServerEnabled = false }: { mode: 'ADD' | 'EDIT'; personId?: string; onSaved: (createdId?: string) => void; onCancel: () => void; myPeopleEffective?: boolean; serverEnabled?: boolean }) {
-  const [customCities, setCustomCities] = useState<CityOption[]>([]);
-  const [name, setName] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [customCities, setCustomCities] = useSessionState<CityOption[]>([]);
+  const [name, setName] = useSessionState('');
   // AURA-MP-2: optional My People fields (presented only while effective).
-  const [relationshipLabel, setRelationshipLabel] = useState('');
-  const [notes, setNotes] = useState('');
+  const [relationshipLabel, setRelationshipLabel] = useSessionState('');
+  const [notes, setNotes] = useSessionState('');
   // D3: copying the chart birth date into a birthday is ALWAYS an explicit choice (unchecked).
-  const [copyBirthday, setCopyBirthday] = useState(false);
+  const [copyBirthday, setCopyBirthday] = useSessionState(false);
   // R4 P3: no relationship is pre-selected on Add.
-  const [relationshipType, setRelationshipType] = useState<RelationshipType | ''>('');
-  const [birthDate, setBirthDate] = useState('');
-  const [birthTime, setBirthTime] = useState('');
+  const [relationshipType, setRelationshipType] = useSessionState<RelationshipType | ''>('');
+  const [birthDate, setBirthDate] = useSessionState('');
+  const [birthTime, setBirthTime] = useSessionState('');
   // R3: the timezone is its own control; nothing is pre-selected on ADD.
-  const [birthTimezone, setBirthTimezone] = useState('');
+  const [birthTimezone, setBirthTimezone] = useSessionState('');
   // R2 F1 / R3: no city is pre-selected as a silent default.
-  const [birthCity, setBirthCity] = useState<string>(NO_CITY);
-  const [original, setOriginal] = useState<OriginalPerson | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [loaded, setLoaded] = useState(mode === 'ADD');
+  const [birthCity, setBirthCity] = useSessionState<string>(NO_CITY);
+  const [original, setOriginal] = useSessionState<OriginalPerson | null>(null);
+  const [saving, setSaving] = useSessionState(false);
+  const [error, setError] = useSessionState('');
+  const [loaded, setLoaded] = useSessionState(mode === 'ADD');
   // AURA-MP-1: an EDIT of a person saved without birth details must not
   // demand them -- name/relationship can be changed on their own, and the
   // chart is then left untouched (PATCH is partial).
-  const [hadChart, setHadChart] = useState(false);
+  const [hadChart, setHadChart] = useSessionState(false);
   // R1 F2: My People options only when the public flag is on AND the server
   // confirmed it (list response for ADD, detail response for EDIT).
-  const [detailEffective, setDetailEffective] = useState<boolean | null>(null);
+  const [detailEffective, setDetailEffective] = useSessionState<boolean | null>(null);
   const myPeopleEnabled = detailEffective ?? listEffective;
   // R3: ADD needs birth information only where the SERVER's contract does
   // (My People disabled). An EDIT keeps a chart required only for a person

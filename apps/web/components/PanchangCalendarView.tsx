@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useState } from 'react';
 import type { PanchangDay, PanchangDaySummary, PanchangWindowSpan } from '../../../packages/panchang/src/panchangDay';
@@ -67,10 +68,13 @@ function formatFullDateLabel(dateStr: string, timezone: string): string {
 }
 
 export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onExploreActivities, onOpenMuhurtham, initialSelectedDate, initialSelectedDateKey }: PanchangCalendarViewProps) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
   const todayParts = useMemo(() => getDatePartsInTimezone(timezone, new Date()), [timezone]);
-  const [displayYear, setDisplayYear] = useState(todayParts.year);
-  const [displayMonth, setDisplayMonth] = useState(todayParts.month);
-  const [selectedDate, setSelectedDate] = useState<string>(todayParts.dateStr);
+  const [displayYear, setDisplayYear] = useSessionState(todayParts.year);
+  const [displayMonth, setDisplayMonth] = useSessionState(todayParts.month);
+  const [selectedDate, setSelectedDate] = useSessionState<string>(todayParts.dateStr);
 
   useEffect(() => {
     if (!initialSelectedDate) return;
@@ -82,13 +86,13 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSelectedDateKey]);
 
-  const [monthSummaries, setMonthSummaries] = useState<PanchangDaySummary[] | null>(null);
-  const [monthLoading, setMonthLoading] = useState(true);
-  const [monthError, setMonthError] = useState('');
+  const [monthSummaries, setMonthSummaries] = useSessionState<PanchangDaySummary[] | null>(null);
+  const [monthLoading, setMonthLoading] = useSessionState(true);
+  const [monthError, setMonthError] = useSessionState('');
 
-  const [dayDetail, setDayDetail] = useState<PanchangDay | null>(null);
-  const [dayLoading, setDayLoading] = useState(true);
-  const [dayError, setDayError] = useState('');
+  const [dayDetail, setDayDetail] = useSessionState<PanchangDay | null>(null);
+  const [dayLoading, setDayLoading] = useSessionState(true);
+  const [dayError, setDayError] = useSessionState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -120,7 +124,7 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
     let cancelled = false;
     setDayLoading(true);
     setDayError('');
-    trackEvent('PANCHANG_DATE_VIEWED');
+    sessionOp.track('PANCHANG_DATE_VIEWED');
     apiFetch(`/api/panchang?date=${selectedDate}`)
       .then(async (res) => {
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Unable to load this date.');

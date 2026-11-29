@@ -534,14 +534,15 @@ function sourceGuards() {
   const page: string = fs.readFileSync(path.join(__dirname, '../apps/web/app/page.tsx'), 'utf8');
   const lib: string = fs.readFileSync(path.join(__dirname, '../apps/web/lib/sessionStore.ts'), 'utf8');
   const code = page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-  const raw = code.match(/\bfetch\b[^\n]*/g) ?? [];
+  // I2-R9: a bare `fetch` identifier (not a property such as sessionOp.fetch).
+  const raw = code.match(/(?<![\w.$])fetch\b[^\n]*/g) ?? [];
   // I2-R8: the boundary moved to lib/apiTransport.ts; page.tsx keeps only the two designated raw paths.
   const designated = [
     /fetchSessionBootstrap<[^>]*>>?\(\(input, init\) => fetch\(input, init\)\)/,
     /signOutDurably\(\(input, init\) => fetch\(input, init\)\)/,
   ];
-  const lines = code.split('\n').filter((l) => /\bfetch\b/.test(l));
-  check('G1 page.tsx: exactly two raw fetch uses, each a designated path (session check, logout); every request is authFetch = apiFetch', raw.length === 2 && lines.length === 2 && designated.every((d) => lines.some((l) => d.test(l))) && /const authFetch = apiFetch;/.test(code), lines.map((l) => l.trim().slice(0, 120)));
+  const lines = code.split('\n').filter((l) => /(?<![\w.$])fetch\b/.test(l));
+  check('G1 page.tsx: exactly two raw fetch uses, each a designated path (session check, logout); every request is authFetch = the tree operation\'s fetch', raw.length === 2 && lines.length === 2 && designated.every((d) => lines.some((l) => d.test(l))) && /const authFetch = sessionOp\.fetch;/.test(code), lines.map((l) => l.trim().slice(0, 120)));
   check('G1 page.tsx: no window/globalThis/self fetch alias', !/\b(?:window|globalThis|self|global)\s*\.\s*fetch\b|\[\s*['"]fetch['"]\s*\]/.test(code));
   check('G2 page.tsx: no argument-free endSignOut(); the one completion passes the outcome', !/endSignOut\(\s*\)/.test(code) && (code.match(/endSignOut\(/g) ?? []).length === 1 && /endSignOut\(outcome\)/.test(code));
   check('G2 sessionStore.ts: the contract REQUIRES the outcome (no optional / default parameter)', /endSignOut\(outcome: SignOutOutcome\): void \{/.test(lib) && !/endSignOut\(outcome\?/.test(lib) && !/endSignOut\(outcome[^)]*=/.test(lib));

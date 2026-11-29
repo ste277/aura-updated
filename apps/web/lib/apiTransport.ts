@@ -87,16 +87,21 @@ function whenSettled(store: SessionStore, step: () => boolean): void {
 }
 
 export interface Transport {
-  /** Callback form: `onOutcome` is invoked synchronously in the turn the outcome is decided. */
-  dispatch(input: RequestInfo | URL, init: RequestInit | undefined, onOutcome: (o: ApiOutcome) => void): void;
+  /**
+   * Callback form: `onOutcome` is invoked synchronously in the turn the outcome is decided.
+   * I2-R9: `generation` is the ORIGINATING operation's generation; omitted, the current one (ambient).
+   */
+  dispatch(input: RequestInfo | URL, init: RequestInit | undefined, onOutcome: (o: ApiOutcome) => void, generation?: number): void;
   request(input: RequestInfo | URL, init?: RequestInit): Promise<ApiOutcome>;
   /** fetch-shaped: a Response for a definitive answer; SessionNotDispatchedError / SessionOutcomeUnconfirmedError; the original network error while still current. */
   fetch: typeof fetch;
+  /** I2-R9: request and fetch bound to `generation` -- later requests never acquire a newer session. */
+  forGeneration(generation: number): { request(input: RequestInfo | URL, init?: RequestInit): Promise<ApiOutcome>; fetch: typeof fetch };
 }
 
 export function createTransport(store: SessionStore, fetchImpl: FetchImpl): Transport {
-  const dispatch: Transport['dispatch'] = (input, init, onOutcome) => {
-    const generation = store.generation;
+  const dispatch: Transport['dispatch'] = (input, init, onOutcome, originGeneration) => {
+    const generation = originGeneration ?? store.generation;
     let done = false;
     const finish = (o: ApiOutcome) => {
       if (done) return;
@@ -147,17 +152,23 @@ export function createTransport(store: SessionStore, fetchImpl: FetchImpl): Tran
       return true;
     });
   };
-  const request: Transport['request'] = (input, init) => new Promise((resolve) => dispatch(input, init, resolve));
-  const fetchShaped = ((input: RequestInfo | URL, init?: RequestInit) =>
-    new Promise<Response>((resolve, reject) =>
-      dispatch(input, init, (o) => {
-        if (o.kind === 'response') resolve(o.response);
-        else if (o.kind === 'not_dispatched') reject(new SessionNotDispatchedError());
-        else if (o.reason === 'session_ended') reject(new SessionOutcomeUnconfirmedError());
-        else reject(o.error ?? new TypeError('Network request failed'));
-      })
-    )) as typeof fetch;
-  return { dispatch, request, fetch: fetchShaped };
+  const requestIn = (generation: number | undefined) => (input: RequestInfo | URL, init?: RequestInit) => new Promise<ApiOutcome>((resolve) => dispatch(input, init, resolve, generation));
+  const fetchIn = (generation: number | undefined) =>
+    ((input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) =>
+        dispatch(
+          input,
+          init,
+          (o) => {
+            if (o.kind === 'response') resolve(o.response);
+            else if (o.kind === 'not_dispatched') reject(new SessionNotDispatchedError());
+            else if (o.reason === 'session_ended') reject(new SessionOutcomeUnconfirmedError());
+            else reject(o.error ?? new TypeError('Network request failed'));
+          },
+          generation
+        )
+      )) as typeof fetch;
+  return { dispatch, request: requestIn(undefined), fetch: fetchIn(undefined), forGeneration: (g) => ({ request: requestIn(g), fetch: fetchIn(g) }) };
 }
 
 /** Every body read is delivered under the same synchronous rule as the response itself. */
@@ -203,7 +214,15 @@ const shared = createTransport(sessionStore, (input, init) => globalThis.fetch(i
 // Ownerless verification goes through the ONE designated session check (lib/sessionClient.ts).
 sessionStore.setVerifier(async () => (await fetchSessionBootstrap((input, init) => globalThis.fetch(input, init))).kind);
 
-/** Authenticated request, fetch-shaped. */
-export const apiFetch: typeof fetch = shared.fetch;
-/** Authenticated request with its classified outcome (never throws). */
+/** The shared transport over the per-tab store (session operations bind it to their generation). */
+export const sharedTransport = shared;
+/**
+ * AMBIENT authenticated request: bound to the generation current when it is CALLED. I2-R9: only for
+ * standalone pages (no in-page session change) and as a helper default -- inside Home every request
+ * goes through the originating session operation (lib/sessionOperation.tsx), which never re-acquires.
+ */
+export const ambientApiFetch: typeof fetch = shared.fetch;
+/** @deprecated name kept for tests and standalone callers; identical to `ambientApiFetch`. */
+export const apiFetch: typeof fetch = ambientApiFetch;
+/** Ambient classified request (never throws). */
 export const apiRequest = shared.request;

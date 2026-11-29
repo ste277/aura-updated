@@ -90,9 +90,16 @@ export async function collectSkipAllOutcomes<T>(
   items: readonly T[],
   isBusy: (item: T) => boolean,
   skipOne: (item: T) => Promise<string>,
+  // I2-R9 (39280): the originating session operation; once it is no longer current the sequence ENDS
+  // (every remaining item is 'NOT_SENT') -- it never continues under another session.
+  canContinue: () => boolean = () => true,
 ): Promise<string[]> {
   const outcomes: string[] = [];
   for (const item of items) {
+    if (!canContinue()) {
+      outcomes.push('NOT_SENT');
+      continue;
+    }
     if (isBusy(item)) {
       outcomes.push('BUSY');
       continue;
@@ -112,14 +119,20 @@ export async function collectSkipAllOutcomes<T>(
  * even attempted -- counts as failed). Pure: no side effects, no knowledge
  * of the timeline/executor itself.
  */
-export function summarizeSkipAllOutcome(outcomes: readonly string[]): { succeeded: number; failed: number } {
+export function summarizeSkipAllOutcome(outcomes: readonly string[]): { succeeded: number; failed: number; unconfirmed?: number; notSent?: number } {
   let succeeded = 0;
   let failed = 0;
+  // I2-R9: a dispatched skip with no definitive answer is UNCONFIRMED (the server may have committed it),
+  // and one never sent is NOT_SENT -- neither is a definite failure. Present only when non-zero.
+  let unconfirmed = 0;
+  let notSent = 0;
   for (const outcome of outcomes) {
     if (outcome === 'SKIPPED') succeeded += 1;
+    else if (outcome === 'UNCONFIRMED') unconfirmed += 1;
+    else if (outcome === 'NOT_SENT') notSent += 1;
     else failed += 1;
   }
-  return { succeeded, failed };
+  return { succeeded, failed, ...(unconfirmed ? { unconfirmed } : {}), ...(notSent ? { notSent } : {}) };
 }
 
 /**

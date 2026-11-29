@@ -1,4 +1,4 @@
-import { apiFetch } from './apiTransport';
+import { ambientApiFetch } from './apiTransport';
 /**
  * Quick Capture V1 PR C -- the Home composer's submit logic, kept pure so it
  * is testable without a component harness. Talks only to the existing
@@ -11,7 +11,7 @@ import { validateCaptureTitle } from './captures';
 
 export type QuickCaptureResult = 'SAVED' | 'INVALID' | 'REJECTED' | 'FAILED' | 'BUSY';
 
-export function createQuickCaptureSubmitter(fetchImpl: typeof fetch = (...args) => apiFetch(...args)) {
+export function createQuickCaptureSubmitter(fetchImpl: typeof fetch = ambientApiFetch) {
   let inFlight = false;
   return async function submit(rawTitle: string): Promise<QuickCaptureResult> {
     if (inFlight) return 'BUSY';

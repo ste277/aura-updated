@@ -1,4 +1,4 @@
-import { apiFetch } from './apiTransport';
+import { ambientApiFetch } from './apiTransport';
 /**
  * Day Constructor V1 -- PR E3 acceptance client helper.
  *
@@ -150,10 +150,10 @@ export function parseAcceptResponseBody(body: unknown): AcceptConstructedDayClie
  * `NETWORK_ERROR`, distinct from every server-returned status, so a
  * caller can safely retry with the identical request.
  */
-export async function acceptConstructedDay(preview: ConstructDayPreview, clientRequestId: string, goalActivityLinks?: readonly GoalActivityLink[], captureLinks?: readonly CaptureLink[]): Promise<AcceptConstructedDayClientResult> {
+export async function acceptConstructedDay(preview: ConstructDayPreview, clientRequestId: string, goalActivityLinks?: readonly GoalActivityLink[], captureLinks?: readonly CaptureLink[], fetchImpl: typeof fetch = ambientApiFetch): Promise<AcceptConstructedDayClientResult> {
   let response: Response;
   try {
-    response = await apiFetch('/api/day-constructor/accept', {
+    response = await fetchImpl('/api/day-constructor/accept', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(buildAcceptRequestBody(preview, clientRequestId, goalActivityLinks, captureLinks)),

@@ -1,5 +1,7 @@
 'use client';
 
+import { createSessionOperation, SessionOperationProvider, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+import { isNotDispatchedError, isSessionFencedError, sharedTransport } from '../lib/apiTransport';
 import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { computeSolarEphemeris, isSolarError } from '../../../packages/astronomy/src/ephemeris';
 import {
@@ -61,7 +63,7 @@ import { trackEvent } from '../lib/trackEvent';
 import { generateClientRequestId } from '../lib/clientId';
 import { fetchSessionBootstrap, signOutDurably, SIGN_OUT_FAILED_MESSAGE } from '../lib/sessionClient';
 import { sessionStore } from '../lib/sessionStore';
-import { apiFetch, isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
+
 import { useAndroidBackButton } from '../lib/useAndroidBackButton';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import type { PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
@@ -131,6 +133,8 @@ function isFrictionWindow(windowName: string): boolean {
 
 /** I2-R8: a dispatched write whose outcome could not be confirmed -- never reported as "not logged". */
 const UNCONFIRMED_LOG_MESSAGE = "Signed out before Aura could confirm this activity was saved. It may have been logged; check after signing in.";
+/** I2-R9: the server confirmed the write (2xx) but the session ended before Aura could show it. */
+const CONFIRMED_LOG_SESSION_ENDED_MESSAGE = 'Logged. You were signed out before Aura could show it.';
 
 /**
  * AURA-AUTH-SESSION-01-I2-R8 (39276) -- session shell. Everything authenticated
@@ -142,40 +146,49 @@ const UNCONFIRMED_LOG_MESSAGE = "Signed out before Aura could confirm this activ
  */
 export default function DashboardPage() {
   const generation = useSyncExternalStore(sessionStore.subscribe, () => sessionStore.generation, () => 0);
-  return <HomeApp key={generation} />;
+  // I2-R9 (39280): ONE session operation per generation; everything in the tree is bound to it.
+  const operation = useMemo(() => createSessionOperation(sessionStore, sharedTransport, generation), [generation]);
+  return (
+    <SessionOperationProvider operation={operation}>
+      <HomeApp key={generation} />
+    </SessionOperationProvider>
+  );
 }
 
 function HomeApp() {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const sessionOp = useSessionOperation();
   // I2-R8: a tree mounted after a confirmed sign-out starts signed out (no stale bootstrap).
-  const [user, setUser] = useState<SessionUser | null | undefined>(() => (sessionStore.lifecycle === 'signed_out' ? null : undefined));
+  const [user, setUser] = useSessionState<SessionUser | null | undefined>(() => (sessionStore.lifecycle === 'signed_out' ? null : undefined));
   // AURA-AUTH-SESSION-01-I2 -- the session check could not be completed (503 /
   // offline). Never read as signed out; the last known state is kept.
-  const [sessionUnavailable, setSessionUnavailable] = useState(false);
-  const [sessionRetryTick, setSessionRetryTick] = useState(0);
+  const [sessionUnavailable, setSessionUnavailable] = useSessionState(false);
+  const [sessionRetryTick, setSessionRetryTick] = useSessionState(0);
   // D8 / B6 -- sign-out in progress, and the message shown when it could not be confirmed.
-  const [signingOut, setSigningOut] = useState(false);
+  const [signingOut, setSigningOut] = useSessionState(false);
   // I2-R8 (39276): the per-tab session authority (lib/sessionStore.ts); R1 refresh tickets are on it too.
   const authFenceRef = useRef(sessionStore);
   // The generation this tree belongs to (the tree is keyed by it). Effects outside React check it synchronously.
-  const sessionGeneration = useRef(sessionStore.generation).current;
+  const sessionGeneration = sessionOp.generation;
   // Home runs the session checks and bounded retries itself: it owns verification while mounted.
   const ownerDetachRef = useRef<(() => void) | null>(null);
   if (ownerDetachRef.current === null) ownerDetachRef.current = sessionStore.attachOwner();
   useEffect(() => () => ownerDetachRef.current?.(), []);
-  // I2-R8: THE authenticated transport (lib/apiTransport.ts) for every Home request below.
-  const authFetch = apiFetch;
+  // I2-R8/R9: every Home request goes through THIS tree's session operation (bound to its generation;
+  // a later request never re-acquires a newer session).
+  const authFetch = sessionOp.fetch;
   // I2-R5: a sign-out failed; until a definitive session check, the bounded session retry below keeps checking.
-  const [reverifyAfterSignOut, setReverifyAfterSignOut] = useState(false);
+  const [reverifyAfterSignOut, setReverifyAfterSignOut] = useSessionState(false);
   // I2-R6 (39271): the lifecycle, mirrored for rendering. Authenticated surfaces are interactive only while 'active'.
-  const [sessionLifecycle, setSessionLifecycle] = useState(authFenceRef.current.lifecycle);
+  const [sessionLifecycle, setSessionLifecycle] = useSessionState(authFenceRef.current.lifecycle);
   useEffect(() => authFenceRef.current.subscribe(() => setSessionLifecycle(authFenceRef.current.lifecycle)), []);
-  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [signOutError, setSignOutError] = useSessionState<string | null>(null);
   // Onboarding V1 PR 1 -- Location Trust Foundation: lets the global
   // disclosure banner's action land directly on the already-expanded
   // Location & Time panel, instead of a collapsed You tab the user then
   // has to find the right row in themselves. Read only once on YouView's
   // initial mount (see YouView's own `initialOpenPanel` doc comment).
-  const [youInitialPanel, setYouInitialPanel] = useState<'location' | undefined>(undefined);
+  const [youInitialPanel, setYouInitialPanel] = useSessionState<'location' | undefined>(undefined);
   // Onboarding V1 PR 2 -- Welcome journey. `onboardingActive` decides
   // whether the Welcome/Confirm Location/Recommendation flow renders
   // instead of the normal tab UI. Seeded ONLY from the first resolved
@@ -191,11 +204,11 @@ function HomeApp() {
   // journey (Skip, Go to Home, Plan my day) sets it false locally and
   // fires that PATCH; it is never true again for the rest of this page
   // load regardless of what a later session fetch reports.
-  const [onboardingActive, setOnboardingActive] = useState(false);
+  const [onboardingActive, setOnboardingActive] = useSessionState(false);
   const onboardingDecidedRef = useRef(false);
-  const [logEntries, setLogEntries] = useState<LoggedEntryItem[]>([]);
-  const [, setHabits] = useState<any[]>([]);
-  const [dailyBriefing, setDailyBriefing] = useState<DailyBriefing | null>(null);
+  const [logEntries, setLogEntries] = useSessionState<LoggedEntryItem[]>([]);
+  const [, setHabits] = useSessionState<any[]>([]);
+  const [dailyBriefing, setDailyBriefing] = useSessionState<DailyBriefing | null>(null);
   // PA-3C-C1B-03: explicit lifecycle for the Daily Assistant briefing
   // specifically (distinct from goalReportingStatus's deliberate "keep
   // stale data on a transient refetch failure" convention a few lines
@@ -206,7 +219,7 @@ function HomeApp() {
   // 'error' = anything else (network failure, non-OK HTTP status,
   // unexpected server error) -- never the same copy/handling as the
   // honest 'unavailable' case.
-  const [dailyBriefingStatus, setDailyBriefingStatus] = useState<'loading' | 'available' | 'unavailable' | 'error'>('loading');
+  const [dailyBriefingStatus, setDailyBriefingStatus] = useSessionState<'loading' | 'available' | 'unavailable' | 'error'>('loading');
   // Race-condition guard: loadAssistantSignals has no params and can be
   // triggered again (Timing Location change, manual refresh) before an
   // earlier in-flight call resolves. Only the response belonging to the
@@ -237,19 +250,19 @@ function HomeApp() {
   // GET /api/daily-assistant/briefing request below -- no second Home API
   // call. Undefined for an incomplete birth profile, exactly
   // buildPersonalMuhurtaContextForUser's own existing contract.
-  const [personalContext, setPersonalContext] = useState<PersonalMuhurtaContext | undefined>(undefined);
-  const [assistantInsight, setAssistantInsight] = useState<any>(null);
+  const [personalContext, setPersonalContext] = useSessionState<PersonalMuhurtaContext | undefined>(undefined);
+  const [assistantInsight, setAssistantInsight] = useSessionState<any>(null);
   // Insights V1 PR4 -- Goal/planning reporting, fetched the SAME way as
   // assistantInsight above (one GET, state set on success, logged (never
   // thrown) on failure) -- InsightsView renders its own empty state when
   // this stays null, same as it already does for a null assistantInsight.
-  const [goalReporting, setGoalReporting] = useState<any>(null);
+  const [goalReporting, setGoalReporting] = useSessionState<any>(null);
   // Insights V1 PR7 -- explicit fetch-lifecycle state for goalReporting
   // (AURA_INSIGHTS_V1_PRODUCT_COMPLETION_AUDIT.md §19 scenario 20), so
   // InsightsView can show an honest loading/error state instead of
   // silently staying blank. 'loading' until the first fetch below
   // resolves one way or the other.
-  const [goalReportingStatus, setGoalReportingStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [goalReportingStatus, setGoalReportingStatus] = useSessionState<'loading' | 'loaded' | 'error'>('loading');
   // Insights V1 PR7 (finding F-4) -- the "Review plans"/"Open Plan"/
   // "Review today's plan" CTAs now thread the clicked suggestion's own
   // plan identity through to the Plan tab (planFocusId for a single
@@ -258,11 +271,11 @@ function HomeApp() {
   // planFocusKey mirrors momentsFocusKey's own established pattern: an
   // incrementing counter so PlanWithAuraView's effect re-fires even when
   // the SAME plan/filter is requested twice in a row.
-  const [planFocusKey, setPlanFocusKey] = useState(0);
-  const [planFocusId, setPlanFocusId] = useState<string | null>(null);
-  const [planFocusFilter, setPlanFocusFilter] = useState<'AWAITING_CONFIRMATION' | null>(null);
-  const [todayReflection, setTodayReflection] = useState<DailyReflectionState | null>(null);
-  const [plannedActivities, setPlannedActivities] = useState<PlannedActivityState[]>([]);
+  const [planFocusKey, setPlanFocusKey] = useSessionState(0);
+  const [planFocusId, setPlanFocusId] = useSessionState<string | null>(null);
+  const [planFocusFilter, setPlanFocusFilter] = useSessionState<'AWAITING_CONFIRMATION' | null>(null);
+  const [todayReflection, setTodayReflection] = useSessionState<DailyReflectionState | null>(null);
+  const [plannedActivities, setPlannedActivities] = useSessionState<PlannedActivityState[]>([]);
   // Recipient Conversion V1 Hardening (brief section 8) -- an existing
   // user routed here from /find with `?activity=` (their acquisition
   // intent, e.g. "Date Night") lands directly in Plan with it prefilled,
@@ -276,14 +289,14 @@ function HomeApp() {
   // no such id available, so it correctly stays title-only, exactly as
   // before this field was added.
   // AURA-MP-3 -- personId/startDate/endDate: a My People hand-off (pre-fill only).
-  const [planPrefill, setPlanPrefill] = useState<{ activity: string; activityId?: string; key: number; horizon?: PlanningHorizon; personId?: string; startDate?: string; endDate?: string } | null>(() => {
+  const [planPrefill, setPlanPrefill] = useSessionState<{ activity: string; activityId?: string; key: number; horizon?: PlanningHorizon; personId?: string; startDate?: string; endDate?: string } | null>(() => {
     if (typeof window === 'undefined') return null;
     const requested = new URLSearchParams(window.location.search).get('activity');
     return requested?.trim() ? { activity: requested.trim(), key: Date.now() } : null;
   });
-  const [mounted, setMounted] = useState(false);
-  const [auraUpdates, setAuraUpdates] = useState<AuraUpdatesResponse | null>(null);
-  const [myDay, setMyDay] = useState<{ agenda: DailyAgenda; story: DailyStory; reflection: DailyReflection | null; tomorrowPreview: TomorrowPreview | null } | null>(null);
+  const [mounted, setMounted] = useSessionState(false);
+  const [auraUpdates, setAuraUpdates] = useSessionState<AuraUpdatesResponse | null>(null);
+  const [myDay, setMyDay] = useSessionState<{ agenda: DailyAgenda; story: DailyStory; reflection: DailyReflection | null; tomorrowPreview: TomorrowPreview | null } | null>(null);
   // New Aura Home V1 -- the "Best For You" section's own guidance fetch
   // state. Reset to 'loading' on every user?.id change (stricter than
   // several legacy Home slices, which only ever overwrite on the next
@@ -291,20 +304,20 @@ function HomeApp() {
   // effect below for why this one is deliberately stricter: guidance is
   // highly personalized, so a stale prior user's recommendations must
   // never render attributed to a different logged-in user.
-  const [guidance, setGuidance] = useState<GuidanceUiState>({ status: 'loading' });
+  const [guidance, setGuidance] = useSessionState<GuidanceUiState>({ status: 'loading' });
   // HGR1 -- Home Goal-Rhythm Integration. Same best-effort, reset-on-user-
   // change fetch discipline as `guidance` above (a stale prior user's
   // Rhythm suggestions must never render attributed to a different user).
-  const [goalRhythmSuggestions, setGoalRhythmSuggestions] = useState<readonly HomeGoalRhythmSuggestion[]>([]);
+  const [goalRhythmSuggestions, setGoalRhythmSuggestions] = useSessionState<readonly HomeGoalRhythmSuggestion[]>([]);
   // AURA-MR2 -- paused rhythms (shown as paused, never suggested).
-  const [pausedGoalRhythms, setPausedGoalRhythms] = useState<readonly HomePausedGoalRhythm[]>([]);
+  const [pausedGoalRhythms, setPausedGoalRhythms] = useSessionState<readonly HomePausedGoalRhythm[]>([]);
   // HOME-INTENT-1 -- Home's own "What would you like to do?" input hands a
   // free-text request off into the existing Ask Aura tab/pipeline exactly
   // once (see homeAskAuraHandoff.ts). `null` once consumed by AskAuraView
   // (its own callback clears this); a fresh `key` on every submission
   // ensures two consecutive, even textually identical, requests are both
   // honored, mirroring planPrefill/planFocusKey's own established pattern.
-  const [pendingAskAuraHandoff, setPendingAskAuraHandoff] = useState<AskAuraHandoffRequest | null>(null);
+  const [pendingAskAuraHandoff, setPendingAskAuraHandoff] = useSessionState<AskAuraHandoffRequest | null>(null);
   // HOME-INTENT-1 P2-1 -- a monotonic counter, not Date.now(), stamps each
   // handoff's `key`. Date.now() has only millisecond resolution and is not
   // structurally guaranteed unique between two calls; a ref-based counter
@@ -316,17 +329,17 @@ function HomeApp() {
   // section 19), so any entry point that used to jump to the standalone
   // Shared Moments tab (Home's actionable card, You's row) now jumps into
   // Plan and focuses this token instead.
-  const [momentsFocusToken, setMomentsFocusToken] = useState<string | undefined>(undefined);
-  const [momentsFocusKey, setMomentsFocusKey] = useState(0);
+  const [momentsFocusToken, setMomentsFocusToken] = useSessionState<string | undefined>(undefined);
+  const [momentsFocusKey, setMomentsFocusKey] = useSessionState(0);
   // Cross-tab timeline handoff -- Ask Aura's TODAY_GUIDANCE "See all
   // activities" and Plan with Aura's "View my day" both navigate to Home
   // and bump this key so HomeDashboard scrolls/focuses its real timeline
   // region once mounted (mirrors momentsFocusKey's own pattern).
-  const [homeTimelineFocusKey, setHomeTimelineFocusKey] = useState(0);
+  const [homeTimelineFocusKey, setHomeTimelineFocusKey] = useSessionState(0);
   // Product Structure V2 (brief section 28): Plan -> People -> Plan return
   // flow. One small piece of local state, not a global navigation
   // framework -- People's own onBack just reads it.
-  const [peopleReturnTo, setPeopleReturnTo] = useState<'you' | 'plan' | 'home'>('you');
+  const [peopleReturnTo, setPeopleReturnTo] = useSessionState<'you' | 'plan' | 'home'>('you');
 
   type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry';
   // AURA-PALM-01-I1 launch gate: in a production build the Palmistry tab is
@@ -341,7 +354,7 @@ function HomeApp() {
   // they received) is redirected to `/?tab=plan` rather than the guest
   // wizard. This is the one place that redirect needs to land on a specific
   // tab; every other entry to '/' keeps defaulting to Home, unaffected.
-  const [activeTab, setActiveTabState] = useState<AppTab>(() => {
+  const [activeTab, setActiveTabState] = useSessionState<AppTab>(() => {
     if (typeof window === 'undefined') return 'home';
     const requested = new URLSearchParams(window.location.search).get('tab');
     return (VALID_TABS as string[]).includes(requested ?? '') ? (requested as AppTab) : 'home';
@@ -357,10 +370,10 @@ function HomeApp() {
   // AURA-MOBILE-01-M2-B/AND-02 -- Android hardware back button: no-op on
   // web/iOS, see lib/useAndroidBackButton.ts for the full rationale.
   useAndroidBackButton(activeTab, setActiveTab, Boolean(user));
-  const [panchangDateJump, setPanchangDateJump] = useState<{ date: string; key: number } | null>(null);
-  const [muhurthamActivityJump, setMuhurthamActivityJump] = useState<{ activityId: string; key: number } | null>(null);
+  const [panchangDateJump, setPanchangDateJump] = useSessionState<{ date: string; key: number } | null>(null);
+  const [muhurthamActivityJump, setMuhurthamActivityJump] = useSessionState<{ activityId: string; key: number } | null>(null);
 
-  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  const [notificationPrefs, setNotificationPrefs] = useSessionState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
 
   // Product Instrumentation V1 -- client-side "viewed"/"started" UI intent
   // signals with no reliable server equivalent. Fires once per tab switch,
@@ -369,10 +382,10 @@ function HomeApp() {
   // etc.) are tracked server-side instead -- see the relevant API routes.
   useEffect(() => {
     if (!user) return;
-    if (activeTab === 'home') trackEvent('AURA_HOME_VIEWED');
-    else if (activeTab === 'panchang') trackEvent('PANCHANG_CALENDAR_VIEWED');
-    else if (activeTab === 'palmistry') trackEvent('PALMISTRY_GUIDE_OPENED');
-    else if (activeTab === 'plan') trackEvent('PLAN_STARTED');
+    if (activeTab === 'home') sessionOp.track('AURA_HOME_VIEWED');
+    else if (activeTab === 'panchang') sessionOp.track('PANCHANG_CALENDAR_VIEWED');
+    else if (activeTab === 'palmistry') sessionOp.track('PALMISTRY_GUIDE_OPENED');
+    else if (activeTab === 'plan') sessionOp.track('PLAN_STARTED');
   }, [activeTab, user]);
 
   useEffect(() => {
@@ -454,6 +467,9 @@ function HomeApp() {
     const ticket = authFenceRef.current.begin();
     if (ticket === null) return;
     const current = () => authFenceRef.current.isCurrent(ticket);
+    // I2-R9 (39280): this session check is bound to the lifecycle context it starts in.
+    const verification = authFenceRef.current.beginVerification();
+    if (verification === null) return;
     try {
       // AURA-AUTH-SESSION-01-I2: 503 / offline = unknown, never signed out (N7).
       const boot = await fetchSessionBootstrap<{ user?: SessionUser; onboardingResolved?: boolean }>((input, init) => fetch(input, init));
@@ -465,7 +481,7 @@ function HomeApp() {
       setSessionUnavailable(false);
       setReverifyAfterSignOut(false);
       if (boot.kind === 'signed_out') {
-        authFenceRef.current.confirmSignedOut();
+        if (!authFenceRef.current.completeVerification(verification, 'signed_out')) return;
         setUser(null);
         setPlannedActivities([]);
         return;
@@ -474,7 +490,7 @@ function HomeApp() {
 
       // I2-R8: a NEW session (after a sign-out) remounts the tree keyed by its generation; that tree loads itself.
       const generationBefore = authFenceRef.current.generation;
-      authFenceRef.current.confirmSignedIn();
+      if (!authFenceRef.current.completeVerification(verification, 'signed_in')) return;
       if (authFenceRef.current.generation !== generationBefore) return;
       setUser(sessionData.user);
 
@@ -980,7 +996,7 @@ function HomeApp() {
       const target = event.data.target as AuraReminder['target'] | undefined;
       if (!target) return;
       if (target.type === 'MOMENT') {
-        window.open(`${window.location.origin}/moment/${target.momentToken}`, '_blank', 'noopener,noreferrer');
+        sessionOp.openWindow(`${window.location.origin}/moment/${target.momentToken}`, '_blank', 'noopener,noreferrer');
       } else {
         setActiveTab('plan');
       }
@@ -1042,7 +1058,7 @@ function HomeApp() {
   // details" action above, which is the action guaranteed to be available
   // for every update; this secondary action is purely navigational.
   const handleViewMomentInvitation = useCallback((momentToken: string) => {
-    window.open(`${window.location.origin}/moment/${momentToken}`, '_blank', 'noopener,noreferrer');
+    sessionOp.openWindow(`${window.location.origin}/moment/${momentToken}`, '_blank', 'noopener,noreferrer');
   }, []);
 
   const handleFindAnotherTimeForMoment = useCallback((momentToken: string) => {
@@ -1068,7 +1084,7 @@ function HomeApp() {
   // never blocks the navigation/open action on it.
   const handleOpenReminder = useCallback((reminder: AuraReminder) => {
     if (reminder.target.type === 'MOMENT') {
-      window.open(`${window.location.origin}/moment/${reminder.target.momentToken}`, '_blank', 'noopener,noreferrer');
+      sessionOp.openWindow(`${window.location.origin}/moment/${reminder.target.momentToken}`, '_blank', 'noopener,noreferrer');
     } else {
       setActiveTab('plan');
     }
@@ -1081,7 +1097,7 @@ function HomeApp() {
         reminderAt: reminder.reminderAt,
       }),
     }).catch(() => {}).finally(() => loadAuraUpdates());
-    trackEvent('REMINDER_OPENED', {
+    sessionOp.track('REMINDER_OPENED', {
       metadata: {
         scheduledItemType: reminder.scheduledItemType,
         leadTimeMinutes: Math.max(0, Math.round((new Date(reminder.startAt).getTime() - new Date(reminder.reminderAt).getTime()) / 60000)),
@@ -1100,9 +1116,9 @@ function HomeApp() {
   // no per-row deep link into Plan/Timeline yet -- a reasonable V1 scope
   // limit, not a new navigation system).
   const handleOpenAgendaItem = useCallback((item: DailyAgendaItem) => {
-    trackEvent('MY_DAY_ITEM_OPENED', { metadata: { itemType: item.type, dayPhase: myDay?.story.phase ?? 'MORNING' } });
+    sessionOp.track('MY_DAY_ITEM_OPENED', { metadata: { itemType: item.type, dayPhase: myDay?.story.phase ?? 'MORNING' } });
     if (item.target.type === 'MOMENT') {
-      window.open(`${window.location.origin}/moment/${item.target.id}`, '_blank', 'noopener,noreferrer');
+      sessionOp.openWindow(`${window.location.origin}/moment/${item.target.id}`, '_blank', 'noopener,noreferrer');
     } else {
       setActiveTab('plan');
     }
@@ -1245,7 +1261,7 @@ function HomeApp() {
       }
       const remaining = current.filter((item) => !settled.has(idOf(item)));
       // I2-R8: the queue is rewritten only while this tree's session is current (never by a stale outcome).
-      const rewritten = sessionStore.runIfCurrent(sessionGeneration, () => {
+      const rewritten = sessionOp.run(() => {
         if (remaining.length > 0) {
           localStorage.setItem('offline_habit_queue', JSON.stringify(remaining));
         } else {
@@ -1621,7 +1637,7 @@ function HomeApp() {
         // a real one and would linger here forever instead of being
         // correctly cleared, regressing PR #86's own invariant.
         // I2-R8: the offline fallback writes the queue only while this tree's session is current.
-        const queued = sessionStore.runIfCurrent(sessionGeneration, () => {
+        const queued = sessionOp.run(() => {
           const rawQueue = localStorage.getItem('offline_habit_queue');
           const queue = rawQueue ? JSON.parse(rawQueue) : [];
           queue.push({ ...payload, tempId });
@@ -1647,7 +1663,14 @@ function HomeApp() {
         throw new Error(`Unable to log this activity (server responded ${res.status}).`);
       }
 
-      const serverLog = await res.json();
+      // I2-R9: the write is CONFIRMED (2xx); if the session ends before its body is read, say so precisely.
+      let serverLog: any;
+      try {
+        serverLog = await res.json();
+      } catch (err) {
+        if (isSessionFencedError(err)) throw new Error(CONFIRMED_LOG_SESSION_ENDED_MESSAGE);
+        throw err;
+      }
       setLogEntries((prev) =>
         prev.map((item) =>
           item.id === tempId
@@ -1925,7 +1948,7 @@ function HomeApp() {
   // preselected -- the actual search/creation happens in Plan itself.
   const handlePlanTomorrow = useCallback((activityTitle?: string) => {
     const resolvedActivityId = activityTitle ? findActivityIntent(activityTitle)?.id : undefined;
-    trackEvent('TOMORROW_PLAN_STARTED', resolvedActivityId ? { metadata: { activityId: resolvedActivityId } } : undefined);
+    sessionOp.track('TOMORROW_PLAN_STARTED', resolvedActivityId ? { metadata: { activityId: resolvedActivityId } } : undefined);
     setPlanPrefill({ activity: activityTitle?.trim() ?? '', key: Date.now(), horizon: 'TOMORROW' });
     setActiveTab('plan');
   }, []);
@@ -2016,7 +2039,7 @@ function HomeApp() {
         onExit={handleExitOnboarding}
         onPlanMyDay={() => {
           handleExitOnboarding();
-          window.location.href = '/plan-day';
+          sessionOp.navigate('/plan-day');
         }}
       />
     );
@@ -2118,7 +2141,7 @@ function HomeApp() {
             focusTimelineKey={homeTimelineFocusKey}
             onPlanClick={handleOpenPlan}
             onAskAuraSubmit={handleHomeAskAuraSubmit}
-            onPlanDay={() => { window.location.href = '/plan-day'; }}
+            onPlanDay={() => { sessionOp.navigate('/plan-day'); }}
             onInsightsClick={() => setActiveTab('insights')}
             onNotificationsClick={handleOpenUpdates}
             unreadUpdatesCount={auraUpdates?.unreadCount}

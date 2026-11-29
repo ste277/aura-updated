@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import { useEffect, useState, useMemo } from 'react';
 import { CITY_OPTIONS } from '../lib/cities';
@@ -46,19 +47,21 @@ const RASHI_NAME_TO_INDEX: Record<string, number> = {
 };
 
 export function BirthChartSection() {
-  const [hasProfile, setHasProfile] = useState<boolean | null>(null);
-  const [chartData, setChartData] = useState<NatalChartData | null>(null);
-  const [transits, setTransits] = useState<TransitInsight[]>([]);
-  const [selectedRashiIndex, setSelectedRashiIndex] = useState<number | null>(null);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [hasProfile, setHasProfile] = useSessionState<boolean | null>(null);
+  const [chartData, setChartData] = useSessionState<NatalChartData | null>(null);
+  const [transits, setTransits] = useSessionState<TransitInsight[]>([]);
+  const [selectedRashiIndex, setSelectedRashiIndex] = useSessionState<number | null>(null);
 
-  const [showForm, setShowForm] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [showForm, setShowForm] = useSessionState(false);
+  const [saving, setSaving] = useSessionState(false);
+  const [error, setError] = useSessionState<string | null>(null);
 
-  const [customCities, setCustomCities] = useState<CityOption[]>([]);
-  const [birthDate, setBirthDate] = useState('');
-  const [birthTime, setBirthTime] = useState('');
-  const [birthCity, setBirthCity] = useState(CITY_OPTIONS[0]?.cityName || 'Chennai');
+  const [customCities, setCustomCities] = useSessionState<CityOption[]>([]);
+  const [birthDate, setBirthDate] = useSessionState('');
+  const [birthTime, setBirthTime] = useSessionState('');
+  const [birthCity, setBirthCity] = useSessionState(CITY_OPTIONS[0]?.cityName || 'Chennai');
 
   useEffect(() => {
     apiFetch('/api/cities/custom')

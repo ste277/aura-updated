@@ -1,4 +1,4 @@
-import { apiFetch } from './apiTransport';
+import { ambientApiFetch } from './apiTransport';
 /**
  * HGR3-C2 -- Home Weekly Planning UI, CLIENT side.
  *
@@ -367,10 +367,10 @@ export function parseWeeklyProposalResponseBody(body: unknown, httpStatus: numbe
 /** The one network call for proposal generation. Read-only on the server
  * (goalRhythmWeeklyProposal.ts) -- this function never writes anything and
  * is always safe to call again (e.g. a "Regenerate" retry). */
-export async function fetchWeeklyRhythmProposal(goalActivityId: string, week: RhythmPlanningWeek = 'CURRENT'): Promise<WeeklyProposalFetchResult> {
+export async function fetchWeeklyRhythmProposal(goalActivityId: string, week: RhythmPlanningWeek = 'CURRENT', fetchImpl: typeof fetch = ambientApiFetch): Promise<WeeklyProposalFetchResult> {
   let response: Response;
   try {
-    response = await apiFetch('/api/daily-assistant/goal-rhythm/weekly-proposal', {
+    response = await fetchImpl('/api/daily-assistant/goal-rhythm/weekly-proposal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // AURA-MR2 -- `week` is sent only for NEXT, so a CURRENT request body
@@ -447,10 +447,10 @@ export function parseWeeklyAcceptanceResponseBody(body: unknown, httpStatus: num
  * never silently mint a new acceptanceId merely because this threw (see
  * `WeeklyPlanReviewModal.tsx`'s own "network uncertainty" handling).
  */
-export async function submitWeeklyAcceptance(goalActivityId: string, acceptanceId: string, sessions: readonly { localDate: string; start: string; end: string }[], week: RhythmPlanningWeek = 'CURRENT'): Promise<WeeklyAcceptanceSubmitResult> {
+export async function submitWeeklyAcceptance(goalActivityId: string, acceptanceId: string, sessions: readonly { localDate: string; start: string; end: string }[], week: RhythmPlanningWeek = 'CURRENT', fetchImpl: typeof fetch = ambientApiFetch): Promise<WeeklyAcceptanceSubmitResult> {
   let response: Response;
   try {
-    response = await apiFetch('/api/daily-assistant/goal-rhythm/weekly-accept', {
+    response = await fetchImpl('/api/daily-assistant/goal-rhythm/weekly-accept', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(buildWeeklyAcceptanceRequestBody(goalActivityId, acceptanceId, sessions, week)),
@@ -518,10 +518,10 @@ function parseTimingSearchResponseBody(body: unknown, httpStatus: number): Timin
   return { status: 'UNKNOWN_RESPONSE' };
 }
 
-async function callTimingSearch(requestBody: Record<string, unknown>): Promise<TimingSearchFetchResult> {
+async function callTimingSearch(requestBody: Record<string, unknown>, fetchImpl: typeof fetch): Promise<TimingSearchFetchResult> {
   let response: Response;
   try {
-    response = await apiFetch('/api/timing-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody) });
+    response = await fetchImpl('/api/timing-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody) });
   } catch {
     return { status: 'NETWORK_ERROR' };
   }
@@ -534,12 +534,12 @@ async function callTimingSearch(requestBody: Record<string, unknown>): Promise<T
   return parseTimingSearchResponseBody(json, response.status);
 }
 
-export async function fetchAdjustmentAlternatives(params: TimingSearchFetchParams, localDate: string): Promise<TimingSearchFetchResult> {
-  return callTimingSearch(buildAdjustmentFindRequestBody(params, localDate));
+export async function fetchAdjustmentAlternatives(params: TimingSearchFetchParams, localDate: string, fetchImpl: typeof fetch = ambientApiFetch): Promise<TimingSearchFetchResult> {
+  return callTimingSearch(buildAdjustmentFindRequestBody(params, localDate), fetchImpl);
 }
 
-export async function fetchAdjustmentCheck(params: TimingSearchFetchParams, candidateStartIso: string): Promise<TimingSearchFetchResult> {
-  return callTimingSearch(buildAdjustmentCheckRequestBody(params, candidateStartIso));
+export async function fetchAdjustmentCheck(params: TimingSearchFetchParams, candidateStartIso: string, fetchImpl: typeof fetch = ambientApiFetch): Promise<TimingSearchFetchResult> {
+  return callTimingSearch(buildAdjustmentCheckRequestBody(params, candidateStartIso), fetchImpl);
 }
 
 /** Turns one real `TimingCandidate` (from either FIND or CHECK) into a

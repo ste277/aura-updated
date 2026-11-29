@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -125,11 +126,13 @@ export function InsightsDailyBriefingSection({
   timezone: string;
   onOpenBirthProfile?: () => void;
 }) {
-  const [selectedDate, setSelectedDate] = useState<'TODAY' | 'YESTERDAY'>('TODAY');
-  const [state, setState] = useState<FetchState>({ status: 'loading' });
-  const [reflection, setReflection] = useState<ReflectionSummary | null>(null);
-  const [retryKey, setRetryKey] = useState(0);
-  const [expandedWhy, setExpandedWhy] = useState<ReadonlySet<string>>(new Set());
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [selectedDate, setSelectedDate] = useSessionState<'TODAY' | 'YESTERDAY'>('TODAY');
+  const [state, setState] = useSessionState<FetchState>({ status: 'loading' });
+  const [reflection, setReflection] = useSessionState<ReflectionSummary | null>(null);
+  const [retryKey, setRetryKey] = useSessionState(0);
+  const [expandedWhy, setExpandedWhy] = useSessionState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;

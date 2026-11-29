@@ -565,11 +565,13 @@ function guards() {
     .filter((r) => !reassignAllow.has(r));
   check('G3 no window/globalThis fetch reassignment anywhere in apps/web source (only the pre-existing Palm cross-origin guard)', reassign.length === 0, reassign);
   const page = strip(fs.readFileSync(path.join(web, 'app/page.tsx'), 'utf8'));
-  check('G4 the Home page is the session shell: the authenticated tree is keyed by the session generation', /export default function DashboardPage\(\) \{\s*const generation = useSyncExternalStore\(sessionStore\.subscribe, \(\) => sessionStore\.generation, \(\) => 0\);\s*return <HomeApp key=\{generation\} \/>;/.test(page));
+  // I2-R9: the shell also provides that generation's session operation to the keyed tree.
+  check('G4 the Home page is the session shell: the authenticated tree is keyed by the session generation', /export default function DashboardPage\(\) \{\s*const generation = useSyncExternalStore\(sessionStore\.subscribe, \(\) => sessionStore\.generation, \(\) => 0\);[\s\S]{0,400}<SessionOperationProvider operation=\{operation\}>\s*<HomeApp key=\{generation\} \/>/.test(page));
   const writes = page.split('\n').filter((l) => /localStorage\.(setItem|removeItem)\(\s*'offline_habit_queue'/.test(l)).length;
-  const fenced = (page.match(/sessionStore\.runIfCurrent\(sessionGeneration, \(\) => \{[\s\S]*?\n\s*\}\);/g) ?? []).join('\n');
+  // I2-R9: bound through the tree's session operation (sessionOp.run = runIfCurrent of its originating generation).
+  const fenced = (page.match(/sessionOp\.run\(\(\) => \{[\s\S]*?\n\s*\}\);/g) ?? []).join('\n');
   const fencedWrites = fenced.split('\n').filter((l) => /localStorage\.(setItem|removeItem)\(\s*'offline_habit_queue'/.test(l)).length;
-  check('G5 every offline-queue write in Home happens inside sessionStore.runIfCurrent (bound to the tree generation)', writes > 0 && writes === fencedWrites, { writes, fencedWrites });
+  check('G5 every offline-queue write in Home happens inside sessionOp.run (bound to the originating generation)', writes > 0 && writes === fencedWrites, { writes, fencedWrites });
   const transport = strip(fs.readFileSync(path.join(web, 'lib/apiTransport.ts'), 'utf8'));
   const core = transport.slice(transport.indexOf('export function createTransport'), transport.indexOf('const shared ='));
   check('G6 the transport dispatch/delivery path contains no await (the final check and the fetch call are one synchronous step)', core.length > 500 && !/\bawait\b/.test(core) && !/\basync\b/.test(core));

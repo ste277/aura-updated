@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { colors, spacing, typography, radius } from './theme';
@@ -108,9 +109,12 @@ export function AskAuraView({
   pendingHandoffRequest,
   onHandoffConsumed,
 }: AskAuraProps) {
-  const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [actionState, setActionState] = useState<Record<string, 'saving' | 'done' | 'error'>>({});
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const [input, setInput] = useSessionState('');
+  const [loading, setLoading] = useSessionState(false);
+  const [actionState, setActionState] = useSessionState<Record<string, 'saving' | 'done' | 'error'>>({});
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   // HOME-INTENT-1 -- this surface had no request-generation/staleness
   // guard at all before (handleSend's own `loading` check already
@@ -143,11 +147,11 @@ export function AskAuraView({
   // its own start; a response is only applied if that captured value is
   // still the CURRENT generation when the response arrives.
   const requestGenerationRef = useRef(0);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [greeting] = useState(`Hi ${userName} — I can help you decide what to do now, when to plan something, or what your day looks like.`);
-  const [previousContext, setPreviousContext] = useState<Record<string, unknown> | undefined>(undefined);
-  const [showAllPrompts, setShowAllPrompts] = useState(false);
-  const [isInputFocused, setIsInputFocused] = useState(false);
+  const [messages, setMessages] = useSessionState<Message[]>([]);
+  const [greeting] = useSessionState(`Hi ${userName} — I can help you decide what to do now, when to plan something, or what your day looks like.`);
+  const [previousContext, setPreviousContext] = useSessionState<Record<string, unknown> | undefined>(undefined);
+  const [showAllPrompts, setShowAllPrompts] = useSessionState(false);
+  const [isInputFocused, setIsInputFocused] = useSessionState(false);
   // Brief section 45: the conversation becomes primary the moment the user
   // has actually asked something -- the initial greeting alone still counts
   // as the calm empty state, not a "conversation in progress".
@@ -255,7 +259,7 @@ export function AskAuraView({
     if (action.type === 'OPEN_MUHURTHAM') return onOpenMuhurthamWithActivity?.(action.activityId ?? '');
     if (action.type === 'OPEN_PLAN') return onOpenPlan?.(activityTitleFor(action.activityId), action.activityId);
 
-    trackEvent('ASK_AURA_RESULT_ACTION', { metadata: { action: action.type } });
+    sessionOp.track('ASK_AURA_RESULT_ACTION', { metadata: { action: action.type } });
     setActionState((prev) => ({ ...prev, [key]: 'saving' }));
     try {
       if (action.type === 'PLAN_THIS' && action.planPayload) {
@@ -296,7 +300,7 @@ export function AskAuraView({
         const checkBody: TimingSearchResponse = await checkRes.json();
         const candidate = checkBody.requestedCandidate;
         if (!candidate) throw new Error('Unable to verify this time.');
-        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId });
+        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId, fetchImpl: apiFetch });
         onPlanLogged?.();
       }
       setActionState((prev) => ({ ...prev, [key]: 'done' }));

@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { LocationPicker } from './LocationPicker';
 import { NotificationSettings } from './NotificationSettings';
@@ -111,6 +112,8 @@ export function YouView({
   sessionLocked = false,
   sharedMomentsUnreadCount,
 }: YouViewProps) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const sessionOp = useSessionOperation();
   // AURA-PREF-01: `/?tab=you&section=availability|work-hours` (from Find a
   // Time and Plan My Day) opens You scrolled to that settings card.
   useEffect(() => {
@@ -123,10 +126,10 @@ export function YouView({
     const timers = [window.setTimeout(scroll, 0), window.setTimeout(scroll, 800)];
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, []);
-  const [openSettingsPanel, setOpenSettingsPanel] = useState<
+  const [openSettingsPanel, setOpenSettingsPanel] = useSessionState<
     'location' | 'calendar' | 'checkIn' | 'help' | 'about' | null
   >(initialOpenPanel ?? null);
-  const [calendarCopyState, setCalendarCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [calendarCopyState, setCalendarCopyState] = useSessionState<'idle' | 'copied' | 'failed'>('idle');
   const calendarFeedUrl = useMemo(() => {
     if (typeof window === 'undefined') return '/api/calendar/feed';
     return `${window.location.origin}/api/calendar/feed`;
@@ -186,9 +189,9 @@ export function YouView({
       <div>
         <SectionHeader label="Goals" />
         <SurfaceCard padding={0} style={{ overflow: 'hidden' }}>
-          <SettingsRow icon="🎯" title="Goals" detail="Track what you're working toward" onClick={() => { window.location.href = '/goals'; }} />
+          <SettingsRow icon="🎯" title="Goals" detail="Track what you're working toward" onClick={() => { sessionOp.navigate('/goals'); }} />
           {/* Quick Capture V1 PR B -- one row, alongside Goals: a bare navigation to /captures, same pattern as Goals above. */}
-          <SettingsRow icon="✍️" title="Things you want to do" detail="Capture it now, plan it when you're ready" onClick={() => { window.location.href = '/captures'; }} />
+          <SettingsRow icon="✍️" title="Things you want to do" detail="Capture it now, plan it when you're ready" onClick={() => { sessionOp.navigate('/captures'); }} />
         </SurfaceCard>
       </div>
 

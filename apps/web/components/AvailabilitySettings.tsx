@@ -1,5 +1,6 @@
 'use client';
-import { apiFetch } from '../lib/apiTransport';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -54,17 +55,19 @@ import type { Weekday } from '../lib/availabilityContext';
 type LoadState = { kind: 'LOADING' } | { kind: 'ERROR'; message: string } | { kind: 'READY'; configured: boolean; timezone: string; savedPeriodsKey: string };
 
 export function AvailabilitySettings() {
-  const [load, setLoad] = useState<LoadState>({ kind: 'LOADING' });
-  const [draft, setDraft] = useState<WeekAvailabilityDraft>(createEmptyWeekDraft());
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const [saved, setSaved] = useState(false);
-  const [resetConfirming, setResetConfirming] = useState(false);
-  const [resetting, setResetting] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [load, setLoad] = useSessionState<LoadState>({ kind: 'LOADING' });
+  const [draft, setDraft] = useSessionState<WeekAvailabilityDraft>(createEmptyWeekDraft());
+  const [saving, setSaving] = useSessionState(false);
+  const [saveError, setSaveError] = useSessionState('');
+  const [saved, setSaved] = useSessionState(false);
+  const [resetConfirming, setResetConfirming] = useSessionState(false);
+  const [resetting, setResetting] = useSessionState(false);
   // Availability Settings UX V2 PR A (this ticket's own section 13) --
   // which weekdays currently show their full period editor. Presentation
   // ONLY: never read by canSave/dirty/flatten, never sent to the server.
-  const [expandedWeekdays, setExpandedWeekdays] = useState<ReadonlySet<Weekday>>(new Set());
+  const [expandedWeekdays, setExpandedWeekdays] = useSessionState<ReadonlySet<Weekday>>(new Set());
 
   useEffect(() => {
     (async () => {

@@ -27,6 +27,19 @@ export type AuthLifecycle = 'unverified' | 'active' | 'signing_out' | 'signed_ou
 export type SignOutOutcome = 'signed_out' | 'failed';
 /** One definitive-or-not session check (the designated verification path). */
 export type SessionVerifier = () => Promise<'signed_in' | 'signed_out' | 'unknown'>;
+export type VerificationAnswer = 'signed_in' | 'signed_out' | 'unknown';
+/**
+ * I2-R9 (39280): a session check is bound to the lifecycle context it was
+ * started in. Its answer applies only if no sign-out started or ended since
+ * (epoch), the session generation is unchanged, and no LATER-started check has
+ * already been applied (seq) -- so a logout invalidates every earlier check,
+ * and a superseded or out-of-order answer can never change the session.
+ */
+export interface VerificationTicket {
+  readonly epoch: number;
+  readonly generation: number;
+  readonly seq: number;
+}
 
 export class SessionStore {
   private _lifecycle: AuthLifecycle = 'unverified';
@@ -38,6 +51,8 @@ export class SessionStore {
   private owners = 0;
   private verifying: Promise<void> | null = null;
   private verifier: SessionVerifier | null = null;
+  private _verifySeq = 0;
+  private _appliedVerifySeq = 0;
 
   get lifecycle(): AuthLifecycle {
     return this._lifecycle;
@@ -77,6 +92,30 @@ export class SessionStore {
   }
   isCurrent(ticket: number | null): boolean {
     return ticket !== null && ticket === this._epoch && !this._signingOut;
+  }
+
+  // ---- verification ownership (I2-R9) -----------------------------------------------------------
+  /** Starts a session check bound to the current lifecycle context; null while a sign-out is in flight. */
+  beginVerification(): VerificationTicket | null {
+    if (this._signingOut) return null;
+    return { epoch: this._epoch, generation: this._generation, seq: ++this._verifySeq };
+  }
+  /** True while `ticket`'s answer may still change the session (see VerificationTicket). */
+  isVerificationCurrent(ticket: VerificationTicket | null): boolean {
+    return !!ticket && !this._signingOut && ticket.epoch === this._epoch && ticket.generation === this._generation && ticket.seq > this._appliedVerifySeq;
+  }
+  /**
+   * The ONLY way a session check changes the session: applied synchronously,
+   * and only while its ticket is current. 'unknown' changes nothing. Returns
+   * whether the answer was applied.
+   */
+  completeVerification(ticket: VerificationTicket | null, answer: VerificationAnswer): boolean {
+    if (!this.isVerificationCurrent(ticket)) return false;
+    if (answer === 'unknown') return true;
+    this._appliedVerifySeq = ticket!.seq;
+    if (answer === 'signed_in') this.confirmSignedIn();
+    else this.confirmSignedOut();
+    return true;
   }
 
   // ---- designated transitions --------------------------------------------------------------------
@@ -146,13 +185,17 @@ export class SessionStore {
     if (this.owners > 0 || this._lifecycle !== 'unverified' || this._signingOut || !this.verifier) return false;
     if (this.verifying) return true;
     const run = this.verifier;
+    // I2-R9: bound to the context it started in; a logout (or any newer applied check) supersedes it.
+    const ticket = this.beginVerification();
     this.verifying = run()
       .then((answer) => {
-        if (answer === 'signed_in') this.confirmSignedIn();
-        else if (answer === 'signed_out') this.confirmSignedOut();
-        else this.transition(this._lifecycle, false, true); // unknown: wake waiters so they can refuse
+        if (!this.isVerificationCurrent(ticket)) return;
+        if (answer === 'unknown') this.transition(this._lifecycle, false, true); // wake waiters so they can refuse
+        else this.completeVerification(ticket, answer);
       })
-      .catch(() => this.transition(this._lifecycle, false, true))
+      .catch(() => {
+        if (this.isVerificationCurrent(ticket)) this.transition(this._lifecycle, false, true);
+      })
       .finally(() => {
         this.verifying = null;
       });
@@ -191,5 +234,7 @@ export function __resetSessionStoreForTests(): void {
   s._epoch = 0;
   s._lastUnknown = false;
   s.verifying = null;
+  s._verifySeq = 0;
+  s._appliedVerifySeq = 0;
   s.controller = new AbortController();
 }

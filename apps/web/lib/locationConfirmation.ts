@@ -1,4 +1,4 @@
-import { apiFetch } from './apiTransport';
+import { ambientApiFetch } from './apiTransport';
 /**
  * Location PR9 -- the ONE place that calls PATCH /api/users/location and
  * interprets its response, shared by OnboardingJourney.tsx's own
@@ -14,9 +14,9 @@ export type LocationConfirmationResult =
   | { ok: true; locationConfirmedAt: string | null }
   | { ok: false; error: string };
 
-export async function submitLocationConfirmation(body: Record<string, unknown>): Promise<LocationConfirmationResult> {
+export async function submitLocationConfirmation(body: Record<string, unknown>, fetchImpl: typeof fetch = ambientApiFetch): Promise<LocationConfirmationResult> {
   try {
-    const res = await apiFetch('/api/users/location', {
+    const res = await fetchImpl('/api/users/location', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
