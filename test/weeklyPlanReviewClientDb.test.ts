@@ -84,26 +84,43 @@ async function sql(text: string, params: unknown[] = []): Promise<any[]> {
   }
 }
 
+/** `hh:mm` Asia/Kolkata wall time on civil `localDate`, as an ISO instant (fixed UTC+5:30, no DST). */
+function istInstantIso(localDate: string, hhmm: string): string {
+  return new Date(Date.parse(`${localDate}T${hhmm}:00.000Z`) - 5.5 * 3600000).toISOString();
+}
+
 async function main() {
   process.env.E2E_TIME_OVERRIDE_ENABLED = 'true';
-  const now = new Date();
-  // Same real calendar day as `now` (a 10-minute buffer never crosses a
-  // local-day boundary except in the same already-accepted, documented
-  // near-midnight risk window every other real-wall-clock-relative
-  // section of this test suite already carries) -- so this stays
-  // consistent with `planningLocalDate`/`weekBounds` below, which remain
-  // derived from the real, un-frozen `now`.
-  frozenNowIso = new Date(now.getTime() + 10 * 60000).toISOString();
-  const planningLocalDate = getDatePartsInTimezone(TZ, now).dateStr;
+  // AURA-CI-DEBT-13 -- the frozen "now" used to be the REAL clock + 10
+  // minutes, and the planning week was derived from the real clock, so
+  // every local Sunday (the last day of a Monday-start week) hard-failed
+  // this suite's own precondition. It is now 06:00 Asia/Kolkata on the
+  // shared fixture anchor Monday (lifecycleFixtureCalendar.ts: the first
+  // Monday >= 28 days ahead of the real clock) -- the same anchor week
+  // section 8 (AURA-CI-10) already uses -- so sections 1-7 see the same
+  // full Monday..Sunday week on every execution date, and every proposed
+  // instant stays in the future of the real wall clock and the database
+  // clock. This also keeps the HGR3-C2 propose->accept latency race fix:
+  // the clock is still frozen across both calls.
+  const ANCHOR_MONDAY = fixtureAnchorMonday(realClockReferenceForFixture(), TZ);
+  frozenNowIso = istInstantIso(ANCHOR_MONDAY, '06:00');
+  const planningLocalDate = getDatePartsInTimezone(TZ, new Date(frozenNowIso)).dateStr;
   const weekBounds = localCalendarWeekBounds(planningLocalDate);
-  const futureDatesThisWeek: string[] = [];
-  for (let d = addCivilDays(planningLocalDate, 1); d <= weekBounds.endDate; d = addCivilDays(d, 1)) futureDatesThisWeek.push(d);
-
-  if (futureDatesThisWeek.length === 0) {
-    check('precondition: at least one genuinely future date remains in the current local week (today is not Sunday)', false);
-    console.log(allPassed ? '\nALL WEEKLY PLAN REVIEW CLIENT DB CHECKS PASSED' : '\nSOME WEEKLY PLAN REVIEW CLIENT DB CHECKS FAILED');
+  const fixtureOk =
+    planningLocalDate === ANCHOR_MONDAY &&
+    civilWeekday(planningLocalDate) === 1 &&
+    weekBounds.startDate === planningLocalDate &&
+    weekBounds.endDate === addCivilDays(planningLocalDate, 6) &&
+    civilWeekday(weekBounds.endDate) === 7 &&
+    Date.parse(frozenNowIso) > Date.now() + 27 * 24 * 3600000;
+  check(`fixture (CI-DEBT-13): frozen "now" is 06:00 Asia/Kolkata on Monday ${planningLocalDate}, >= 27 days ahead of the real clock, planning week ${weekBounds.startDate}..${weekBounds.endDate} -- independent of the execution date`, fixtureOk);
+  if (!fixtureOk) {
+    console.log('\nSOME WEEKLY PLAN REVIEW CLIENT DB CHECKS FAILED');
     process.exit(1);
   }
+  /** A proposal session lies inside [fromDate, week's Sunday], after `nowIso`, and its start resolves to its own claimed local date. */
+  const insideRemainingWeek = (p: { localDate: string; start: string }, fromDate: string, nowIso: string) =>
+    p.localDate >= fromDate && p.localDate <= weekBounds.endDate && Date.parse(p.start) > Date.parse(nowIso) && getDatePartsInTimezone(TZ, new Date(p.start)).dateStr === p.localDate;
 
   const user = await upsertUserByEmail({ email: `hgr3c2-weekly-review-client-${Date.now()}@example.com`, cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: TZ });
   await updateBirthProfile(user.id, { birthDate: '1990-06-15', birthTime: '08:30', birthCityName: 'Chennai', birthLatitude: 13.0827, birthLongitude: 80.2707, birthTimezone: TZ });
@@ -137,6 +154,7 @@ async function main() {
     if (proposal1.status !== 'OK') throw new Error('fixture precondition failed: no proposal returned');
     const drafts1 = buildSessionDraftsFromProposal(proposal1.proposals);
     check('1. every projected draft starts PENDING, ready for the review screen', drafts1.every((d) => d.outcome === 'PENDING'));
+    check('1. (CI-DEBT-13) every proposed session lies inside the frozen planning week (Monday..Sunday), after the frozen clock, on its own claimed Asia/Kolkata date', proposal1.proposals.every((p) => insideRemainingWeek(p, planningLocalDate, frozenNowIso)));
 
     // ---------- 2. Accept under identity A, via the UI's own selection/request-building functions ----------
     const acceptanceIdA = randomUUID();
@@ -174,6 +192,7 @@ async function main() {
     const proposal2 = await fetchProposal();
     check('5. [HGR3-C-R1] a fresh weekly-proposal call, generated through the SAME real UI path, is eligible again now that the cancellation freed this week\'s demand', proposal2.status === 'OK' && proposal2.proposals.length >= 1);
     if (proposal2.status !== 'OK') throw new Error('fixture precondition failed: second proposal did not return OK');
+    check('5. (CI-DEBT-13) every re-proposed session lies inside the frozen planning week, after the frozen clock', proposal2.proposals.every((p) => insideRemainingWeek(p, planningLocalDate, frozenNowIso)));
     const drafts2 = buildSessionDraftsFromProposal(proposal2.proposals);
 
     // ---------- 6. Accept the fresh proposal under a genuinely NEW identity B ----------
@@ -281,6 +300,52 @@ async function main() {
           check('8. the UI\'s own reconciliation correctly attributes the REAL success to the matching (localDate,start,end) draft, not the other same-date one', reconciled[0].outcome === 'ACCEPTED' && !!reconciled[0].plannedActivityId);
           check('8. ...and correctly attributes the REAL ACCEPTANCE_IDENTITY_CONFLICT failure to the OTHER draft, never misattributing either way', reconciled[1].outcome === 'FAILED' && reconciled[1].failureReason === 'ACCEPTANCE_IDENTITY_CONFLICT');
         }
+      }
+    }
+
+    // ---------- 9. [AURA-CI-DEBT-13] the full UI propose -> accept journey with EVERY weekday as "today", including Sunday ----------
+    // For each date of the frozen anchor week, the request clock is 06:00
+    // Asia/Kolkata on that date (sent through the same x-e2e-now seam, for
+    // this section's requests only). Each weekday has its own isolated
+    // user + GoalActivity (target 1). The real weekly-proposal endpoint
+    // must offer only sessions from today through this week's Sunday --
+    // never yesterday, never next week, never an elapsed instant -- and
+    // the UI's own selection/request/reconciliation functions must commit
+    // exactly one real row inside that range. On Sunday this is the
+    // same-day case the suite could previously never reach.
+    {
+      const weekDates = Array.from({ length: 7 }, (_, i) => addCivilDays(planningLocalDate, i));
+      check('9. fixture: the frozen anchor week covers all seven ISO weekdays Monday..Sunday exactly once', weekDates.every((d, i) => civilWeekday(d) === i + 1));
+      for (const today of weekDates) {
+        const dayLabel = `9. [today=${today}, ISO weekday ${civilWeekday(today)}]`;
+        const nowIso = istInstantIso(today, '06:00');
+        const u = await upsertUserByEmail({ email: `ci-debt-13-weekday-${civilWeekday(today)}-${Date.now()}@example.com`, cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: TZ });
+        await updateBirthProfile(u.id, { birthDate: '1990-06-15', birthTime: '08:30', birthCityName: 'Chennai', birthLatitude: 13.0827, birthLongitude: 80.2707, birthTimezone: TZ });
+        const t = createSessionToken(u.id, u.email);
+        const { goal: g } = await createGoalWithActivities({ userId: u.id, title: `Get fit (CI-DEBT-13 weekday ${civilWeekday(today)})`, targetDate: null, activities: [] });
+        const a = await addGoalActivity(u.id, g.id, { title: 'Run', activityId: 'workout', rhythm: { kind: 'N_PER_WEEK', targetPerWeek: 1 } });
+        if (!a) throw new Error(`fixture setup failed: addGoalActivity (${dayLabel}) returned null`);
+        check(`${dayLabel} fixture: the request clock resolves to ${today} in Asia/Kolkata`, getDatePartsInTimezone(TZ, new Date(nowIso)).dateStr === today);
+
+        const propRes = await weeklyProposalRoute(fakeReq(t, { goalActivityId: a.id }, nowIso));
+        const prop = parseWeeklyProposalResponseBody(await propRes.json(), propRes.status);
+        check(`${dayLabel}: the real weekly-proposal endpoint returns at least one session`, prop.status === 'OK' && prop.proposals.length >= 1);
+        if (prop.status !== 'OK' || prop.proposals.length === 0) throw new Error(`${dayLabel}: no proposal returned`);
+        check(`${dayLabel}: every proposed session lies between today (${today}) and this week's Sunday (${weekBounds.endDate}), after the 06:00 IST clock, on its own claimed local date`, prop.proposals.every((p) => insideRemainingWeek(p, today, nowIso)));
+
+        const drafts = buildSessionDraftsFromProposal(prop.proposals);
+        const pending = selectSessionsPendingSubmission(drafts);
+        const accRes = await weeklyAcceptRoute(fakeReq(t, buildWeeklyAcceptanceRequestBody(a.id, randomUUID(), pending), nowIso));
+        const acc = parseWeeklyAcceptanceResponseBody(await accRes.json(), accRes.status);
+        check(`${dayLabel}: the UI-built acceptance is genuinely ACCEPTED by the real weekly-accept endpoint`, acc.status === 'OK' && acc.summary.acceptedCount === pending.length && acc.summary.failedCount === 0);
+        if (acc.status !== 'OK') throw new Error(`${dayLabel}: acceptance did not succeed`);
+        const reconciled = applyAcceptanceSummaryToDrafts(drafts, pending, acc.summary);
+        const rows = await sql(`SELECT id, status, "plannedStartAt" FROM "PlannedActivity" WHERE "userId" = $1`, [u.id]);
+        check(`${dayLabel}: exactly one real UPCOMING row was committed, inside [${today}, ${weekBounds.endDate}] local, and the UI's own draft carries its real id`,
+          rows.length === 1 && rows[0].status === 'UPCOMING' &&
+          getDatePartsInTimezone(TZ, new Date(rows[0].plannedStartAt)).dateStr >= today &&
+          getDatePartsInTimezone(TZ, new Date(rows[0].plannedStartAt)).dateStr <= weekBounds.endDate &&
+          reconciled.some((d) => d.outcome === 'ACCEPTED' && d.plannedActivityId === rows[0].id));
       }
     }
   } finally {
