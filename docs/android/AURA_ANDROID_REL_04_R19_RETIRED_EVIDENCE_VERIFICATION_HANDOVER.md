@@ -97,7 +97,28 @@ Local on `111cd4e` (clean tree; PostgreSQL 16, Chromium 151.0.7922.34, Node v26.
 
 Logs: `docs/android/evidence/rel04-r19/local-*-111cd4e/`, `local-r19/`, `reviewer-probes-on-r19/`.
 
-Hosted CI: see §6.1 (added after the run). Because of CI-DEBT-13, the DB job cannot pass on an IST Sunday, so the hosted run is taken on a non-Sunday.
+Hosted CI: see §6.1.
+
+### 6.1 Integration of main `3a5a571` and hosted CI
+
+**Integration delta.** Main moved from `45e9cca` to `3a5a5712`, which is CI-DEBT-13 #413 ("deterministic weekly acceptance DB tests"; main CI 46223561063 green). The merge `6e23d2f` (parents `0b33602` + `3a5a571`) is clean, with no rebase. The delta is two test files, `goalRhythmWeeklyAcceptanceDb` and `weeklyPlanReviewClientDb` (+184/−38), with **no `apps/` change**. Neither file calls `/api/plans` over HTTP, so no account-binding adjustment is needed. R19 `111cd4e` and `4d51055` are preserved as ancestors, and the runtime is identical to `111cd4e`.
+
+**Local DB job on `6e23d2f`:**
+- **91/91 on a freshly migrated database.** Both weekly suites now pass on an IST Sunday.
+- A first sweep on the long-reused local database gave 88/91 and is preserved (`integration-3a5a571/local-db-6e23d2f-reused-db-88of91/`). Its three failures were Day Constructor acceptance persistence, manual goal provenance parity (`SavedPerson_pkey` duplicate) and recomposition error propagation.
+- All three passed on the fresh database, both individually and in the full sweep. This is the known DB-reuse limitation, not the integration.
+
+**Hosted CI: run 46226378885, attempt 1, on head `6e23d2f`: 9/9 success.** Vercel and Preview Comments also pass. Every job checked out integration `74706b9` (main `3a5a571` + `6e23d2f`), whose tree `c94e4b0` equals the head tree.
+
+| Job | Result |
+|---|---|
+| Math-core (Ephemeris / panchang) | success. R19 jsdom: 13 behavioural checks passed (558/558 generative, 366 order-independent sets). The 4 fixture-equality checks skip in the shallow clone, as in earlier rounds, and pass locally. |
+| REL-04 Next.js app rendering | success. R19 retired evidence Chromium 7/7, **R19 cross-account replay 11/11**, R18 7/7 and the earlier suites. |
+| REL-04 Chromium multi-tab | success |
+| Day Constructor acceptance DB | success. **`goalRhythmWeeklyAcceptanceDb` and `weeklyPlanReviewClientDb` both PASSED** (run at 10:19 IST on Sunday 2026-11-29); no Sunday precondition line. |
+| Database migration validation, Next.js production build, MCP Server, MCP Server (Node 20), Palmistry G5 | success |
+
+No reruns were made. The earlier failed runs (46143039406, 46163965630, 46163945253) and their evidence are kept. The off-repo archive is `~/Desktop/Claude/AuraEvidence/REL-04-R19-CI-46226378885/` (9 job logs, `run.json`, `SHA256SUMS`).
 
 ## 7. Limitations and release conditions
 

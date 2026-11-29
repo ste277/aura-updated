@@ -6,3 +6,4 @@
 - `local-math-core-111cd4e/` (278/278), `local-chromium-111cd4e/` (30/30), `local-db-111cd4e/` (89/91; the two failures are the CI-DEBT-13 IST-Sunday precondition).
 
 - `cross-account-111cd4e/` — R19 cross-account replay test (AUTH #407 coordination), 11/11 locally on the R19 runtime.
+- `integration-3a5a571/` — local DB job on merge 6e23d2f: fresh database 91/91; reused database 88/91 (kept).
