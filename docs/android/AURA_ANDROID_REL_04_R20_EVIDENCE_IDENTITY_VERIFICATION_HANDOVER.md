@@ -13,6 +13,7 @@ This handover is updated for **R22** (ticket 39282, responding to 39278) in Part
 | Integration of main `300acadd` (MG-01-I1 My Groups, #414) | `be9252cb` (parents `64499160` + `300acadd`; no rebase) |
 | Integration of main `3b6c5ecb` (MG-02-I1 My Groups UI, #415) | `03f17637` (parents `be9252cb` + `3b6c5ecb`; no rebase; only `ci.yml` auto-merged, `PeopleView.tsx` needed no resolution) |
 | MG-2 write binding (owner requirement; #392 merges second) | `e4d84115` |
+| R22 handover and evidence | `8930fb15` |
 
 Runtime delta of the R22 correction: **`apps/web/lib/offlineHabitQueue.ts` only.** The integration adds `apps/web/components/MyGroups.tsx` write binding (R22.7). Neither touches a server, API, PostgreSQL schema, IndexedDB schema or service worker.
 
@@ -107,7 +108,16 @@ Verification:
 
 ### R22.5.1 Hosted CI
 
-_Added after the run._
+**Run 46267469169, attempt 1, on head `8930fb15`: 9/9 success.** Vercel and Preview Comments also pass, along with all 11 PR checks. Every job checked out integration `1b57265e` (main `3b6c5ecb` + `8930fb15`), whose tree equals the head tree. Main is unchanged at `3b6c5ecb`.
+
+| Job | Result |
+|---|---|
+| Ephemeris / panchang (math-core) | success. R22 jsdom 18 passed and My Groups binding 5 passed (the provenance checks skip in the shallow clone and pass locally); R21 21; migration-list guards and My Groups tests pass. |
+| REL-04 Next.js app rendering | success. **R22 Chromium 3/3**, **My Groups binding Chromium 6/6** (flagged build, last step), cross-account 11/11, R18 7/7, R15–R21 suites. |
+| Day Constructor acceptance DB | success. `myGroupsDb`, `myGroupsMg2UiDb` and both weekly suites pass. |
+| REL-04 Chromium multi-tab, Database migration validation, Next.js production build, MCP Server, MCP Server (Node 20), Palmistry G5 | success |
+
+No reruns. Off-repo archive: `~/Desktop/Claude/AuraEvidence/REL-04-R22-CI-46267469169/` (9 job logs, `run.json`, `SHA256SUMS`).
 
 ## R22.6 Preserved and carried forward
 
