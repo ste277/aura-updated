@@ -200,7 +200,7 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
 
 // ---------------------------------------------------------------- S2 detail
 
-export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPerson, onChanged, onAddPeopleInMyPeople }: {
+export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPerson, onChanged, onAddPeopleInMyPeople, onPlanMoment }: {
   groupId: string;
   /** Everyone in My People (for the picker); null while loading. */
   people: PickablePerson[] | null;
@@ -211,6 +211,8 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   onChanged: () => void;
   /** No one in My People yet: go and add someone. */
   onAddPeopleInMyPeople: () => void;
+  /** AURA-MG-03: start a new Moment with this group selected. */
+  onPlanMoment?: (groupId: string) => void;
 }) {
   // I2-R9: requests bound to this component's originating session operation.
   const apiFetch = useSessionFetch();
@@ -292,6 +294,9 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
         <PrimaryButton onClick={() => { setNotice(''); setError(''); setPicking(true); }} disabled={running} style={{ marginTop: spacing.lg, width: '100%' }}>
           {group.memberCount === 0 ? 'Add people' : 'Add or remove people'}
         </PrimaryButton>
+        {onPlanMoment && group.memberCount > 0 && (
+          <SecondaryButton onClick={() => onPlanMoment(group.id)} disabled={running} style={{ marginTop: spacing.sm, width: '100%' }}>Plan a Moment with {group.name}</SecondaryButton>
+        )}
         <SecondaryButton onClick={() => onEdit(group)} disabled={running} style={{ marginTop: spacing.sm }}>Edit</SecondaryButton>
       </SurfaceCard>
 

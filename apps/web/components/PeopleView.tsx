@@ -9,6 +9,8 @@ import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptyState, FieldLabel, FieldHint, TextInput, TextAreaInput, SelectInput, SegmentedControl } from './ui';
 import { GroupDetailView, GroupForm, MyGroupsList, PersonGroupsSection } from './MyGroups';
+import { MomentDetail, MomentForm, MyMomentsList } from './MyMoments';
+import { momentRequestErrorMessage, type MomentDetailView, type MomentListView } from '../lib/myMomentsUi';
 import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
 import { groupRequestErrorMessage, type GroupDetail, type GroupListItem } from '../lib/myGroupsUi';
 import { KeepInTouchSection } from './MyPeopleRhythms';
@@ -110,8 +112,12 @@ type ViewMode =
   | { kind: 'EDIT'; personId: string; fromGroupId?: string }
   | { kind: 'GROUP_ADD' }
   | { kind: 'GROUP_DETAIL'; groupId: string }
-  | { kind: 'GROUP_EDIT'; group: GroupDetail };
-type ListTab = 'PEOPLE' | 'GROUPS';
+  | { kind: 'GROUP_EDIT'; group: GroupDetail }
+  // AURA-MG-03: Moments share the My Groups switch (MG-D8).
+  | { kind: 'MOMENT_ADD'; fromGroupId?: string }
+  | { kind: 'MOMENT_DETAIL'; momentId: string }
+  | { kind: 'MOMENT_EDIT'; moment: MomentDetailView };
+type ListTab = 'PEOPLE' | 'GROUPS' | 'MOMENTS';
 
 export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
@@ -134,6 +140,21 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const [groups, setGroups] = useSessionState<GroupListItem[] | null>(null);
   const [groupsError, setGroupsError] = useSessionState('');
   const [listTab, setListTab] = useSessionState<ListTab>('PEOPLE');
+  // AURA-MG-03: Moments (loaded only once My Groups is effective).
+  const [moments, setMoments] = useSessionState<MomentListView[] | null>(null);
+  const [momentsError, setMomentsError] = useSessionState('');
+
+  const loadMoments = async () => {
+    setMomentsError('');
+    try {
+      const res = await apiFetch('/api/moments');
+      if (res.status === 404) { setMoments(null); return; }
+      if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return; }
+      setMoments(await res.json());
+    } catch {
+      setMomentsError(momentRequestErrorMessage(null, null, 'load'));
+    }
+  };
 
   const loadGroups = async () => {
     setGroupsError('');
@@ -153,6 +174,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     setGroupsEffective(effective);
     if (!effective) { setListTab('PEOPLE'); return; }
     setGroups(await res.json());
+    await loadMoments();
   };
 
   const loadPeople = async () => {
@@ -183,12 +205,16 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   }, []);
 
   const toGroupsList = () => { setListTab('GROUPS'); setMode({ kind: 'LIST' }); };
+  const toMomentsList = () => { setListTab('MOMENTS'); setMode({ kind: 'LIST' }); };
   // Back: a group screen returns to the Groups list; a person opened from a
   // group returns to that group; everything else returns to the list.
   const goBack = () => {
     if (mode.kind === 'LIST') return onBack();
     if (mode.kind === 'GROUP_DETAIL' || mode.kind === 'GROUP_ADD') return toGroupsList();
     if (mode.kind === 'GROUP_EDIT') return setMode({ kind: 'GROUP_DETAIL', groupId: mode.group.id });
+    if (mode.kind === 'MOMENT_ADD' && mode.fromGroupId) return setMode({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId });
+    if (mode.kind === 'MOMENT_ADD' || mode.kind === 'MOMENT_DETAIL') return toMomentsList();
+    if (mode.kind === 'MOMENT_EDIT') return setMode({ kind: 'MOMENT_DETAIL', momentId: mode.moment.id });
     if (mode.kind === 'DETAIL' && mode.fromGroupId) return setMode({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId });
     if (mode.kind === 'EDIT') return setMode({ kind: 'DETAIL', personId: mode.personId, fromGroupId: mode.fromGroupId });
     setMode({ kind: 'LIST' });
@@ -196,8 +222,13 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const backLabel = mode.kind === 'LIST' ? 'You'
     : mode.kind === 'GROUP_EDIT' || (mode.kind === 'DETAIL' && mode.fromGroupId) ? 'Group'
     : mode.kind === 'GROUP_DETAIL' || mode.kind === 'GROUP_ADD' ? 'Groups'
+    : mode.kind === 'MOMENT_ADD' && mode.fromGroupId ? 'Group'
+    : mode.kind === 'MOMENT_ADD' || mode.kind === 'MOMENT_DETAIL' ? 'Moments'
+    : mode.kind === 'MOMENT_EDIT' ? 'Moment'
     : myPeopleEffective ? 'My People' : 'People';
   const pickable = useMemo(() => (people ?? []).map((p) => ({ id: p.id, name: p.name, relationshipLabel: p.relationshipLabel ?? null })), [people]);
+  const momentPeople = useMemo(() => (people ?? []).map((p) => ({ id: p.id, name: p.name })), [people]);
+  const groupOptions = useMemo(() => (groups ?? []).map((g) => ({ id: g.id, name: g.name, kind: g.kind, memberCount: g.memberCount })), [groups]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
@@ -217,7 +248,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       {mode.kind === 'LIST' && groupsEffective && (
         <SegmentedControl<ListTab>
           ariaLabel="My People sections"
-          options={[{ value: 'PEOPLE', label: 'People' }, { value: 'GROUPS', label: 'Groups' }]}
+          options={[{ value: 'PEOPLE', label: 'People' }, { value: 'GROUPS', label: 'Groups' }, { value: 'MOMENTS', label: 'Moments' }]}
           value={listTab}
           onChange={setListTab}
         />
@@ -230,6 +261,52 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           onNewGroup={() => setMode({ kind: 'GROUP_ADD' })}
           onOpenGroup={(id) => setMode({ kind: 'GROUP_DETAIL', groupId: id })}
           onRetry={loadGroups}
+        />
+      )}
+
+      {mode.kind === 'LIST' && groupsEffective && listTab === 'MOMENTS' && (
+        <MyMomentsList
+          moments={moments}
+          error={momentsError}
+          canCreate={(people?.length ?? 0) > 0}
+          onNew={() => setMode({ kind: 'MOMENT_ADD' })}
+          onOpen={(id) => setMode({ kind: 'MOMENT_DETAIL', momentId: id })}
+          onRetry={loadMoments}
+        />
+      )}
+
+      {mode.kind === 'MOMENT_ADD' && (
+        <MomentForm
+          mode="ADD"
+          people={momentPeople}
+          groups={groupOptions}
+          initialGroupId={mode.fromGroupId}
+          onSaved={(m) => { loadMoments(); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id }); }}
+          onCancel={() => (mode.fromGroupId ? setMode({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId }) : toMomentsList())}
+        />
+      )}
+
+      {mode.kind === 'MOMENT_EDIT' && (
+        <MomentForm
+          mode="EDIT"
+          moment={mode.moment}
+          people={momentPeople}
+          groups={groupOptions}
+          onSaved={(m) => { loadMoments(); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id }); }}
+          onCancel={() => setMode({ kind: 'MOMENT_DETAIL', momentId: mode.moment.id })}
+        />
+      )}
+
+      {mode.kind === 'MOMENT_DETAIL' && (
+        <MomentDetail
+          key={mode.momentId}
+          momentId={mode.momentId}
+          people={momentPeople}
+          groups={groupOptions}
+          onEdit={(m) => setMode({ kind: 'MOMENT_EDIT', moment: m })}
+          onDeleted={toMomentsList}
+          onChanged={loadMoments}
+          onOpenPerson={(personId) => setMode({ kind: 'DETAIL', personId })}
         />
       )}
 
@@ -260,6 +337,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           onOpenPerson={(personId) => setMode({ kind: 'DETAIL', personId, fromGroupId: mode.groupId })}
           onChanged={loadGroups}
           onAddPeopleInMyPeople={() => setMode({ kind: 'ADD' })}
+          onPlanMoment={(groupId) => setMode({ kind: 'MOMENT_ADD', fromGroupId: groupId })}
         />
       )}
 

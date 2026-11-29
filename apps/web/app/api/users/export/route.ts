@@ -6,9 +6,11 @@ import {
   listAllHabitLogsForExport,
   listAllPlannedActivitiesForExport,
   listAllPeopleGroupsForExport,
+  listAllPlannedMomentsForExport,
   listAllSavedPeopleForExport,
   toPeopleExportPayload,
   toPeopleGroupsExportPayload,
+  toPlannedMomentsExportPayload,
 } from '../../../../lib/db';
 
 export async function GET(req: NextRequest) {
@@ -16,7 +18,7 @@ export async function GET(req: NextRequest) {
   if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
   if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
 
-  const [user, habitLogs, plannedActivities, dailyReflections, people, groups] = await Promise.all([
+  const [user, habitLogs, plannedActivities, dailyReflections, people, groups, moments] = await Promise.all([
     getUserById(session.userId),
     listAllHabitLogsForExport(session.userId),
     listAllPlannedActivitiesForExport(session.userId),
@@ -29,6 +31,9 @@ export async function GET(req: NextRequest) {
     // AURA-MG-01-I1: the user's groups and their members. Owner-scoped;
     // exported whether or not My Groups is switched on.
     listAllPeopleGroupsForExport(session.userId),
+    // AURA-MG-03-I1: the user's Moments with their frozen participant and
+    // group names (removed ones included). Exported in every switch state.
+    listAllPlannedMomentsForExport(session.userId),
   ]);
 
   if (!user) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
@@ -58,6 +63,8 @@ export async function GET(req: NextRequest) {
     people: toPeopleExportPayload(people),
     // AURA-MG-01-I1: ownerUserId omitted at every level (group and member).
     groups: toPeopleGroupsExportPayload(groups),
+    // AURA-MG-03-I1: [{title, description, activityId, groups: [name], people: [name]}].
+    moments: toPlannedMomentsExportPayload(moments),
   };
 
   return new NextResponse(JSON.stringify(payload, null, 2), {

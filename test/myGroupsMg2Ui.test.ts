@@ -77,7 +77,7 @@ check('6c. MyGroups.tsx talks to the API only through groupsRequest, only on /ap
 check('6d. every write goes through the single-flight guard', (mg.match(/run\(async/g) ?? []).length === 3 && /if \(busy\.current\) return;/.test(mg));
 check('6e. no Moments, invitations, plans or timing in MG-2 screens', !/\/api\/(plans|aura-moments|timing-search|moments)|PlannedMoment|invite/i.test(mg.replace(/\/\*[\s\S]*?\*\//g, '')));
 const migs = fs.readdirSync(path.join(root, 'apps/web/prisma/migrations')).filter((d) => /^\d{4}_/.test(d)).sort();
-check('6f. no new migration (0059_people_groups is still the last)', migs[migs.length - 1] === '0059_people_groups', migs.slice(-2));
+check('6f. MG-2 itself added no migration (the newest is MG-3\'s 0060_planned_moments)', migs[migs.length - 1] === '0060_planned_moments' && migs.filter((d) => d >= '0059').length === 2, migs.slice(-2));
 // Pinned from main 300acadd (MG-2 base); CI checkouts are shallow, so no git lookup.
 const BASE_DEPS = ["@capacitor/android", "@capacitor/app", "@capacitor/cli", "@capacitor/core", "@capacitor/geolocation", "@capacitor/haptics", "@capacitor/ios", "@capacitor/local-notifications", "@mediapipe/tasks-vision", "@prisma/client", "astronomy-engine", "next", "pg", "react", "react-dom", "web-push"];
 const BASE_DEV_DEPS = ["@types/node", "@types/pg", "@types/react", "@types/react-dom", "@types/web-push", "dotenv", "prisma", "typescript"];

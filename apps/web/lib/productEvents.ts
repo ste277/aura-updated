@@ -29,6 +29,7 @@ export type ProductEventName =
   | 'MUHURTHAM_SEARCH_COMPLETED'
   | 'SAVED_PERSON_CREATED'
   | 'PEOPLE_GROUP_CREATED'
+  | 'PLANNED_MOMENT_CREATED'
   | 'AURA_MOMENT_CREATED'
   | 'AURA_MOMENT_SHARE_INITIATED'
   | 'AURA_MOMENT_OPENED'
@@ -86,6 +87,7 @@ export const PRODUCT_EVENT_NAMES: ProductEventName[] = [
   'MUHURTHAM_SEARCH_COMPLETED',
   'SAVED_PERSON_CREATED',
   'PEOPLE_GROUP_CREATED',
+  'PLANNED_MOMENT_CREATED',
   'AURA_MOMENT_CREATED',
   'AURA_MOMENT_SHARE_INITIATED',
   'AURA_MOMENT_OPENED',
@@ -314,6 +316,14 @@ const FORBIDDEN_METADATA_KEYS = new Set<string>([
   'members',
   'memberids',
   'displaynamesnapshot',
+  // AURA-MG-03-I1: Moment text never reaches an event.
+  'title',
+  'description',
+  'groupnamesnapshot',
+  'participants',
+  'participantnames',
+  'personids',
+  'groupids',
   'recipientname',
   'senderdisplayname',
   'shareddisplayname',
@@ -466,6 +476,13 @@ const EVENT_METADATA_SCHEMAS: Record<ProductEventName, Record<string, FieldSchem
   PEOPLE_GROUP_CREATED: {
     kind: { type: 'enum', values: PEOPLE_GROUP_KIND_VALUES },
     memberCount: { type: 'number', min: 0, max: PEOPLE_GROUP_MEMBER_LIMIT },
+  },
+  // AURA-MG-03-I1: counts and a catalog activity id only -- never the title,
+  // description, or any person / group name (all forbidden keys below).
+  PLANNED_MOMENT_CREATED: {
+    participantCount: { type: 'number', min: 1, max: 100 },
+    groupCount: { type: 'number', min: 0, max: 10 },
+    activityId: activityIdField,
   },
   AURA_MOMENT_CREATED: {
     scope: scopeField,

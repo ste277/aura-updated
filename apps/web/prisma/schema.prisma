@@ -127,6 +127,9 @@ model User {
   mcpConsentFinalizations McpConsentFinalization[]
   peopleGroups        PeopleGroup[]
   peopleGroupMembers  PeopleGroupMember[]
+  plannedMoments      PlannedMoment[]
+  plannedMomentPeople PlannedMomentPerson[]
+  plannedMomentGroups PlannedMomentGroup[]
 }
 
 // A lightweight profile for someone the user plans with -- the minimum
@@ -1389,4 +1392,64 @@ model PeopleGroupMember {
   @@id([groupId, savedPersonId])
   @@index([ownerUserId])
   @@index([savedPersonId])
+}
+
+// AURA-MG-03-I1 (migration 0060) -- a Moment: the "who + what" of something
+// planned with people (title, optional description, optional catalog
+// activity). No time of its own (MG-4) and no recurrence (MG-5). Owner-scoped
+// everywhere (lib/db.ts). Title / description CHECKs (trimmed, length, NFC)
+// are raw-SQL-only.
+model PlannedMoment {
+  id          String   @id @default(uuid())
+  ownerUserId String
+  owner       User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  title       String   // 1..80, normalized
+  description String?  // 1..500, normalized, line breaks kept
+  activityId  String?  // catalog id (lib/plannedMomentRequest.ts MOMENT_ACTIVITY_IDS)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  participants PlannedMomentPerson[]
+  groups       PlannedMomentGroup[]
+
+  @@unique([id, ownerUserId])
+  @@index([ownerUserId, createdAt(sort: Desc)])
+}
+
+// AURA-MG-03-I1 -- one FROZEN participant of a Moment, with the person's name
+// as it was when saved. savedPersonId NULL = the person was removed from My
+// People (the snapshot stays as history). The composite same-account FK
+// (savedPersonId, ownerUserId) -> SavedPerson(id, ownerUserId), ON DELETE NO
+// ACTION, and the partial unique (plannedMomentId, savedPersonId) are
+// raw-SQL-only, like GoalActivity.savedPersonId (0058): Prisma cannot express
+// a composite key whose ownerUserId half must survive the unlink.
+model PlannedMomentPerson {
+  id                  String        @id @default(uuid())
+  ownerUserId         String
+  owner               User          @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  plannedMomentId     String
+  moment              PlannedMoment @relation(fields: [plannedMomentId, ownerUserId], references: [id, ownerUserId], onDelete: Cascade)
+  savedPersonId       String?
+  displayNameSnapshot String
+  createdAt           DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([plannedMomentId])
+  @@index([ownerUserId])
+}
+
+// AURA-MG-03-I1 -- a group a Moment was planned with, with its name as it
+// was. peopleGroupId NULL = the group was deleted (snapshot kept). Composite
+// FK to PeopleGroup (NO ACTION) and partial unique are raw-SQL-only.
+model PlannedMomentGroup {
+  id                String        @id @default(uuid())
+  ownerUserId       String
+  owner             User          @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  plannedMomentId   String
+  moment            PlannedMoment @relation(fields: [plannedMomentId, ownerUserId], references: [id, ownerUserId], onDelete: Cascade)
+  peopleGroupId     String?
+  groupNameSnapshot String
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([plannedMomentId])
+  @@index([ownerUserId])
 }
