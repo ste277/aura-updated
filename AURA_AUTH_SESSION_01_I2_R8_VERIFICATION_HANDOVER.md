@@ -1,3 +1,97 @@
+# AURA-AUTH-SESSION-01-I2-R9: session operation ownership (39280)
+
+This round follows the 39279 NO-GO, in which F5 remained open.
+- **Kept from R8:** the session store, the explicit transport and the generation-keyed tree. R9 adds no second authority and no global patch.
+- **Integrated:** main `300acadd` (My Groups #414, migration 0059).
+- **Unchanged:** F2, frozen I1 and every earlier closed finding. The R8 section below still describes the base architecture.
+
+## 39279 reproduced on unchanged R8, then replayed on R9
+
+The 39279 manifest verifies 75/75. Every witness was reproduced on the pinned trees (R6 `8265e9b9`, R8 `b21d22a`). All ten reproduction logs are identical to the reviewer's (`witness-r8-9e5a4008/`).
+
+| Witness | R8 | R9 |
+|---|---|---|
+| Stale ownerless verification (independent stub) | `signed_out` generation 1 → `active` generation 2 | Stays `signed_out` generation 1 |
+| Promise consumer (independent stub) | Response and `TypeError` reach a raw consumer in `signed_out` | Unchanged for a **raw** consumer, as designed (see below). Every effect is refused at its own point (C1–C4). |
+| 39272 dispatch and outcomes probes | Correct | Correct |
+| W3 and W4 (adapted mounted harness) | 3/3 | 3/3 |
+| W6: Plan bulk skip across A → B (new mounted witness) | A's item 2 sent under B | Never sent |
+| W7: an unknown bulk-skip outcome | Tallied `failed: 1` | `unconfirmed: 1` |
+| W8: a confirmed Home write whose body settles after logout | Raw `SessionOutcomeUnconfirmedError` | "Logged. You were signed out before Aura could show it." |
+| W9: deferred telemetry after logout (raw `trackEvent`) | Sent in `signed_out` | The raw helper still would. Home can no longer use it (G4). The operation path (C3) sends nothing. |
+
+**Why raw consumers are unchanged.** As the ticket requires, the Promise-consumer gap is closed at the point of effect, not by more checks before the Promise resolves. A raw consumer can still *observe* a value, but in Home it cannot *act* on it: every request, state change, storage or queue write, navigation, telemetry event and outcome goes through the tree's operation, and the AST guards make that mandatory.
+
+## Changes
+
+- **Verification ownership** (`sessionStore.ts`):
+  - `beginVerification()` and `completeVerification(ticket, answer)` bind each check to the epoch, generation and sequence it started in.
+  - A logout invalidates every earlier check. A superseded or out-of-order answer never applies, and an old check cannot reactivate a signed-out session.
+  - Home's loader and the ownerless verifier both use the tickets. Failed-logout recovery and a later sign-in still work.
+- **Operation ownership** (`sessionOperation.tsx`, new): one operation per session-keyed tree, provided through React context and bound to its *originating* generation. It offers:
+  - `fetch` and `request`, which never re-acquire a newer session;
+  - `useSessionState`, a guarded setter;
+  - `run` for storage and queue writes;
+  - `navigate` and `openWindow`;
+  - `track` for authenticated telemetry;
+  - `deliver` for user-facing outcomes.
+
+  Each is checked synchronously at the effect itself.
+- **Transport** (`apiTransport.ts`):
+  - `forGeneration(g)` binds requests to a given generation.
+  - The ambient form is renamed `ambientApiFetch`, for standalone pages and helper defaults only.
+- **Migration:**
+  - The Home page and the authenticated components in its tree use the operation (`useSessionFetch`, `useSessionOperation`, `useSessionState`).
+  - 15 helpers take an explicit fetch, and every Home caller passes its bound one (G8).
+  - All Home telemetry and navigation goes through the operation.
+- **Write outcomes:**
+  - Plan's log, remove, skip, bulk skip, save and reschedule are classified as never sent, unconfirmed, confirmed success or confirmed failure.
+  - An unconfirmed write is never reported as failed, and is not retried automatically.
+  - Bulk skip ends once its session is no longer current; remaining items are "not sent".
+  - Home's body read for a confirmed write is classified.
+- **AST guards** (`authSessionI2R9OperationJsdom` G1–G8) over the 225 Home modules:
+  - G1: raw `fetch` only on the designated paths.
+  - G2: no fetch aliases or `.fetch` reassignment.
+  - G3: no ambient transport, whether imported, `require`d or reached by property access.
+  - G4: telemetry only through the operation.
+  - G5: navigation only through the operation.
+  - G6: no plain `useState` in authenticated components.
+  - G7: session changes only through `completeVerification`.
+  - G8: every helper call passes its bound fetch.
+
+## Main 300acadd integration (merge `981f72fc`)
+
+- **Schema:** the union of both sides' models and relations. Valid, with no line lost from either side.
+- **0057:** byte-identical (sha256 `5c258600…`).
+- **Guards 11o, S9, G12:** allow 0054–0059, including 0057 and 0059.
+- **`/api/groups` routes:** moved to the I2 database-backed session (awaited, 503 on outage). The My Groups DB tests use v2 test sessions.
+
+## Verification
+
+- **R9 suite:** 32/32. It covers:
+  - V1–V5: verification ownership, including the 39279 witness;
+  - C1–C4: actual Promise consumers, with logout between settlement and consumer;
+  - O1–O4: multi-step operations across A → B, after awaits, timers and callbacks, plus an ambient-transport control;
+  - M1 and M2: mounted Home and Plan across A → B;
+  - W1–W6: write outcomes;
+  - G1–G8: the AST guards.
+- **Earlier suites:** R8 37/37, R6 36/36, R5 19/19, R1 20/20, client 12/12. F2-C1 is still caught.
+- **Negative controls:** 17/17 (`controls/mutations-r9.json`).
+  - The first run caught 13 of 16 (kept).
+  - The bulk-skip control was redundant with the operation binding, so it now removes both layers, with a separate sequence control (C7b, O4).
+  - G3 and G6 were extended to catch `require`, property-access and `React.useState` bypasses.
+- **Local CI replay:**
+  - Math-core: all steps pass.
+  - DB and Day Constructor on fresh UTF-8 databases: all pass except the 3 steps hard-wired to CI's `aura_ci` role. My Groups needs a UTF-8 database, as CI's is.
+- **Adapted checks:** 12 existing checks that pinned R8 source shapes now require the R9 form, with their intent unchanged.
+
+## Still open
+
+- **Combined AUTH + Android isolation: OPEN (release blocker).** It converges with the independently accepted Android revision (R21, 39277) under the convergence section below, preserving expected-account checks, disabled automatic legacy replay and account-bound explicit operations.
+- **Cancellation:** server operations already dispatched are not cancelled.
+
+---
+
 # AURA-AUTH-SESSION-01-I2-R8: unified client session architecture (39276)
 
 This implements the 39275 architecture, which is approved, on draft PR #407. The base is R6 `8265e9b9` on main `3a5a5712`.
