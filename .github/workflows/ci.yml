@@ -380,6 +380,12 @@ jobs:
       # the apps/web dependency install.
       - name: Run AURA-MG-01-I1 My Groups rules test
         run: npx ts-node test/myGroupsRequest.test.ts
+      # AURA-MG-02-I1 (63009) -- pure My Groups UI rules: kinds and counts,
+      # names checked with the server's own rules, change-only PATCH bodies,
+      # picker search (accents kept), messages, and source guards (no groups
+      # request or UI unless the public flag and the server allow it).
+      - name: Run AURA-MG-02-I1 My Groups UI rules test
+        run: npx ts-node test/myGroupsMg2Ui.test.ts
       # AURA-REM-01 (PV-F03) -- mounted DeviceNotificationSettings in every
       # permission/availability state (never "on" without a running
       # scheduler), dispatch auth, too-late cutoff, no page-load prompt.
@@ -2103,3 +2109,10 @@ jobs:
       # original lower(name) index accepts Équipe + équipe on C.
       - name: Run AURA-MG-01-I1-R1 My Groups collation DB test
         run: npx ts-node test/myGroupsCollationDb.test.ts
+      # AURA-MG-02-I1 (63009) -- the My Groups screens: real PeopleView in
+      # jsdom + real MG-1 routes + real database. Switch isolation, empty /
+      # error states, create / edit / delete, membership with search,
+      # memberships on a person's page, duplicate / capacity messages and
+      # double-tap protection.
+      - name: Run AURA-MG-02-I1 My Groups screens DB test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/myGroupsMg2UiDb.test.ts
