@@ -1,4 +1,124 @@
-# AURA-ANDROID-REL-04 R20 — Retired Evidence Identity Correction: Focused Verification Handover (39274)
+# AURA-ANDROID-REL-04 R20 / R21 — Retired Evidence Identity and Conservative Recovery: Focused Verification Handover (39278)
+
+This handover is updated for **R21** (ticket 39277, responding to 39274) in Part A. **Part B** is the unchanged R20 handover (39274), kept for traceability.
+
+# Part A — R21 Conservative Evidence Recovery (39277 → 39278)
+
+**Responds to:** 39274 (R20 NO-GO: G10 open; the original R19 fingerprint collision independently resolved; G11 regression PASS). **Architecture:** online-first and the single authoritative decision, unchanged. There is no offline creation, no automatic replay and no new queue.
+
+## A1. Revisions
+
+| | Commit |
+|---|---|
+| Reviewed R20 head (39274) | `e823897e1ef0375c2fa729062248f59468ada82e` (runtime = `0f3b12d3`) |
+| **R21 implementation** | `dde6e70a` |
+| Main | `3a5a571207927053f526bc95ec61911b28ceba31` (unchanged; no merge needed) |
+
+Runtime delta: **`apps/web/lib/offlineHabitQueue.ts` only.** No server, API, PostgreSQL schema, IndexedDB schema, service-worker, page or component change.
+
+## A2. Findings, reproduced on unchanged R20
+
+The 39274 manifest verified 39/39. The probes ran unchanged on the `e823897` build against a fresh database.
+
+| 39274 witness | R20 | R21 |
+|---|---|---|
+| `review-39274-canonical` | both 16,000-level entries canonicalize to `raw:[object Object]` (exit 1) | ported to the explicit outcome as R21 K (the probe calls the test seam expecting a string, so it no longer compiles; every check is kept) |
+| `review-39274-deep-permutations` (8 orders) | one item in every order; Save sent in some (exit 1) | **exit 0** |
+| `review-39274-deep-evidence` (production Chromium + PostgreSQL) | **FAIL** earlier-entry: fresh-id duplicate; last-entry control OK | **3/3** |
+| `review-39274-discard` (4 modes) | damaged-second and damaged-first assert the complete body's exact payload (exit 1) | **exit 0** |
+
+Logs: `docs/android/evidence/rel04-r21/baseline-r20-e823897/` and `…/reviewer-probes-on-r21/`.
+
+## A3. Review of every evidence identity path
+
+The rule throughout: **failure to establish equality never causes distinct evidence to be deduplicated.**
+
+| # | Path | Finding | R21 |
+|---|---|---|---|
+| 1 | `canonicalContent` (retired entry identity) | It recursed, and on any exception fell back to `raw:` + raw text, or `String(v)` when the raw text was unknown. A deep value exhausted the stack and became `raw:[object Object]` (**39274**). | **Iterative and bounded:** an explicit stack, depth 64, 20,000 nodes, 1 MiB output. It returns `{ok:true, canon}` or `{ok:false, reason}` (`depth` / `nodes` / `size` / `type` / `unknown-raw`). An unparseable value is identified by `raw:` plus its own text only when that text is known and within the size limit. There is no generic string conversion. |
+| 2 | Unattributed retired items (`decideOperations`) | They trusted `canon` equality. | Comparable entries work as in R20 (canonical equality inside a fingerprint bucket, ranked by sorted content). An **uncomparable** entry (`canon: null`) is never merged: **every occurrence is its own item**. Each is labelled by what the decision reads from it (intent, sorted candidate ids; small and exactly comparable) and numbered within equal labels, so the decision is the same in every order. Its readable intent is kept, so a matching Save is withheld. |
+| 3 | Retired entry payload (`classify`) | `canonicalPayload` (`JSON.stringify`) on a deep identified entry threw. The whole retired read became `unavailable` and blocked unrelated activity. | `boundedPayload`: the payload exists only when canonical content is established; otherwise it is `null` (incomplete). The entry still identifies and fences its request id, and unrelated activity stays usable. |
+| 4 | Discard aggregation (`discardOwned`) | Incomplete occurrences (`payload: null`) were excluded from the uniqueness decision, so the remaining complete body was asserted (**39274**). | **Exact only when every occurrence establishes the same complete payload.** "Every occurrence" means retired entries, IndexedDB copies (incomplete or uncomparable) and corrupt records. Otherwise the request-level discard is recorded with payload **unknown (`null`)**. The check is a set plus an incomplete flag, so it is order-independent. Unrelated requests keep their exact payloads. |
+| 5 | `discardRecords` (one IndexedDB record) | It names the discarded record's own payload and removes only copies with exactly that payload. Survivors stay as G11 conflicts. | Unchanged; consistent with the rule. |
+| 6 | Live IndexedDB payloads (`canonicalPayload` in `decideOperations`) | Unbounded `JSON.stringify`, but records are written by the app from validated, shallow bodies. In real Chromium a 16,000-level record cannot be stored at all: `put` throws `RangeError` in structured clone (R21 Chromium I). A value deep enough to defeat `JSON.stringify` but still storable would make the decision throw. That fails closed: no decision means nothing is dispatchable and Save is refused. | Unchanged; recorded as a residual fail-closed limitation. It never deduplicates. |
+| 7 | Intent dedup, live payload sets, structured-id maps, request-id resolution | Compare full values or structured ids, and read top-level fields only. | Unchanged. |
+
+## A4. Verification
+
+**`test/rel04R21ConservativeEvidence.test.ts`** (jsdom; CI math-core): **25/25**. Its R20 fixtures (`test/fixtures/rel04-r20-head`) are provenance-checked against `e823897`.
+- **K (canonicalization):**
+  - The 39274 canonical checks hold: nested key order, array order, raw separation, string vs null, unicode, distinct content.
+  - A 16,000-level value is an explicit `depth` failure, never equal to anything, including itself.
+  - Depth below the limit succeeds. Over the depth, node or size limit fails explicitly. An unparseable value with unknown text fails.
+  - A 200,000-level value fails at the depth limit without exhausting the stack.
+  - Source pin: no `String(v)` and no recursion.
+- **W1 (39274 deep permutations):**
+  - On vendored R20, every order collapses to one item, and a matching Save is sent in some orders.
+  - On R21, all 8 orders keep every deep entry with its intent. Both matching Saves are withheld (0 POSTs, no row), the unrelated Save is confirmed, and bytes and IndexedDB are unchanged. The decision is identical in every order.
+- **W2 (39274 discard):**
+  - On R20, damaged second and damaged first assert an exact payload.
+  - On R21, complete conflict, damaged second and damaged first each give a request-level discard with a `null` payload. Complete identical gives the exact payload. Nothing is sent.
+- **S (discard):**
+  - A deep (uncomparable) occurrence beside a complete body gives `null`.
+  - Complete + identical complete + incomplete, all six orders, gives `null`.
+  - An unrelated request in the same array keeps its exact payload, in all six orders.
+  - An incomplete IndexedDB copy beside a complete retired body gives `null`.
+- **U (uncomparable evidence):**
+  - Byte-identical deep entries are **not** deduplicated: two items, and the Save is withheld.
+  - A deep and a shallow entry with the same title give two items.
+  - Untitled deep entries stay distinct. With a titled deep entry the matching Save is withheld in both orders.
+  - A deep **identified** entry keeps the queue readable. Its request is open evidence that is never dispatchable; Retry and the matching Save send nothing; an unrelated Save is confirmed.
+- **Negative controls:**
+  - **N20** restores a lossy `raw:` + `String(v)` identity: entries merge and a Save is sent.
+  - **N21** ignores incomplete occurrences in discard: an exact payload is asserted.
+  - **N22** merges uncomparable occurrences by label: one item instead of two.
+
+**`test/rel04R21ConservativeEvidenceChromiumDb.test.ts`** (production build, Chromium, PostgreSQL; CI `rel04-next-app-rendering`): **6/6**. It uses the reviewer's schedule with 16,000-level retired entries. Each case keeps **exactly one** PostgreSQL row, leaves the v2 bytes unchanged, creates no copy and shows every intent, and an unrelated activity still saves.
+- **W:** the 39274 pair, both orders.
+- **T:** a deep triple, all six orders.
+- **U:** byte-identical deep copies, and a shallow + deep copy of the same title.
+- **I:** a 16,000-level IndexedDB record cannot be stored (`RangeError`). No automatic POST, and no second row for that activity.
+
+**Adjusted tests (predicates unchanged):**
+- `rel04R20EvidenceIdentity`: the collision helper reads the explicit outcome; N17 and N19 are re-pointed at the R21 lines; the source pins read the R21 forms. 27/27.
+- `rel04R20EvidenceIdentityChromiumDb`: compiles the limits with the functions. 7/7 in the sweep.
+- `rel04R19RetiredEvidence`: N14 re-pointed. 17/17.
+
+**Reviewer probes on R21 (unchanged):**
+- 39274 deep-evidence 3/3, deep-permutations exit 0, discard exit 0.
+- 39268 content-key 3/3, permutations exit 0.
+- 39266 retired 4/4 (G11), retry 4/4, postsubmit 2/2.
+
+## A5. Local and hosted results
+
+See A5.1 for hosted CI.
+
+| Suite (clean tree `dde6e70a`, fresh databases) | Result |
+|---|---|
+| math-core job sweep | **280/280** (R21 25/25, R20 27/27, R19 17/17, R18 27/27) |
+| Chromium multi-tab | 1/1 step (30/30) |
+| REL-04 Next.js app rendering | 10/10 steps: R5 14/14, habit-log idempotency DB pass, Activity Operation Home 15/15, R16 15/15, R17 11/11, R18 7/7, R19 retired 7/7, R19 cross-account 11/11, R20 7/7, **R21 6/6** |
+| Day Constructor acceptance DB | **91/91** |
+
+## A6. Preserved
+
+- **G11:** receipt, refusal and exact or null discard with a surviving retired copy stay open conflicts; 39266 retired 4/4 and R19 W G13 pass.
+- **R19 / R20 closures:** the original R19 fingerprint collision and the R20 collision cases pass.
+- **Online-first:** zero automatic POSTs, offline refusal, read-only Check again, exact Retry and multi-tab claims.
+- **Standalone cross-account isolation:** 11/11.
+- **The REL-05 legacy queue** is untouched.
+
+## A7. AUTH R8 convergence (unchanged, OPEN)
+
+Part B §8 stands, with the 39274 ownership split:
+- AUTH owns session storage and explicit authenticated transport.
+- Android owns the original account binding, operation identity, recovery, online-first dispatch and local account cleanup.
+
+The integration must keep legacy replay disabled and both server-side account guards in place, and must never supply a missing `X-Aura-Expected-Account` on the caller's behalf. Re-run the cross-account, R18 automatic-dispatch and R3 Q8 suites on the combined revision with fresh hosted CI. **Combined AUTH + Android isolation remains OPEN. 39243 remains OPEN.** No merge, deployment, migration or activation. Auto-merge and Auto-fix are off.
+
+# Part B — R20 handover (39274), unchanged
+
+## AURA-ANDROID-REL-04 R20 — Retired Evidence Identity Correction: Focused Verification Handover (39274)
 
 **Ticket:** 39273. **Responds to:** 39268 (R19 NO-GO: G10 open, G11 closed). **Architecture:** online-first and the single authoritative decision, unchanged.
 
