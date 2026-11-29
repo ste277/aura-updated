@@ -54,7 +54,14 @@ const CONTROLS = {
   // coverage: JSON files (in the G6 and E1 G2 scopes) dropped from the scanner universe
   'r4-coverage-drops-json': [SCANNER, 'export const UNIVERSE_EXT = /\\.(m?[jt]sx?|c?js|json)$/;', 'export const UNIVERSE_EXT = /\\.(m?[jt]sx?|c?js)$/;'],
   // propagation: a scanner failure (exception) must make the suite exit non-zero
-  'r4-scanner-throws': [SCANNER, '  const key = `${rel}\\u0000${text}`;\n  const hit = cache.get(key);', "  if (rel.endsWith('PalmImageInput.tsx')) throw new Error('R4 control: scanner failure');\n  const key = `${rel}\\u0000${text}`;\n  const hit = cache.get(key);"],
+  'r4-scanner-throws': [SCANNER, '  const key = `${rel}\\u0000${size}\\u0000${text}`;\n  const hit = cache.get(key);', "  if (rel.endsWith('PalmImageInput.tsx')) throw new Error('R4 control: scanner failure');\n  const key = `${rel}\\u0000${size}\\u0000${text}`;\n  const hit = cache.get(key);"],
+  // R5 (50383 / 50384) controls
+  // the test scope enumerated one level deep again (the 50383 nested-consumer gap)
+  'r5-test-enum-shallow': [GATE, 'const testSources: Src[] = collect(testDir, (n) => TEST_EXT.test(n)).filter(', 'const testSources: Src[] = collect(testDir, (n) => TEST_EXT.test(n), false).filter('],
+  // the collector itself stops recursing below the first level
+  'r5-collector-shallow': [GATE, '      if (dir) { if (recursive) go(q); }', '      if (dir) { if (recursive && d === baseAbs) go(q); }'],
+  // the size limit measured in JavaScript characters instead of bytes (the 50383 multibyte gap)
+  'r5-size-by-chars': [SCANNER, '  const size = sourceBytes(text, bytes);', '  const size = text.length;'],
   // R3: G6 applies its pattern to the raw text only (no decoding)
   'g6r3-no-decode': [G6, '    if (ISOLATION_PATTERN.test(t) || ISOLATION_PATTERN.test(decodeEscapes(t))) hits.push(rel);', '    if (ISOLATION_PATTERN.test(t)) hits.push(rel);'],
   // R3: G6 exempts the authorized consumer as a whole file instead of the one approved line

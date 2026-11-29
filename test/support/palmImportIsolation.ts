@@ -16,7 +16,8 @@
  * bytes -- and the approved bytes must occur in the raw file exactly once, at that same node. A comment, string or
  * template can never satisfy an executable exception, and a raw copy elsewhere cannot satisfy a parsed one.
  *
- * Bounded and fail-closed: nesting depth, decode passes, literal count and file size are limited; reaching a limit, or a
+ * Bounded and fail-closed: nesting depth, decode passes, literal count and file size (in bytes, checked before parsing)
+ * are limited; reaching a limit, or a
  * file that does not parse cleanly, marks the scan INCOMPLETE, which every caller treats as a violation. Nothing is
  * evaluated: no concatenation, substitution or computed value is resolved. Not a general-purpose analyzer.
  */
@@ -24,6 +25,8 @@ import * as path from 'path';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ts = require('typescript');
 
+// Units: maxDepth = nesting LEVELS of static literals; maxDecodePasses = escape-decoding PASSES; maxLiteralsPerFile =
+// static literal NODES (all depths); maxFileBytes = source BYTES (UTF-8 / on-disk), never JavaScript characters (R5, 50383).
 export const LIMITS = Object.freeze({ maxDepth: 8, maxDecodePasses: 8, maxLiteralsPerFile: 50000, maxFileBytes: 4 * 1024 * 1024 });
 
 export type Role = 'executable' | 'static-text';
@@ -40,6 +43,8 @@ export interface Occurrence {
 export interface FileScan {
   file: string;
   text: string;
+  /** Source size in bytes (see sourceBytes). */
+  bytes: number;
   occurrences: Occurrence[];
   /** Decoded static literal values, each with the span of its enclosing depth-0 literal. */
   literals: Array<{ start: number; end: number; depth: number; value: string }>;
@@ -72,13 +77,21 @@ const isStaticText = (n: any) => isLit(n) || ts.isTemplateHead(n) || ts.isTempla
 const QUOTE = /['"`]/;
 
 const cache = new Map<string, FileScan>();
-/** Scan one file (memoised per exact path and text; the result is shared and must be treated as read-only). */
-export function scanFile(rel: string, text: string): FileScan {
-  const key = `${rel}\u0000${text}`;
+/** The size of a source in BYTES: its UTF-8 encoding, or the caller's actual source byte count if larger (a caller can
+ *  never understate the size). */
+export function sourceBytes(text: string, bytes?: number): number {
+  return Math.max(bytes ?? 0, Buffer.byteLength(text, 'utf8'));
+}
+/** Scan one file (memoised per exact path, text and byte size; the result is shared and must be treated as read-only).
+ *  `bytes` is the actual source byte count when the caller read the file from disk. */
+export function scanFile(rel: string, text: string, bytes?: number): FileScan {
+  const size = sourceBytes(text, bytes);
+  const key = `${rel}\u0000${size}\u0000${text}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const scan: FileScan = { file: rel, text, occurrences: [], literals: [], incomplete: [], sf: null };
-  if (text.length > LIMITS.maxFileBytes) scan.incomplete.push(`file larger than ${LIMITS.maxFileBytes} bytes`);
+  const scan: FileScan = { file: rel, text, bytes: size, occurrences: [], literals: [], incomplete: [], sf: null };
+  // checked FIRST, in bytes: an oversized source is never parsed or decoded (fail closed)
+  if (size > LIMITS.maxFileBytes) scan.incomplete.push(`file larger than ${LIMITS.maxFileBytes} bytes (${size} bytes)`);
   else scanText(scan, rel, text, 0, null);
   cache.set(key, scan);
   return scan;

@@ -10,7 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { spawnSync } from 'child_process';
-import { scanFile, bindException, occurrencesExcept, referenceHits, decodeFixpoint, LIMITS, UNIVERSE_DIRS, UNIVERSE_SKIP, UNIVERSE_EXT, MANIFEST_NAME, toRel, type ApprovedException, type Binding, type Occurrence, type ReferenceTarget } from './support/palmImportIsolation';
+import { scanFile, sourceBytes, bindException, occurrencesExcept, referenceHits, decodeFixpoint, LIMITS, UNIVERSE_DIRS, UNIVERSE_SKIP, UNIVERSE_EXT, MANIFEST_NAME, toRel, type ApprovedException, type Binding, type Occurrence, type ReferenceTarget } from './support/palmImportIsolation';
 
 let passed = 0;
 let failed = 0;
@@ -100,7 +100,7 @@ const E1_APP_IMPORT = "import { generateConfirmedScannerReading } from '../../..
 // as before, so any real import, any second copy and any other reference there is still a consumer (B2c negatives).
 const G6_GUARD_TEST = 'packages/palm-reading-engine/prototype/test/isolation.test.mjs';
 const G6_GUARD_ASSERTION = `line: "${E1_APP_IMPORT}",`;
-type Src = { rel: string; text: string };
+type Src = { rel: string; text: string; bytes?: number };
 // AURA-PALM-D6-I1-R4 (ticket 50382, Option R): every import and reference decision below is made by the ONE
 // authoritative scanner, test/support/palmImportIsolation.ts (TypeScript AST; occurrence-level; recursive static literal
 // inspection; exceptions bound to one parsed node by file, role, node kind, span and exact bytes; fail-closed limits).
@@ -111,14 +111,16 @@ const EX_G6: ApprovedException = { id: 'EX-G6', file: G6_GUARD_TEST, role: 'asse
 const EX_BUILDER: ApprovedException = { id: 'EX-BUILDER', file: E1_READING, role: 'executable', nodeKind: 'ImportDeclaration', nodeBytes: E1_BUILDER_IMPORT, anchorBytes: E1_BUILDER_IMPORT };
 const APPROVED_EXCEPTIONS = [EX_APP, EX_G6, EX_BUILDER];
 const exceptionFor = (rel: string) => APPROVED_EXCEPTIONS.find((e) => e.file === rel) ?? null;
+/** The scan of a source, with its actual byte size when it was read from disk (R5: the size limit is in bytes). */
+const scanOf = (f: Src) => scanFile(f.rel, f.text, f.bytes);
 /** The binding for a file's exception (null when the file has none). */
-function bindingOf(f: Src): Binding | null { const ex = exceptionFor(f.rel); return ex ? bindException(scanFile(f.rel, f.text), ex) : null; }
+function bindingOf(f: Src): Binding | null { const ex = exceptionFor(f.rel); return ex ? bindException(scanOf(f), ex) : null; }
 function importOccurrences(rel: string, text: string): Occ[] { return scanFile(rel, text).occurrences.slice(); }
 function moduleSpecifiers(text: string, rel = ''): string[] {
   return [...new Set(importOccurrences(rel, text).map((o) => o.spec))];
 }
 /** Files whose scan could not complete (limit reached, parse error): always a violation (fail closed). */
-function incompleteScans(files: Src[]): string[] { return files.map((f) => scanFile(f.rel, f.text)).filter((s) => s.incomplete.length).map((s) => `${s.file}: ${s.incomplete.join('; ')}`); }
+function incompleteScans(files: Src[]): string[] { return files.map((f) => scanOf(f)).filter((s) => s.incomplete.length).map((s) => `${s.file}: ${s.incomplete.join('; ')}`); }
 /** B2 with the E1-R3 exception: files outside palm-scan that reference lib/palm-analysis (static, dynamic or require). */
 const LIB_ROOT = 'apps/web/lib/palm-analysis/';
 const isLibSpec = (rel: string, sp: string) => /lib\/palm-analysis\//.test(sp) || (sp.startsWith('.') && `${path.posix.normalize(path.posix.join(path.posix.dirname(rel), sp))}/`.startsWith(LIB_ROOT));
@@ -133,18 +135,40 @@ function b2Violations(files: Src[]): string[] {
     if (f.rel.startsWith(`${UI_DIR}/`)) continue;
     const b = f.rel === E1_READING ? bindingOf(f) : null;
     if (f.rel === E1_READING && (!b || !b.ok)) { out.push(`${f.rel} (${b ? b.reason : 'no binding'})`); continue; }
-    const refs = occurrencesExcept(scanFile(f.rel, f.text), b).filter((o) => isLibSpec(f.rel, o.spec));
+    const refs = occurrencesExcept(scanOf(f), b).filter((o) => isLibSpec(f.rel, o.spec));
     if (refs.length) out.push(f.rel);
   }
   return out;
 }
-// The scanner's file universe (a superset of the gate's former walk): every text source and JSON file under apps/ and
-// packages/, skipping only node_modules, .next and .git.
-function universe(): Src[] {
+// R5 (50383): ONE recursive collector for every scope the scanner reads -- apps/ and packages/, the repository
+// manifests and test/ (all depths). It skips only node_modules, .next and .git, follows symlinked FILES (a package
+// guard would read them too) and records each file's actual source size in bytes. Its completeness is checked against
+// independent enumerations (find, git) in R5-COV below.
+function readSource(abs: string): Src {
+  const text = fs.readFileSync(abs, 'utf8');
+  let disk = 0;
+  try { disk = fs.statSync(abs).size; } catch { /* an in-memory review fixture has no on-disk size: its UTF-8 size counts */ }
+  return { rel: toRel(ROOT, abs), text, bytes: sourceBytes(text, disk) };
+}
+function collect(baseAbs: string, accept: (name: string) => boolean, recursive = true): Src[] {
   const out: Src[] = [];
-  const go = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (UNIVERSE_SKIP.includes(e.name)) continue; const q = path.join(d, e.name); if (e.isSymbolicLink()) continue; if (e.isDirectory()) go(q); else if (UNIVERSE_EXT.test(e.name)) out.push({ rel: toRel(ROOT, q), text: fs.readFileSync(q, 'utf8') }); } };
-  for (const d of UNIVERSE_DIRS) if (fs.existsSync(path.join(ROOT, d))) go(path.join(ROOT, d));
+  // recursive = false lists only baseAbs's own files (no subdirectory at all); the gate always passes true
+  const go = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (UNIVERSE_SKIP.includes(e.name)) continue;
+      const q = path.join(d, e.name);
+      let dir = e.isDirectory(), file = e.isFile();
+      if (e.isSymbolicLink()) { try { const st = fs.statSync(q); dir = false; file = st.isFile(); } catch { file = false; dir = false; } }
+      if (dir) { if (recursive) go(q); } else if (file && accept(e.name)) out.push(readSource(q));
+    }
+  };
+  if (fs.existsSync(baseAbs)) go(baseAbs);
   return out.sort((a, b) => (a.rel < b.rel ? -1 : 1));
+}
+// The scanner's file universe (a superset of the gate's former walk): every text source and JSON file under apps/ and
+// packages/, at every depth.
+function universe(): Src[] {
+  return UNIVERSE_DIRS.flatMap((d) => collect(path.join(ROOT, d), (n) => UNIVERSE_EXT.test(n))).sort((a, b) => (a.rel < b.rel ? -1 : 1));
 }
 const realSources: Src[] = universe();
 check('B2. only palm-scan components import lib/palm-analysis (from outside the lib), except the one scoped E1-R3 development builder import', libImporters.length > 0 && libImporters.some((f) => f.startsWith(`${UI_DIR}/`)) && libImporters.every((f) => f.startsWith(`${UI_DIR}/`) || f === E1_READING) && b2Violations(realSources).length === 0);
@@ -163,7 +187,7 @@ function namesE1(fromRel: string, spec: string): boolean {
  */
 function approvedRemoved(f: Src): Occ[] {
   const b = bindingOf(f);
-  return occurrencesExcept(scanFile(f.rel, f.text), b && b.ok ? b : null);
+  return occurrencesExcept(scanOf(f), b && b.ok ? b : null);
 }
 /** Every file (none excluded) that reaches the E1 interface through an unapproved occurrence, directly or transitively. */
 function e1Reachers(files: Src[]): string[] {
@@ -182,7 +206,7 @@ function e1Reachers(files: Src[]): string[] {
   while (grew) { grew = false; for (const [k, ds] of deps) if (!reached.has(k) && ds.some((d) => reached.has(d))) { reached.add(k); grew = true; } }
   reached.delete(E1_READING);
   // fail closed: a file whose scan could not complete counts as reaching E1
-  for (const f of files) if (scanFile(f.rel, f.text).incomplete.length) reached.add(f.rel);
+  for (const f of files) if (scanOf(f).incomplete.length) reached.add(f.rel);
   return [...reached].filter((f) => !f.startsWith(e1Pkg)).sort();
 }
 /** Whether a specifier names ANY module of the E1 package (used for the authorized consumer: one approved import only). */
@@ -196,7 +220,7 @@ function bindingViolations(files: Src[]): string[] {
   for (const ex of APPROVED_EXCEPTIONS) {
     const f = files.find((x) => x.rel === ex.file);
     if (!f) { out.push(`${ex.id}: ${ex.file} missing`); continue; }
-    const b = bindException(scanFile(f.rel, f.text), ex);
+    const b = bindException(scanOf(f), ex);
     if (!b.ok) out.push(b.reason);
   }
   return out;
@@ -207,9 +231,9 @@ check('B2b-g6. (D6-I1-R4) the G6 guard test\'s approved assertion binds to exact
 function appImportViolations(files: Src[]): string[] {
   const app = files.find((f) => f.rel === E1_APP_CONSUMER);
   if (!app) return [`${E1_APP_CONSUMER}: missing`];
-  const b = bindException(scanFile(app.rel, app.text), EX_APP);
+  const b = bindException(scanOf(app), EX_APP);
   if (!b.ok) return [b.reason];
-  const rest = occurrencesExcept(scanFile(app.rel, app.text), b).filter((o) => namesE1Package(app.rel, o.spec));
+  const rest = occurrencesExcept(scanOf(app), b).filter((o) => namesE1Package(app.rel, o.spec));
   return rest.length ? [`${E1_APP_CONSUMER}: ${JSON.stringify(rest.map((o) => `${o.role}@${o.depth}:${o.nodeKind}:${o.spec}`))}`] : [];
 }
 check('B2b-app. (D6-I1-R4) the designated app module names E1 in exactly one occurrence: the approved executable import, bound to its ImportDeclaration node (no other import or import text, any depth, any spelling)', appImportViolations(realSources).length === 0);
@@ -219,7 +243,10 @@ check('B2b. compensating: no application or other production-facing module in ap
 if (productionReachers.length) console.log('  reachers:', productionReachers);
 const testDir = path.join(ROOT, 'test');
 // this file's own negative fixtures contain import strings, so it is excluded from the consumer scan
-const testSources: Src[] = fs.readdirSync(testDir).filter((n) => /\.(ts|tsx|js|mjs|cjs)$/.test(n) && n !== path.basename(__filename)).map((n) => ({ rel: `test/${n}`, text: fs.readFileSync(path.join(testDir, n), 'utf8') }));
+// R5 (50383): EVERY depth of test/ (nested support modules and fixtures included) -- only this file is excluded
+const TEST_EXT = /\.(m?[jt]sx?|c?js)$/;
+const GATE_REL = toRel(ROOT, __filename);
+const testSources: Src[] = collect(testDir, (n) => TEST_EXT.test(n)).filter((f) => f.rel !== GATE_REL);
 const testConsumers = e1Reachers([...realSources, ...testSources]);
 check('B2b. only explicitly scoped development/test consumers import the E1 reading interface', JSON.stringify(testConsumers) === JSON.stringify(E1_READING_CONSUMERS));
 if (JSON.stringify(testConsumers) !== JSON.stringify(E1_READING_CONSUMERS)) console.log('  consumers:', testConsumers);
@@ -355,10 +382,7 @@ const T_MANIFEST: ReferenceTarget = { id: 'manifest target', pattern: /palm-read
 const REFERENCE_TARGETS = [T_G6, T_E1, T_MANIFEST];
 /** Every manifest in the repository (outside node_modules, .next, .git) -- the manifest checks of both package guards scan the whole repository. */
 function repoManifests(): Src[] {
-  const out: Src[] = [];
-  const go = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (UNIVERSE_SKIP.includes(e.name)) continue; const q = path.join(d, e.name); if (e.isSymbolicLink()) continue; if (e.isDirectory()) go(q); else if (MANIFEST_NAME.test(e.name)) out.push({ rel: toRel(ROOT, q), text: fs.readFileSync(q, 'utf8') }); } };
-  go(ROOT);
-  return out;
+  return collect(ROOT, (n) => MANIFEST_NAME.test(n));
 }
 const realManifests = repoManifests();
 /** Reference violations: any target named outside its exempt scope -- raw, escape-decoded or in any static literal at any depth.
@@ -366,7 +390,7 @@ const realManifests = repoManifests();
 function referenceViolations(files: Src[]): string[] {
   const out: string[] = [];
   for (const f of files) {
-    const scan = scanFile(f.rel, f.text);
+    const scan = scanOf(f);
     const b = f.rel === E1_APP_CONSUMER ? bindException(scan, EX_APP) : null;
     const blank: Array<[number, number]> = b && b.ok ? [[b.nodeStart, b.nodeEnd]] : [];
     for (const t of REFERENCE_TARGETS) out.push(...referenceHits(scan, t, blank));
@@ -405,7 +429,7 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     return [...list.filter((f) => f.rel !== rel), { rel, text: cur.text.replace(from, () => to) }];
   };
   const add = (list: Src[], rel: string, text: string): Src[] => { const cur = list.find((f) => f.rel === rel); return [...list.filter((f) => f.rel !== rel), { rel, text: `${cur ? cur.text : ''}\n${text}\n` }]; };
-  const binds = (list: Src[], ex: ApprovedException) => { const f = list.find((x) => x.rel === ex.file); return !!f && bindException(scanFile(f.rel, f.text), ex).ok; };
+  const binds = (list: Src[], ex: ApprovedException) => { const f = list.find((x) => x.rel === ex.file); return !!f && bindException(scanOf(f), ex).ok; };
   const rejected = (prod: Src[], tests: Src[] = testSources) => authoritativeVerdict(prod, tests).length > 0;
   const closureRejects = (prod: Src[], tests: Src[] = testSources) => JSON.stringify(e1Reachers([...prod, ...tests])) !== JSON.stringify(E1_READING_CONSUMERS) || e1Reachers(prod).length > 0 || appImportViolations(prod).length > 0;
   const specFrom = (rel: string) => { const r = path.posix.relative(path.posix.dirname(rel), 'packages/palm-reading-engine/e1/src/reading'); return r.startsWith('.') ? r : `./${r}`; };
@@ -524,6 +548,75 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   const jobEnd = ci.slice(jobStart + 1).search(/\n {2}[a-z0-9_-]+:\n/);
   const job = jobEnd < 0 ? ci.slice(jobStart) : ci.slice(jobStart, jobStart + 1 + jobEnd);
   check('R4-CI. the privacy gate (and with it this scanner) runs in the "Palmistry upload pipeline tests (G5)" job with no continue-on-error and no masked exit status; the gate exits non-zero on any failure', jobStart > 0 && /\n {4}name: Palmistry upload pipeline tests \(G5\)\n/.test(job) && /\n {8}run: npx ts-node test\/palmG5I1PrivacyGate\.test\.ts\n/.test(job) && !/continue-on-error/.test(job) && /process\.exit\(failed > 0 \? 1 : 0\);/.test(fs.readFileSync(__filename, 'utf8')));
+}
+// ============================================================ R5. D6-I1-R5 (50384): recursive scope coverage, byte limit
+{
+  const add = (list: Src[], rel: string, text: string): Src[] => { const cur = list.find((f) => f.rel === rel); return [...list.filter((f) => f.rel !== rel), { rel, text: `${cur ? cur.text : ''}\n${text}\n` }]; };
+  const specFrom = (rel: string, target = 'packages/palm-reading-engine/e1/src/reading') => { const r = path.posix.relative(path.posix.dirname(rel), target); return r.startsWith('.') ? r : `./${r}`; };
+  const consumersOk = (tests: Src[]) => JSON.stringify(e1Reachers([...realSources, ...tests])) === JSON.stringify(E1_READING_CONSUMERS) && authoritativeVerdict(realSources, tests).length === 0;
+
+  // ---- R5-T: the collector itself enumerates every depth (exercised on a real temporary directory tree)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'palm-r5-enum-'));
+  try {
+    const files = ['a.ts', 'd1/b.ts', 'd1/d2/c.tsx', 'd1/d2/d3/d4/e.mts', 'd1/d2/d3/d4/f.cjs', 'node_modules/x.ts', '.git/y.ts', 'd1/data.json', 'd1/notes.md'];
+    for (const f of files) { fs.mkdirSync(path.join(tmp, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(tmp, f), 'export const x = 1;\n'); }
+    fs.symlinkSync(path.join(tmp, 'a.ts'), path.join(tmp, 'd1', 'linked.ts'));
+    const got = collect(tmp, (n) => TEST_EXT.test(n)).map((f) => path.relative(tmp, path.join(ROOT, f.rel)).split(path.sep).join('/')).sort();
+    check('R5-T. enumeration: the scope collector finds sources at every directory depth (1-5), follows symlinked files, and skips node_modules/.git and non-source files', JSON.stringify(got) === JSON.stringify(['a.ts', 'd1/b.ts', 'd1/d2/c.tsx', 'd1/d2/d3/d4/e.mts', 'd1/d2/d3/d4/f.cjs', 'd1/linked.ts'].sort()));
+    if (JSON.stringify(got) !== JSON.stringify(['a.ts', 'd1/b.ts', 'd1/d2/c.tsx', 'd1/d2/d3/d4/e.mts', 'd1/d2/d3/d4/f.cjs', 'd1/linked.ts'].sort())) console.log('  enumerated:', got);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  check('R5-T. the real test scope includes nested test infrastructure (test/support, test/fixtures)', testSources.some((f) => f.rel === 'test/support/palmImportIsolation.ts') && testSources.some((f) => f.rel.startsWith('test/fixtures/')) && !testSources.some((f) => f.rel === GATE_REL));
+
+  // ---- R5-T: unapproved E1 consumers are rejected at any test directory depth; approved ones stay accepted
+  const depths = ['test/r5Consumer.ts', 'test/support/r5Consumer.ts', 'test/a/b/r5Consumer.ts', 'test/a/b/c/d/r5Consumer.ts'];
+  const allow = E1_READING_CONSUMERS[0];
+  for (const rel of depths) {
+    const lvl = rel.split('/').length - 1;
+    check(`R5-T. depth ${lvl}: a standalone unlisted consumer (${rel}) importing E1 -> rejected`, !consumersOk(add(testSources, rel, `import '${specFrom(rel)}';`)));
+    const viaAllowed = add(add(testSources, rel, `import '${specFrom(rel)}';\nexport const helper = 1;`), allow, `import '${specFrom(allow, rel.replace(/\.ts$/, ''))}';`);
+    check(`R5-T. depth ${lvl}: an unlisted consumer (${rel}) reached from an approved consumer (the 50383 shape) -> rejected`, !consumersOk(viaAllowed));
+    const clean = add(add(testSources, rel, "export const helper = 'reading';"), allow, `import '${specFrom(allow, rel.replace(/\.ts$/, ''))}';`);
+    check(`R5-T. depth ${lvl}: positive -- a nested helper without E1 imported by an approved consumer -> accepted`, consumersOk(clean));
+  }
+  check('R5-T. a nested file named like an approved consumer (test/support/palm03E1Engine.test.ts) importing E1 -> rejected (approval is by exact path)', !consumersOk(add(testSources, 'test/support/palm03E1Engine.test.ts', `import '${specFrom('test/support/palm03E1Engine.test.ts')}';`)));
+  check('R5-T. positive: the approved consumers and every occurrence-specific exception are unchanged and accepted', JSON.stringify(e1Reachers([...realSources, ...testSources])) === JSON.stringify(E1_READING_CONSUMERS) && bindingViolations(realSources).length === 0);
+
+  // ---- R5-COV: completeness verified by enumerations INDEPENDENT of the collector (find(1) and the git index)
+  const scanned = new Set([...realSources, ...testSources, ...realManifests].map((f) => f.rel).concat(GATE_REL));
+  const inScope = (rel: string) => (/^(apps|packages)\//.test(rel) && UNIVERSE_EXT.test(rel)) || (rel.startsWith('test/') && TEST_EXT.test(rel)) || MANIFEST_NAME.test(path.posix.basename(rel));
+  const skipped = (rel: string) => rel.split('/').some((p) => UNIVERSE_SKIP.includes(p));
+  const fr = spawnSync('find', ['.', '(', '-name', 'node_modules', '-o', '-name', '.next', '-o', '-name', '.git', ')', '-prune', '-o', '-type', 'f', '-print'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const found = fr.status === 0 ? fr.stdout.split('\n').filter(Boolean).map((p) => p.replace(/^\.\//, '')).filter(inScope) : [];
+  const gr = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const indexed = gr.status === 0 ? gr.stdout.split('\0').filter(Boolean).filter((p) => inScope(p) && !skipped(p) && fs.existsSync(path.join(ROOT, p))) : [];
+  const missing = [...new Set([...found, ...indexed])].filter((p) => !scanned.has(p));
+  check(`R5-COV. independent enumeration: every in-scope file listed by find (${found.length}) and by the git index (${indexed.length || 'unavailable'}) is scanned -- apps/, packages/, every depth of test/ and every manifest`, fr.status === 0 && found.length > 600 && found.some((p) => p.startsWith('test/support/')) && missing.length === 0);
+  if (missing.length) console.log('  not scanned:', missing.slice(0, 10));
+
+  // ---- R5-B: the file-size limit is in BYTES (UTF-8), at, just below and just above 4,194,304; enforced before parsing
+  const L = LIMITS.maxFileBytes;
+  const sized = (bytes: number, unit: string) => { const ub = Buffer.byteLength(unit, 'utf8'); const avail = bytes - 4; const n = Math.floor(avail / ub); return `// ${unit.repeat(n)}${'x'.repeat(avail - n * ub)}\n`; };
+  const units: Array<[string, string]> = [['ASCII (1-byte)', 'x'], ['2-byte UTF-8 (é)', 'é'], ['3-byte UTF-8 (€)', '€'], ['4-byte UTF-8 (U+1F600, a surrogate pair)', '\u{1F600}']];
+  check('R5-B. the documented limit is 4,194,304 bytes', L === 4194304);
+  for (const [name, unit] of units) {
+    for (const [delta, label] of [[-1, 'limit - 1'], [0, 'limit'], [1, 'limit + 1']] as Array<[number, string]>) {
+      const text = sized(L + delta, unit);
+      const scan = scanFile('apps/web/lib/r5-size.ts', text);
+      const over = scan.incomplete.some((x) => x.startsWith(`file larger than ${L} bytes`));
+      const gateRejects = authoritativeVerdict([...realSources.filter((f) => f.rel !== 'apps/web/lib/r5-size.ts'), { rel: 'apps/web/lib/r5-size.ts', text }]).length > 0;
+      const exact = Buffer.byteLength(text, 'utf8') === L + delta;
+      if (delta > 0) check(`R5-B. ${name} at ${label} bytes (${text.length} JS characters) -> rejected by the scanner before parsing, and by the full gate verdict`, exact && over && scan.sf === null && scan.literals.length === 0 && gateRejects);
+      else check(`R5-B. ${name} at ${label} bytes -> within the limit (scanned, and accepted by the full gate verdict)`, exact && !over && scan.sf !== null && !gateRejects);
+    }
+  }
+  check('R5-B. a caller cannot understate the size: a stated byte count below the UTF-8 size is ignored, and an actual on-disk size above it counts', scanFile('apps/web/lib/r5-size.ts', sized(L + 1, 'é'), 1).incomplete.length > 0 && scanFile('apps/web/lib/r5-small.ts', 'export const a = 1;\n', L + 1).incomplete.length > 0);
+  // the on-disk path: a real file is read, measured in bytes and rejected
+  const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), 'palm-r5-bytes-'));
+  try {
+    fs.writeFileSync(path.join(tmpB, 'big.ts'), sized(L + 1, 'é'));
+    const [src] = collect(tmpB, (n) => n.endsWith('.ts'));
+    check('R5-B. on disk: the collector records the actual source bytes of a multibyte file just over the limit, and the scan rejects it', !!src && src.bytes === L + 1 && src.text.length < L && scanOf(src).incomplete.length > 0);
+  } finally { fs.rmSync(tmpB, { recursive: true, force: true }); }
 }
 check('B3. @mediapipe/tasks-vision is imported in exactly one module, lazily (dynamic import)', JSON.stringify(importersOf(/(from|import\(|require\()\s*['"]@mediapipe\/tasks-vision['"]/)) === JSON.stringify([`${LIB_DIR}/mediapipeDetector.ts`]) && /await import\('@mediapipe\/tasks-vision'\)/.test(read(`${LIB_DIR}/mediapipeDetector.ts`)) && !/^import .*@mediapipe/m.test(read(`${LIB_DIR}/mediapipeDetector.ts`)));
 check('B4. the build exclusion still swaps exactly components/PalmistryView (which roots the whole image-input subtree)', (() => { const { PALMISTRY_VIEW_REQUEST } = require('../apps/web/palmistry-build-exclusion'); return PALMISTRY_VIEW_REQUEST.test('../components/PalmistryView') && !PALMISTRY_VIEW_REQUEST.test('./palm-scan/PalmImageInput'); })());
