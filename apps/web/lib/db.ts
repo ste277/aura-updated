@@ -1,5 +1,12 @@
 import { Pool, type PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
+import {
+  PEOPLE_GROUP_LIMIT_PER_OWNER,
+  PEOPLE_GROUP_MEMBER_LIMIT,
+  type PeopleGroupCreateInput,
+  type PeopleGroupKind,
+  type PeopleGroupPatch,
+} from './peopleGroupRequest';
 import { derivePlanCompletionHistory } from './planCompletionHistory';
 import { validateCaptureTitle } from './captures';
 import { parseSchedulingMode, type PlannedActivitySchedulingMode } from './plannedActivitySchedulingMode';
@@ -485,7 +492,11 @@ const BEGIN_READ_COMMITTED = 'BEGIN ISOLATION LEVEL READ COMMITTED';
  *   - their DayBuilderDismissal rows (personId, no FK) are deleted;
  *   - ReminderAttention rows for their special days are deleted;
  *   - the person is deleted: PersonOccasion cascades; PlannedActivity and
- *     AuraMoment links are SET NULL by FK (plans and moments are kept, D6). */
+ *     AuraMoment links are SET NULL by FK (plans and moments are kept, D6);
+ *     AURA-MG-01-I1: their group memberships CASCADE (migration 0059), the
+ *     groups are kept. This takes only the PERSON lock, never a group lock,
+ *     which keeps the My Groups PERSON -> GROUP lock order (see the My
+ *     Groups section below). */
 export async function deleteSavedPerson(ownerUserId: string, personId: string): Promise<void> {
   const client = await pool.connect();
   try {
@@ -5237,4 +5248,274 @@ export async function linkCaptureToPlannedActivity(
     [plannedActivityId, captureId, userId]
   );
   return (result.rowCount ?? 0) === 1;
+}
+
+// ============================================================
+// AURA-MG-01-I1 (63002) -- My Groups (migration 0059). Private groups of the
+// owner's own SavedPerson records. Every query is scoped by ownerUserId; the
+// composite foreign keys additionally make a cross-account membership
+// impossible at the database level, whatever the writer.
+//
+// Concurrency (each write is ONE transaction at an explicit READ COMMITTED,
+// the BEGIN_READ_COMMITTED convention above, never an inherited default):
+//   - lock order is PERSON -> GROUP everywhere. A membership writer locks the
+//     people it is about to reference FOR KEY SHARE (sorted by id) before it
+//     locks the group FOR UPDATE; deleteSavedPerson locks only the person
+//     FOR UPDATE and its memberships go by CASCADE (no group lock), so the
+//     two orders can never invert. A person deleted while a membership write
+//     waits is simply not found on the re-read (READ COMMITTED), so no
+//     orphaned or cross-account membership can ever commit;
+//   - group creation also takes a per-owner advisory lock first (limit of 50
+//     groups, count-then-insert serialized); no other writer takes it;
+//   - membership replacement and group PATCH / DELETE all hold the group row
+//     FOR UPDATE, so they serialize per group: replacement is atomic with
+//     respect to deletion, and the 50-member limit (a whole-set replacement)
+//     cannot be exceeded by interleaving.
+// ============================================================
+
+export interface PeopleGroup {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  kind: PeopleGroupKind;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface PeopleGroupMemberView {
+  id: string; // the SavedPerson id
+  name: string;
+  relationshipType: string;
+}
+
+export type PeopleGroupWithCount = PeopleGroup & { memberCount: number };
+export type PeopleGroupWithMembers = PeopleGroup & { memberCount: number; members: PeopleGroupMemberView[] };
+
+export class PeopleGroupNotFoundError extends Error {
+  constructor() { super('Group not found.'); }
+}
+export class PeopleGroupLimitError extends Error {
+  constructor(limit: number) { super(`You can have up to ${limit} groups.`); }
+}
+export class PeopleGroupMemberLimitError extends Error {
+  constructor(limit: number) { super(`A group can have up to ${limit} people.`); }
+}
+export class PeopleGroupNameTakenError extends Error {
+  constructor() { super('You already have a group with this name.'); }
+}
+/** One or more member ids are not this owner's people (unknown, deleted, or
+ * another account's -- deliberately indistinguishable). */
+export class PeopleGroupPersonNotFoundError extends Error {
+  constructor() { super('One or more of these people could not be found.'); }
+}
+
+const PEOPLE_GROUP_NAME_INDEX = 'PeopleGroup_owner_name_ci_key';
+
+function isGroupNameConflict(err: unknown): boolean {
+  const e = err as { code?: string; constraint?: string } | null;
+  return e?.code === '23505' && e.constraint === PEOPLE_GROUP_NAME_INDEX;
+}
+
+async function inReadCommitted<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query(BEGIN_READ_COMMITTED);
+    const out = await work(client);
+    await client.query('COMMIT');
+    return out;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** PERSON step of the lock order: lock exactly these people of this owner
+ * FOR KEY SHARE, in id order. Returns true only if every id is this owner's
+ * existing person. A concurrent deleteSavedPerson (FOR UPDATE) either waits
+ * for us or makes its person invisible to this read. */
+async function lockOwnedPeopleForMembership(client: PoolClient, ownerUserId: string, sortedIds: string[]): Promise<boolean> {
+  if (sortedIds.length === 0) return true;
+  const rows = (await client.query(
+    `SELECT id FROM "SavedPerson" WHERE "ownerUserId" = $1 AND id = ANY($2::text[]) ORDER BY id FOR KEY SHARE`,
+    [ownerUserId, sortedIds]
+  )).rows;
+  return rows.length === sortedIds.length;
+}
+
+async function lockOwnedGroup(client: PoolClient, ownerUserId: string, groupId: string): Promise<PeopleGroup | null> {
+  return (await client.query(
+    `SELECT * FROM "PeopleGroup" WHERE id = $1 AND "ownerUserId" = $2 FOR UPDATE`,
+    [groupId, ownerUserId]
+  )).rows[0] ?? null;
+}
+
+async function readGroupMembers(executor: Pool | PoolClient, ownerUserId: string, groupId: string): Promise<PeopleGroupMemberView[]> {
+  return (await executor.query(
+    `SELECT p.id, p.name, p."relationshipType"
+       FROM "PeopleGroupMember" m
+       JOIN "SavedPerson" p ON p.id = m."savedPersonId" AND p."ownerUserId" = m."ownerUserId"
+      WHERE m."groupId" = $1 AND m."ownerUserId" = $2
+      ORDER BY lower(p.name), p.id`,
+    [groupId, ownerUserId]
+  )).rows;
+}
+
+export async function listPeopleGroups(ownerUserId: string): Promise<PeopleGroupWithCount[]> {
+  return (await pool.query(
+    `SELECT g.*, (SELECT count(*)::int FROM "PeopleGroupMember" m WHERE m."groupId" = g.id AND m."ownerUserId" = g."ownerUserId") AS "memberCount"
+       FROM "PeopleGroup" g
+      WHERE g."ownerUserId" = $1
+      ORDER BY lower(g.name), g.id`,
+    [ownerUserId]
+  )).rows;
+}
+
+export async function getPeopleGroupForOwner(ownerUserId: string, groupId: string, executor: Pool | PoolClient = pool): Promise<PeopleGroupWithMembers | null> {
+  const group: PeopleGroup | undefined = (await executor.query(
+    `SELECT * FROM "PeopleGroup" WHERE id = $1 AND "ownerUserId" = $2`,
+    [groupId, ownerUserId]
+  )).rows[0];
+  if (!group) return null;
+  const members = await readGroupMembers(executor, ownerUserId, groupId);
+  return { ...group, memberCount: members.length, members };
+}
+
+/** The groups one of the owner's people belongs to (My People detail). */
+export async function listPeopleGroupsForPerson(ownerUserId: string, savedPersonId: string): Promise<Array<Pick<PeopleGroup, 'id' | 'name' | 'kind'>>> {
+  return (await pool.query(
+    `SELECT g.id, g.name, g.kind
+       FROM "PeopleGroupMember" m
+       JOIN "PeopleGroup" g ON g.id = m."groupId" AND g."ownerUserId" = m."ownerUserId"
+      WHERE m."ownerUserId" = $1 AND m."savedPersonId" = $2
+      ORDER BY lower(g.name), g.id`,
+    [ownerUserId, savedPersonId]
+  )).rows;
+}
+
+/** CREATE with both limits enforced atomically: per-owner advisory lock ->
+ * count -> lock the members (PERSON) -> insert the group and its members. */
+export async function createPeopleGroupWithinLimit(
+  ownerUserId: string,
+  input: PeopleGroupCreateInput,
+  limit: number = PEOPLE_GROUP_LIMIT_PER_OWNER
+): Promise<PeopleGroupWithMembers> {
+  if (input.memberIds.length > PEOPLE_GROUP_MEMBER_LIMIT) throw new PeopleGroupMemberLimitError(PEOPLE_GROUP_MEMBER_LIMIT);
+  const memberIds = [...new Set(input.memberIds)].sort();
+  try {
+    return await inReadCommitted(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`aura-my-groups:${ownerUserId}`]);
+      const count = (await client.query(`SELECT count(*)::int AS n FROM "PeopleGroup" WHERE "ownerUserId" = $1`, [ownerUserId])).rows[0].n;
+      if (count >= limit) throw new PeopleGroupLimitError(limit);
+      if (!(await lockOwnedPeopleForMembership(client, ownerUserId, memberIds))) throw new PeopleGroupPersonNotFoundError();
+      const id = randomUUID();
+      await client.query(
+        `INSERT INTO "PeopleGroup" (id, "ownerUserId", name, kind) VALUES ($1, $2, $3, $4)`,
+        [id, ownerUserId, input.name, input.kind]
+      );
+      if (memberIds.length > 0) {
+        await client.query(
+          `INSERT INTO "PeopleGroupMember" ("ownerUserId", "groupId", "savedPersonId")
+           SELECT $1, $2, unnest($3::text[])`,
+          [ownerUserId, id, memberIds]
+        );
+      }
+      return (await getPeopleGroupForOwner(ownerUserId, id, client))!;
+    });
+  } catch (err) {
+    if (isGroupNameConflict(err)) throw new PeopleGroupNameTakenError();
+    throw err;
+  }
+}
+
+/** PARTIAL update as a locked read-merge-validate: lock the row, merge the
+ * patch onto what is there, validate the merged result, write it. A patch
+ * that changes nothing writes nothing (updatedAt unchanged). */
+export async function updatePeopleGroup(ownerUserId: string, groupId: string, patch: PeopleGroupPatch): Promise<PeopleGroupWithMembers> {
+  try {
+    return await inReadCommitted(async (client) => {
+      const current = await lockOwnedGroup(client, ownerUserId, groupId);
+      if (!current) throw new PeopleGroupNotFoundError();
+      const merged = { name: patch.name ?? current.name, kind: patch.kind ?? current.kind };
+      if (merged.name !== current.name || merged.kind !== current.kind) {
+        await client.query(
+          `UPDATE "PeopleGroup" SET name = $3, kind = $4, "updatedAt" = now() WHERE id = $1 AND "ownerUserId" = $2`,
+          [groupId, ownerUserId, merged.name, merged.kind]
+        );
+      }
+      return (await getPeopleGroupForOwner(ownerUserId, groupId, client))!;
+    });
+  } catch (err) {
+    if (isGroupNameConflict(err)) throw new PeopleGroupNameTakenError();
+    throw err;
+  }
+}
+
+/** Replace the whole member set atomically (idempotent). PERSON -> GROUP:
+ * the new members are locked first, then the group. An unknown group is a
+ * 404 even when the member list is also bad (checked in that order). */
+export async function replacePeopleGroupMembers(ownerUserId: string, groupId: string, memberIdsInput: string[]): Promise<PeopleGroupWithMembers> {
+  const memberIds = [...new Set(memberIdsInput)].sort();
+  if (memberIds.length > PEOPLE_GROUP_MEMBER_LIMIT) throw new PeopleGroupMemberLimitError(PEOPLE_GROUP_MEMBER_LIMIT);
+  return inReadCommitted(async (client) => {
+    const peopleOk = await lockOwnedPeopleForMembership(client, ownerUserId, memberIds);
+    const group = await lockOwnedGroup(client, ownerUserId, groupId);
+    if (!group) throw new PeopleGroupNotFoundError();
+    if (!peopleOk) throw new PeopleGroupPersonNotFoundError();
+    const removed = await client.query(
+      `DELETE FROM "PeopleGroupMember" WHERE "groupId" = $1 AND "ownerUserId" = $2 AND NOT ("savedPersonId" = ANY($3::text[]))`,
+      [groupId, ownerUserId, memberIds]
+    );
+    const added = memberIds.length === 0 ? { rowCount: 0 } : await client.query(
+      `INSERT INTO "PeopleGroupMember" ("ownerUserId", "groupId", "savedPersonId")
+       SELECT $1, $2, unnest($3::text[])
+       ON CONFLICT ("groupId", "savedPersonId") DO NOTHING`,
+      [ownerUserId, groupId, memberIds]
+    );
+    if ((removed.rowCount ?? 0) + (added.rowCount ?? 0) > 0) {
+      await client.query(`UPDATE "PeopleGroup" SET "updatedAt" = now() WHERE id = $1 AND "ownerUserId" = $2`, [groupId, ownerUserId]);
+    }
+    return (await getPeopleGroupForOwner(ownerUserId, groupId, client))!;
+  });
+}
+
+/** Delete a group: its memberships CASCADE; the people are untouched. */
+export async function deletePeopleGroup(ownerUserId: string, groupId: string): Promise<void> {
+  await inReadCommitted(async (client) => {
+    const group = await lockOwnedGroup(client, ownerUserId, groupId);
+    if (!group) throw new PeopleGroupNotFoundError();
+    await client.query(`DELETE FROM "PeopleGroup" WHERE id = $1 AND "ownerUserId" = $2`, [groupId, ownerUserId]);
+  });
+}
+
+/** Export: every group with its members. Owner-scoped; exported whether or
+ * not Groups is switched on (it is the owner's own data). */
+export async function listAllPeopleGroupsForExport(ownerUserId: string): Promise<PeopleGroupWithMembers[]> {
+  const [groups, members] = await Promise.all([
+    pool.query(`SELECT * FROM "PeopleGroup" WHERE "ownerUserId" = $1 ORDER BY lower(name), id`, [ownerUserId]),
+    pool.query(
+      `SELECT m."groupId", p.id, p.name, p."relationshipType"
+         FROM "PeopleGroupMember" m
+         JOIN "SavedPerson" p ON p.id = m."savedPersonId" AND p."ownerUserId" = m."ownerUserId"
+        WHERE m."ownerUserId" = $1
+        ORDER BY lower(p.name), p.id`,
+      [ownerUserId]
+    ),
+  ]);
+  return groups.rows.map((g: PeopleGroup) => {
+    const own = members.rows.filter((m: { groupId: string }) => m.groupId === g.id).map(({ groupId: _g, ...m }: any) => m as PeopleGroupMemberView);
+    return { ...g, memberCount: own.length, members: own };
+  });
+}
+
+/** R1 (63004) F1: the APPROVED export contract (AURA-MG-01 §7), exactly
+ * `groups: [{ name, kind, members: [personName] }]`. Allow-listed, never a
+ * row spread: no group id, no timestamps, no owner id, no member ids. */
+export function toPeopleGroupsExportPayload(rows: PeopleGroupWithMembers[]): Array<{ name: string; kind: PeopleGroupKind; members: string[] }> {
+  return rows.map((group) => ({
+    name: group.name,
+    kind: group.kind,
+    members: group.members.map((m) => m.name),
+  }));
 }

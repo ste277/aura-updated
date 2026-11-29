@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../../lib/session';
-import { deleteSavedPerson, getSavedPersonForOwner, listPersonOccasions, updateSavedPerson } from '../../../../lib/db';
+import { deleteSavedPerson, getSavedPersonForOwner, listPeopleGroupsForPerson, listPersonOccasions, updateSavedPerson } from '../../../../lib/db';
+import { isMyGroupsServerEnabled } from '../../../../lib/myGroupsGate';
+import { withGroupsCapability } from '../../../../lib/myGroupsRoutes';
 import { natalContextForSavedPerson } from '../../../../lib/savedPersonNatalContext';
 import { parseJsonObject } from '../../../../lib/request';
 import { buildSavedPersonUpdate } from '../../../../lib/savedPersonRequest';
@@ -44,11 +46,17 @@ export async function GET(req: NextRequest, { params }: { params: { personId: st
 
   const today = await userLocalToday(session.userId);
   const occasions = await listPersonOccasions(session.userId, person.id);
-  return withCapability(NextResponse.json({
+  const body = {
     ...toSavedPersonResponse(person, true),
     natalContext,
     occasions: today ? occasions.map((o) => toOccasionResponse(o, today.date)) : [],
-  }), true);
+  };
+  // AURA-MG-01-I1: the person's groups, only while My Groups is enabled on
+  // the server. While it is disabled this response is exactly the MP-1..MP-4
+  // contract: no `groups` key and no x-aura-my-groups header.
+  if (!isMyGroupsServerEnabled()) return withCapability(NextResponse.json(body), true);
+  const groups = await listPeopleGroupsForPerson(session.userId, person.id);
+  return withGroupsCapability(withCapability(NextResponse.json({ ...body, groups }), true), true);
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { personId: string } }) {
