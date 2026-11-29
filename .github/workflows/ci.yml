@@ -386,6 +386,12 @@ jobs:
       # request or UI unless the public flag and the server allow it).
       - name: Run AURA-MG-02-I1 My Groups UI rules test
         run: npx ts-node test/myGroupsMg2Ui.test.ts
+      # AURA-MG-03-I1 (63014) -- pure Moments rules: validation (shared Unicode
+      # policy), the deduplicated participant preview, request bodies, event
+      # privacy, and source / migration guards (switch-first routes, one
+      # request helper, PERSON -> GROUP -> MOMENT lock order, history unlink).
+      - name: Run AURA-MG-03-I1 Moments rules test
+        run: npx ts-node test/myMomentsRules.test.ts
       # AURA-REM-01 (PV-F03) -- mounted DeviceNotificationSettings in every
       # permission/availability state (never "on" without a running
       # scheduler), dispatch auth, too-late cutoff, no page-load prompt.
@@ -1839,3 +1845,14 @@ jobs:
       # double-tap protection.
       - name: Run AURA-MG-02-I1 My Groups screens DB test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myGroupsMg2UiDb.test.ts
+      # AURA-MG-03-I1 (63014) -- Moments with migration 0060: switch isolation,
+      # CRUD, deduplication, frozen participants and explicit updates, history
+      # kept on person / group deletion, ownership (API + composite FKs),
+      # malformed input, limits, export, account deletion, and forced
+      # interleavings in both orders.
+      - name: Run AURA-MG-03-I1 Moments DB test
+        run: npx ts-node test/myMomentsDb.test.ts
+      # AURA-MG-03-I1 -- the Moments screens: real PeopleView in jsdom + real
+      # routes + real database.
+      - name: Run AURA-MG-03-I1 Moments screens DB test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/myMomentsUiDb.test.ts

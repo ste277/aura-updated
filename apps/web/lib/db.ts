@@ -7,6 +7,13 @@ import {
   type PeopleGroupKind,
   type PeopleGroupPatch,
 } from './peopleGroupRequest';
+import {
+  MOMENT_LIMIT_PER_OWNER,
+  MOMENT_PARTICIPANT_LIMIT,
+  type MomentCreateInput,
+  type MomentParticipantsInput,
+  type MomentPatch,
+} from './plannedMomentRequest';
 import { derivePlanCompletionHistory } from './planCompletionHistory';
 import { validateCaptureTitle } from './captures';
 import { parseSchedulingMode, type PlannedActivitySchedulingMode } from './plannedActivitySchedulingMode';
@@ -529,6 +536,17 @@ export async function deleteSavedPerson(ownerUserId: string, personId: string): 
       `UPDATE "GoalActivity"
           SET "rhythmPausedAt" = COALESCE("rhythmPausedAt", now()), "savedPersonId" = NULL, "updatedAt" = now()
         WHERE "savedPersonId" = $1 AND "userId" = $2`,
+      [personId, ownerUserId]
+    );
+
+    // AURA-MG-03-I1 (migration 0060): the person's Moment participations are
+    // UNLINKED, never deleted -- the frozen name snapshot stays as history
+    // (MG-D3). The FK is NO ACTION, so a linked participation left behind
+    // would make the DELETE below fail rather than orphan history. Moment
+    // writers lock the people they reference FOR KEY SHARE first (person ->
+    // group -> moment), and this takes only the person lock, so no inversion.
+    await client.query(
+      `UPDATE "PlannedMomentPerson" SET "savedPersonId" = NULL WHERE "savedPersonId" = $1 AND "ownerUserId" = $2`,
       [personId, ownerUserId]
     );
 
@@ -5475,11 +5493,18 @@ export async function replacePeopleGroupMembers(ownerUserId: string, groupId: st
   });
 }
 
-/** Delete a group: its memberships CASCADE; the people are untouched. */
+/** Delete a group: its memberships CASCADE; the people are untouched;
+ * Moments planned with it keep its name (AURA-MG-03-I1). */
 export async function deletePeopleGroup(ownerUserId: string, groupId: string): Promise<void> {
   await inReadCommitted(async (client) => {
     const group = await lockOwnedGroup(client, ownerUserId, groupId);
     if (!group) throw new PeopleGroupNotFoundError();
+    // AURA-MG-03-I1: Moments that were planned with this group keep its name
+    // as history (snapshot); only the link is cleared (FK is NO ACTION).
+    await client.query(
+      `UPDATE "PlannedMomentGroup" SET "peopleGroupId" = NULL WHERE "peopleGroupId" = $1 AND "ownerUserId" = $2`,
+      [groupId, ownerUserId]
+    );
     await client.query(`DELETE FROM "PeopleGroup" WHERE id = $1 AND "ownerUserId" = $2`, [groupId, ownerUserId]);
   });
 }
@@ -5512,5 +5537,262 @@ export function toPeopleGroupsExportPayload(rows: PeopleGroupWithMembers[]): Arr
     name: group.name,
     kind: group.kind,
     members: group.members.map((m) => m.name),
+  }));
+}
+
+// ============================================================
+// AURA-MG-03-I1 (63014) -- Moments (migration 0060). A Moment is the "who +
+// what" of something planned with people: title, optional description,
+// optional activity, a FROZEN participant list (PlannedMomentPerson) and the
+// groups it was planned with (PlannedMomentGroup), each row carrying a name
+// snapshot. No time (MG-4), no recurrence (MG-5), no sharing (AuraMoment is
+// untouched).
+//
+// Every write is ONE transaction at explicit READ COMMITTED. Lock order is
+// PERSON -> GROUP -> MOMENT: the people and groups being referenced are
+// locked FOR KEY SHARE (sorted by id) before the Moment row. deleteSavedPerson
+// (person FOR UPDATE, then unlink participations) and deletePeopleGroup
+// (group FOR UPDATE, then unlink) never take a Moment lock, so the orders
+// cannot invert; a person or group deleted while a write waits is simply not
+// found on the re-read (READ COMMITTED), and the write fails with nothing
+// changed. Composite FKs make cross-account links impossible in SQL.
+// ============================================================
+
+export interface PlannedMoment {
+  id: string;
+  ownerUserId: string;
+  title: string;
+  description: string | null;
+  activityId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** A frozen participant. `savedPersonId` null = the person was removed from
+ * My People; only the snapshot name remains (history). */
+export interface MomentParticipant {
+  id: string;
+  savedPersonId: string | null;
+  name: string;
+}
+
+export interface MomentGroupRef {
+  id: string;
+  peopleGroupId: string | null;
+  name: string;
+}
+
+export type PlannedMomentDetail = PlannedMoment & { participants: MomentParticipant[]; groups: MomentGroupRef[] };
+export type PlannedMomentListItem = PlannedMoment & { participantCount: number; participantNames: string[]; groupNames: string[] };
+
+export class PlannedMomentNotFoundError extends Error {
+  constructor() { super('Moment not found.'); }
+}
+export class PlannedMomentLimitError extends Error {
+  constructor(limit: number) { super(`You can have up to ${limit} Moments.`); }
+}
+/** A person or group in the request is not one of this owner's (unknown,
+ * deleted meanwhile, or another account's -- deliberately indistinguishable). */
+export class PlannedMomentReferenceError extends Error {
+  constructor(what: 'people' | 'groups' | 'history') {
+    super(what === 'people' ? 'One or more of these people could not be found.'
+      : what === 'groups' ? 'One or more of these groups could not be found.'
+      : 'One or more earlier participants could not be found.');
+  }
+}
+export class PlannedMomentParticipantLimitError extends Error {
+  constructor(message: string) { super(message); }
+}
+
+/** PERSON then GROUP step: lock exactly these ids of this owner FOR KEY
+ * SHARE in id order and return their current names (the snapshots). Null if
+ * any id is not this owner's existing person / group. */
+async function lockMomentReferences(client: PoolClient, ownerUserId: string, personIds: string[], groupIds: string[]):
+  Promise<{ people: Map<string, string>; groups: Map<string, string> } | 'people' | 'groups'> {
+  const people = new Map<string, string>();
+  if (personIds.length) {
+    const rows = (await client.query(
+      `SELECT id, name FROM "SavedPerson" WHERE "ownerUserId" = $1 AND id = ANY($2::text[]) ORDER BY id FOR KEY SHARE`,
+      [ownerUserId, personIds]
+    )).rows;
+    if (rows.length !== personIds.length) return 'people';
+    for (const r of rows) people.set(r.id, r.name);
+  }
+  const groups = new Map<string, string>();
+  if (groupIds.length) {
+    const rows = (await client.query(
+      `SELECT id, name FROM "PeopleGroup" WHERE "ownerUserId" = $1 AND id = ANY($2::text[]) ORDER BY id FOR KEY SHARE`,
+      [ownerUserId, groupIds]
+    )).rows;
+    if (rows.length !== groupIds.length) return 'groups';
+    for (const r of rows) groups.set(r.id, r.name);
+  }
+  return { people, groups };
+}
+
+async function insertMomentParticipants(client: PoolClient, ownerUserId: string, momentId: string, personIds: string[], groupIds: string[], names: { people: Map<string, string>; groups: Map<string, string> }) {
+  if (personIds.length) {
+    await client.query(
+      `INSERT INTO "PlannedMomentPerson" (id, "ownerUserId", "plannedMomentId", "savedPersonId", "displayNameSnapshot")
+       SELECT gen_random_uuid()::text, $1, $2, p.id, p.name FROM unnest($3::text[], $4::text[]) AS p(id, name)`,
+      [ownerUserId, momentId, personIds, personIds.map((id) => names.people.get(id)!)]
+    );
+  }
+  if (groupIds.length) {
+    await client.query(
+      `INSERT INTO "PlannedMomentGroup" (id, "ownerUserId", "plannedMomentId", "peopleGroupId", "groupNameSnapshot")
+       SELECT gen_random_uuid()::text, $1, $2, g.id, g.name FROM unnest($3::text[], $4::text[]) AS g(id, name)`,
+      [ownerUserId, momentId, groupIds, groupIds.map((id) => names.groups.get(id)!)]
+    );
+  }
+}
+
+export async function getPlannedMomentForOwner(ownerUserId: string, momentId: string, executor: Pool | PoolClient = pool): Promise<PlannedMomentDetail | null> {
+  const moment: PlannedMoment | undefined = (await executor.query(
+    `SELECT * FROM "PlannedMoment" WHERE id = $1 AND "ownerUserId" = $2`, [momentId, ownerUserId]
+  )).rows[0];
+  if (!moment) return null;
+  const [participants, groups] = await Promise.all([
+    executor.query(
+      `SELECT id, "savedPersonId", "displayNameSnapshot" AS name FROM "PlannedMomentPerson"
+        WHERE "plannedMomentId" = $1 AND "ownerUserId" = $2 ORDER BY lower("displayNameSnapshot"), id`, [momentId, ownerUserId]),
+    executor.query(
+      `SELECT id, "peopleGroupId", "groupNameSnapshot" AS name FROM "PlannedMomentGroup"
+        WHERE "plannedMomentId" = $1 AND "ownerUserId" = $2 ORDER BY lower("groupNameSnapshot"), id`, [momentId, ownerUserId]),
+  ]);
+  return { ...moment, participants: participants.rows, groups: groups.rows };
+}
+
+/** The owner's Moments, newest first, with counts and up to 3 names. */
+export async function listPlannedMoments(ownerUserId: string): Promise<PlannedMomentListItem[]> {
+  return (await pool.query(
+    `SELECT m.*,
+            (SELECT count(*)::int FROM "PlannedMomentPerson" p WHERE p."plannedMomentId" = m.id AND p."ownerUserId" = m."ownerUserId") AS "participantCount",
+            COALESCE((SELECT array_agg(x.n ORDER BY lower(x.n)) FROM (SELECT "displayNameSnapshot" AS n FROM "PlannedMomentPerson" p WHERE p."plannedMomentId" = m.id AND p."ownerUserId" = m."ownerUserId" ORDER BY lower("displayNameSnapshot") LIMIT 3) x), '{}') AS "participantNames",
+            COALESCE((SELECT array_agg(g."groupNameSnapshot" ORDER BY lower(g."groupNameSnapshot")) FROM "PlannedMomentGroup" g WHERE g."plannedMomentId" = m.id AND g."ownerUserId" = m."ownerUserId"), '{}') AS "groupNames"
+       FROM "PlannedMoment" m
+      WHERE m."ownerUserId" = $1
+      ORDER BY m."createdAt" DESC, m.id`,
+    [ownerUserId]
+  )).rows;
+}
+
+/** CREATE: per-owner advisory lock -> count -> PERSON, GROUP locks -> insert
+ * the Moment and its frozen participants (snapshot names taken now). */
+export async function createPlannedMomentWithinLimit(ownerUserId: string, input: MomentCreateInput, limit: number = MOMENT_LIMIT_PER_OWNER): Promise<PlannedMomentDetail> {
+  const personIds = [...new Set(input.personIds)].sort();
+  const groupIds = [...new Set(input.groupIds)].sort();
+  if (personIds.length === 0) throw new PlannedMomentParticipantLimitError('Add at least one person to the Moment.');
+  if (personIds.length > MOMENT_PARTICIPANT_LIMIT) throw new PlannedMomentParticipantLimitError(`A Moment can include up to ${MOMENT_PARTICIPANT_LIMIT} people.`);
+  return inReadCommitted(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`aura-moments:${ownerUserId}`]);
+    const count = (await client.query(`SELECT count(*)::int AS n FROM "PlannedMoment" WHERE "ownerUserId" = $1`, [ownerUserId])).rows[0].n;
+    if (count >= limit) throw new PlannedMomentLimitError(limit);
+    const refs = await lockMomentReferences(client, ownerUserId, personIds, groupIds);
+    if (refs === 'people' || refs === 'groups') throw new PlannedMomentReferenceError(refs);
+    const id = randomUUID();
+    await client.query(
+      `INSERT INTO "PlannedMoment" (id, "ownerUserId", title, description, "activityId") VALUES ($1, $2, $3, $4, $5)`,
+      [id, ownerUserId, input.title, input.description, input.activityId]
+    );
+    await insertMomentParticipants(client, ownerUserId, id, personIds, groupIds, refs);
+    return (await getPlannedMomentForOwner(ownerUserId, id, client))!;
+  });
+}
+
+/** PARTIAL update (locked read-merge): an unchanged patch writes nothing. */
+export async function updatePlannedMoment(ownerUserId: string, momentId: string, patch: MomentPatch): Promise<PlannedMomentDetail> {
+  return inReadCommitted(async (client) => {
+    const current: PlannedMoment | undefined = (await client.query(
+      `SELECT * FROM "PlannedMoment" WHERE id = $1 AND "ownerUserId" = $2 FOR UPDATE`, [momentId, ownerUserId]
+    )).rows[0];
+    if (!current) throw new PlannedMomentNotFoundError();
+    const next = {
+      title: patch.title ?? current.title,
+      description: patch.description === undefined ? current.description : patch.description,
+      activityId: patch.activityId === undefined ? current.activityId : patch.activityId,
+    };
+    if (next.title !== current.title || next.description !== current.description || next.activityId !== current.activityId) {
+      await client.query(
+        `UPDATE "PlannedMoment" SET title = $3, description = $4, "activityId" = $5, "updatedAt" = now() WHERE id = $1 AND "ownerUserId" = $2`,
+        [momentId, ownerUserId, next.title, next.description, next.activityId]
+      );
+    }
+    return (await getPlannedMomentForOwner(ownerUserId, momentId, client))!;
+  });
+}
+
+/**
+ * An EXPLICIT participant update (MG-D2): the only way a saved Moment's people
+ * change. PERSON -> GROUP -> MOMENT. Replaces the linked participants and
+ * groups with the given ones (fresh snapshots); historical rows (person /
+ * group since deleted) are kept only if listed in keepRemovedIds.
+ */
+export async function replacePlannedMomentParticipants(ownerUserId: string, momentId: string, input: MomentParticipantsInput): Promise<PlannedMomentDetail> {
+  const personIds = [...new Set(input.personIds)].sort();
+  const groupIds = [...new Set(input.groupIds)].sort();
+  const keep = [...new Set(input.keepRemovedIds)];
+  return inReadCommitted(async (client) => {
+    const refs = await lockMomentReferences(client, ownerUserId, personIds, groupIds);
+    const moment = (await client.query(
+      `SELECT id FROM "PlannedMoment" WHERE id = $1 AND "ownerUserId" = $2 FOR UPDATE`, [momentId, ownerUserId]
+    )).rows[0];
+    if (!moment) throw new PlannedMomentNotFoundError();
+    if (refs === 'people' || refs === 'groups') throw new PlannedMomentReferenceError(refs);
+    // keepRemovedIds must name THIS Moment's historical (unlinked) rows only.
+    const keptPeople = (await client.query(
+      `SELECT id FROM "PlannedMomentPerson" WHERE "plannedMomentId" = $1 AND "ownerUserId" = $2 AND "savedPersonId" IS NULL AND id = ANY($3::text[])`,
+      [momentId, ownerUserId, keep]
+    )).rows.map((r: { id: string }) => r.id);
+    const keptGroups = (await client.query(
+      `SELECT id FROM "PlannedMomentGroup" WHERE "plannedMomentId" = $1 AND "ownerUserId" = $2 AND "peopleGroupId" IS NULL AND id = ANY($3::text[])`,
+      [momentId, ownerUserId, keep]
+    )).rows.map((r: { id: string }) => r.id);
+    if (keptPeople.length + keptGroups.length !== keep.length) throw new PlannedMomentReferenceError('history');
+    const total = personIds.length + keptPeople.length;
+    if (total === 0) throw new PlannedMomentParticipantLimitError('A Moment needs at least one person.');
+    if (total > MOMENT_PARTICIPANT_LIMIT) throw new PlannedMomentParticipantLimitError(`A Moment can include up to ${MOMENT_PARTICIPANT_LIMIT} people.`);
+    await client.query(
+      `DELETE FROM "PlannedMomentPerson" WHERE "plannedMomentId" = $1 AND "ownerUserId" = $2 AND NOT (id = ANY($3::text[]))`,
+      [momentId, ownerUserId, keptPeople]
+    );
+    await client.query(
+      `DELETE FROM "PlannedMomentGroup" WHERE "plannedMomentId" = $1 AND "ownerUserId" = $2 AND NOT (id = ANY($3::text[]))`,
+      [momentId, ownerUserId, keptGroups]
+    );
+    await insertMomentParticipants(client, ownerUserId, momentId, personIds, groupIds, refs);
+    await client.query(`UPDATE "PlannedMoment" SET "updatedAt" = now() WHERE id = $1 AND "ownerUserId" = $2`, [momentId, ownerUserId]);
+    return (await getPlannedMomentForOwner(ownerUserId, momentId, client))!;
+  });
+}
+
+/** Delete a Moment: its participant and group rows CASCADE. People and groups are untouched. */
+export async function deletePlannedMoment(ownerUserId: string, momentId: string): Promise<void> {
+  await inReadCommitted(async (client) => {
+    const row = (await client.query(
+      `SELECT id FROM "PlannedMoment" WHERE id = $1 AND "ownerUserId" = $2 FOR UPDATE`, [momentId, ownerUserId]
+    )).rows[0];
+    if (!row) throw new PlannedMomentNotFoundError();
+    await client.query(`DELETE FROM "PlannedMoment" WHERE id = $1 AND "ownerUserId" = $2`, [momentId, ownerUserId]);
+  });
+}
+
+/** Export (owner-scoped, every switch state): each Moment with its snapshot
+ * names -- the people and groups as they were planned, removed ones included. */
+export async function listAllPlannedMomentsForExport(ownerUserId: string): Promise<PlannedMomentDetail[]> {
+  const ids = (await pool.query(`SELECT id FROM "PlannedMoment" WHERE "ownerUserId" = $1 ORDER BY "createdAt", id`, [ownerUserId])).rows;
+  const out: PlannedMomentDetail[] = [];
+  for (const { id } of ids) out.push((await getPlannedMomentForOwner(ownerUserId, id))!);
+  return out;
+}
+
+/** Allow-listed export shape: no ids, no owner id, no timestamps. */
+export function toPlannedMomentsExportPayload(rows: PlannedMomentDetail[]): Array<{ title: string; description: string | null; activityId: string | null; groups: string[]; people: string[] }> {
+  return rows.map((m) => ({
+    title: m.title,
+    description: m.description,
+    activityId: m.activityId,
+    groups: m.groups.map((g) => g.name),
+    people: m.participants.map((p) => p.name),
   }));
 }
