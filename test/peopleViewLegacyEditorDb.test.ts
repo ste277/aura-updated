@@ -23,6 +23,9 @@ const db = require('../apps/web/lib/db');
 const peopleRoute = require('../apps/web/app/api/people/route');
 const personRoute = require('../apps/web/app/api/people/[personId]/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 function check(label: string, condition: boolean, detail?: unknown) {

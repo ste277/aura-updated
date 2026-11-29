@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from './apiTransport';
 
 /**
  * Web Push V1 -- client-side subscribe/unsubscribe helpers. Nothing here
@@ -69,7 +70,7 @@ function serviceWorkerReady(): Promise<ServiceWorkerRegistration> {
 
 async function fetchServerPushStatus(): Promise<{ hasActiveSubscription: boolean; backgroundDelivery: ServerBackgroundDelivery | null } | null> {
   try {
-    const res = await fetch('/api/push-subscriptions');
+    const res = await apiFetch('/api/push-subscriptions');
     if (!res.ok) return null;
     const body = await res.json();
     const delivery = body?.backgroundDelivery;
@@ -146,7 +147,7 @@ export async function subscribeToPush(options: { replaceExisting?: boolean } = {
   if (permission !== 'granted') return { ok: false, reason: 'permission_denied' };
 
   try {
-    const keyRes = await fetch('/api/push/public-key');
+    const keyRes = await apiFetch('/api/push/public-key');
     if (!keyRes.ok) return { ok: false, reason: 'not_configured' };
     const { publicKey } = await keyRes.json();
     if (!publicKey) return { ok: false, reason: 'not_configured' };
@@ -168,7 +169,7 @@ export async function subscribeToPush(options: { replaceExisting?: boolean } = {
     }
 
     const json = subscription.toJSON();
-    const res = await fetch('/api/push-subscriptions', {
+    const res = await apiFetch('/api/push-subscriptions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys, userAgent: navigator.userAgent }),
@@ -191,7 +192,7 @@ export async function unsubscribeFromPush(): Promise<void> {
     if (!subscription) return;
     const endpoint = subscription.endpoint;
     await subscription.unsubscribe().catch(() => {});
-    await fetch('/api/push-subscriptions', {
+    await apiFetch('/api/push-subscriptions', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ endpoint }),

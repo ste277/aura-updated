@@ -1,3 +1,4 @@
+import { apiFetch } from './apiTransport';
 /**
  * Day Constructor V1 -- PR E3 acceptance client helper.
  *
@@ -152,7 +153,7 @@ export function parseAcceptResponseBody(body: unknown): AcceptConstructedDayClie
 export async function acceptConstructedDay(preview: ConstructDayPreview, clientRequestId: string, goalActivityLinks?: readonly GoalActivityLink[], captureLinks?: readonly CaptureLink[]): Promise<AcceptConstructedDayClientResult> {
   let response: Response;
   try {
-    response = await fetch('/api/day-constructor/accept', {
+    response = await apiFetch('/api/day-constructor/accept', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(buildAcceptRequestBody(preview, clientRequestId, goalActivityLinks, captureLinks)),

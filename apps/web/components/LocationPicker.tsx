@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
@@ -312,7 +313,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
 
   // Load custom cities saved in the DB
   useEffect(() => {
-    fetch('/api/cities/custom')
+    apiFetch('/api/cities/custom')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: CityOption[]) => setCustomCities(data))
       .catch(() => {});
@@ -345,7 +346,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
       setSearchLoading(true);
       setSearchError(null);
       try {
-        const res = await fetch(`/api/location/search?q=${encodeURIComponent(query)}`);
+        const res = await apiFetch(`/api/location/search?q=${encodeURIComponent(query)}`);
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
           setSearchResults(Array.isArray(data.results) ? data.results : []);
@@ -376,7 +377,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
   async function resolveGpsCoordinates(op: number, latitude: number, longitude: number, accuracy: number) {
     try {
       // IOS-02: coordinates travel in a POST body, never in the URL.
-      const res = await fetch('/api/location/reverse', {
+      const res = await apiFetch('/api/location/reverse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ latitude, longitude }),
@@ -522,7 +523,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
     setConfirming(true);
     setError(null);
     try {
-      const res = await fetch('/api/users/location', {
+      const res = await apiFetch('/api/users/location', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -648,7 +649,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
     // failed save (HTTP or network) still can never reach page.tsx's
     // handleLocationChanged/loadMyDay/loadAssistantSignals (PR #88).
     try {
-      const res = await fetch('/api/users/location', {
+      const res = await apiFetch('/api/users/location', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: isStatic
@@ -741,7 +742,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
     // onChanged still only ever fires from the res.ok branch -- never from
     // catch -- preserving PR #88's confirmed-save boundary.
     try {
-      const res = await fetch('/api/users/location', {
+      const res = await apiFetch('/api/users/location', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ custom: payload }),

@@ -40,8 +40,8 @@
  *   Q2 a replay outcome arriving after the logout deletes nothing.
  *
  * Source guards (cannot be satisfied by a direct authenticated fetch or an argument-free completion):
- *   G1 app/page.tsx has exactly three raw `fetch` uses -- the session check, logout, and the one
- *      inside createFencedFetch -- and no global/window fetch alias; every other request is authFetch;
+ *   G1 app/page.tsx has exactly two raw `fetch` uses -- the session check and logout (R8: the boundary
+ *      moved to lib/apiTransport.ts) -- and no global/window fetch alias; every other request is authFetch;
  *   G2 no argument-free endSignOut() in the page, and the contract type requires the outcome;
  *   G3 the only tab setter is the lifecycle-locked wrapper (`.usable`);
  *   G4 You is locked from the lifecycle (sessionLocked={sessionLifecycle !== 'active'}).
@@ -49,6 +49,8 @@
  *   npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R6LifecycleJsdom.test.ts
  */
 import { React, mount, click, act } from './jsdomReactHarness';
+// I2-R8: the session store is per tab (module singleton); each fresh mount below starts a fresh tab state.
+import { __resetSessionStoreForTests } from '../apps/web/lib/sessionStore';
 import { createAuthFence, createFencedFetch, isSessionFencedError } from '../apps/web/lib/sessionClient';
 
 const store = new Map<string, string>();
@@ -122,22 +124,28 @@ async function contractUnits() {
     check('C1 a fresh request while SIGNED OUT is never dispatched, and is fenced', raw.sent.length === 0 && s.done && isSessionFencedError(s.error), { sent: raw.sent, s });
   }
   {
+    // I2-R8 (39276): the final authorization and the fetch call are ONE synchronous step. A held
+    // request is re-checked inside the transition itself: re-verified -> dispatched while 'active'
+    // (correct: the session was usable at that instant); a sign-out started right after can no
+    // longer stop it, but its OUTCOME is then held and fenced. It is never dispatched in any other state.
     const fence = verifiedFence();
     fence.startSignOut();
     fence.endSignOut('failed'); // unverified
+    const states: string[] = [];
     const raw = rawRecorder();
-    const s = settledState(createFencedFetch(fence, raw.impl)('/api/plans'));
+    const s = settledState(createFencedFetch(fence, ((input: RequestInfo | URL) => (states.push(fence.lifecycle), raw.impl(input))) as typeof fetch)('/api/plans'));
     await tick(10);
     const heldWhileUnverified = raw.sent.length === 0 && !s.done;
-    // Re-verified, and a NEW sign-out starts before the waiting request resumes.
     fence.confirmSignedIn();
     fence.startSignOut();
     await tick(20);
-    const noDispatchDuringNewSignOut = raw.sent.length === 0;
+    check('C2 dispatch race after an asynchronous wait: dispatched only in the same synchronous step as an ACTIVE check (never while unverified / signing out)', heldWhileUnverified && states.length === 1 && states[0] === 'active', { states, heldWhileUnverified });
+    raw.pending[0].resolve(new Response('[]', { status: 200 }));
+    await tick(10);
+    const heldDuringSignOut = !s.done;
     fence.endSignOut('signed_out');
     await tick(20);
-    check('C2 dispatch race after an asynchronous wait: re-verified then a new sign-out before resume -> NOT dispatched', heldWhileUnverified && noDispatchDuringNewSignOut && raw.sent.length === 0, { sent: raw.sent });
-    check('C2 ...and once that sign-out is confirmed the request is fenced, never sent', s.done && isSessionFencedError(s.error) && raw.sent.length === 0, s);
+    check('C2 ...its outcome arriving during the new sign-out is held, and fenced (unconfirmed) once that sign-out is confirmed', heldDuringSignOut && s.done && isSessionFencedError(s.error), s);
   }
   {
     const fence = verifiedFence();
@@ -289,7 +297,8 @@ function findFiber(container: HTMLElement, pred: (f: any) => boolean): any {
   return null;
 }
 function homeState(container: HTMLElement): string {
-  const page = findFiber(container, (f) => f.type === Page);
+  // I2-R8: Home state lives in HomeApp, the tree keyed by the session generation (Page is its shell).
+  const page = findFiber(container, (f) => typeof f.type === 'function' && f.type.name === 'HomeApp');
   const out: string[] = [];
   for (let h = page?.memoizedState; h; h = h.next) {
     try {
@@ -316,6 +325,7 @@ async function freshHome(opts: { queue?: any[]; session?: Handler } = {}) {
   if (opts.session) handlers.set('GET /api/auth/session', opts.session);
   calls.length = 0;
   store.clear();
+  __resetSessionStoreForTests();
   if (opts.queue) store.set('offline_habit_queue', JSON.stringify(opts.queue));
   const h = await mount(React.createElement(Page));
   await settle(40);
@@ -468,6 +478,7 @@ async function mountedPage() {
     defaults();
     calls.length = 0;
     store.clear();
+    __resetSessionStoreForTests();
     store.set('offline_habit_queue', JSON.stringify([queueItem('q-a'), queueItem('q-b')]));
     handlers.set('POST /api/habit-logs', (_m, _u, body) => {
       if (body?.clientRequestId === 'q-a') return replayA.handler(_m, _u, body);
@@ -500,6 +511,7 @@ async function mountedPage() {
     defaults();
     calls.length = 0;
     store.clear();
+    __resetSessionStoreForTests();
     store.set('offline_habit_queue', JSON.stringify([queueItem('q-q2')]));
     handlers.set('POST /api/habit-logs', replay.handler);
     const h = await mount(React.createElement(Page));
@@ -520,19 +532,19 @@ function sourceGuards() {
   const fs = require('fs');
   const path = require('path');
   const page: string = fs.readFileSync(path.join(__dirname, '../apps/web/app/page.tsx'), 'utf8');
-  const lib: string = fs.readFileSync(path.join(__dirname, '../apps/web/lib/sessionClient.ts'), 'utf8');
+  const lib: string = fs.readFileSync(path.join(__dirname, '../apps/web/lib/sessionStore.ts'), 'utf8');
   const code = page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   const raw = code.match(/\bfetch\b[^\n]*/g) ?? [];
+  // I2-R8: the boundary moved to lib/apiTransport.ts; page.tsx keeps only the two designated raw paths.
   const designated = [
     /fetchSessionBootstrap<[^>]*>>?\(\(input, init\) => fetch\(input, init\)\)/,
     /signOutDurably\(\(input, init\) => fetch\(input, init\)\)/,
-    /createFencedFetch\(authFenceRef\.current, \(input, init\) => fetch\(input, init\)\)/,
   ];
   const lines = code.split('\n').filter((l) => /\bfetch\b/.test(l));
-  check('G1 page.tsx: exactly three raw fetch uses, each a designated path (session check, logout, the boundary itself)', raw.length === 3 && lines.length === 3 && designated.every((d) => lines.some((l) => d.test(l))), lines.map((l) => l.trim().slice(0, 120)));
+  check('G1 page.tsx: exactly two raw fetch uses, each a designated path (session check, logout); every request is authFetch = apiFetch', raw.length === 2 && lines.length === 2 && designated.every((d) => lines.some((l) => d.test(l))) && /const authFetch = apiFetch;/.test(code), lines.map((l) => l.trim().slice(0, 120)));
   check('G1 page.tsx: no window/globalThis/self fetch alias', !/\b(?:window|globalThis|self|global)\s*\.\s*fetch\b|\[\s*['"]fetch['"]\s*\]/.test(code));
   check('G2 page.tsx: no argument-free endSignOut(); the one completion passes the outcome', !/endSignOut\(\s*\)/.test(code) && (code.match(/endSignOut\(/g) ?? []).length === 1 && /endSignOut\(outcome\)/.test(code));
-  check('G2 sessionClient.ts: the contract REQUIRES the outcome (no optional / default parameter)', /endSignOut\(outcome: SignOutOutcome\): void;/.test(lib) && !/endSignOut\(outcome\?/.test(lib) && !/endSignOut: \(outcome[^)]*=/.test(lib));
+  check('G2 sessionStore.ts: the contract REQUIRES the outcome (no optional / default parameter)', /endSignOut\(outcome: SignOutOutcome\): void \{/.test(lib) && !/endSignOut\(outcome\?/.test(lib) && !/endSignOut\(outcome[^)]*=/.test(lib));
   const setterUses = (code.match(/\bsetActiveTabState\b/g) ?? []).length;
   check('G3 page.tsx: the only tab setter is the lifecycle-locked wrapper', setterUses === 2 && /if \(!authFenceRef\.current\.usable\) return;\s*setActiveTabState\(next\);/.test(code), { setterUses });
   check('G4 page.tsx: You is locked from the lifecycle', /sessionLocked=\{sessionLifecycle !== 'active'\}/.test(code));

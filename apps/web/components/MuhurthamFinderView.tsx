@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { SUPPORTED_MUHURTHAM_ACTIVITY_IDS, SupportedMuhurthamActivityId, isSupportedMuhurthamActivity } from '../../../packages/recommendation/src/muhurthamFinder';
@@ -281,7 +282,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
   useEffect(() => {
     if (scope !== 'SHARED' || savedPeople !== null || loadingPeople) return;
     setLoadingPeople(true);
-    fetch('/api/people')
+    apiFetch('/api/people')
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Unable to load people.'))))
       .then((data: SavedPersonRow[]) => {
         // AURA-MP-1: SHARED Muhurtham needs both people's birth details, so
@@ -311,7 +312,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
     // made WHILE this request is in flight can never relabel it.
     const requestEventLocation = eventLocation;
     try {
-      const res = await fetch('/api/muhurtham-search', {
+      const res = await apiFetch('/api/muhurtham-search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -461,7 +462,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       // omits eventLocation entirely and the route falls back to
       // user.timezone, exactly preserving prior behavior for that case.
       const eventLocation = resultEventLocation ? { cityName: resultEventLocation.cityName, timezone: resultEventLocation.timezone } : undefined;
-      const res = await fetch('/api/aura-moments', {
+      const res = await apiFetch('/api/aura-moments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope, source: 'MUHURTHAM', activityId, startAt: window.start, endAt: window.end, ratingLabel, savedPersonId, ...(eventLocation ? { eventLocation } : {}) }),

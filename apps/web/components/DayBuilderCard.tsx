@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useRef, useState } from 'react';
 import { swapSuggestion, type IntentionalDaySuggestion } from '../lib/dayBuilder';
@@ -107,7 +108,7 @@ export function DayBuilderCard({
    * MyDayStoryCard always remains available regardless). */
   const fetchSuggestions = async (): Promise<IntentionalDaySuggestion[] | null> => {
     try {
-      const res = await fetch('/api/my-day/suggestions');
+      const res = await apiFetch('/api/my-day/suggestions');
       const data = await res.json().catch(() => null);
       if (!res.ok || !Array.isArray(data?.suggestions)) return null;
       return data.suggestions;
@@ -254,7 +255,7 @@ export function DayBuilderCard({
     const person = suggestion.candidate.person;
     setState(suggestion.id, { inviteStatus: 'SAVING', error: undefined });
     try {
-      const res = await fetch('/api/aura-moments', {
+      const res = await apiFetch('/api/aura-moments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -316,7 +317,7 @@ export function DayBuilderCard({
     });
     setState(suggestion.id, { dismissStatus: 'SAVING', error: undefined });
     try {
-      const res = await fetch('/api/my-day/suggestions/dismiss', {
+      const res = await apiFetch('/api/my-day/suggestions/dismiss', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ activityId: suggestion.activityId, ...(sharedPerson ? { personId: sharedPerson.id } : {}) }),

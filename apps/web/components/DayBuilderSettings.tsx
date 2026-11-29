@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useState } from 'react';
 import { INTENTION_GROUPS, DailyIntentionGroupId } from '../lib/dailyIntentions';
@@ -59,7 +60,7 @@ export function DayBuilderSettings({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/people');
+        const res = await apiFetch('/api/people');
         const data = await res.json().catch(() => []);
         if (!cancelled) setPeople(res.ok && Array.isArray(data) ? data.map((p: { id: string; name: string }) => ({ id: p.id, name: p.name })) : []);
       } catch {

@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -60,7 +61,7 @@ export function DailyRhythmSettings() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch('/api/users/daily-rhythm-preferences');
+        const res = await apiFetch('/api/users/daily-rhythm-preferences');
         if (!res.ok) throw new Error('Unable to load your daily rhythm preferences.');
         const body = await res.json();
         const nextDraft: Draft = body.configured
@@ -100,7 +101,7 @@ export function DailyRhythmSettings() {
     setSaveError('');
     setSaved(false);
     try {
-      const res = await fetch('/api/users/daily-rhythm-preferences', {
+      const res = await apiFetch('/api/users/daily-rhythm-preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workStart: draft.workStart, workEnd: draft.workEnd, workDays: Array.from(draft.workDays) }),
@@ -122,7 +123,7 @@ export function DailyRhythmSettings() {
     setClearing(true);
     setSaveError('');
     try {
-      const res = await fetch('/api/users/daily-rhythm-preferences', { method: 'DELETE' });
+      const res = await apiFetch('/api/users/daily-rhythm-preferences', { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to clear your daily rhythm preferences.');
       const emptyDraft = createEmptyDraft();
       setDraft(emptyDraft);

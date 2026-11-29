@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useState } from 'react';
 import { PageHeader, SectionHeader, SurfaceCard, ActivityChip, DurationChip, PrimaryButton, SecondaryButton, TextButton, EmptyState, StatusBadge } from './ui';
@@ -94,7 +95,7 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
     setScheduledRanks(new Set());
     setScheduleError('');
     try {
-      const res = await fetch('/api/forward-planner', {
+      const res = await apiFetch('/api/forward-planner', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -122,7 +123,7 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
     setSavingRank(option.rank);
     setScheduleError('');
     try {
-      const checkRes = await fetch('/api/timing-search', {
+      const checkRes = await apiFetch('/api/timing-search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'CHECK', activityId, durationMinutes: effectiveDurationMinutes, candidateStart: option.start, checkNearbyWindowMinutes: 0 }),

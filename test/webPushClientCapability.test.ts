@@ -1,3 +1,6 @@
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the code under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 /**
  * Pure logic test for lib/webPushClient.ts's capability-state detection and
  * permission-request gating (Web Push V1, brief sections 6/7/35). Runs

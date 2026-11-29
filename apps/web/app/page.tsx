@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { computeSolarEphemeris, isSolarError } from '../../../packages/astronomy/src/ephemeris';
 import {
   computePanchangWindows,
@@ -59,7 +59,9 @@ import { resolveTzOffsetMinutes, getDatePartsInTimezone } from '../lib/timezone'
 import { formatDisplayName } from '../lib/displayName';
 import { trackEvent } from '../lib/trackEvent';
 import { generateClientRequestId } from '../lib/clientId';
-import { createAuthFence, createFencedFetch, fetchSessionBootstrap, isSessionFencedError, signOutDurably, SIGN_OUT_FAILED_MESSAGE } from '../lib/sessionClient';
+import { fetchSessionBootstrap, signOutDurably, SIGN_OUT_FAILED_MESSAGE } from '../lib/sessionClient';
+import { sessionStore } from '../lib/sessionStore';
+import { apiFetch, isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
 import { useAndroidBackButton } from '../lib/useAndroidBackButton';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import type { PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
@@ -127,20 +129,41 @@ function isFrictionWindow(windowName: string): boolean {
   return normalized.includes('RAHU') || normalized.includes('YAMA');
 }
 
+/** I2-R8: a dispatched write whose outcome could not be confirmed -- never reported as "not logged". */
+const UNCONFIRMED_LOG_MESSAGE = "Signed out before Aura could confirm this activity was saved. It may have been logged; check after signing in.";
+
+/**
+ * AURA-AUTH-SESSION-01-I2-R8 (39276) -- session shell. Everything authenticated
+ * on Home (state, effects, timers, debounces, dialogs, child views) lives in
+ * HomeApp, keyed by the session generation: when a session ends the whole
+ * tree is unmounted and cleaned up, so nothing from it can mutate the next
+ * session's UI. A failed sign-out keeps the generation (and the signed-in
+ * presentation); the transport holds requests while it is unresolved.
+ */
 export default function DashboardPage() {
-  const [user, setUser] = useState<SessionUser | null | undefined>(undefined);
+  const generation = useSyncExternalStore(sessionStore.subscribe, () => sessionStore.generation, () => 0);
+  return <HomeApp key={generation} />;
+}
+
+function HomeApp() {
+  // I2-R8: a tree mounted after a confirmed sign-out starts signed out (no stale bootstrap).
+  const [user, setUser] = useState<SessionUser | null | undefined>(() => (sessionStore.lifecycle === 'signed_out' ? null : undefined));
   // AURA-AUTH-SESSION-01-I2 -- the session check could not be completed (503 /
   // offline). Never read as signed out; the last known state is kept.
   const [sessionUnavailable, setSessionUnavailable] = useState(false);
   const [sessionRetryTick, setSessionRetryTick] = useState(0);
   // D8 / B6 -- sign-out in progress, and the message shown when it could not be confirmed.
   const [signingOut, setSigningOut] = useState(false);
-  // I2-R1 (39246-05): fences authenticated refreshes around sign-out (lib/sessionClient.ts).
-  const authFenceRef = useRef(createAuthFence());
-  // I2-R5 (39248 F5): the ONE session boundary for every authenticated Home request below (reads, writes,
-  // refreshes, delayed callbacks): nothing starts while a sign-out is pending or unverified, and a result that
-  // arrives after the session ended is discarded (lib/sessionClient.ts createFencedFetch).
-  const authFetch = useMemo(() => createFencedFetch(authFenceRef.current, (input, init) => fetch(input, init)), []);
+  // I2-R8 (39276): the per-tab session authority (lib/sessionStore.ts); R1 refresh tickets are on it too.
+  const authFenceRef = useRef(sessionStore);
+  // The generation this tree belongs to (the tree is keyed by it). Effects outside React check it synchronously.
+  const sessionGeneration = useRef(sessionStore.generation).current;
+  // Home runs the session checks and bounded retries itself: it owns verification while mounted.
+  const ownerDetachRef = useRef<(() => void) | null>(null);
+  if (ownerDetachRef.current === null) ownerDetachRef.current = sessionStore.attachOwner();
+  useEffect(() => () => ownerDetachRef.current?.(), []);
+  // I2-R8: THE authenticated transport (lib/apiTransport.ts) for every Home request below.
+  const authFetch = apiFetch;
   // I2-R5: a sign-out failed; until a definitive session check, the bounded session retry below keeps checking.
   const [reverifyAfterSignOut, setReverifyAfterSignOut] = useState(false);
   // I2-R6 (39271): the lifecycle, mirrored for rendering. Authenticated surfaces are interactive only while 'active'.
@@ -449,7 +472,10 @@ export default function DashboardPage() {
       }
       const sessionData = boot.data;
 
+      // I2-R8: a NEW session (after a sign-out) remounts the tree keyed by its generation; that tree loads itself.
+      const generationBefore = authFenceRef.current.generation;
       authFenceRef.current.confirmSignedIn();
+      if (authFenceRef.current.generation !== generationBefore) return;
       setUser(sessionData.user);
 
       // Onboarding V1 PR 2 -- captured exactly once per page load (see
@@ -493,6 +519,8 @@ export default function DashboardPage() {
   }, [applyConfirmedLogs]);
 
   useEffect(() => {
+    // I2-R8: a tree mounted after a confirmed sign-out is signed out; it sends no session check of its own.
+    if (sessionStore.lifecycle === 'signed_out') return;
     loadUserDataAndLogs();
   }, [loadUserDataAndLogs]);
 
@@ -1216,12 +1244,15 @@ export default function DashboardPage() {
         current = queue;
       }
       const remaining = current.filter((item) => !settled.has(idOf(item)));
-      if (remaining.length > 0) {
-        localStorage.setItem('offline_habit_queue', JSON.stringify(remaining));
-      } else {
-        localStorage.removeItem('offline_habit_queue');
-      }
-      if (stoppedAtSessionBoundary) return;
+      // I2-R8: the queue is rewritten only while this tree's session is current (never by a stale outcome).
+      const rewritten = sessionStore.runIfCurrent(sessionGeneration, () => {
+        if (remaining.length > 0) {
+          localStorage.setItem('offline_habit_queue', JSON.stringify(remaining));
+        } else {
+          localStorage.removeItem('offline_habit_queue');
+        }
+      });
+      if (stoppedAtSessionBoundary || !rewritten) return;
 
       // Refresh whenever anything was attempted, not only on a confirmed
       // success -- a permanently-discarded 4xx entry still needs the stale
@@ -1571,9 +1602,13 @@ export default function DashboardPage() {
         });
       } catch (err) {
         // I2-R5: the session ended around this write -- not an offline condition, never queued.
-        if (isSessionFencedError(err)) {
+        // I2-R8 (39276): never sent -> definitely not logged; sent but unconfirmed -> it MAY have been logged.
+        if (isNotDispatchedError(err)) {
           setLogEntries((prev) => prev.filter((item) => item.id !== tempId));
-          throw new Error('Signed out: this activity was not logged.');
+          throw new Error('Signed out before this was sent: this activity was not logged.');
+        }
+        if (isSessionFencedError(err)) {
+          throw new Error(UNCONFIRMED_LOG_MESSAGE);
         }
         // Pending Activity Reload Visibility V1 -- clientRequestId is
         // stamped here (it already exists as a local variable, generated
@@ -1585,11 +1620,15 @@ export default function DashboardPage() {
         // it, a permanently-failed entry could never be told apart from
         // a real one and would linger here forever instead of being
         // correctly cleared, regressing PR #86's own invariant.
+        // I2-R8: the offline fallback writes the queue only while this tree's session is current.
+        const queued = sessionStore.runIfCurrent(sessionGeneration, () => {
+          const rawQueue = localStorage.getItem('offline_habit_queue');
+          const queue = rawQueue ? JSON.parse(rawQueue) : [];
+          queue.push({ ...payload, tempId });
+          localStorage.setItem('offline_habit_queue', JSON.stringify(queue));
+        });
+        if (!queued) throw new Error(UNCONFIRMED_LOG_MESSAGE);
         setLogEntries((prev) => prev.map((item) => (item.id === tempId ? { ...item, syncStatus: 'pending', clientRequestId } : item)));
-        const rawQueue = localStorage.getItem('offline_habit_queue');
-        const queue = rawQueue ? JSON.parse(rawQueue) : [];
-        queue.push({ ...payload, tempId });
-        localStorage.setItem('offline_habit_queue', JSON.stringify(queue));
         return 'pending';
       }
 

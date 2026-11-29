@@ -25,6 +25,9 @@ const goalsRoute = require('../apps/web/app/api/goals/route');
 const rhythmSettingsRoute = require('../apps/web/app/api/goals/[goalId]/activities/[goalActivityId]/rhythm/route');
 const dismissRoute = require('../apps/web/app/api/goals/[goalId]/activities/[goalActivityId]/dismiss/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 let count = 0;

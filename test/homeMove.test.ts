@@ -293,7 +293,7 @@ async function main() {
   // reschedule implementation exists; Plan-tab reuses the identical shared
   // Move endpoint, never a duplicate -- is what this now proves.
   const planTabSource = strip(read('../apps/web/components/PlanWithAuraView.tsx'));
-  check('42. the Plan-tab reschedule workflow reuses the SAME shared Move endpoint Home uses (DR4-F1), with no surviving create+delete reschedule path and no second/duplicate reschedule implementation', /fetch\(`\/api\/plans\/\$\{replacedPlanId\}\/move`, \{/.test(planTabSource) && !/fetch\(`\/api\/plans\/\$\{replacedPlanId\}`, \{ method: 'DELETE' \}\)/.test(planTabSource));
+  check('42. the Plan-tab reschedule workflow reuses the SAME shared Move endpoint Home uses (DR4-F1), with no surviving create+delete reschedule path and no second/duplicate reschedule implementation', /\bapiFetch\(`\/api\/plans\/\$\{replacedPlanId\}\/move`, \{/.test(planTabSource) && !/(?:apiFetch|\bfetch)\(`\/api\/plans\/\$\{replacedPlanId\}`, \{ method: 'DELETE' \}\)/.test(planTabSource)); // I2-R8: through the authenticated transport
   // 43/62. Home Move reuses the existing /api/plans/<id>/move endpoint
   // (line 261 above already proves no new route/write path exists), so
   // it has no schema vocabulary of its own to scan migrations for. The

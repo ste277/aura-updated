@@ -1,3 +1,4 @@
+import { apiFetch } from './apiTransport';
 /**
  * Day Constructor V1 -- PR F2 preview client helper.
  *
@@ -239,7 +240,7 @@ export function buildPreviewRequestBody(intents: PreviewRequestIntentBody[], tar
 export async function previewConstructedDay(intents: PreviewRequestIntentBody[], targetDate: string): Promise<ConstructDayPreviewClientResult> {
   let response: Response;
   try {
-    response = await fetch('/api/day-constructor/preview', {
+    response = await apiFetch('/api/day-constructor/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(buildPreviewRequestBody(intents, targetDate)),

@@ -19,6 +19,9 @@ import { formatPlanOverlapTime } from '../apps/web/lib/schedulingEligibilityPres
 
 const { HomeDashboard } = require('../apps/web/components/HomeDashboard');
 const { DayBuilderCard } = require('../apps/web/components/DayBuilderCard');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 let count = 0;

@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -68,7 +69,7 @@ export function AvailabilitySettings() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch('/api/users/availability-preferences');
+        const res = await apiFetch('/api/users/availability-preferences');
         if (!res.ok) throw new Error('Unable to load your availability.');
         const body = await res.json();
         const periods = Array.isArray(body.periods) ? body.periods : [];
@@ -102,7 +103,7 @@ export function AvailabilitySettings() {
     setSaveError('');
     setSaved(false);
     try {
-      const res = await fetch('/api/users/availability-preferences', {
+      const res = await apiFetch('/api/users/availability-preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ periods: flattened }),
@@ -125,7 +126,7 @@ export function AvailabilitySettings() {
     setResetting(true);
     setSaveError('');
     try {
-      const res = await fetch('/api/users/availability-preferences', { method: 'DELETE' });
+      const res = await apiFetch('/api/users/availability-preferences', { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to reset your availability.');
       setDraft(createEmptyWeekDraft());
       setLoad((current) => (current.kind === 'READY' ? { ...current, configured: false, savedPeriodsKey: JSON.stringify([]) } : current));

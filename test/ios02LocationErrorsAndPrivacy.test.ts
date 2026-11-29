@@ -97,6 +97,9 @@ const allUrls: string[] = [];
 const { LocationPicker } = require('../apps/web/components/LocationPicker');
 const NL = require('../apps/web/lib/nativeLocationRequest');
 const LE = require('../apps/web/lib/locationErrors');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 const M = LE.LOCATION_ERROR_MESSAGES;
 const IOS_DENIED = LE.locationErrorMessage('permission_permanently_denied', 'ios');
 

@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import type { PanchangDay, PanchangDaySummary, PanchangWindowSpan } from '../../../packages/panchang/src/panchangDay';
@@ -93,7 +94,7 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
     let cancelled = false;
     setMonthLoading(true);
     setMonthError('');
-    fetch(`/api/panchang/month?year=${displayYear}&month=${displayMonth}`)
+    apiFetch(`/api/panchang/month?year=${displayYear}&month=${displayMonth}`)
       .then(async (res) => {
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Unable to load this month.');
         return res.json();
@@ -120,7 +121,7 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
     setDayLoading(true);
     setDayError('');
     trackEvent('PANCHANG_DATE_VIEWED');
-    fetch(`/api/panchang?date=${selectedDate}`)
+    apiFetch(`/api/panchang?date=${selectedDate}`)
       .then(async (res) => {
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Unable to load this date.');
         return res.json();

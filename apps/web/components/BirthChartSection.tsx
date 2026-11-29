@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import { useEffect, useState, useMemo } from 'react';
 import { CITY_OPTIONS } from '../lib/cities';
@@ -60,7 +61,7 @@ export function BirthChartSection() {
   const [birthCity, setBirthCity] = useState(CITY_OPTIONS[0]?.cityName || 'Chennai');
 
   useEffect(() => {
-    fetch('/api/cities/custom')
+    apiFetch('/api/cities/custom')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: CityOption[]) => setCustomCities(data))
       .catch(() => {});
@@ -72,7 +73,7 @@ export function BirthChartSection() {
   ];
 
   async function loadChartAndTransits() {
-    const resChart = await fetch('/api/panchang/natal-chart');
+    const resChart = await apiFetch('/api/panchang/natal-chart');
     if (resChart.ok) {
       const data: NatalChartData = await resChart.json();
       setChartData(data);
@@ -82,7 +83,7 @@ export function BirthChartSection() {
       if (data.birthTime) setBirthTime(data.birthTime);
       if (data.birthCityName) setBirthCity(data.birthCityName);
 
-      const resTransits = await fetch('/api/panchang/transits');
+      const resTransits = await apiFetch('/api/panchang/transits');
       if (resTransits.ok) {
         setTransits(await resTransits.json());
       }
@@ -111,7 +112,7 @@ export function BirthChartSection() {
 
     const city = combinedCities.find((c) => c.cityName === birthCity) || combinedCities[0];
 
-    const res = await fetch('/api/users/birth-profile', {
+    const res = await apiFetch('/api/users/birth-profile', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

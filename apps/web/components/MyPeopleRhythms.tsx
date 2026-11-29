@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 /**
  * AURA-MP-4 (62025) -- "Keep in touch" on a person's page: their
@@ -34,7 +35,7 @@ export interface PersonRhythmRow {
 }
 
 async function send(method: 'POST' | 'PATCH', url: string, body?: Record<string, unknown>) {
-  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const res = await apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || 'Something went wrong. Nothing was changed.');
@@ -53,7 +54,7 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/people/${personId}/rhythms`)
+    apiFetch(`/api/people/${personId}/rhythms`)
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => { if (!cancelled) setRows(Array.isArray(data) ? data : []); })
       .catch(() => { if (!cancelled) setRows([]); });
@@ -151,7 +152,7 @@ function NewRhythmForm({ personId, personName, onDone, onCancel }: { personId: s
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/goals')
+    apiFetch('/api/goals')
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => { if (!cancelled && Array.isArray(data)) setGoals(data.map((g: any) => ({ id: g.id, title: g.title }))); })
       .catch(() => {});

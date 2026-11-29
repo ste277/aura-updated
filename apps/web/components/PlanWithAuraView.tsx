@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import { describeFindATimePreferenceHint } from '../lib/preferenceLinks';
 import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
@@ -379,7 +380,7 @@ function getHorizonHelper(horizon: PlanningHorizon, timezone?: string): string {
 export async function saveUpcomingPlanFromCandidate(candidate: TimingCandidate, durationMinutes: number, options: SaveUpcomingPlanOptions = {}): Promise<UpcomingPlan> {
   const { sharedWithName, guestConversionToken, clientRequestId, eventLocation, activityId, overlapPolicy } = options;
   const plan = planPayloadFromCandidate(candidate, durationMinutes, sharedWithName, eventLocation);
-  const res = await fetch('/api/plans', {
+  const res = await apiFetch('/api/plans', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -703,7 +704,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     let cancelled = false;
     const loadPlans = async () => {
       try {
-        const res = await fetch('/api/plans');
+        const res = await apiFetch('/api/plans');
         if (!res.ok) throw new Error('Unable to load plans.');
         const rows = await res.json();
         if (cancelled) return;
@@ -762,7 +763,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   useEffect(() => {
     if (!showPersonPicker || savedPeople !== null || loadingPeople) return;
     setLoadingPeople(true);
-    fetch('/api/people')
+    apiFetch('/api/people')
       .then((res) => {
         if (!res.ok) return Promise.reject(new Error('Unable to load people.'));
         setPeopleEffective(isMyPeopleClientEffective(isMyPeoplePresentationEnabled(), res.headers?.get(MY_PEOPLE_CAPABILITY_HEADER) ?? null));
@@ -780,7 +781,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   useEffect(() => {
     if (!showGoalLinker || goalOptions !== null || loadingGoals) return;
     setLoadingGoals(true);
-    fetch('/api/goals')
+    apiFetch('/api/goals')
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Unable to load goals.'))))
       .then((data: { id: string; title: string }[]) => setGoalOptions(Array.isArray(data) ? data.map((g) => ({ id: g.id, title: g.title })) : []))
       .catch(() => setGoalOptions([]))
@@ -804,7 +805,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     let cancelled = false;
     setLoadingGoalActivities(true);
     setGoalActivityOptions(null);
-    fetch(`/api/goals/${selectedGoalId}`)
+    apiFetch(`/api/goals/${selectedGoalId}`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Unable to load this goal.'))))
       .then((data: { activities: { id: string; title: string; activityId: string | null; derivedState: string }[] }) => {
         if (cancelled) return;
@@ -987,7 +988,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // fixes (goal association silently lost; activity title silently
   // renamed via the search's own catalog match).
   const handleReschedulePlanViaMove = async (replacedPlanId: string, newStartAt: string): Promise<UpcomingPlan> => {
-    const res = await fetch(`/api/plans/${replacedPlanId}/move`, {
+    const res = await apiFetch(`/api/plans/${replacedPlanId}/move`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ newStartAt }),
@@ -1049,7 +1050,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       }
     }
     try {
-      const res = await fetch('/api/plans', {
+      const res = await apiFetch('/api/plans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1215,7 +1216,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (planActionStates[plan.id] || plan.status === 'LOGGED' || plan.status === 'CANCELLED' || plan.status === 'SKIPPED' || plan.status === 'MOVED') return;
     setPlanActionStates((states) => ({ ...states, [plan.id]: 'LOGGING' }));
     try {
-      const res = await fetch(`/api/plans/${plan.id}/log`, { method: 'POST' });
+      const res = await apiFetch(`/api/plans/${plan.id}/log`, { method: 'POST' });
       if (!res.ok) throw new Error('Unable to log plan.');
       const result = await res.json();
       const updated = mapPlanRow(result.plan, timezone);
@@ -1255,7 +1256,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       // Server decides cancel vs. permanent removal from the plan's own
       // status -- UPCOMING gets cancelled, LOGGED/CANCELLED gets removed
       // for good (see app/api/plans/[planId]/route.ts).
-      const res = await fetch(`/api/plans/${plan.id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/plans/${plan.id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to remove plan.');
       setSavedPlans((plans) => plans.filter((item) => item.id !== plan.id));
       setExpandedPlanId(null);
@@ -1286,7 +1287,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (planActionStates[plan.id]) return;
     setPlanActionStates((states) => ({ ...states, [plan.id]: 'SKIPPING' }));
     try {
-      const res = await fetch(`/api/plans/${plan.id}/skip`, { method: 'POST' });
+      const res = await apiFetch(`/api/plans/${plan.id}/skip`, { method: 'POST' });
       if (!res.ok) throw new Error('Unable to skip plan.');
       const result = await res.json();
       const updated = mapPlanRow(result.plan, timezone);
@@ -1325,7 +1326,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       async (plan) => {
         setPlanActionStates((states) => ({ ...states, [plan.id]: 'SKIPPING' }));
         try {
-          const res = await fetch(`/api/plans/${plan.id}/skip`, { method: 'POST' });
+          const res = await apiFetch(`/api/plans/${plan.id}/skip`, { method: 'POST' });
           if (!res.ok) throw new Error('Unable to skip plan.');
           const result = await res.json();
           const updated = mapPlanRow(result.plan, timezone);
@@ -1377,7 +1378,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       // AURA-MP-3 -- with My People effective the selected person is only the
       // plan's link: the MAIN route below ranks the user's own times.
       if (selectedPersonId && selection.activityId && !peopleEffective) {
-        const res = await withFindTimeTimeout(fetch('/api/timing-search/shared', {
+        const res = await withFindTimeTimeout(apiFetch('/api/timing-search/shared', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1439,7 +1440,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       // session, so the client can honestly vouch for both ids referring to
       // the same real-world event -- never inferred any other way.
       const plannedActivityId = plannedOpportunityKeys.has(key) ? plannedActivityIdByKey[key] : undefined;
-      const res = await fetch('/api/aura-moments', {
+      const res = await apiFetch('/api/aura-moments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

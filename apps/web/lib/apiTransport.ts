@@ -1,0 +1,209 @@
+/**
+ * AURA-AUTH-SESSION-01-I2-R8 (39276) -- THE authenticated client transport.
+ * Imported explicitly (`apiFetch`, `apiRequest`); never installed over
+ * `window.fetch`.
+ *
+ * Dispatch: a request is bound to the session generation current when it is
+ * CALLED. It is sent only while the store is `active` in that generation, and
+ * that check runs in the SAME synchronous turn as the `fetch` call -- either
+ * immediately, or inside the store's own synchronous transition listener when
+ * a held request becomes usable. There is no await between the final check
+ * and the fetch invocation.
+ *
+ * Outcome (response, every body read, and rejection): classified in the
+ * settle callback with the same synchronous check, and handed to the caller
+ * in that turn:
+ *   not_dispatched -- never sent (the session ended, or was never verified);
+ *   unconfirmed    -- sent, but its outcome is withheld or unknown (the
+ *                     session ended before it could be delivered, it was
+ *                     aborted, or the network failed): the server MAY have
+ *                     committed it;
+ *   response       -- a definitive HTTP answer in the originating session
+ *                     (2xx = confirmed success, otherwise confirmed failure).
+ * While a sign-out is pending or unverified, the outcome is held; delivered
+ * if the same session is re-verified, `unconfirmed` once it has ended.
+ * Already-dispatched server work is never claimed cancelled.
+ *
+ * State-changing effects after delivery must still be bound to the
+ * generation: Home's authenticated tree is keyed by it (unmounted when it
+ * ends), and effects outside React use `sessionStore.runIfCurrent`.
+ */
+import { sessionStore, type SessionStore } from './sessionStore';
+import { fetchSessionBootstrap } from './sessionClient';
+
+export type ApiOutcome =
+  | { readonly kind: 'not_dispatched'; readonly generation: number; readonly reason: 'session_ended' | 'unverified' }
+  | { readonly kind: 'unconfirmed'; readonly generation: number; readonly reason: 'session_ended' | 'aborted' | 'network'; readonly error?: unknown }
+  | { readonly kind: 'response'; readonly generation: number; readonly response: Response };
+
+/** The request was never sent: its session ended (or was never verified) first. */
+export class SessionNotDispatchedError extends Error {
+  constructor() {
+    super('Not sent: the session ended or could not be verified first.');
+    this.name = 'SessionNotDispatchedError';
+  }
+}
+/** The request (or its body) was sent, but its outcome is not confirmed: the server may have committed it. */
+export class SessionOutcomeUnconfirmedError extends Error {
+  constructor() {
+    super('Sent, but the session ended before the result could be confirmed.');
+    this.name = 'SessionOutcomeUnconfirmedError';
+  }
+}
+const FENCED = new Set(['SessionNotDispatchedError', 'SessionOutcomeUnconfirmedError', 'SessionFencedError']);
+/** Either session-boundary error. */
+export function isSessionFencedError(err: unknown): boolean {
+  return !!err && typeof err === 'object' && FENCED.has(String((err as { name?: unknown }).name));
+}
+export function isNotDispatchedError(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { name?: unknown }).name === 'SessionNotDispatchedError';
+}
+export function isUnconfirmedError(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { name?: unknown }).name === 'SessionOutcomeUnconfirmedError';
+}
+
+type FetchImpl = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+function combine(a: AbortSignal, b?: AbortSignal | null): AbortSignal {
+  if (!b) return a;
+  const c = new AbortController();
+  const abort = () => c.abort();
+  if (a.aborted || b.aborted) c.abort();
+  a.addEventListener('abort', abort, { once: true });
+  b.addEventListener('abort', abort, { once: true });
+  return c.signal;
+}
+const isAbort = (err: unknown) => !!err && typeof err === 'object' && (err as { name?: unknown }).name === 'AbortError';
+
+/**
+ * Runs `step` now and then on every synchronous store transition until it
+ * returns true. `step` decides and acts in the same turn it is called.
+ */
+function whenSettled(store: SessionStore, step: () => boolean): void {
+  if (step()) return;
+  const off = store.subscribe(() => {
+    if (step()) off();
+  });
+}
+
+export interface Transport {
+  /** Callback form: `onOutcome` is invoked synchronously in the turn the outcome is decided. */
+  dispatch(input: RequestInfo | URL, init: RequestInit | undefined, onOutcome: (o: ApiOutcome) => void): void;
+  request(input: RequestInfo | URL, init?: RequestInit): Promise<ApiOutcome>;
+  /** fetch-shaped: a Response for a definitive answer; SessionNotDispatchedError / SessionOutcomeUnconfirmedError; the original network error while still current. */
+  fetch: typeof fetch;
+}
+
+export function createTransport(store: SessionStore, fetchImpl: FetchImpl): Transport {
+  const dispatch: Transport['dispatch'] = (input, init, onOutcome) => {
+    const generation = store.generation;
+    let done = false;
+    const finish = (o: ApiOutcome) => {
+      if (done) return;
+      done = true;
+      onOutcome(o);
+    };
+    // Delivery: decided synchronously, held while signing out / unverified.
+    const deliver = (settled: { response: Response } | { error: unknown }) =>
+      whenSettled(store, () => {
+        if (store.hasEnded(generation)) {
+          finish({ kind: 'unconfirmed', generation, reason: 'session_ended' });
+          return true;
+        }
+        if (!store.isUsableIn(generation)) return false;
+        if ('response' in settled) finish({ kind: 'response', generation, response: guardBody(store, generation, settled.response) });
+        else finish({ kind: 'unconfirmed', generation, reason: isAbort(settled.error) ? 'aborted' : 'network', error: settled.error });
+        return true;
+      });
+    // Dispatch: the final authorization and the fetch call are one synchronous step.
+    let waiting = false;
+    whenSettled(store, () => {
+      if (store.hasEnded(generation)) {
+        finish({ kind: 'not_dispatched', generation, reason: 'session_ended' });
+        return true;
+      }
+      if (!store.isUsableIn(generation)) {
+        if (!store.hasOwner) {
+          // Ownerless (a standalone page): refuse only on an "unknown" answer that arrived while waiting.
+          if (waiting && store.lastVerificationUnknown) {
+            finish({ kind: 'not_dispatched', generation, reason: 'unverified' });
+            return true;
+          }
+          store.ensureVerified();
+        }
+        waiting = true;
+        return false;
+      }
+      let pending: Promise<Response>;
+      try {
+        pending = fetchImpl(input, { ...(init ?? {}), signal: combine(store.signal, init?.signal) });
+      } catch (error) {
+        pending = Promise.reject(error);
+      }
+      pending.then(
+        (response) => deliver({ response }),
+        (error) => deliver({ error })
+      );
+      return true;
+    });
+  };
+  const request: Transport['request'] = (input, init) => new Promise((resolve) => dispatch(input, init, resolve));
+  const fetchShaped = ((input: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((resolve, reject) =>
+      dispatch(input, init, (o) => {
+        if (o.kind === 'response') resolve(o.response);
+        else if (o.kind === 'not_dispatched') reject(new SessionNotDispatchedError());
+        else if (o.reason === 'session_ended') reject(new SessionOutcomeUnconfirmedError());
+        else reject(o.error ?? new TypeError('Network request failed'));
+      })
+    )) as typeof fetch;
+  return { dispatch, request, fetch: fetchShaped };
+}
+
+/** Every body read is delivered under the same synchronous rule as the response itself. */
+function guardBody(store: SessionStore, generation: number, res: Response): Response {
+  const read = (prop: 'json' | 'text' | 'blob' | 'arrayBuffer' | 'formData') => () =>
+    new Promise<unknown>((resolve, reject) => {
+      let raw: Promise<unknown>;
+      try {
+        raw = (res[prop] as () => Promise<unknown>).call(res);
+      } catch (error) {
+        raw = Promise.reject(error);
+      }
+      const settle = (s: { value: unknown } | { error: unknown }) =>
+        whenSettled(store, () => {
+          if (store.hasEnded(generation)) {
+            reject(new SessionOutcomeUnconfirmedError());
+            return true;
+          }
+          if (!store.isUsableIn(generation)) return false;
+          if ('value' in s) resolve(s.value);
+          else reject(s.error);
+          return true;
+        });
+      raw.then(
+        (value) => settle({ value }),
+        (error) => settle({ error })
+      );
+    });
+  return new Proxy(res, {
+    get(target, prop) {
+      if (prop === 'json' || prop === 'text' || prop === 'blob' || prop === 'arrayBuffer' || prop === 'formData') return read(prop);
+      if (prop === 'clone') return () => guardBody(store, generation, target.clone());
+      const v = Reflect.get(target, prop, target);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+}
+
+// ---- the shared transport over the per-tab store ---------------------------------------------------
+// The platform fetch is looked up at CALL time (never captured or replaced), so tests and the
+// browser supply it the normal way.
+const shared = createTransport(sessionStore, (input, init) => globalThis.fetch(input, init));
+// Ownerless verification goes through the ONE designated session check (lib/sessionClient.ts).
+sessionStore.setVerifier(async () => (await fetchSessionBootstrap((input, init) => globalThis.fetch(input, init))).kind);
+
+/** Authenticated request, fetch-shaped. */
+export const apiFetch: typeof fetch = shared.fetch;
+/** Authenticated request with its classified outcome (never throws). */
+export const apiRequest = shared.request;

@@ -1,3 +1,4 @@
+import { apiFetch } from './apiTransport';
 /**
  * Daily Experience V1 PR B -- complete a committed plan from Home.
  *
@@ -106,7 +107,7 @@ export type SkipPlanResult = 'SKIPPED' | 'FAILED' | 'BUSY';
  * the server to report the plan in the expected terminal state (LOGGED for
  * Done, SKIPPED for Skip); anything else is FAILED.
  */
-export function createPlanExecutor(fetchImpl: typeof fetch = (...args) => fetch(...args)) {
+export function createPlanExecutor(fetchImpl: typeof fetch = (...args) => apiFetch(...args)) {
   const inFlight = new Set<string>();
   const run = async <R extends string>(planId: string, action: 'log' | 'skip', expectedStatus: 'LOGGED' | 'SKIPPED', success: R): Promise<R | 'FAILED' | 'BUSY'> => {
     if (inFlight.has(planId)) return 'BUSY';

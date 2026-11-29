@@ -1,3 +1,4 @@
+import { apiFetch } from './apiTransport';
 /**
  * HGR3-C2 -- Home Weekly Planning UI, CLIENT side.
  *
@@ -369,7 +370,7 @@ export function parseWeeklyProposalResponseBody(body: unknown, httpStatus: numbe
 export async function fetchWeeklyRhythmProposal(goalActivityId: string, week: RhythmPlanningWeek = 'CURRENT'): Promise<WeeklyProposalFetchResult> {
   let response: Response;
   try {
-    response = await fetch('/api/daily-assistant/goal-rhythm/weekly-proposal', {
+    response = await apiFetch('/api/daily-assistant/goal-rhythm/weekly-proposal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // AURA-MR2 -- `week` is sent only for NEXT, so a CURRENT request body
@@ -449,7 +450,7 @@ export function parseWeeklyAcceptanceResponseBody(body: unknown, httpStatus: num
 export async function submitWeeklyAcceptance(goalActivityId: string, acceptanceId: string, sessions: readonly { localDate: string; start: string; end: string }[], week: RhythmPlanningWeek = 'CURRENT'): Promise<WeeklyAcceptanceSubmitResult> {
   let response: Response;
   try {
-    response = await fetch('/api/daily-assistant/goal-rhythm/weekly-accept', {
+    response = await apiFetch('/api/daily-assistant/goal-rhythm/weekly-accept', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(buildWeeklyAcceptanceRequestBody(goalActivityId, acceptanceId, sessions, week)),
@@ -520,7 +521,7 @@ function parseTimingSearchResponseBody(body: unknown, httpStatus: number): Timin
 async function callTimingSearch(requestBody: Record<string, unknown>): Promise<TimingSearchFetchResult> {
   let response: Response;
   try {
-    response = await fetch('/api/timing-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody) });
+    response = await apiFetch('/api/timing-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody) });
   } catch {
     return { status: 'NETWORK_ERROR' };
   }

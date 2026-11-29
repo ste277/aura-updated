@@ -18,6 +18,9 @@ const { DeviceNotificationSettings } = require('../apps/web/components/DeviceNot
 const { classifyBackgroundDelivery, DISPATCH_HEARTBEAT_MAX_AGE_MINUTES } = require('../apps/web/lib/reminderDeliveryStatus');
 const { dispatchSecrets, isDispatchAuthorized } = require('../apps/web/lib/reminderDispatchAuth');
 const { isTooLateForPush } = require('../apps/web/lib/reminderDelivery');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the code under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let passed = 0;
 let failed = 0;

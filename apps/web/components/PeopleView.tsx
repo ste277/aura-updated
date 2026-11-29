@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { CITY_OPTIONS } from '../lib/cities';
@@ -111,14 +112,14 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const loadPeople = async () => {
     setError('');
     try {
-      const res = await fetch('/api/people');
+      const res = await apiFetch('/api/people');
       if (!res.ok) throw new Error('Unable to load people.');
       const effective = effectiveFromResponse(res);
       setMyPeopleEffective(effective);
       setServerEnabled(res.headers?.get(MY_PEOPLE_CAPABILITY_HEADER) === 'enabled');
       setPeople(await res.json());
       if (effective) {
-        const up = await fetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
+        const up = await apiFetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
         setUpcoming(up && up.ok ? await up.json() : []);
       } else {
         setUpcoming([]);
@@ -293,7 +294,7 @@ function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson }: { perso
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/people/${personId}`)
+    apiFetch(`/api/people/${personId}`)
       .then(async (res) => {
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Unable to load this person.');
         if (!cancelled) setEffective(effectiveFromResponse(res));
@@ -313,7 +314,7 @@ function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson }: { perso
   const handleDelete = async () => {
     setDeleting(true);
     try {
-      const res = await fetch(`/api/people/${personId}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/people/${personId}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to delete this person.');
       onDeleted();
     } catch (err) {
@@ -662,7 +663,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
   const chartRequired = mode === 'ADD' ? !listServerEnabled : hadChart;
 
   useEffect(() => {
-    fetch('/api/cities/custom')
+    apiFetch('/api/cities/custom')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: CityOption[]) => setCustomCities(data))
       .catch(() => {});
@@ -670,7 +671,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
 
   useEffect(() => {
     if (mode !== 'EDIT' || !personId) return;
-    fetch(`/api/people/${personId}`)
+    apiFetch(`/api/people/${personId}`)
       .then(async (res) => {
         if (!res.ok) throw new Error('Unable to load this person.');
         setDetailEffective(effectiveFromResponse(res));
@@ -720,7 +721,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
   };
 
   const save = async (method: 'POST' | 'PATCH', url: string, body: Record<string, unknown>) => {
-    const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Unable to save this person.');
     return data as { id?: string };

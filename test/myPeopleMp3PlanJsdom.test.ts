@@ -25,6 +25,9 @@ import { resolveTzOffsetMinutes, getDatePartsInTimezone, addDaysToDateStr } from
 
 process.env.NEXT_PUBLIC_AURA_MY_PEOPLE = '1';
 const { PlanWithAuraView } = require('../apps/web/components/PlanWithAuraView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 let count = 0;

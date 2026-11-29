@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { colors, spacing, typography, radius } from './theme';
@@ -196,7 +197,7 @@ export function AskAuraView({
     setLoading(true);
 
     try {
-      const res = await fetch('/api/ask-aura', {
+      const res = await apiFetch('/api/ask-aura', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: query, activeWindow, previousContext }),
@@ -258,7 +259,7 @@ export function AskAuraView({
     setActionState((prev) => ({ ...prev, [key]: 'saving' }));
     try {
       if (action.type === 'PLAN_THIS' && action.planPayload) {
-        const res = await fetch('/api/plans', {
+        const res = await apiFetch('/api/plans', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(action.planPayload),
@@ -266,7 +267,7 @@ export function AskAuraView({
         if (!res.ok) throw new Error('Unable to save plan.');
         onPlanLogged?.();
       } else if (action.type === 'CREATE_MOMENT' && action.momentPayload) {
-        const res = await fetch('/api/aura-moments', {
+        const res = await apiFetch('/api/aura-moments', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -286,7 +287,7 @@ export function AskAuraView({
         // via CHECK immediately before saving, never a stale/direct save
         // of the ForwardPlannerOption computed earlier in the conversation.
         const { activityId, durationMinutes, candidateStart } = action.forwardPlanPayload;
-        const checkRes = await fetch('/api/timing-search', {
+        const checkRes = await apiFetch('/api/timing-search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'CHECK', activityId, durationMinutes, candidateStart, checkNearbyWindowMinutes: 0 }),

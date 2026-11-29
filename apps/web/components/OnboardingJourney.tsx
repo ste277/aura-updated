@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import { useState, useEffect, useCallback } from 'react';
 import { colors, spacing, radius, typography } from './theme';
@@ -486,7 +487,7 @@ function GoalStep({ onGoalCreated, onSkip }: { onGoalCreated: (goalActivity: Onb
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch('/api/goals', {
+      const res = await apiFetch('/api/goals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildOnboardingGoalCreateRequestBody(title, rhythm, clientRequestId)),

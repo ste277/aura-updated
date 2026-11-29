@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -86,7 +87,7 @@ export function DailyBriefingCard({
     let cancelled = false;
     setState({ status: 'loading' });
 
-    fetch('/api/daily-briefing/today')
+    apiFetch('/api/daily-briefing/today')
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         if (cancelled) return;

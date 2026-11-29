@@ -24,6 +24,8 @@
  *   npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R5HomeJsdom.test.ts
  */
 import { React, mount, click, act } from './jsdomReactHarness';
+// I2-R8: the session store is per tab (module singleton); each fresh mount below starts a fresh tab state.
+import { __resetSessionStoreForTests } from '../apps/web/lib/sessionStore';
 
 // jsdom here has no URL, hence no Web Storage: an in-memory Storage for the offline queue.
 const store = new Map<string, string>();
@@ -118,7 +120,8 @@ function findFiber(container: HTMLElement, pred: (f: any) => boolean): any {
 }
 /** Every hook state of the mounted Home page component, serialized. */
 function homeState(container: HTMLElement): string {
-  const page = findFiber(container, (f) => f.type === Page);
+  // I2-R8: Home state lives in HomeApp, the tree keyed by the session generation (Page is its shell).
+  const page = findFiber(container, (f) => typeof f.type === 'function' && f.type.name === 'HomeApp');
   const out: string[] = [];
   for (let h = page?.memoizedState; h; h = h.next) {
     try {
@@ -142,6 +145,7 @@ async function freshHome() {
   defaults();
   calls.length = 0;
   store.clear();
+  __resetSessionStoreForTests();
   const h = await mount(React.createElement(Page));
   await settle(40);
   return h;

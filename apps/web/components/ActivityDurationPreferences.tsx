@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
@@ -55,7 +56,7 @@ export function ActivityDurationPreferences() {
   const loadPreferences = async () => {
     setError('');
     try {
-      const res = await fetch('/api/activity-preferences');
+      const res = await apiFetch('/api/activity-preferences');
       if (!res.ok) throw new Error('Unable to load your preferred durations.');
       setPreferences(await res.json());
     } catch (err) {
@@ -191,7 +192,7 @@ function ActivityDurationForm({
     setSaving(true);
     setError('');
     try {
-      const res = await fetch(`/api/activity-preferences/${activityId}`, {
+      const res = await apiFetch(`/api/activity-preferences/${activityId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ preferredDurationMinutes: resolvedDuration }),
@@ -213,7 +214,7 @@ function ActivityDurationForm({
     setClearing(true);
     setError('');
     try {
-      const res = await fetch(`/api/activity-preferences/${activityId}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/activity-preferences/${activityId}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to clear this preference.');
       onCleared(activityId);
     } catch (err) {

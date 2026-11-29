@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserChartContext, FULL_ACTIVITY_CATALOG, normalizeWindowType } from '../../../packages/recommendation/src/personalizedTasks';
@@ -745,7 +746,7 @@ export function HomeDashboard({
   const recompositionStoreRef = useRef<RecompositionStore | null>(null);
   if (recompositionStoreRef.current === null) {
     recompositionStoreRef.current = createRecompositionStore({
-      fetchImpl: (...args) => fetch(...args),
+      fetchImpl: (...args) => apiFetch(...args),
       // ONE batched transition for the whole confirmed batch: every source resolves and every successor appears together.
       applyConfirmedMoves: (moves: ConfirmedMove[]) => {
         setExecutionFacts((current) => withMovedSources(current, moves));

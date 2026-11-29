@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -41,7 +42,7 @@ export { KIND_ICON, birthdayFromChartDate, formatSavedDay, nextLine, occasionTit
 export type { OccasionRow, UpcomingRow };
 
 async function send(method: 'POST' | 'PATCH' | 'DELETE', url: string, body?: Record<string, unknown>) {
-  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const res = await apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || 'Something went wrong. Nothing was changed.');

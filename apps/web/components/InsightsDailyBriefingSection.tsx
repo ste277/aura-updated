@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -137,7 +138,7 @@ export function InsightsDailyBriefingSection({
 
     (async () => {
       const url = selectedDate === 'YESTERDAY' ? `/api/daily-briefing/today?date=${resolveYesterdayLocalDate(timezone)}` : '/api/daily-briefing/today';
-      const res = await fetch(url).catch(() => null);
+      const res = await apiFetch(url).catch(() => null);
       if (cancelled) return;
       const data = await res?.json().catch(() => null);
       if (cancelled) return;
@@ -149,7 +150,7 @@ export function InsightsDailyBriefingSection({
       if (data.status === 'OK' && data.briefing) {
         setState({ status: 'ok', briefing: data.briefing as AstroDailyBriefing });
         if (selectedDate === 'YESTERDAY') {
-          const refRes = await fetch(`/api/daily-assistant/reflection?date=${data.briefing.localDate}`).catch(() => null);
+          const refRes = await apiFetch(`/api/daily-assistant/reflection?date=${data.briefing.localDate}`).catch(() => null);
           if (cancelled) return;
           const refData = await refRes?.json().catch(() => null);
           if (cancelled) return;

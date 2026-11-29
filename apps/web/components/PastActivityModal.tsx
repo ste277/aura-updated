@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useMemo, useRef, useState } from 'react';
 import { colors, radius, spacing, typography } from './theme';
@@ -131,7 +132,7 @@ export function PastActivityModal({
         // when the caller omits onConfirmLog (not the case in the current
         // app -- CalendarViewSection.tsx always wires onConfirmLog to
         // page.tsx's handleLogActivity), kept as a defensive fallback.
-        const res = await fetch('/api/habit-logs', {
+        const res = await apiFetch('/api/habit-logs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

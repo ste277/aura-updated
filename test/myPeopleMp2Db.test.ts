@@ -26,6 +26,9 @@ const occasionsRoute = require('../apps/web/app/api/people/[personId]/occasions/
 const occasionRoute = require('../apps/web/app/api/people/[personId]/occasions/[occasionId]/route');
 const upcomingRoute = require('../apps/web/app/api/people/occasions/upcoming/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 let count = 0;

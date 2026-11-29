@@ -1,3 +1,4 @@
+import { apiFetch } from './apiTransport';
 /**
  * Plan My Day -- single-item time editing, CLIENT side.
  *
@@ -156,7 +157,7 @@ export async function updatePreviewItemTime(
 ): Promise<UpdatePreviewItemTimeClientResult> {
   let response: Response;
   try {
-    response = await fetch('/api/day-constructor/preview-item', {
+    response = await apiFetch('/api/day-constructor/preview-item', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(buildUpdatePreviewItemTimeRequestBody(window, item, acceptanceToken, candidateStart)),

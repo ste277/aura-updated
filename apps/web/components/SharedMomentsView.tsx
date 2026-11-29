@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '../lib/apiTransport';
 
 import React, { useEffect, useState } from 'react';
 import * as theme from './theme';
@@ -158,7 +159,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
   const loadMoments = async () => {
     setError('');
     try {
-      const res = await fetch('/api/aura-moments');
+      const res = await apiFetch('/api/aura-moments');
       if (!res.ok) throw new Error('Unable to load shared moments.');
       setMoments(await res.json());
     } catch (err) {
@@ -179,7 +180,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
    * effect -- that's what tells Home to refetch, since only then does
    * hasSuccessor flip and the update stop requiring action. */
   const markSeen = (publicToken: string) => {
-    fetch(`/api/aura-moments/${publicToken}/seen`, { method: 'POST' }).catch(() => {});
+    apiFetch(`/api/aura-moments/${publicToken}/seen`, { method: 'POST' }).catch(() => {});
     onSeen?.();
   };
 
@@ -201,7 +202,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
   const handleRevoke = async (moment: SharedMomentRow) => {
     setRevokingId(moment.id);
     try {
-      const res = await fetch(`/api/aura-moments/${moment.publicToken}/revoke`, { method: 'POST' });
+      const res = await apiFetch(`/api/aura-moments/${moment.publicToken}/revoke`, { method: 'POST' });
       if (!res.ok) throw new Error('Unable to revoke this moment.');
       await loadMoments();
     } catch (err) {
@@ -217,7 +218,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
   const handleDelete = async (moment: SharedMomentRow) => {
     setDeletingId(moment.id);
     try {
-      const res = await fetch(`/api/aura-moments/${moment.publicToken}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/aura-moments/${moment.publicToken}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to remove this moment.');
       setMoments((current) => current?.filter((m) => m.id !== moment.id) ?? current);
     } catch (err) {
@@ -433,7 +434,7 @@ function MomentCard({
     setLoadingAlternatives(true);
     setAlternativesError('');
     try {
-      const res = await fetch(`/api/aura-moments/${moment.publicToken}/alternatives`, { method: 'POST' });
+      const res = await apiFetch(`/api/aura-moments/${moment.publicToken}/alternatives`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Unable to find alternatives.');
       setAlternatives(data as AlternativesOutcome);
@@ -455,7 +456,7 @@ function MomentCard({
     setSuggestingIndex(index);
     setAlternativesError('');
     try {
-      const res = await fetch(`/api/aura-moments/${moment.publicToken}/suggest`, {
+      const res = await apiFetch(`/api/aura-moments/${moment.publicToken}/suggest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ index }),
