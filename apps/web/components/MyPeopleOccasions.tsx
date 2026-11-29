@@ -142,7 +142,12 @@ export function SpecialDaysSection({
             <OccasionForm
               key={o.id}
               personId={personId}
-              original={o}
+              // CI-DEBT-14: the form's baseline is the snapshot taken when
+              // "Edit day" was pressed, never the live row. A background
+              // reload that lands while the form is open must not change
+              // what the edit is diffed against, or fields the user did not
+              // touch are re-sent with their pre-reload values.
+              original={editing.occasion}
               allowBirthday
               chartBirthDate={chartBirthDate}
               currentYear={currentYear}
@@ -173,7 +178,7 @@ export function SpecialDaysSection({
                     {onPlanOccasion && o.next && (
                       <TextButton onClick={() => onPlanOccasion(planHandoffForOccasion({ personId, kind: o.kind, date: o.next!.date, daysUntil: o.next!.daysUntil }))}>Plan something</TextButton>
                     )}
-                    <TextButton onClick={() => { setConfirmingDelete(null); setEditing({ kind: 'EDIT', occasion: o }); }}>Edit day</TextButton>
+                    <TextButton onClick={() => { setConfirmingDelete(null); setEditing({ kind: 'EDIT', occasion: Object.freeze({ ...o }) }); }}>Edit day</TextButton>
                     <TextButton onClick={() => setConfirmingDelete(o.id)}>Remove day</TextButton>
                   </div>
                 )}
