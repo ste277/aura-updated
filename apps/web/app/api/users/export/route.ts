@@ -5,15 +5,17 @@ import {
   listAllDailyReflectionsForExport,
   listAllHabitLogsForExport,
   listAllPlannedActivitiesForExport,
+  listAllPeopleGroupsForExport,
   listAllSavedPeopleForExport,
   toPeopleExportPayload,
+  toPeopleGroupsExportPayload,
 } from '../../../../lib/db';
 
 export async function GET(req: NextRequest) {
   const session = getSessionFromRequest(req);
   if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
 
-  const [user, habitLogs, plannedActivities, dailyReflections, people] = await Promise.all([
+  const [user, habitLogs, plannedActivities, dailyReflections, people, groups] = await Promise.all([
     getUserById(session.userId),
     listAllHabitLogsForExport(session.userId),
     listAllPlannedActivitiesForExport(session.userId),
@@ -23,6 +25,9 @@ export async function GET(req: NextRequest) {
     // whether or not My People is switched on (it is the user's own data).
     // Derived natal context is never stored, so never exported.
     listAllSavedPeopleForExport(session.userId),
+    // AURA-MG-01-I1: the user's groups and their members. Owner-scoped;
+    // exported whether or not My Groups is switched on.
+    listAllPeopleGroupsForExport(session.userId),
   ]);
 
   if (!user) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
@@ -50,6 +55,8 @@ export async function GET(req: NextRequest) {
     dailyReflections,
     // R1: ownerUserId omitted at every level (person and nested special day).
     people: toPeopleExportPayload(people),
+    // AURA-MG-01-I1: ownerUserId omitted at every level (group and member).
+    groups: toPeopleGroupsExportPayload(groups),
   };
 
   return new NextResponse(JSON.stringify(payload, null, 2), {
