@@ -106,7 +106,7 @@ Hosted CI: see §6.1.
 **Local DB job on `6e23d2f`:**
 - **91/91 on a freshly migrated database.** Both weekly suites now pass on an IST Sunday.
 - A first sweep on the long-reused local database gave 88/91 and is preserved (`integration-3a5a571/local-db-6e23d2f-reused-db-88of91/`). Its three failures were Day Constructor acceptance persistence, manual goal provenance parity (`SavedPerson_pkey` duplicate) and recomposition error propagation.
-- All three passed on the fresh database, both individually and in the full sweep. This is the known DB-reuse limitation, not the integration.
+- All three passed on the fresh database, both individually and in the full sweep. **Correction (R20, 39268):** two of them are attributable to database reuse. 39268 reproduced the Day Constructor fixture-state failure and the fixed-id `SavedPerson_pkey` collision by repeating them on the same database. The recomposition failure (`remainingDayRecompositionErrorPropagationDb`, checks 1 and 2/3) did **not** recur, and the original log does not record the actual outcome. Its cause is **unverified**; it is not claimed to be the reuse limitation.
 
 **Hosted CI: run 46226378885, attempt 1, on head `6e23d2f`: 9/9 success.** Vercel and Preview Comments also pass. Every job checked out integration `74706b9` (main `3a5a571` + `6e23d2f`), whose tree `c94e4b0` equals the head tree.
 
