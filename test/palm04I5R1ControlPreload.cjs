@@ -59,16 +59,18 @@ const CONTROLS = {
   // the test scope enumerated one level deep again (the 50383 nested-consumer gap)
   'r5-test-enum-shallow': [GATE, 'const testSources: Src[] = collect(testDir, (n) => TEST_EXT.test(n)).filter(', 'const testSources: Src[] = collect(testDir, (n) => TEST_EXT.test(n), false).filter('],
   // the collector itself stops recursing below the first level
-  'r5-collector-shallow': [GATE, '      if (dir) { if (recursive) go(q); }', '      if (dir) { if (recursive && d === baseAbs) go(q); }'],
+  'r5-collector-shallow': [GATE, "      if (e.isDirectory()) { if (recursive) go(q); }", "      if (e.isDirectory()) { if (recursive && d === baseAbs) go(q); }"],
   // the size limit measured in JavaScript characters instead of bytes (the 50383 multibyte gap)
   'r5-size-by-chars': [SCANNER, '  const size = sourceBytes(text, bytes);', '  const size = text.length;'],
   // R6 (50385 / 50386) controls
-  // a directory symlink in a protected scope is silently skipped again (the 50385 link-dir gap)
-  'r6-dir-symlink-skipped': [GATE, "        else { problems.push(`${toRel(ROOT, q)}: symlink to a ${st.isDirectory() ? 'directory' : 'non-regular file'} inside a protected scope (fail closed)`); continue; }", '        else { continue; }'],
-  // a dangling or cyclic symlink is silently skipped
-  'r6-unresolvable-symlink-skipped': [GATE, '        try { st = fs.statSync(q); } catch (err) { problems.push(', '        try { st = fs.statSync(q); } catch (err) { continue; problems.push('],
+  // a symlink in a protected scope is silently skipped (the 50385 link-dir gap) -- retargeted to the R7 policy, same intent
+  'r6-dir-symlink-skipped': [GATE, "      if (e.isSymbolicLink()) { problems.push(`${toRel(ROOT, q)}: symlink inside a protected scope (rejected; never followed or resolved)`); continue; }", "      if (e.isSymbolicLink()) { continue; }"],
+  // a dangling or cyclic symlink is silently skipped -- retargeted to the R7 policy, same intent
+  'r6-unresolvable-symlink-skipped': [GATE, "      if (e.isSymbolicLink()) { problems.push(`${toRel(ROOT, q)}: symlink inside a protected scope (rejected; never followed or resolved)`); continue; }", "      if (e.isSymbolicLink()) { if (!fs.existsSync(q)) continue; problems.push(`${toRel(ROOT, q)}: symlink inside a protected scope (rejected; never followed or resolved)`); continue; }"],
   // malformed JSON accepted by the scanner again (the 50385 public-manifest gap)
   'r6-json-lenient': [SCANNER, '    if (bad !== null) { scan.incomplete.push(', "    if (bad !== null && rel === '') { scan.incomplete.push("],
+  // R7 (50387 / 50388): the R6 regular-file exception restored (links to regular files followed and scanned)
+  'r7-file-link-exception': [GATE, "      if (e.isSymbolicLink()) { problems.push(`${toRel(ROOT, q)}: symlink inside a protected scope (rejected; never followed or resolved)`); continue; }", "      if (e.isSymbolicLink()) { let st: fs.Stats | null = null; try { st = fs.statSync(q); } catch { st = null; } if (st && st.isFile()) { if (accept(e.name)) out.push(readSource(q)); continue; } problems.push(`${toRel(ROOT, q)}: symlink inside a protected scope (rejected; never followed or resolved)`); continue; }"],
   // R3: G6 applies its pattern to the raw text only (no decoding)
   'g6r3-no-decode': [G6, '    if (ISOLATION_PATTERN.test(t) || ISOLATION_PATTERN.test(decodeEscapes(t))) hits.push(rel);', '    if (ISOLATION_PATTERN.test(t)) hits.push(rel);'],
   // R3: G6 exempts the authorized consumer as a whole file instead of the one approved line

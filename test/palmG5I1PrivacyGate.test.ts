@@ -150,10 +150,11 @@ function readSource(abs: string): Src {
   try { disk = fs.statSync(abs).size; } catch { /* an in-memory review fixture has no on-disk size: its UTF-8 size counts */ }
   return { rel: toRel(ROOT, abs), text, bytes: sourceBytes(text, disk) };
 }
-// R6 (50385) symlink policy, applied by this one collector to every protected scope: a symlink to a regular FILE
-// (directly or through a chain of links) is followed and scanned under its own path; ANY other symlink -- to a
-// directory, dangling, cyclic, or otherwise unresolvable -- is a fail-closed scope problem: it is never silently
-// skipped, and the gate fails. (node_modules, .next and .git are outside the scopes and are skipped by name first.)
+// R7 (50387, owner-approved policy) -- applied by this one collector to every protected scope: EVERY symlink is
+// rejected as a fail-closed scope problem, whatever its target (regular file, directory, chain, dangling, cyclic).
+// A link is identified from the directory listing itself (lstat semantics) and is never followed, stat()ed or
+// resolved. Scope problems fail the gate (R4-0). Dependency directories (node_modules, .next, .git) remain outside the
+// scopes and are skipped by name first. A protected scope root that is itself a link is rejected the same way.
 const scopeProblems: string[] = [];
 function collect(baseAbs: string, accept: (name: string) => boolean, recursive = true, problems: string[] = scopeProblems): Src[] {
   const out: Src[] = [];
@@ -162,18 +163,14 @@ function collect(baseAbs: string, accept: (name: string) => boolean, recursive =
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       if (UNIVERSE_SKIP.includes(e.name)) continue;
       const q = path.join(d, e.name);
-      let dir = e.isDirectory(), file = e.isFile();
-      if (e.isSymbolicLink()) {
-        dir = false; file = false;
-        let st: fs.Stats | null = null;
-        try { st = fs.statSync(q); } catch (err) { problems.push(`${toRel(ROOT, q)}: unresolvable symlink (${(err as NodeJS.ErrnoException).code ?? 'error'}: dangling or cyclic)`); continue; }
-        if (st.isFile()) file = true;
-        else { problems.push(`${toRel(ROOT, q)}: symlink to a ${st.isDirectory() ? 'directory' : 'non-regular file'} inside a protected scope (fail closed)`); continue; }
-      }
-      if (dir) { if (recursive) go(q); } else if (file && accept(e.name)) out.push(readSource(q));
+      if (e.isSymbolicLink()) { problems.push(`${toRel(ROOT, q)}: symlink inside a protected scope (rejected; never followed or resolved)`); continue; }
+      if (e.isDirectory()) { if (recursive) go(q); } else if (e.isFile() && accept(e.name)) out.push(readSource(q));
     }
   };
-  if (fs.existsSync(baseAbs)) go(baseAbs);
+  let base: fs.Stats | null = null;
+  try { base = fs.lstatSync(baseAbs); } catch { base = null; }
+  if (base && base.isSymbolicLink()) problems.push(`${toRel(ROOT, baseAbs) || '.'}: protected scope root is a symlink (rejected; never followed)`);
+  else if (base && base.isDirectory()) go(baseAbs);
   return out.sort((a, b) => (a.rel < b.rel ? -1 : 1));
 }
 // The scanner's file universe (a superset of the gate's former walk): every text source and JSON file under apps/ and
@@ -572,9 +569,11 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     const files = ['a.ts', 'd1/b.ts', 'd1/d2/c.tsx', 'd1/d2/d3/d4/e.mts', 'd1/d2/d3/d4/f.cjs', 'node_modules/x.ts', '.git/y.ts', 'd1/data.json', 'd1/notes.md'];
     for (const f of files) { fs.mkdirSync(path.join(tmp, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(tmp, f), 'export const x = 1;\n'); }
     fs.symlinkSync(path.join(tmp, 'a.ts'), path.join(tmp, 'd1', 'linked.ts'));
-    const got = collect(tmp, (n) => TEST_EXT.test(n)).map((f) => path.relative(tmp, path.join(ROOT, f.rel)).split(path.sep).join('/')).sort();
-    check('R5-T. enumeration: the scope collector finds sources at every directory depth (1-5), follows symlinked files, and skips node_modules/.git and non-source files', JSON.stringify(got) === JSON.stringify(['a.ts', 'd1/b.ts', 'd1/d2/c.tsx', 'd1/d2/d3/d4/e.mts', 'd1/d2/d3/d4/f.cjs', 'd1/linked.ts'].sort()));
-    if (JSON.stringify(got) !== JSON.stringify(['a.ts', 'd1/b.ts', 'd1/d2/c.tsx', 'd1/d2/d3/d4/e.mts', 'd1/d2/d3/d4/f.cjs', 'd1/linked.ts'].sort())) console.log('  enumerated:', got);
+    const enumProblems: string[] = [];
+    const got = collect(tmp, (n) => TEST_EXT.test(n), true, enumProblems).map((f) => path.relative(tmp, path.join(ROOT, f.rel)).split(path.sep).join('/')).sort();
+    const wantEnum = ['a.ts', 'd1/b.ts', 'd1/d2/c.tsx', 'd1/d2/d3/d4/e.mts', 'd1/d2/d3/d4/f.cjs'].sort();
+    check('R5-T. enumeration: the scope collector finds sources at every directory depth (1-5), reports the symlinked file as a scope problem (R7: never followed), and skips node_modules/.git and non-source files', JSON.stringify(got) === JSON.stringify(wantEnum) && enumProblems.length === 1 && enumProblems[0].startsWith(`${toRel(ROOT, path.join(tmp, 'd1', 'linked.ts'))}: `));
+    if (JSON.stringify(got) !== JSON.stringify(wantEnum)) console.log('  enumerated:', got, enumProblems);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   check('R5-T. the real test scope includes nested test infrastructure (test/support, test/fixtures)', testSources.some((f) => f.rel === 'test/support/palmImportIsolation.ts') && testSources.some((f) => f.rel.startsWith('test/fixtures/')) && !testSources.some((f) => f.rel === GATE_REL));
 
@@ -631,48 +630,42 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
 }
 // ============================================================ R6. D6-I1-R6 (50386): symlink policy and strict JSON
 {
-  // ---- R6-L: the collector's symlink policy, exercised on a real temporary tree
-  /** Independent of the collector: every symlink find(1) lists (outside node_modules/.next/.git) must be either a
-   *  followed-and-scanned link to a regular file or a reported scope problem -- never silently omitted. */
-  const unaccountedLinks = (rootAbs: string, scannedAbs: Set<string>, problems: string[], accept: (n: string) => boolean): string[] => {
+  // ---- R7-L (50388): EVERY symlink in a protected scope is rejected; exercised on a real temporary tree
+  /** Independent of the collector: every symlink find(1) lists (outside node_modules/.next/.git) must be a reported
+   *  scope problem -- never followed, never silently omitted. */
+  const unaccountedLinks = (rootAbs: string, problems: string[]): string[] => {
     const fr = spawnSync('find', ['.', '(', '-name', 'node_modules', '-o', '-name', '.next', '-o', '-name', '.git', ')', '-prune', '-o', '-type', 'l', '-print'], { cwd: rootAbs, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     if (fr.status !== 0) return ['find failed'];
-    const out: string[] = [];
-    for (const p of fr.stdout.split('\n').filter(Boolean)) {
-      const abs = path.join(rootAbs, p);
-      let st: fs.Stats | null = null;
-      try { st = fs.statSync(abs); } catch { st = null; }
-      const rel = toRel(ROOT, abs);
-      const reported = problems.some((x) => x.startsWith(`${rel}: `));
-      if (st && st.isFile()) { if (accept(path.basename(p)) && !scannedAbs.has(abs)) out.push(`${p}: file link not scanned`); }
-      else if (!reported) out.push(`${p}: ${st ? 'directory/non-file' : 'unresolvable'} link not reported`);
-    }
-    return out;
+    return fr.stdout.split('\n').filter(Boolean).filter((p) => !problems.some((x) => x.startsWith(`${toRel(ROOT, path.join(rootAbs, p))}: `))).map((p) => `${p}: link not reported`);
   };
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'palm-r6-links-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'palm-r7-links-'));
   try {
     const w = (rel: string, text = 'export const x = 1;\n') => { fs.mkdirSync(path.join(tmp, path.dirname(rel)), { recursive: true }); fs.writeFileSync(path.join(tmp, rel), text); };
     const ln = (target: string, rel: string) => { fs.mkdirSync(path.join(tmp, path.dirname(rel)), { recursive: true }); fs.symlinkSync(target, path.join(tmp, rel)); };
-    w('a.ts'); w('real/leaf.ts', "import '../e1/src/reading';\n");
-    ln('a.ts', 'fileLink.ts'); ln('fileLink.ts', 'chained.ts'); // a file link, and a chain of links ending at a file
+    w('a.ts'); w('real/leaf.ts', "import '../e1/src/reading';\n"); w('sub/deeper/ordinary.mts'); w('e1internal/helper.ts', "import '../src/reading';\n");
+    ln('a.ts', 'fileLink.ts'); ln('fileLink.ts', 'chained.ts'); ln('../e1internal/helper.ts', 'sub/fileLinkOut.ts'); // regular-file links (the 50387 shape), direct and chained
     ln('real', 'dirLink'); ln('../real', 'deeper/nestedDirLink'); ln('dirLink', 'chainDir'); // directory, nested, chained-to-directory
     ln('missing.ts', 'dangling.ts'); ln('loopB', 'loopA'); ln('loopA', 'loopB'); // dangling, cyclic
-    ln('real', 'node_modules'); // outside the scopes by name
+    ln('real', 'node_modules'); // a dependency directory: out of scope by name (approved exclusion)
     const problems: string[] = [];
     const got = collect(tmp, (n) => TEST_EXT.test(n), true, problems);
     const rels = got.map((f) => path.relative(tmp, path.join(ROOT, f.rel)).split(path.sep).join('/')).sort();
     const flagged = problems.map((x) => path.relative(tmp, path.join(ROOT, x.slice(0, x.indexOf(': ')))).split(path.sep).join('/')).sort();
-    const wantScanned = ['a.ts', 'chained.ts', 'fileLink.ts', 'real/leaf.ts'];
-    const wantFlagged = ['chainDir', 'dangling.ts', 'deeper/nestedDirLink', 'dirLink', 'loopA', 'loopB'];
-    check('R6-L. symlink policy: links to regular files (direct and chained) are followed and scanned; directory, nested, chained-to-directory, dangling and cyclic links are reported as fail-closed scope problems; node_modules is out of scope by name', JSON.stringify(rels) === JSON.stringify(wantScanned) && JSON.stringify(flagged) === JSON.stringify(wantFlagged));
+    const wantScanned = ['a.ts', 'e1internal/helper.ts', 'real/leaf.ts', 'sub/deeper/ordinary.mts'];
+    const wantFlagged = ['chainDir', 'chained.ts', 'dangling.ts', 'deeper/nestedDirLink', 'dirLink', 'fileLink.ts', 'loopA', 'loopB', 'sub/fileLinkOut.ts'];
+    check('R7-L. symlink policy: EVERY link is rejected -- regular-file (direct, chained, pointing elsewhere), directory, nested, chained-to-directory, dangling and cyclic; node_modules stays out of scope by name', JSON.stringify(flagged) === JSON.stringify(wantFlagged));
+    check('R7-L. positive: ordinary files and directories at every depth are still enumerated and scanned, and nothing is read through a link', JSON.stringify(rels) === JSON.stringify(wantScanned));
     if (JSON.stringify(rels) !== JSON.stringify(wantScanned) || JSON.stringify(flagged) !== JSON.stringify(wantFlagged)) console.log('  scanned:', rels, 'flagged:', flagged);
-    check('R6-L. the leaf behind a directory link is NOT scanned through the link (it is a reported problem instead)', !rels.includes('dirLink/leaf.ts') && flagged.includes('dirLink'));
-    const scannedTmp = new Set(got.map((f) => path.join(ROOT, f.rel)));
-    check('R6-COV. independent symlink verification (find -type l) accounts for every link in the temporary tree, and catches an omission when a reported problem is withheld', unaccountedLinks(tmp, scannedTmp, problems, (n) => TEST_EXT.test(n)).length === 0 && unaccountedLinks(tmp, scannedTmp, problems.filter((x) => !x.includes('dirLink')), (n) => TEST_EXT.test(n)).some((x) => x.startsWith('./dirLink')));
+    check('R7-L. links are rejected without being resolved: every scope problem names the link itself, never its target', problems.every((x) => /: symlink inside a protected scope \(rejected; never followed or resolved\)$/.test(x)));
+    const linkedRoot = path.join(tmp, 'linkedScope');
+    fs.symlinkSync(path.join(tmp, 'real'), linkedRoot);
+    const rootProblems: string[] = [];
+    check('R7-L. a protected scope root that is itself a link is rejected and not entered', collect(linkedRoot, (n) => TEST_EXT.test(n), true, rootProblems).length === 0 && rootProblems.length === 1 && /protected scope root is a symlink/.test(rootProblems[0]));
+    fs.unlinkSync(linkedRoot);
+    check('R7-COV. independent link verification (find -type l) accounts for every link in the temporary tree, and catches an omission when a reported link (file or directory) is withheld', unaccountedLinks(tmp, problems).length === 0 && unaccountedLinks(tmp, problems.filter((x) => !x.includes('fileLink.ts'))).some((x) => x.startsWith('./fileLink.ts')) && unaccountedLinks(tmp, problems.filter((x) => !x.includes('dirLink'))).some((x) => x.startsWith('./dirLink')));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-  const realScannedAbs = new Set([...realSources, ...testSources, ...realManifests].map((f) => path.join(ROOT, f.rel)));
-  const realUnaccounted = unaccountedLinks(ROOT, realScannedAbs, scopeProblems, (n) => UNIVERSE_EXT.test(n) || MANIFEST_NAME.test(n));
-  check(`R6-L. the real protected scopes: ${scopeProblems.length} scope problem(s), and every symlink find(1) lists is accounted for (the gate verdict R4-0 includes scope problems)`, scopeProblems.length === 0 && realUnaccounted.length === 0);
+  const realUnaccounted = unaccountedLinks(ROOT, scopeProblems);
+  check(`R7-L. the real protected scopes: ${scopeProblems.length} scope problem(s), and every symlink find(1) lists is reported (the gate verdict R4-0 includes scope problems)`, scopeProblems.length === 0 && realUnaccounted.length === 0);
   if (scopeProblems.length || realUnaccounted.length) console.log('  scope:', [...scopeProblems, ...realUnaccounted].slice(0, 10));
 
   // ---- R6-J: every in-scope JSON file is parsed strictly by the authoritative scanner
