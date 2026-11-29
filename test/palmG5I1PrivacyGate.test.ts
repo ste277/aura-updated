@@ -23,6 +23,50 @@ const WEB = path.join(ROOT, 'apps/web');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/([^:'"`])\/\/[^\n'"`]*$/gm, '$1');
 
+// ============================================================ P. D6-I1-R8 (50389) PREFLIGHT -- before ANY traversal or content read
+// The protected scopes are validated before every other check in this file (the A-section feature checks included):
+//   1. each protected scope root (apps, packages, test) must be a real directory -- a symlinked root is rejected
+//      from its own lstat, without being listed, read or followed;
+//   2. no symlink anywhere in the repository's protected scopes (directory LISTING only, lstat semantics; no file is
+//      read and nothing is followed);
+//   3. directory names never exempt tracked code: a Git-indexed file inside an excluded directory (node_modules,
+//      .next, .git) is rejected. Untracked dependency installs stay excluded. An unavailable index fails closed.
+// Any preflight problem fails the gate immediately, before anything else is inspected.
+const PROTECTED_ROOTS = ['apps', 'packages', 'test'];
+const indexedForCoverageRef: { fn: (cached: string[], others: string[]) => string[] } = { fn: () => [] }; // R5-COV's tracked/untracked filter (tested in R8-COV)
+let preflightOrder = -1; // checks already run when preflight ran on the real repository root (must be 0)
+function preflight(rootAbs: string, indexed: string[] | null): string[] {
+  if (rootAbs === ROOT) preflightOrder = passed + failed;
+  const problems: string[] = [];
+  const rel = (abs: string) => path.relative(rootAbs, abs).split(path.sep).join('/');
+  for (const r of PROTECTED_ROOTS) {
+    let st: fs.Stats | null = null;
+    try { st = fs.lstatSync(path.join(rootAbs, r)); } catch { st = null; }
+    if (!st) problems.push(`${r}: protected scope root is missing`);
+    else if (st.isSymbolicLink()) problems.push(`${r}: protected scope root is a symlink (rejected before traversal)`);
+    else if (!st.isDirectory()) problems.push(`${r}: protected scope root is not a directory`);
+  }
+  if (problems.length) return problems; // nothing below an invalid root is ever listed
+  const go = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (UNIVERSE_SKIP.includes(e.name)) continue;
+      const q = path.join(d, e.name);
+      if (e.isSymbolicLink()) problems.push(`${rel(q)}: symlink inside a protected scope (rejected before any content inspection)`);
+      else if (e.isDirectory()) go(q);
+    }
+  };
+  go(rootAbs);
+  if (indexed === null) problems.push('git index unavailable: tracked files inside excluded directories cannot be verified (fail closed)');
+  else for (const p of indexed) if (p.split('/').slice(0, -1).some((seg) => UNIVERSE_SKIP.includes(seg))) problems.push(`${p}: Git-indexed file inside an excluded directory (rejected: directory names never exempt tracked code)`);
+  return problems;
+}
+const gitIndexed = (rootAbs: string): string[] | null => { const g = spawnSync('git', ['ls-files', '-z', '--cached'], { cwd: rootAbs, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }); return g.status === 0 ? g.stdout.split('\0').filter(Boolean) : null; };
+{
+  const problems = preflight(ROOT, gitIndexed(ROOT));
+  check('P0. preflight: every protected scope root is a real directory, no symlink exists in the protected scopes, and no Git-indexed file hides in an excluded directory -- validated before any traversal or content read', problems.length === 0);
+  if (problems.length) { console.log('  preflight:', problems.slice(0, 20)); console.log(`\n${passed} passed, ${failed} failed (stopped at preflight)`); process.exit(1); }
+}
+
 const LIB_DIR = 'apps/web/lib/palm-analysis';
 const UI_DIR = 'apps/web/components/palm-scan';
 const listTs = (rel: string) => fs.readdirSync(path.join(ROOT, rel)).filter((f) => /\.(ts|tsx)$/.test(f)).map((f) => `${rel}/${f}`);
@@ -597,8 +641,13 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   const skipped = (rel: string) => rel.split('/').some((p) => UNIVERSE_SKIP.includes(p));
   const fr = spawnSync('find', ['.', '(', '-name', 'node_modules', '-o', '-name', '.next', '-o', '-name', '.git', ')', '-prune', '-o', '-type', 'f', '-print'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   const found = fr.status === 0 ? fr.stdout.split('\n').filter(Boolean).map((p) => p.replace(/^\.\//, '')).filter(inScope) : [];
-  const gr = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-  const indexed = gr.status === 0 ? gr.stdout.split('\0').filter(Boolean).filter((p) => inScope(p) && !skipped(p) && fs.existsSync(path.join(ROOT, p))) : [];
+  // R8: TRACKED entries are never dropped for an excluded directory name (only untracked dependency installs are)
+  indexedForCoverageRef.fn = (cached: string[], others: string[]) => [...cached.filter((p) => inScope(p)), ...others.filter((p) => inScope(p) && !skipped(p))];
+  const indexedForCoverage = indexedForCoverageRef.fn;
+  const gc = spawnSync('git', ['ls-files', '-z', '--cached'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const go2 = spawnSync('git', ['ls-files', '-z', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const gr = { status: gc.status === 0 && go2.status === 0 ? 0 : 1 };
+  const indexed = gr.status === 0 ? indexedForCoverage(gc.stdout.split('\0').filter(Boolean), go2.stdout.split('\0').filter(Boolean)).filter((p) => fs.existsSync(path.join(ROOT, p))) : [];
   const missing = [...new Set([...found, ...indexed])].filter((p) => !scanned.has(p));
   check(`R5-COV. independent enumeration: every in-scope file listed by find (${found.length}) and by the git index (${indexed.length || 'unavailable'}) is scanned -- apps/, packages/, every depth of test/ and every manifest`, fr.status === 0 && found.length > 600 && found.some((p) => p.startsWith('test/support/')) && missing.length === 0);
   if (missing.length) console.log('  not scanned:', missing.slice(0, 10));
@@ -693,6 +742,59 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   const bigJson = `{"k": "${'a'.repeat(LIMITS.maxFileBytes)}",}`;
   const bigScan = scanFile('apps/web/public/r6-big.json', bigJson);
   check('R6-J. the byte limit is still enforced first: an oversized (and malformed) JSON file is rejected on size, before any JSON parse', bigScan.incomplete.length === 1 && bigScan.incomplete[0].startsWith(`file larger than ${LIMITS.maxFileBytes} bytes`) && bigScan.sf === null);
+}
+// ============================================================ R8. D6-I1-R8 (50390): preflight and excluded-directory policy
+{
+  check('R8-P. the preflight ran on the real repository root before any other check (it is the first check of this suite)', preflightOrder === 0);
+  // a temporary protected tree: apps/, packages/, test/ with ordinary files
+  const mkTree = () => { const t = fs.mkdtempSync(path.join(os.tmpdir(), 'palm-r8-')); for (const f of ['apps/web/lib/ok.ts', 'packages/p/index.mjs', 'test/t.test.ts']) { fs.mkdirSync(path.join(t, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(t, f), 'export const x = 1;\n'); } return t; };
+  // instrument every file-system entry point the preflight could use, counting accesses below a path
+  const spyAccesses = <T>(below: string, fn: () => T): { result: T; accesses: number; reads: number } => {
+    const names = ['readdirSync', 'readFileSync', 'statSync', 'opendirSync', 'existsSync', 'realpathSync', 'accessSync'] as const;
+    const orig: Record<string, any> = {};
+    const rfs = require('fs'); // the module object itself (the namespace import forwards to it)
+    let accesses = 0, reads = 0;
+    for (const n of names) { orig[n] = rfs[n]; rfs[n] = function (p: any, ...a: any[]) { const s2 = String(p); if (s2 === below || s2.startsWith(below + path.sep)) accesses++; if (n === 'readFileSync') reads++; return orig[n].call(this, p, ...a); }; }
+    try { return { result: fn(), accesses, reads }; } finally { for (const n of names) rfs[n] = orig[n]; }
+  };
+  const t1 = mkTree();
+  try {
+    // 1. the protected root `apps` replaced by a directory symlink (the 50389 root witness): zero traversal below it
+    const backing = path.join(t1, 'backing-apps');
+    fs.renameSync(path.join(t1, 'apps'), backing);
+    fs.symlinkSync(backing, path.join(t1, 'apps'));
+    const r1 = spyAccesses(path.join(t1, 'apps'), () => preflight(t1, []));
+    const r1b = spyAccesses(backing, () => preflight(t1, []));
+    check('R8-P. a symlinked protected root (apps -> elsewhere) is rejected from its own lstat with ZERO listing, read or stat below the link or its target, and preflight reads no file at all', r1.result.some((x) => x === 'apps: protected scope root is a symlink (rejected before traversal)') && r1.accesses === 0 && r1b.accesses === 0 && r1.reads === 0);
+    fs.unlinkSync(path.join(t1, 'apps'));
+    fs.renameSync(backing, path.join(t1, 'apps'));
+    // 2. a nested link inside a protected scope: reported from the listing, not followed, nothing read
+    fs.symlinkSync(path.join(t1, 'packages'), path.join(t1, 'apps/web/lib/linked'));
+    const r2 = spyAccesses(path.join(t1, 'apps/web/lib/linked'), () => preflight(t1, []));
+    check('R8-P. a link inside a protected scope is rejected by the preflight from the directory listing (not followed, nothing read)', r2.result.some((x) => x.startsWith('apps/web/lib/linked: symlink inside a protected scope')) && r2.accesses === 0 && r2.reads === 0);
+    fs.unlinkSync(path.join(t1, 'apps/web/lib/linked'));
+    check('R8-P. positive: a tree of ordinary files and directories passes the preflight', preflight(t1, ['apps/web/lib/ok.ts', 'packages/p/index.mjs', 'test/t.test.ts']).length === 0);
+    // 3. directory names never exempt tracked code (the 50389 bridge), with a REAL git index
+    const bridge = 'apps/web/lib/node_modules/r8-bridge/index.js';
+    fs.mkdirSync(path.join(t1, path.dirname(bridge)), { recursive: true });
+    fs.writeFileSync(path.join(t1, bridge), "module.exports = require('../../../../../packages/palm-reading-engine/e1/src/reading');\n");
+    fs.mkdirSync(path.join(t1, 'apps/web/.next/server'), { recursive: true });
+    fs.writeFileSync(path.join(t1, 'apps/web/.next/server/chunk.js'), 'module.exports = 1;\n');
+    const git = (...a: string[]) => spawnSync('git', a, { cwd: t1, encoding: 'utf8' });
+    git('init', '-q');
+    git('add', '--', 'apps/web/lib/ok.ts', 'packages/p/index.mjs', 'test/t.test.ts');
+    const untracked = preflight(t1, gitIndexed(t1));
+    check('R8-X. positive: untracked dependency/generated content under node_modules and .next stays excluded (legitimate installs and build output)', gitIndexed(t1) !== null && untracked.length === 0);
+    git('add', '-f', '--', bridge);
+    git('add', '-f', '--', 'apps/web/.next/server/chunk.js');
+    const tracked = preflight(t1, gitIndexed(t1));
+    check('R8-X. a Git-indexed application file inside node_modules (the 50389 bridge) and one inside .next are rejected: directory names never exempt tracked code', tracked.some((x) => x.startsWith(`${bridge}: Git-indexed file inside an excluded directory`)) && tracked.some((x) => x.startsWith('apps/web/.next/server/chunk.js: Git-indexed file inside an excluded directory')) && tracked.length === 2);
+    check('R8-X. an unavailable Git index fails closed', preflight(t1, null).some((x) => x.startsWith('git index unavailable')));
+  } finally { fs.rmSync(t1, { recursive: true, force: true }); }
+  // 4. the independent enumeration no longer drops tracked entries for an excluded directory name
+  const hidden = 'apps/web/lib/node_modules/r8-bridge/index.js';
+  const cov = indexedForCoverageRef.fn([hidden, 'apps/web/lib/ok.ts'], [hidden.replace('r8-bridge', 'installed-pkg'), 'apps/web/lib/new.ts']);
+  check('R8-COV. the independent git enumeration (R5-COV) keeps every TRACKED entry regardless of directory name (so a hidden tracked file is reported as not scanned); only untracked dependency installs are skipped', cov.includes(hidden) && cov.includes('apps/web/lib/ok.ts') && cov.includes('apps/web/lib/new.ts') && !cov.some((p) => p.includes('installed-pkg')) && (gitIndexed(ROOT) ?? ['x/node_modules/y']).every((p) => !p.split('/').slice(0, -1).some((seg) => UNIVERSE_SKIP.includes(seg))));
 }
 check('B3. @mediapipe/tasks-vision is imported in exactly one module, lazily (dynamic import)', JSON.stringify(importersOf(/(from|import\(|require\()\s*['"]@mediapipe\/tasks-vision['"]/)) === JSON.stringify([`${LIB_DIR}/mediapipeDetector.ts`]) && /await import\('@mediapipe\/tasks-vision'\)/.test(read(`${LIB_DIR}/mediapipeDetector.ts`)) && !/^import .*@mediapipe/m.test(read(`${LIB_DIR}/mediapipeDetector.ts`)));
 check('B4. the build exclusion still swaps exactly components/PalmistryView (which roots the whole image-input subtree)', (() => { const { PALMISTRY_VIEW_REQUEST } = require('../apps/web/palmistry-build-exclusion'); return PALMISTRY_VIEW_REQUEST.test('../components/PalmistryView') && !PALMISTRY_VIEW_REQUEST.test('./palm-scan/PalmImageInput'); })());
