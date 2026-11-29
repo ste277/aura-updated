@@ -31,7 +31,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { Device, WEB, addUser, check, clearQueueDb, closeAllTabs, finish, idbFault, logsOf, openTab, payload, queueDump, resetStore, storage } from './rel04AccountIsolationHarness';
-import { collidingTitles } from './rel04R20Collisions';
+import { collidingTitles, canonOf as canonOfEntry } from './rel04R20Collisions';
 
 const ts = require(require.resolve('typescript', { paths: [WEB] }));
 const Module = require('module');
@@ -143,7 +143,7 @@ async function main() {
   const make = (t: string) => ({ activityTitle: t });
   const pair = collidingTitles(identity, make, 2);
   const triple = collidingTitles(identity, make, 3);
-  const canonOf = (t: string) => identity.canonicalContent(make(t));
+  const canonOf = (t: string) => canonOfEntry(identity, make(t));
   console.log('COLLISIONS ' + JSON.stringify({ pair, triple: { titles: triple.titles, fp: triple.fp } }));
   check('C the search found DISTINCT canonical entries sharing one R20 fingerprint (a pair and a triple)', new Set(pair.titles.map(canonOf)).size === 2 && new Set(pair.titles.map((t) => identity.fingerprint(canonOf(t)))).size === 1 && new Set(triple.titles.map(canonOf)).size === 3 && new Set(triple.titles.map((t) => identity.fingerprint(canonOf(t)))).size === 1);
   {
@@ -228,14 +228,14 @@ async function main() {
   // ================================================================ negative controls
   {
     const [x, y] = pair.titles;
-    const N17 = mutant('N17-fingerprint-identity', [['      for (const x of pending) unattributed(`retired:${src.key}#${x.fp}.${buckets.get(x.fp)!.indexOf(x.canon)}`, x.intent, 0, x.candidates);', '      for (const x of pending) unattributed(`retired:${src.key}#${x.fp}`, x.intent, 0, x.candidates);']]);
+    const N17 = mutant('N17-fingerprint-identity', [['      for (const x of pending) if (x.canon !== null) unattributed(`retired:${src.key}#${x.fp}.${buckets.get(x.fp)!.indexOf(x.canon)}`, x.intent, 0, x.candidates);', '      for (const x of pending) if (x.canon !== null) unattributed(`retired:${src.key}#${x.fp}`, x.intent, 0, x.candidates);']]);
     const n17 = [await evaluate(N17, [make(x), make(y)], 'n17', [x, y]), await evaluate(N17, [make(y), make(x)], 'n17', [x, y])];
     console.log('N17 ' + JSON.stringify(n17.map((o) => ({ items: o.items, withheld: o.withheld, posts: o.posts }))));
     check('N17 treating the fingerprint as identity (the R19 rule) is detected: a colliding intent disappears and a matching Save is sent in one order', n17.every((o) => o.items.length === 1) && n17.some((o) => o.posts > 0));
     const N18 = mutant('N18-insertion-rank', [['      for (const b of buckets.values()) b.sort();\n', '']]);
     const n18 = [await evaluate(N18, [make(x), make(y)], 'n18'), await evaluate(N18, [make(y), make(x)], 'n18')];
     check('N18 ranking colliding entries by insertion order is detected: the decision differs between orders', !sameDecision(n18));
-    const N19 = mutant('N19-one-payload-per-id', [['for (const x of src.intents ?? []) if (x.crid === crid && x.payload !== null) payloads.add(x.payload); if (!src.intents && src.payloads?.[crid]) payloads.add(src.payloads[crid]);', 'if (src.payloads?.[crid]) payloads.add(src.payloads[crid]);']]);
+    const N19 = mutant('N19-one-payload-per-id', [['          for (const x of src.intents) if (x.crid === crid) { if (x.payload === null) incomplete = true; else payloads.add(x.payload); }', '          if (src.payloads?.[crid]) payloads.add(src.payloads[crid]);']] /* R21: re-pointed */);
     await fresh();
     const s = await tab(N19);
     const b1 = { ...payload('Discard body one', 'disc-r20'), ownerUserId: A, tempId: 't1' };
@@ -248,8 +248,8 @@ async function main() {
   // ================================================================ source pins
   {
     const q = src('offlineHabitQueue.ts');
-    check('source: evidence identity is canonical content; the fingerprint only indexes a bucket; distinct contents are ranked by sorted canonical order', /canon: string/.test(q) && /buckets\.get\(x\.fp\)!\.indexOf\(x\.canon\)/.test(q) && /for \(const b of buckets\.values\(\)\) b\.sort\(\);/.test(q) && !/#\$\{x\.fp\}`/.test(q));
-    check('source: discard collects every entry\'s own payload (never one per id)', /for \(const x of src\.intents \?\? \[\]\) if \(x\.crid === crid && x\.payload !== null\) payloads\.add\(x\.payload\)/.test(q));
+    check('source: evidence identity is canonical content; the fingerprint only indexes a bucket; distinct contents are ranked by sorted canonical order', /canon: string \| null/.test(q) && /buckets\.get\(x\.fp\)!\.indexOf\(x\.canon\)/.test(q) && /for \(const b of buckets\.values\(\)\) b\.sort\(\);/.test(q) && !/#\$\{x\.fp\}`/.test(q));
+    check('source: discard collects every entry\'s own payload (never one per id)', /for \(const x of src\.intents\) if \(x\.crid === crid\) \{ if \(x\.payload === null\) incomplete = true; else payloads\.add\(x\.payload\); \}/.test(q) /* R21 */);
   }
   finish();
 }

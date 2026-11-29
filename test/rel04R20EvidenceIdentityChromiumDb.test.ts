@@ -29,12 +29,12 @@ const auth = require(path.join(WEB, 'lib', 'auth'));
 const identity = (() => {
   const ts = require(require.resolve('typescript', { paths: [WEB] }));
   const lib = fs.readFileSync(path.join(WEB, 'lib', 'offlineHabitQueue.ts'), 'utf8');
-  const from = lib.indexOf('function canonicalContent('), to = lib.indexOf('/** R20: test seam');
+  const from = lib.indexOf('export const CANONICAL_LIMITS'), to = lib.indexOf('/** R20: test seam'); /* R21: incl. the limits */
   if (from < 0 || to < from) throw new Error('R20 identity functions not found in lib/offlineHabitQueue.ts');
-  const js = ts.transpileModule(lib.slice(from, to) + '\nmodule.exports = { canonicalContent, fingerprint };', { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const js = ts.transpileModule(lib.slice(from, to).replace(/^export /gm, '') + '\nmodule.exports = { canonicalContent, fingerprint };', { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   const m: any = { exports: {} }; new Function('module', 'exports', js)(m, m.exports); return m.exports;
 })();
-const { collidingTitles } = require('./rel04R20Collisions');
+const { collidingTitles, canonOf } = require('./rel04R20Collisions');
 const perms = <T,>(xs: T[]): T[][] => xs.length <= 1 ? [xs] : xs.flatMap((x, i) => perms([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
 let passed = 0, failed = 0;
 function check(label: string, ok: boolean) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}`); }
@@ -161,7 +161,7 @@ async function main() {
     const make = (t: string) => ({ activityTitle: t });
     const pair: string[] = collidingTitles(identity, make, 2).titles;
     const triple: string[] = collidingTitles(identity, make, 3).titles;
-    const fpOf = (t: string) => identity.fingerprint(identity.canonicalContent(make(t)));
+    const fpOf = (t: string) => identity.fingerprint(canonOf(identity, make(t)));
     console.log('R20-collisions ' + JSON.stringify({ pair, pairFp: pair.map(fpOf), triple, tripleFp: triple.map(fpOf) }));
     check('C setup: the pair and the triple are distinct entries sharing one R20 fingerprint each', new Set(pair.map(fpOf)).size === 1 && new Set(triple.map(fpOf)).size === 1 && new Set(pair).size === 2 && new Set(triple).size === 3);
 

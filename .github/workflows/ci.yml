@@ -1094,6 +1094,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R20EvidenceIdentity.test.ts
+      - name: Run REL-04 R21 conservative evidence test (jsdom; bounded canonicalization, uncomparable entries never deduplicated, complete-evidence discard, 39274 witnesses, negative controls N20-N22)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R21ConservativeEvidence.test.ts
       - name: Run REL-04 R3-head (b323d2a) reproduction test
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
@@ -1359,6 +1363,10 @@ jobs:
         env:
           REL04_SKIP_BUILD: '1'
         run: npx ts-node test/rel04R20EvidenceIdentityChromiumDb.test.ts
+      - name: Run REL-04 R21 conservative evidence test (production build, real Chromium, PostgreSQL; deeply nested retired entries in every order, identical deep copies, unrelated Save)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R21ConservativeEvidenceChromiumDb.test.ts
   web-build:
     name: Next.js production build
     runs-on: ubuntu-latest

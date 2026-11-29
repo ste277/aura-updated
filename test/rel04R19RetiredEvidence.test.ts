@@ -157,7 +157,7 @@ async function main() {
 
   // ================================================================ negative controls: restore each original defect
   {
-    const collapse = mutant('N14-collapse-per-storage-key', 'q', [['      for (const x of pending) unattributed(`retired:${src.key}#${x.fp}.${buckets.get(x.fp)!.indexOf(x.canon)}`, x.intent, 0, x.candidates);', '      for (const x of pending) unattributed(`retired:${src.key}`, x.intent, 0, x.candidates);']] /* R20: re-pointed at the R20 line */);
+    const collapse = mutant('N14-collapse-per-storage-key', 'q', [['      for (const x of pending) if (x.canon !== null) unattributed(`retired:${src.key}#${x.fp}.${buckets.get(x.fp)!.indexOf(x.canon)}`, x.intent, 0, x.candidates);', '      for (const x of pending) unattributed(`retired:${src.key}`, x.intent, 0, x.candidates);']] /* R20/R21: re-pointed */);
     await fresh();
     const s = await tab(collapse);
     await committedElsewhere(s, 'n14');
