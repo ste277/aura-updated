@@ -11,6 +11,7 @@ const ROOT = path.join(__dirname, '..');
 const CAMERA = path.join(ROOT, 'apps/web/lib/palm-analysis/camera.ts');
 const READING = path.join(ROOT, 'packages/palm-reading-engine/e1/src/reading.ts');
 const GATE = path.join(ROOT, 'test/palmG5I1PrivacyGate.test.ts');
+const SCANNER = path.join(ROOT, 'test/support/palmImportIsolation.ts');
 const G6 = path.join(ROOT, 'packages/palm-reading-engine/prototype/test/isolation.test.mjs');
 const UI = path.join(ROOT, 'apps/web/components/palm-scan/PalmImageInput.tsx');
 // The first three are the independent reviewer's 50362 controls, verbatim.
@@ -19,17 +20,41 @@ const CONTROLS = {
   'nonvideo-disabled': [CAMERA, "tracks.some((t) => t.kind !== 'video')", "(false && tracks.some((t) => t.kind !== 'video'))"],
   'automatic-start': [UI, 'const unsubscribeCamera = cam.subscribe(setCamera);', "const unsubscribeCamera = cam.subscribe(setCamera); if (cam.support() === 'available') void cam.start();"],
   'preview-failure-ignored': [CAMERA, '(p as Promise<void>).then(undefined, failed);', '(p as Promise<void>).then(undefined, () => undefined);'],
-  // D6-I1-R1/R2/R3 guard controls -- retargeted to the R3 occurrence scanner (same intent as before). A control may
-  // patch several sites: [[file, from, to], ...].
-  // R1 (50369 F2): side-effect imports no longer recognised (AST import without a clause, and the scanner union)
+  // D6-I1-R1/R2/R3 guard controls -- retargeted to the R4 authoritative scanner (test/support/palmImportIsolation.ts),
+  // same intent as before. A control may patch several sites: [[file, from, to], ...].
+  // R1 (50369 F2): side-effect imports no longer recognised (AST import without a clause, and the pre-processor union)
   'd6r1-textual-only-scan': [
-    [GATE, '    if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && isLit(n.moduleSpecifier)) exec(n, n.moduleSpecifier);', '    if (((ts.isImportDeclaration(n) && n.importClause) || ts.isExportDeclaration(n)) && n.moduleSpecifier && isLit(n.moduleSpecifier)) exec(n, n.moduleSpecifier);'],
-    [GATE, '    if (left > 0) counted.set(f.fileName, left - 1); else out.push(', "    if (left > 0) counted.set(f.fileName, left - 1); else if (false) out.push("],
+    [SCANNER, '    if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && isLit(n.moduleSpecifier)) record(n, n.moduleSpecifier);', '    if (((ts.isImportDeclaration(n) && n.importClause) || ts.isExportDeclaration(n)) && n.moduleSpecifier && isLit(n.moduleSpecifier)) record(n, n.moduleSpecifier);'],
+    [SCANNER, "    else scan.occurrences.push({ file: rel, role, nodeKind: 'PreProcessedImport'", "    else if (left < 0) scan.occurrences.push({ file: rel, role, nodeKind: 'PreProcessedImport'"],
   ],
-  // R2 (50372 F2): decoded string values not scanned at all
-  'd6r2-no-decoded-strings': [GATE, "    if (isLit(n) && !specNodes.has(n) && /\\b(import|export|require)\\b/.test(n.text)) {", '    if (false) {'],
-  // R3 (50374 F2): the authorized consumer bypasses decoded-string inspection (privacy gate)
-  'd6r3-consumer-skips-decoded': [GATE, "    if (isLit(n) && !specNodes.has(n) && /\\b(import|export|require)\\b/.test(n.text)) {", "    if (rel !== E1_APP_CONSUMER && isLit(n) && !specNodes.has(n) && /\\b(import|export|require)\\b/.test(n.text)) {"],
+  // R2 (50372 F2): decoded static literal values not inspected at all
+  'd6r2-no-decoded-strings': [SCANNER, '      if (QUOTE.test(value)) scanText(scan, rel, value, depth + 1, a);', '      if (false) scanText(scan, rel, value, depth + 1, a);'],
+  // R3 (50374 F2): the authorized consumer bypasses decoded-literal inspection
+  'd6r3-consumer-skips-decoded': [SCANNER, '      if (QUOTE.test(value)) scanText(scan, rel, value, depth + 1, a);', "      if (QUOTE.test(value) && rel !== 'apps/web/components/palm-scan/PalmImageInput.tsx') scanText(scan, rel, value, depth + 1, a);"],
+  // R4 (50376 / 50382) controls, one per invariant
+  // impersonation: the executable exception accepts static text (a template holding the bytes) instead of an ImportDeclaration
+  'r4-binding-ignores-role': [
+    [SCANNER, "    if (ex.nodeKind === 'ImportDeclaration' && ts.isImportDeclaration(n) && n.getText(sf) === ex.nodeBytes) found.push({ node: n, anchor: n.getStart(sf) });", "    if (ex.nodeKind === 'ImportDeclaration' && (ts.isImportDeclaration(n) || isStaticText(n)) && (n.getText(sf) === ex.nodeBytes || (isStaticText(n) && n.text.trim() === ex.nodeBytes))) found.push({ node: n, anchor: scan.text.indexOf(ex.anchorBytes, n.getStart(sf)) });"],
+    [SCANNER, '  if (nodeAt.length !== 1 || nodeAt[0] !== node.getStart(sf)) return fail(', '  if (nodeAt.length !== 1) return fail('],
+  ],
+  // split occurrence: the raw bytes no longer have to be at the bound node (a comment copy satisfies the raw half)
+  'r4-split-occurrence': [
+    [SCANNER, '  if (anchorAt.length !== 1 || anchorAt[0] !== anchor) return fail(', '  if (anchorAt.length < 1) return fail('],
+    [SCANNER, '  if (nodeAt.length !== 1 || nodeAt[0] !== node.getStart(sf)) return fail(', '  if (nodeAt.length < 1) return fail('],
+  ],
+  // nested decoding: only one level of static literals is re-parsed
+  'r4-nested-one-level': [SCANNER, '      if (QUOTE.test(value)) scanText(scan, rel, value, depth + 1, a);', '      if (QUOTE.test(value) && depth < 1) scanText(scan, rel, value, depth + 1, a);'],
+  // fail-open limits: reaching the nesting or decode limit silently accepts
+  'r4-limits-fail-open': [
+    [SCANNER, '  if (depth > LIMITS.maxDepth) { scan.incomplete.push(', '  if (depth > LIMITS.maxDepth) { return; scan.incomplete.push('],
+    [SCANNER, '  if (decoded === null) hits.push(', '  if (decoded === null) void hits; if (decoded === null) ([] as string[]).push('],
+  ],
+  // coverage: a G6 target token dropped from the authoritative targets
+  'r4-coverage-drops-target': [GATE, "pattern: /AURA_PALM_G6_D0|palm-g6|reading-engine|g6d0/i,", "pattern: /AURA_PALM_G6_D0|palm-g6|reading-engine/i,"],
+  // coverage: JSON files (in the G6 and E1 G2 scopes) dropped from the scanner universe
+  'r4-coverage-drops-json': [SCANNER, 'export const UNIVERSE_EXT = /\\.(m?[jt]sx?|c?js|json)$/;', 'export const UNIVERSE_EXT = /\\.(m?[jt]sx?|c?js)$/;'],
+  // propagation: a scanner failure (exception) must make the suite exit non-zero
+  'r4-scanner-throws': [SCANNER, '  const key = `${rel}\\u0000${text}`;\n  const hit = cache.get(key);', "  if (rel.endsWith('PalmImageInput.tsx')) throw new Error('R4 control: scanner failure');\n  const key = `${rel}\\u0000${text}`;\n  const hit = cache.get(key);"],
   // R3: G6 applies its pattern to the raw text only (no decoding)
   'g6r3-no-decode': [G6, '    if (ISOLATION_PATTERN.test(t) || ISOLATION_PATTERN.test(decodeEscapes(t))) hits.push(rel);', '    if (ISOLATION_PATTERN.test(t)) hits.push(rel);'],
   // R3: G6 exempts the authorized consumer as a whole file instead of the one approved line

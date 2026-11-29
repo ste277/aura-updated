@@ -41,6 +41,13 @@ const CASES: Array<{ control: string; suite: string; jsdom?: boolean; nodeTest?:
   { control: 'd6r1-textual-only-scan', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^B2c\. negative: F2 bypass/], why: 'R1 F2: the B2b scan reverted to the textual pattern that missed side-effect imports' },
   { control: 'd6r2-no-decoded-strings', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^B2c\. negative: R2: the 50372 escaped-quote fixture/, /^B2c\. negative: R2: a \\u escape spelling/], why: 'R2 F2: decoded string-literal values no longer scanned (the 50372 bypass returns)' },
   { control: 'd6r3-consumer-skips-decoded', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^B2m\. matrix/], why: 'R3 F2: the authorized consumer bypasses decoded-string inspection (privacy gate)' },
+  { control: 'r4-binding-ignores-role', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-I\. impersonation: W1: a fixed template literal/, /^R4-W\. 50376 witness W1 /], why: 'R4: the executable exception accepts a template holding the approved bytes (impersonation)' },
+  { control: 'r4-split-occurrence', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-S\. split occurrence: W2/, /^R4-W\. 50376 witness W2 /], why: 'R4: the raw approved bytes no longer have to be at the bound node (split occurrence)' },
+  { control: 'r4-nested-one-level', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-N\. nested decoding: a test module, depth 3/], why: 'R4: only one level of static literals is re-parsed (nested decoding)' },
+  { control: 'r4-limits-fail-open', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-FC\. fail closed: static literal nesting deeper/, /^R4-FC\. fail closed: escape decoding/], why: 'R4: reaching the nesting or decode limit silently accepts (fail open)' },
+  { control: 'r4-coverage-drops-target', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-COV-b\./, /^R4-COV-d\. reference matrix/], why: 'R4: a G6 target token is missing from the authoritative targets (coverage)' },
+  { control: 'r4-coverage-drops-json', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-COV-c\./], why: 'R4: JSON files of the G6 / E1 G2 scopes are missing from the scanner universe (coverage)' },
+  { control: 'r4-scanner-throws', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [], why: 'R4: a scanner failure (thrown error) exits the suite non-zero' },
   { control: 'g6r3-no-decode', suite: 'packages/palm-reading-engine/prototype/test/isolation.test.mjs', nodeTest: true, expect: [/D6-I1-R3: bounded matrix/], why: 'R3 F2: the G6 guard matches raw text only' },
   { control: 'g6r3-consumer-exempt', suite: 'packages/palm-reading-engine/prototype/test/isolation.test.mjs', nodeTest: true, expect: [/D6-I1-R3: bounded matrix/, /one-line exception is exact/], why: 'R3 F2: the G6 guard exempts the authorized consumer as a whole file' },
   { control: 'dr1-timeout-removed', suite: 'test/palm04I5CameraAdapter.test.ts', expect: [/^K2\./], why: 'DR-1 start-up timer never armed' },
@@ -49,7 +56,7 @@ const CASES: Array<{ control: string; suite: string; jsdom?: boolean; nodeTest?:
 for (const k of CASES) {
   const r = runSuite(k.control, k.suite, !!k.jsdom, !!k.nodeTest);
   const hit = k.expect.every((re) => r.failed.some((f) => re.test(f)));
-  check(`${k.control} -> ${path.basename(k.suite)}: DETECTED (${k.why}; expected failing ${k.expect.map(String).join(', ')})`, r.code !== 0 && hit, { code: r.code, failed: r.failed.slice(0, 6) });
+  check(`${k.control} -> ${path.basename(k.suite)}: DETECTED (${k.why}; expected failing ${k.expect.map(String).join(', ')})`, r.code !== 0 && r.code !== null && hit,{ code: r.code, failed: r.failed.slice(0, 6) });
 }
 console.log(`\nPALM-D6-I1 controls: ${passed} passed, ${failures.length} failed`);
 if (failures.length) process.exit(1);
