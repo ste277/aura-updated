@@ -1,8 +1,130 @@
-# AURA-ANDROID-REL-04 R20 / R21 — Retired Evidence Identity and Conservative Recovery: Focused Verification Handover (39278)
+# AURA-ANDROID-REL-04 R20 / R21 / R22 — Retired Evidence Identity, Conservative and Bounded Recovery: Focused Verification Handover (39283)
+
+This handover is updated for **R22** (ticket 39282, responding to 39278) in Part R22. **Part A** (R21, 39278) and **Part B** (R20, 39274) are unchanged and kept for traceability. 39278 found **G10 CLOSED**. Its accepted findings are carried forward, and unaffected investigations are not repeated.
+
+# Part R22 — Bounded Recovery and Conservative Discard (39282 → 39283)
+
+## R22.1 Revisions
+
+| | Commit |
+|---|---|
+| Reviewed R21 head (39278) | `11626224057e998f4c7d49b9c3a3051ef005e27d` (runtime `dde6e70a`) |
+| **R22 implementation** | `64499160` |
+| Integration of main `300acadd` (MG-01-I1 My Groups, #414) | `be9252cb` (parents `64499160` + `300acadd`; no rebase) |
+| Integration of main `3b6c5ecb` (MG-02-I1 My Groups UI, #415) | `03f17637` (parents `be9252cb` + `3b6c5ecb`; no rebase; only `ci.yml` auto-merged, `PeopleView.tsx` needed no resolution) |
+| MG-2 write binding (owner requirement; #392 merges second) | `e4d84115` |
+
+Runtime delta of the R22 correction: **`apps/web/lib/offlineHabitQueue.ts` only.** The integration adds `apps/web/components/MyGroups.tsx` write binding (R22.7). Neither touches a server, API, PostgreSQL schema, IndexedDB schema or service worker.
+
+## R22.2 Findings, reproduced on unchanged R21
+
+The 39278 manifest verified 30/30. The unchanged probes ran on `1162622`:
+- **Limits:** a multibyte value of **1,200,007 UTF-8 bytes was accepted**, and a 25,000-element array returned `nodes` only after **25,000 child reads**.
+- **Contradictory discard:** a contradictory retired candidate (both orders), a contradictory IndexedDB copy and an unreadable v2 value each left an **exact** payload. The comparable control was exact.
+
+Logs: `docs/android/evidence/rel04-r22/baseline-r21-1162622/`. On R22, both probes exit 0 (`local-r22/review-39278-*.on-r22.log`).
+
+## R22.3 Corrections
+
+**Bounded recovery (`canonicalContent`):** no new machinery; the existing iterative walk now enforces its limits as work limits.
+
+| Limit | R21 | R22 |
+|---|---|---|
+| 1 MiB | UTF-16 string length | **Actual UTF-8 bytes** (surrogate pair = 4, lone surrogate = 3) for every output piece, object key and unparseable raw text. A string or key longer than the remaining budget is rejected **before** it is serialized, since every UTF-16 unit is at least one byte. Constant renamed `bytes`. |
+| 20,000 nodes | counted when each child was popped, after every child had been read and scheduled | Counted when **scheduled**. An array is checked by its `length` before any element is read. An object's own keys are counted with a loop that **stops at the remaining budget** before any value is read. The stack is therefore bounded by the node budget. |
+| depth 64 | unchanged | unchanged |
+
+Every limit returns an explicit failure (`size` / `nodes` / `depth`). The entry stays uncomparable: it is a separate item with its readable intent, its matching Save is withheld, and it is never merged (R21 rule).
+
+**Conservative discard (`discardOwned`):** in addition to R21's rule, the marker payload is **unknown (null)** whenever relevant evidence cannot be safely associated:
+- a retired entry naming this id only as a **candidate** (contradictory identity);
+- an IndexedDB copy naming it only as a candidate;
+- an **unreadable account-scoped source** (no per-entry evidence can be inspected);
+- a retired entry or IndexedDB record naming **no id at all**;
+- an unreadable record.
+
+The same rule applies to retired data, IndexedDB and corrupt account-scoped records. Only the marker's payload is affected. What cleanup may delete and the account scope (`own(key)`, `relevantRecords`) are unchanged.
+
+## R22.4 Verification
+
+**`test/rel04R22BoundedRecovery.test.ts`** (jsdom; CI math-core): **22/22**. Its R21 fixtures (`test/fixtures/rel04-r21-head`) are provenance-checked against `1162622`.
+- **UTF-8 boundary:** for 1-, 2-, 3- and 4-byte characters, the largest value that fits succeeds (output ≤ 1 MiB) and one more character fails with `size`. The 39278 multibyte value fails. Keys and raw text are counted in bytes. An 8 MiB string fails before serialization (0 ms).
+- **Early termination:**
+  - a 25,000-element array fails with **0 child reads** (39278 counted 25,000);
+  - a 25,000-key object fails with **0 value reads**;
+  - nested wide arrays (100 × 300) fail with fewer than 20,000 reads;
+  - the node and depth boundaries are unchanged.
+- **Limit failures stay uncertain:** entries over the byte or node limit remain separate items with their intents, in both orders. Matching Saves are withheld (0 POSTs, no row), the unrelated Save is confirmed, and bytes and IndexedDB are unchanged.
+- **Discard:**
+  - On vendored R21, contradictory retired (both orders), contradictory IndexedDB and unreadable v2 each give an exact payload (negative control).
+  - On R22, all of those, plus an id-less retired entry and an unreadable IndexedDB record, give a request-level discard with an **unknown** payload. The comparable control is exact.
+  - The unrelated IndexedDB operation is kept and gets no marker. Nothing is sent. The contradictory copy and the unreadable v2 bytes are kept.
+- **Order independence:** known + contradictory candidate + an unrelated request, in all six orders: the target is always unknown, and the unrelated request always keeps its exact payload.
+- **Negative controls:**
+  - **N23** string-length size accounting accepts the multibyte value.
+  - **N24** reading children before the node check gives child reads > 0.
+  - **N25** ignoring contradictory candidates gives an exact payload.
+  - **N26** ignoring unreadable sources gives an exact payload.
+
+**`test/rel04R22BoundedRecoveryChromiumDb.test.ts`** (production build, Chromium, PostgreSQL; CI `rel04-next-app-rendering`). It uses the reviewer's restored-client schedule, with retired v2 entries over the limit only in UTF-8 bytes (multibyte notes), or over the node limit (25,000-element arrays), each in both orders. Each case keeps exactly **one** PostgreSQL row, and the unrelated Save saves. Results in R22.5.
+
+**Adjusted tests:** `rel04R21ConservativeEvidence` reads the limit constant as `bytes`. 25/25.
+
+## R22.5 Local results
+
+On the integrated head `e4d84115` (fresh UTF8 databases; no leftover servers):
+
+| Job sweep | Result |
+|---|---|
+| math-core | **284/284**, including R22 jsdom 22/22, My Groups binding (jsdom) 6/6, R21/R20/R19/R18 jsdom, the migration-list guards 11o (`availabilityPreferencesPref01`), S9 (`insightsAlignmentSafeguards`), G12 (`myRhythmPreferencesUi`), `myGroupsRequest` (0059 only, additive) and `myGroupsMg2Ui` |
+| REL-04 Chromium multi-tab | 1/1 (30/30) |
+| REL-04 Next.js app rendering | **12/12 steps**: R5 14/14, habit-log idempotency DB, Activity Operation Home 15/15, R16 15/15, R17 11/11, R18 7/7, R19 retired 7/7, cross-account 11/11, R20 7/7, R21 6/6, **R22 3/3**, **My Groups binding 6/6** |
+| Day Constructor acceptance DB | **94/94**, including `myGroupsDb`, `myGroupsCollationDb`, `myGroupsMg2UiDb` and both weekly suites |
+| Database migration validation | 12/12 |
+
+The same sweeps also ran on `be9252cb` (R22 + `300acadd`, before `3b6c5ecb`): math-core 282/282, multi-tab 1/1, app rendering 11/11, DB 93/93, migration 12/12. See `local-*-be9252cb/`.
+
+## R22.7 MG-2 integration (owner requirement; #392 merges after #415)
+
+`components/MyGroups.tsx` routes every write through one helper, `groupsRequest`. R22 binds each write to the account captured **when the operation starts**:
+- `POST /api/groups`, `PATCH` and `DELETE /api/groups/:id`, and `PUT /api/groups/:id/members` take a binding from `captureAccountBinding()` and are sent with `boundFetch`.
+- With no current binding (signing in or out, or an unverified account), the write is **refused before dispatch** with "Your sign-in is changing, so nothing was saved."
+- A dispatch that is refused, a request that is aborted, or a completion that arrives after the account changed produces **no UI result**: no saved callback, no error, no reload.
+- Reads stay on the global wrapper. Per the owner, AUTH convergence later moves this protection onto the unified session authority, including fencing stale read results.
+
+Verification:
+- **`test/rel04MyGroupsBinding.test.ts`** (jsdom, real component and account session): **6/6**. A write carries the originating account; a stale completion shows no result; a stale dispatch is refused with no request. The **negative control** uses the unchanged #415 component, vendored from `3b6c5ecb` and provenance-checked: it sends the write without the account, reports the stale completion, and dispatches with no verified account. A source pin checks that all four write calls pass the binding.
+- **`test/rel04MyGroupsBindingChromiumDb.test.ts`** (production build with the My People and My Groups flags on, Chromium, PostgreSQL; the last step of `rel04-next-app-rendering`): **6/6**.
+  - Create, add member, rename and delete through the UI each land for the originating account, and all four write methods carry its `X-Aura-Expected-Account`.
+  - A create held in flight while another tab announces a different account shows no result, and nothing is written for another account.
+  - During another tab's sign-out the write is refused before dispatch: 0 requests, 0 rows.
+  - Reads carry the account.
+- **Adapted #415 tests:** `myGroupsMg2Ui` 6c allows exactly one plain `fetch` (reads) and one `boundFetch` (writes). `myGroupsMg2UiDb` verifies its session through the real `/api/auth/session` route. Both pass.
+
+**Pending upstream overlaps (recorded; not part of this revision):**
+- #416 (LOCATION-01) also changes `PeopleView.tsx`; reconcile again if it lands first.
+- MG-3 draft #418 adds a second write helper, `momentsRequest` (`POST /api/moments`, `PATCH`/`DELETE /api/moments/:id`, `PUT /api/moments/:id/participants`), plus migration 0060 and `PeopleView` / `MyGroups` / `ci.yml` overlap. Whichever of #392 and #418 merges second applies the same binding and browser verification.
+
+### R22.5.1 Hosted CI
+
+_Added after the run._
+
+## R22.6 Preserved and carried forward
+
+- **G10 (closed by 39278):** R21 25/25, R20 27/27 and R19 17/17 jsdom, and the R19–R21 browser suites.
+- **G11:** R19 W G13 and the 39266 retired probe.
+- **Online-first:** the R18 suites.
+- **Standalone account isolation:** cross-account 11/11.
+- **The REL-05 legacy queue** is untouched.
+- **My Groups (`300acadd`) integration:** migration-list guards 11o / S9 / G12 and the My Groups tests (see R22.5).
+- **MG-2 (#415) integration requirement, carried forward:** every authenticated MG-2 write (group create, edit, delete and membership replacement) must use `boundFetch(captureAccountBinding(), …)` and refuse stale completions. The global fetch wrapper is request-level protection only and does not replace operation-level session ownership during AUTH R9 convergence. Whichever of #392 and #415 merges second implements this and verifies it in the production browser suite.
+- **AUTH convergence (Part A §A7):** unchanged. Combined AUTH + Android isolation and **39243** remain **OPEN**. No merge, deployment, migration or activation. Auto-merge and Auto-fix are off.
+
+## AURA-ANDROID-REL-04 R20 / R21 — Retired Evidence Identity and Conservative Recovery: Focused Verification Handover (39278)
 
 This handover is updated for **R21** (ticket 39277, responding to 39274) in Part A. **Part B** is the unchanged R20 handover (39274), kept for traceability.
 
-# Part A — R21 Conservative Evidence Recovery (39277 → 39278)
+# Part A — R21 Conservative Evidence Recovery (39277 → 39278), unchanged
 
 **Responds to:** 39274 (R20 NO-GO: G10 open; the original R19 fingerprint collision independently resolved; G11 regression PASS). **Architecture:** online-first and the single authoritative decision, unchanged. There is no offline creation, no automatic replay and no new queue.
 

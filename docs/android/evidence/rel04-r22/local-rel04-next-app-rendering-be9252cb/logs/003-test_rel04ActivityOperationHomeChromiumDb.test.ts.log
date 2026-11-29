@@ -1,0 +1,24 @@
+$ npx ts-node test/rel04ActivityOperationHomeChromiumDb.test.ts
+# job=rel04-next-app-rendering step=Run REL-04 R15 operation contract Home test (production build, two real Chromium tabs, PostgreSQL) env={"REL04_SKIP_BUILD":"1"}
+OK   S0 the production build serves (next start)
+versions {"chromium":"151.0.7922.34","node":"v26.5.0"}
+OK   A g3-original: the other tab's explicit Retry persisted a VALIDATED accepted receipt for the original request
+A-g3 {"original":"a1dd197c-3a18-4537-9bd4-49f91768c626","postsA":[],"postsB":[{"account":"8dd7cc69-c8fd-4f1e-9087-31143a229407","body":{"activityTitle":"Workout","activityId":"workout","activeWindow":"ABHIJIT","logMinuteOfDay":725,"logTimestamp":"2026-11-27T06:35:00.000Z","durationMinutes":30,"logSource":"AURA_DO_NOW","activitySignificance":"MEDIUM","clientRequestId":"a1dd197c-3a18-4537-9bd4-49f91768c626"}}],"rows":[{"id":"seed-1795953938775","userId":"8dd7cc69-c8fd-4f1e-9087-31143a229407","clientRequestId":"seed-1795953938775","activityTitle":"Workout","logTimestamp":"2026-11-26T06:35:00.000Z","durationMinutes":30,"logSource":"AURA_DO_NOW"},{"id":"12047807-67f5-4967-8091-694aecae4700","userId":"8dd7cc69-c8fd-4f1e-9087-31143a229407","clientRequestId":"a1dd197c-3a18-4537-9bd4-49f91768c626","activityTitle":"Workout","logTimestamp":"2026-11-27T06:35:00.000Z","durationMinutes":30,"logSource":"AURA_DO_NOW"}],"decision":[{"crid":"a1dd197c-3a18-4537-9bd4-49f91768c626","decision":"settled","receipt":"accepted","serverRecordId":"12047807-67f5-4967-8091-694aecae4700"}],"copies":0}
+OK   A g3-original: the original tab reports the outcome as UNRESOLVED or confirmed (never "not saved", never a retry invitation) after the lost acknowledgement + failed decision read
+OK   A g3-original: the stale pre-save list (and the same-title unrelated row) never releases the operation: no fresh "Start now" on that card after it, after refresh and after remount
+OK   A g3-original: exactly ONE row for the operation, under the ORIGINAL request id (1 rows; ids a1dd197c), plus the untouched unrelated row
+OK   A g3-original: zero POSTs from the original tab; one bound POST (the explicit Retry) from the other tab carrying the original id, the account header and the canonical body
+OK   A g3-original (after restart): the durable decision carries the validated receipt (server record id == the PostgreSQL row); no copy or claim remains
+OK   A settled-before: the other tab's explicit Retry persisted a VALIDATED accepted receipt for the original request
+OK   A' settled-before control: one row under the original id, one bound replay POST, zero original-tab POSTs, no error or retry invitation
+OK   A' settled-during control: one row under the original id, one bound replay POST, zero original-tab POSTs, no error or retry invitation
+B-html200 {"original":"8ae749a1-9db8-4710-af01-01a23d7e4db6","posts":["8ae749a1-9db8-4710-af01-01a23d7e4db6","8ae749a1-9db8-4710-af01-01a23d7e4db6","8ae749a1-9db8-4710-af01-01a23d7e4db6"],"rows":[{"id":"a44ddf11-275a-475f-9e2d-5d9ec67b2aec","userId":"f09a0ff0-24cf-4f11-8731-e0d9574769b5","clientRequestId":"8ae749a1-9db8-4710-af01-01a23d7e4db6","activityTitle":"Workout","logTimestamp":"2026-11-27T06:35:00.000Z","durationMinutes":30,"logSource":"AURA_DO_NOW"}],"receipts":[["8ae749a1-9db8-4710-af01-01a23d7e4db6","accepted","a44ddf11-275a-475f-9e2d-5d9ec67b2aec"]]}
+OK   B real Home: an HTML 200 shows "Couldn't verify whether this activity was saved." (no false success); the copy is kept; no accepted receipt
+OK   B a Retry answered by another HTML 200 stays UNRESOLVED (no row, no receipt)
+OK   B explicit Retry resends the ORIGINAL id and body every time (3 POSTs, 1 distinct bodies); exactly 1 row; validated receipt == row
+OK   E real Home: the route committed (1 row) but the response was cut -> unresolved under the same id; the explicit Retry converges on the SAME row (1 row, 1 id; 2 POSTs with one id)
+OK   H real Home: an unreadable operations store blocks NEW logging (shown unresolved; 0 POSTs, 0 records, 0 rows) -- no replacement id is generated
+
+15 passed, 0 failed
+
+# exit=0 signal=
