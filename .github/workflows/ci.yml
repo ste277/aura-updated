@@ -1819,3 +1819,10 @@ jobs:
       # vs replace, create vs person delete).
       - name: Run AURA-MG-01-I1 My Groups DB test
         run: npx ts-node test/myGroupsDb.test.ts
+      # AURA-MG-01-I1-R1 (63004) F3 -- case-insensitive uniqueness independent
+      # of the database default collation: throwaway C-locale databases
+      # (fresh `prisma migrate deploy` path and populated pre-0059 path), the
+      # real routes, concurrency, and an in-test negative control showing the
+      # original lower(name) index accepts Équipe + équipe on C.
+      - name: Run AURA-MG-01-I1-R1 My Groups collation DB test
+        run: npx ts-node test/myGroupsCollationDb.test.ts

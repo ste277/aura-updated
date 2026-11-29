@@ -5504,12 +5504,13 @@ export async function listAllPeopleGroupsForExport(ownerUserId: string): Promise
   });
 }
 
-/** The export payload for groups: ownerUserId omitted at every level (the
- * MP-1 R1 F5 convention); members are listed by their person id (which
- * identifies them in the file's `people` section) and name. */
-export function toPeopleGroupsExportPayload(rows: PeopleGroupWithMembers[]) {
-  return rows.map(({ ownerUserId: _owner, members, memberCount: _count, ...group }) => ({
-    ...group,
-    members: members.map((m) => ({ savedPersonId: m.id, name: m.name })),
+/** R1 (63004) F1: the APPROVED export contract (AURA-MG-01 §7), exactly
+ * `groups: [{ name, kind, members: [personName] }]`. Allow-listed, never a
+ * row spread: no group id, no timestamps, no owner id, no member ids. */
+export function toPeopleGroupsExportPayload(rows: PeopleGroupWithMembers[]): Array<{ name: string; kind: PeopleGroupKind; members: string[] }> {
+  return rows.map((group) => ({
+    name: group.name,
+    kind: group.kind,
+    members: group.members.map((m) => m.name),
   }));
 }

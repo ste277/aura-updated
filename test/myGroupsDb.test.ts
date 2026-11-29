@@ -17,6 +17,7 @@
  * group creation vs person deletion) with the MP-3/MP-4 barrier technique.
  */
 import { Pool, type PoolClient } from 'pg';
+import { randomUUID } from 'crypto';
 
 const { createSessionToken } = require('../apps/web/lib/auth');
 const db = require('../apps/web/lib/db');
@@ -183,7 +184,7 @@ async function main() {
     check('0c. membership FKs are composite (x, ownerUserId) -> (id, ownerUserId)',
       JSON.stringify(compositeCols.map((r: any) => r.cols)) === JSON.stringify([['groupId', 'ownerUserId'], ['savedPersonId', 'ownerUserId']]), compositeCols);
     const idx = (await q(`SELECT indexdef FROM pg_indexes WHERE indexname = 'PeopleGroup_owner_name_ci_key'`)).rows[0]?.indexdef ?? '';
-    check('0d. case-insensitive unique name index exists', /UNIQUE INDEX/.test(idx) && /lower\(name\)/.test(idx), idx);
+    check('0d. case-insensitive unique name index exists, on lower(name COLLATE "und-x-icu")', /UNIQUE INDEX/.test(idx) && /lower\(\(name COLLATE "und-x-icu"\)\)/.test(idx), idx);
     const applied = (await q(`SELECT migration_name FROM "_prisma_migrations" WHERE migration_name = '0059_people_groups' AND finished_at IS NOT NULL`)).rows.length;
     check('0e. 0059_people_groups recorded as applied', applied === 1);
   }
@@ -282,14 +283,14 @@ async function main() {
       await call(groupRoute.PATCH(req(token, { name: 'Mine now' }), { params: { groupId: otherGroupId } })),
       await call(groupRoute.DELETE(req(token), { params: { groupId: otherGroupId } })),
       await call(membersRoute.PUT(req(token, { memberIds: [ravi] }), { params: { groupId: otherGroupId } })),
-      await call(groupRoute.GET(req(token), { params: { groupId: 'no-such-group' } })),
+      await call(groupRoute.GET(req(token), { params: { groupId: randomUUID() } })),
     ];
     check('3a. another owner\'s group: GET / PATCH / DELETE / PUT members -> 404, same as an unknown id',
       tries.every((r) => r.status === 404 && r.body?.error === 'Group not found.') && JSON.stringify(tries[0].body) === JSON.stringify(tries[4].body), tries.map((r) => [r.status, r.body]));
     const otherAfter = (await q(`SELECT name FROM "PeopleGroup" WHERE id = $1`, [otherGroupId])).rows[0];
     check('3b. the other owner\'s group is untouched', otherAfter?.name === 'Family' && JSON.stringify(await memberIdsOf(otherGroupId)) === JSON.stringify([otherPerson]));
     const foreign = await call(membersRoute.PUT(req(token, { memberIds: [ravi, otherPerson] }), { params: { groupId: familyId } }));
-    const unknown = await call(membersRoute.PUT(req(token, { memberIds: [ravi, 'no-such-person'] }), { params: { groupId: familyId } }));
+    const unknown = await call(membersRoute.PUT(req(token, { memberIds: [ravi, randomUUID()] }), { params: { groupId: familyId } }));
     check('3c. another owner\'s person / an unknown person in memberIds -> 400, identical message, nothing changed',
       foreign.status === 400 && unknown.status === 400 && foreign.body.error === unknown.body.error
       && JSON.stringify(await memberIdsOf(familyId)) === JSON.stringify([amma, ravi].sort()), [foreign, unknown]);
@@ -330,7 +331,7 @@ async function main() {
     const empty = await call(membersRoute.PUT(req(token, { memberIds: [] }), { params: { groupId: work.body.id } }));
     check('4d. PUT [] empties a group; the people remain', empty.status === 200 && empty.body.memberCount === 0
       && (await q(`SELECT count(*)::int n FROM "SavedPerson" WHERE id = $1`, [ravi])).rows[0].n === 1);
-    const ids51 = Array.from({ length: 51 }, (_, i) => `x${i}`);
+    const ids51 = Array.from({ length: 51 }, () => randomUUID());
     const tooMany = await call(membersRoute.PUT(req(token, { memberIds: ids51 }), { params: { groupId: familyId } }));
     let dbTooMany = '';
     try { await db.replacePeopleGroupMembers(user.id, familyId, ids51); } catch (e: any) { dbTooMany = e?.constructor?.name; }
@@ -407,10 +408,12 @@ async function main() {
       const r = await exportRoute.GET(req(token));
       const payload = JSON.parse(await r.text());
       const fam = payload.groups?.find((g: any) => g.name === 'Family');
-      check(`7a. export (${label}): groups with members by person id and name, no ownerUserId at any level`,
-        r.status === 200 && Array.isArray(payload.groups) && fam && JSON.stringify(fam.members.map((m: any) => m.name)) === '["Priya","Ravi"]'
-        && fam.members.every((m: any) => JSON.stringify(Object.keys(m).sort()) === '["name","savedPersonId"]')
-        && !containsKeyOrValue(payload.groups, 'ownerUserId', user.id) && JSON.stringify(Object.keys(fam).sort()) === '["createdAt","id","kind","members","name","updatedAt"]', fam);
+      check(`7a. export (${label}): R1 F1 contract exactly {name, kind, members: [personName]} -- no ids, timestamps or member objects`,
+        r.status === 200 && Array.isArray(payload.groups) && fam && JSON.stringify(fam) === JSON.stringify({ name: 'Family', kind: 'FAMILY', members: ['Priya', 'Ravi'] })
+        && payload.groups.every((g: any) => JSON.stringify(Object.keys(g)) === '["name","kind","members"]' && g.members.every((m: unknown) => typeof m === 'string'))
+        && !containsKeyOrValue(payload.groups, 'ownerUserId', user.id) && !JSON.stringify(payload.groups).includes(familyId) && !JSON.stringify(payload.groups).includes(ravi), payload.groups);
+      check(`7c. export (${label}): the My People section keeps its MP-1 shape (ids, occasions, no ownerUserId)`,
+        Array.isArray(payload.people) && payload.people.some((p: any) => p.id === ravi && p.name === 'Ravi' && Array.isArray(p.occasions)) && !containsKeyOrValue(payload.people, 'ownerUserId', user.id));
       check(`7b. export (${label}) holds only this owner\'s groups`, !JSON.stringify(payload.groups).includes('Other Ravi') && !JSON.stringify(payload).includes(other.id));
     }
     groupsOn();
@@ -515,7 +518,86 @@ async function main() {
   }
   check('9h. after all races: no orphaned and no cross-account membership anywhere', await orphanCount() === 0 && await crossAccountCount() === 0);
 
-  // ================= 10. account-deletion compatibility (ACCOUNT-01) =================
+  // ================= 11. R1 (63004) F2: malformed input -> 400 before the database, nothing changes =================
+  {
+    const snapshot = async () => JSON.stringify({
+      g: (await q(`SELECT id, name, kind, "updatedAt" FROM "PeopleGroup" WHERE "ownerUserId" = $1 ORDER BY id`, [user.id])).rows,
+      m: (await q(`SELECT "groupId", "savedPersonId" FROM "PeopleGroupMember" WHERE "ownerUserId" = $1 ORDER BY 1, 2`, [user.id])).rows,
+    });
+    const before = await snapshot();
+    const NUL = JSON.parse('"\\u0000"');
+    const g = { params: { groupId: familyId } };
+    const bad = [
+      ['POST empty key', groupsRoute.POST(req(token, JSON.parse('{"": 1, "name": "Empty key"}')))],
+      ['POST __proto__ key', groupsRoute.POST(req(token, JSON.parse('{"__proto__": {"a": 1}, "name": "Proto"}')))],
+      ['POST NUL member id', groupsRoute.POST(req(token, { name: 'Nul member', memberIds: [NUL] }))],
+      ['POST NUL name', groupsRoute.POST(req(token, { name: `Fam${NUL}ily` }))],
+      ['POST lone surrogate name', groupsRoute.POST(req(token, { name: 'Fam\ud800ily' }))],
+      ['POST bidi override name', groupsRoute.POST(req(token, { name: 'Fam\u202eily' }))],
+      ['POST uppercase member id', groupsRoute.POST(req(token, { name: 'Upper', memberIds: [ravi.toUpperCase()] }))],
+      ['PATCH empty key', groupRoute.PATCH(req(token, JSON.parse('{"": 1, "kind": "OTHER"}')), g)],
+      ['PATCH NUL name', groupRoute.PATCH(req(token, { name: `Fam${NUL}` }), g)],
+      ['PATCH array body', groupRoute.PATCH(req(token, ['name']), g)],
+      ['PUT empty key', membersRoute.PUT(req(token, JSON.parse('{"": 1, "memberIds": []}')), g)],
+      ['PUT NUL member id', membersRoute.PUT(req(token, { memberIds: [ravi, `x${NUL}`] }), g)],
+      ['PUT NUL-suffixed real id', membersRoute.PUT(req(token, { memberIds: [`${ravi}${NUL}`] }), g)],
+      ['PUT number id', membersRoute.PUT(req(token, { memberIds: [1] }), g)],
+    ] as const;
+    const results = [] as Array<[string, Res]>;
+    for (const [label, p] of bad) results.push([label, await call(p as Promise<Response>)]);
+    check('11a. every malformed POST / PATCH / PUT body -> 400 (never 500, never 2xx)', results.every(([, r]) => r.status === 400), results.map(([l, r]) => [l, r.status, r.body]));
+    const badPaths = [
+      await call(groupRoute.GET(req(token), { params: { groupId: `${familyId}${NUL}` } })),
+      await call(groupRoute.PATCH(req(token, { kind: 'OTHER' }), { params: { groupId: NUL } })),
+      await call(groupRoute.DELETE(req(token), { params: { groupId: familyId.toUpperCase() } })),
+      await call(membersRoute.PUT(req(token, { memberIds: [] }), { params: { groupId: `x${NUL}` } })),
+    ];
+    check('11b. a malformed group id in the path -> 404 Group not found (never 500)', badPaths.every((r) => r.status === 404 && r.body?.error === 'Group not found.'), badPaths.map((r) => [r.status, r.body]));
+    check('11c. after all malformed requests every group and membership is unchanged', (await snapshot()) === before);
+  }
+
+  // ================= 12. R1 (63004) F3: Unicode-aware case-insensitive uniqueness =================
+  {
+    const post = (name: string, as = token) => call(groupsRoute.POST(req(as, { name })));
+    const e1 = await post('Équipe');
+    const dupes = [await post('équipe'), await post('ÉQUIPE'), await post('éQUIPE'), await post('E\u0301QUIPE')];
+    check('12a. Équipe then équipe / ÉQUIPE / éQUIPE / decomposed E+◌́QUIPE -> 409 each', e1.status === 201 && dupes.every((r) => r.status === 409 && /already have a group with this name/.test(r.body?.error)), dupes.map((r) => r.status));
+    check('12b. the display name is preserved exactly as first typed', (await q(`SELECT name FROM "PeopleGroup" WHERE id = $1`, [e1.body.id])).rows[0].name === 'Équipe');
+    const pairs: Array<[string, string]> = [['Семья', 'СЕМЬЯ'], ['Οικογένεια', 'ΟΙΚΟΓΈΝΕΙΑ'], ['Ağabeyler', 'AĞABEYLER'], ['Ünal ailesi', 'ÜNAL AILESI'], ['Cricket Club', 'cricket club']];
+    const pr = [] as unknown[];
+    let pairsOk = true;
+    for (const [a, b] of pairs) { const ra = await post(a); const rb = await post(b); pr.push([a, ra.status, b, rb.status]); pairsOk &&= ra.status === 201 && rb.status === 409; }
+    check('12c. ASCII, Cyrillic, Greek and Turkish case variants collide (409)', pairsOk, pr);
+    const distinct = [await post('Equipe'), await post('Straße'), await post('STRASSE'), await post('ｆａｍｉｌｙ')];
+    check('12d. accents, ß/ss and full-width forms stay DISTINCT names (case-insensitive only, no broader equivalence)', distinct.every((r) => r.status === 201), distinct.map((r) => [r.status, r.body?.error]));
+    check('12e. account-scoped: another owner may use équipe', (await post('équipe', otherToken)).status === 201);
+    const other1 = (await post('Équipe Two')).body.id;
+    const renameClash = await call(groupRoute.PATCH(req(token, { name: 'ÉQUIPE' }), { params: { groupId: other1 } }));
+    const ownCase = await call(groupRoute.PATCH(req(token, { name: 'ÉQUIPE' }), { params: { groupId: e1.body.id } }));
+    check('12f. rename to another group\'s name in another case -> 409; changing the case of its own name -> 200, display kept as typed',
+      renameClash.status === 409 && ownCase.status === 200 && ownCase.body.name === 'ÉQUIPE' && (await q(`SELECT name FROM "PeopleGroup" WHERE id = $1`, [other1])).rows[0].name === 'Équipe Two', [renameClash.status, ownCase.status, ownCase.body?.name]);
+    const burst = await Promise.all(['Ñandú', 'ñandú', 'ÑANDÚ', 'ñANDÚ', 'Ñandú'].map((n) => post(n)));
+    check('12g. 5 concurrent creates of case variants: exactly one 201, four 409', burst.filter((r) => r.status === 201).length === 1 && burst.filter((r) => r.status === 409).length === 4, burst.map((r) => r.status));
+    const ga = (await post('Rename race A')).body.id;
+    const gb = (await post('Rename race B')).body.id;
+    const renames = await Promise.all([
+      call(groupRoute.PATCH(req(token, { name: 'Ğrup' }), { params: { groupId: ga } })),
+      call(groupRoute.PATCH(req(token, { name: 'ğRUP' }), { params: { groupId: gb } })),
+    ]);
+    const finalNames = (await q(`SELECT name FROM "PeopleGroup" WHERE id = ANY($1::text[]) ORDER BY name`, [[ga, gb]])).rows.map((r: any) => r.name);
+    check('12h. 2 concurrent renames of different groups to case variants: exactly one 200, one 409, the loser keeps its name',
+      renames.filter((r) => r.status === 200).length === 1 && renames.filter((r) => r.status === 409).length === 1
+      && finalNames.some((n: string) => n === 'Ğrup' || n === 'ğRUP') && finalNames.some((n: string) => /^Rename race [AB]$/.test(n)), [renames.map((r) => r.status), finalNames]);
+    const sqlErr = async (text: string, values: unknown[]) => { try { await q(text, values); return null; } catch (e: any) { return `${e.code}:${e.constraint}`; } };
+    check('12i. SQL itself refuses a case duplicate and a non-NFC name (database-level, not app-only)', [
+      await sqlErr(`INSERT INTO "PeopleGroup" (id, "ownerUserId", name) VALUES (gen_random_uuid()::text, $1, 'éQuIpE')`, [user.id]),
+      await sqlErr(`INSERT INTO "PeopleGroup" (id, "ownerUserId", name) VALUES (gen_random_uuid()::text, $1, $2)`, [user.id, 'Decomposed E\u0301']),
+    ].join(',') === '23505:PeopleGroup_owner_name_ci_key,23514:PeopleGroup_name_nfc_check');
+    const idx = (await q(`SELECT indexdef FROM pg_indexes WHERE indexname = 'PeopleGroup_owner_name_ci_key'`)).rows[0].indexdef;
+    check('12j. the index expression names the ICU root collation explicitly', /lower\(\(name COLLATE "und-x-icu"\)\)/.test(idx), idx);
+  }
+
+    // ================= 10. account-deletion compatibility (ACCOUNT-01) =================
   {
     const acct = await mkUser('acct');
     const acctToken = createSessionToken(acct.id, acct.email);

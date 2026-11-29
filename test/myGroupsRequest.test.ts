@@ -65,12 +65,13 @@ check('2g. non-Latin names kept', (nm('குடும்பம்') as any).val
 
 // ---------------- 3. create / patch / replace ----------------
 const c = (b: Record<string, unknown>) => parsePeopleGroupCreate(b);
+const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 check('3a. create defaults kind OTHER and members []', JSON.stringify((c({ name: 'Family' }) as any).value) === JSON.stringify({ name: 'Family', kind: 'OTHER', memberIds: [] }));
 check('3b. create accepts the four kinds only', ['FAMILY', 'FRIENDS', 'COLLEAGUES', 'OTHER'].every((k) => c({ name: 'x', kind: k }).ok) && !c({ name: 'x', kind: 'family' }).ok && !c({ name: 'x', kind: 'WORK' }).ok && !c({ name: 'x', kind: null }).ok);
 check('3c. unknown field rejected (closed shape)', !c({ name: 'x', ownerUserId: 'u' }).ok && !c({ name: 'x', members: [] }).ok);
-check('3d. member ids deduplicated and sorted', JSON.stringify((c({ name: 'x', memberIds: ['b', 'a', 'b'] }) as any).value.memberIds) === '["a","b"]');
-check('3e. member ids must be non-empty strings of sane length', !c({ name: 'x', memberIds: [1] }).ok && !c({ name: 'x', memberIds: [''] }).ok && !c({ name: 'x', memberIds: ['a'.repeat(65)] }).ok && !c({ name: 'x', memberIds: 'a' }).ok);
-const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${String(i).padStart(3, '0')}`);
+check('3d. member ids deduplicated and sorted', JSON.stringify((c({ name: 'x', memberIds: [uid(2), uid(1), uid(2)] }) as any).value.memberIds) === JSON.stringify([uid(1), uid(2)]));
+check('3e. member ids must be canonical UUIDs', !c({ name: 'x', memberIds: [1] }).ok && !c({ name: 'x', memberIds: [''] }).ok && !c({ name: 'x', memberIds: ['a'.repeat(65)] }).ok && !c({ name: 'x', memberIds: 'a' }).ok && !c({ name: 'x', memberIds: ['p000'] }).ok);
+const ids = (n: number) => Array.from({ length: n }, (_, i) => uid(i));
 check('3f. 50 distinct members accepted, 51 rejected; duplicates do not count', c({ name: 'x', memberIds: ids(50) }).ok && !c({ name: 'x', memberIds: ids(51) }).ok && c({ name: 'x', memberIds: [...ids(50), ...ids(50)] }).ok);
 check('3g. limits are 50 groups and 50 members', PEOPLE_GROUP_LIMIT_PER_OWNER === 50 && PEOPLE_GROUP_MEMBER_LIMIT === 50);
 const p = (b: Record<string, unknown>) => parsePeopleGroupPatch(b);
@@ -127,15 +128,56 @@ check('6d. composite same-account FKs to PeopleGroup and SavedPerson, both CASCA
   /FOREIGN KEY \("groupId", "ownerUserId"\) REFERENCES "PeopleGroup"\(id, "ownerUserId"\) ON DELETE CASCADE/.test(sqlCode)
   && /FOREIGN KEY \("savedPersonId", "ownerUserId"\) REFERENCES "SavedPerson"\(id, "ownerUserId"\) ON DELETE CASCADE/.test(sqlCode));
 check('6e. both tables cascade from User (account deletion)', (sqlCode.match(/FOREIGN KEY \("ownerUserId"\) REFERENCES "User"\(id\) ON DELETE CASCADE/g) ?? []).length === 2);
-check('6f. case-insensitive unique name index on (ownerUserId, lower(name))', /CREATE UNIQUE INDEX "PeopleGroup_owner_name_ci_key" ON "PeopleGroup" \("ownerUserId", lower\(name\)\)/.test(sqlCode));
+check('6f. R1 F3: case-insensitive unique name index uses the explicit ICU root collation, never the database default', /CREATE UNIQUE INDEX "PeopleGroup_owner_name_ci_key" ON "PeopleGroup" \("ownerUserId", lower\(name COLLATE "und-x-icu"\)\)/.test(sqlCode) && !/lower\(name\)/.test(sqlCode));
+check('6f2. R1 F3: the database requires NFC names', /CONSTRAINT "PeopleGroup_name_nfc_check" CHECK \(name IS NFC NORMALIZED\)/.test(sqlCode));
+check('6f3. R1 F3: no extension, no collation creation, no database/cluster collation change', !/CREATE\s+(EXTENSION|COLLATION)|ALTER\s+(DATABASE|SYSTEM)|\bcitext\b/i.test(sqlCode));
 const schema = read('apps/web/prisma/schema.prisma');
 check('6g. schema.prisma declares both models with the composite relations', /model PeopleGroup \{/.test(schema) && /model PeopleGroupMember \{/.test(schema) && /fields: \[groupId, ownerUserId\], references: \[id, ownerUserId\]/.test(schema) && /fields: \[savedPersonId, ownerUserId\], references: \[id, ownerUserId\]/.test(schema));
 // The three existing "no new migration" guards accept exactly one new name.
 for (const rel of ['test/availabilityPreferencesPref01.test.ts', 'test/insightsAlignmentSafeguards.test.ts', 'test/myRhythmPreferencesUi.test.ts']) {
   const src = read(rel);
   const lists = [...src.matchAll(/!\[([^\]]*)\]\.includes\(d\)/g)].map((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
-  const ok = lists.length === 1 && lists[0][lists[0].length - 1] === '0059_people_groups' && lists[0].filter((n) => n >= '0057').join(',') === '0058_my_people_relationship_rhythms,0059_people_groups';
-  check(`6h. ${rel} allow-list gains exactly 0059_people_groups and nothing else`, ok, lists);
+  // 0057_mcp_consent_finalization (#407) may be added by whichever PR merges
+  // second; nothing else at or after 0057 may appear.
+  const late = lists.length === 1 ? lists[0].filter((n) => n >= '0057') : [];
+  const ok = lists.length === 1 && late.includes('0058_my_people_relationship_rhythms') && late.includes('0059_people_groups')
+    && late.every((n) => ['0057_mcp_consent_finalization', '0058_my_people_relationship_rhythms', '0059_people_groups'].includes(n));
+  check(`6h. ${rel} allow-list gains exactly 0059_people_groups and nothing else (0057 from #407 tolerated)`, ok, lists);
+}
+
+// ---------------- 7. R1 (63004) F2: malformed input refused before the database ----------------
+const pt = (b: Record<string, unknown>) => parsePeopleGroupPatch(b);
+const pu = (b: Record<string, unknown>) => parsePeopleGroupMembersReplace(b);
+const emptyKey = JSON.parse('{"": 1, "name": "x", "memberIds": []}');
+const protoKey = JSON.parse('{"__proto__": {"x": 1}, "name": "x"}');
+const ctorKey = JSON.parse('{"constructor": 1, "name": "x"}');
+check('7a. empty property name rejected on POST, PATCH and PUT', !c(emptyKey).ok && !pt(JSON.parse('{"": 1, "kind": "OTHER"}')).ok && !pu(JSON.parse('{"": 1, "memberIds": []}')).ok);
+check('7b. prototype-named properties rejected (__proto__, constructor)', !c(protoKey).ok && !c(ctorKey).ok && !pt(JSON.parse('{"__proto__": 1, "kind": "OTHER"}')).ok && !pu(JSON.parse('{"__proto__": 1, "memberIds": []}')).ok);
+check('7c. the unknown key is never echoed back', !String((c(emptyKey) as any).error).includes('""') && !String((c(JSON.parse('{"<script>": 1, "name": "x"}')) as any).error).includes('<script>'));
+const NUL = JSON.parse('"\\u0000"');
+check('7d. escaped NUL in a member id rejected (POST and PUT)', !c({ name: 'x', memberIds: [NUL] }).ok && !pu({ memberIds: [uid(1), `x${NUL}`] }).ok && !pu({ memberIds: [`${uid(1)}${NUL}`] }).ok);
+check('7e. non-canonical ids rejected: uppercase, braces, whitespace, wrong length', ['abcdef00-0000-4000-8000-00000000abcd'.toUpperCase(), `{${uid(1)}}`, ` ${uid(1)}`, uid(1).slice(1), `${uid(1)}0`].every((id) => !pu({ memberIds: [id] }).ok));
+check('7f. escaped NUL and other control characters in a name rejected', [`Fam${NUL}ily`, 'Fam\u0001ily', 'Fam\u001bily', 'Fam\u0085ily', 'Fam\u009fily'].every((n) => !nm(n).ok));
+check('7g. lone surrogates rejected (high, low, reversed pair)', ['Fam\ud800ily', 'Fam\udc00ily', 'Fam\udc00\ud800ily'].every((n) => !nm(n).ok) && nm('Fam\ud83d\ude00ily').ok);
+check('7h. bidi overrides / isolates, BOM, word joiner, soft hyphen rejected (invisible format characters)', ['Fam\u202eily', 'Fam\u2066ily', 'Fam\ufeffily', 'Fam\u2060ily', 'Fam\u00adily', 'Fam\u200bily'].every((n) => !nm(n).ok));
+check('7i. private-use and noncharacters rejected', ['Fam\ue000ily', 'Fam\ufdd0ily', 'Fam\uffffily', 'Fam\udbff\udffdily'].every((n) => !nm(n).ok));
+check('7j. international names, ZWJ emoji and ZWNJ kept as typed',
+  ['Équipe', 'குடும்பம்', 'परिवार', '家族', 'عائلة', 'Семья', 'Οικογένεια', 'ครอบครัว', 'می\u200cخواهم', '👨\u200d👩\u200d👧 Family', 'Ñandú', 'Straße'].every((n) => (nm(n) as any).value === n.normalize('NFC')));
+check('7k. NBSP, ideographic and other Unicode spaces collapse to one ASCII space', (nm('Cricket\u00a0\u3000\u2009friends') as any).value === 'Cricket friends');
+check('7l. decomposed input is stored composed (NFC)', (nm('E\u0301quipe') as any).value === '\u00c9quipe');
+const groupRouteSrc = read('apps/web/app/api/groups/[groupId]/route.ts');
+const membersRouteSrc = read('apps/web/app/api/groups/[groupId]/members/route.ts');
+check('7m. both id routes reject a malformed group id right after the session check, before any database call',
+  (groupRouteSrc.match(/if \(!isCanonicalId\(params\.groupId\)\) return notFound\(\);/g) ?? []).length === 3 && /if \(!isCanonicalId\(params\.groupId\)\) return NextResponse\.json\(\{ error: 'Group not found\.' \}, \{ status: 404 \}\);/.test(membersRouteSrc)
+  && [groupRouteSrc, membersRouteSrc].every((src) => [...src.matchAll(/if \(!session\)[^\n]*\n[^\n]*\n([^\n]*)\n([^\n]*)/g)].every((m) => /isCanonicalId/.test(m[1]))));
+// ---------------- 8. R1 (63004) F1: export contract ----------------
+const exportFn = dbSrc.slice(dbSrc.indexOf('export function toPeopleGroupsExportPayload'), dbSrc.indexOf('export function toPeopleGroupsExportPayload') + 600);
+check('8a. export payload is allow-listed to exactly {name, kind, members: [personName]} (no spread, no ids, no timestamps)',
+  /name: group\.name,\s*kind: group\.kind,\s*members: group\.members\.map\(\(m\) => m\.name\),\s*\}\)\);/.test(exportFn) && !/\.\.\./.test(exportFn.split('\n}')[0]));
+{
+  const { toPeopleGroupsExportPayload } = require('../apps/web/lib/db');
+  const out = toPeopleGroupsExportPayload([{ id: uid(9), ownerUserId: 'owner', name: 'Family', kind: 'FAMILY', createdAt: new Date(), updatedAt: new Date(), memberCount: 2, members: [{ id: uid(1), name: 'Amma', relationshipType: 'FAMILY' }, { id: uid(2), name: 'Ravi', relationshipType: 'FRIEND' }] }]);
+  check('8b. export payload, run: [{name, kind, members: ["Amma","Ravi"]}] and nothing else', JSON.stringify(out) === JSON.stringify([{ name: 'Family', kind: 'FAMILY', members: ['Amma', 'Ravi'] }]), out);
 }
 
 console.log(`\n${count} checks`);

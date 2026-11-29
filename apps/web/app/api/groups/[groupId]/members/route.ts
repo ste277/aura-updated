@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionFromRequest } from '../../../../../lib/session';
 import { PeopleGroupMemberLimitError, PeopleGroupNotFoundError, PeopleGroupPersonNotFoundError, replacePeopleGroupMembers } from '../../../../../lib/db';
 import { parseJsonObject } from '../../../../../lib/request';
-import { parsePeopleGroupMembersReplace } from '../../../../../lib/peopleGroupRequest';
+import { isCanonicalId, parsePeopleGroupMembersReplace } from '../../../../../lib/peopleGroupRequest';
 import { isMyGroupsServerEnabled } from '../../../../../lib/myGroupsGate';
 import { toPeopleGroupResponse } from '../../../../../lib/peopleGroupView';
 import { notFoundWhileDisabled, withGroupsCapability } from '../../../../../lib/myGroupsRoutes';
@@ -12,7 +12,9 @@ import { notFoundWhileDisabled, withGroupsCapability } from '../../../../../lib/
  * whole member set in one transaction (idempotent; [] empties the group).
  * 404 unknown / another owner's group; 400 when any id is not one of the
  * owner's people (nothing changes); at most 50 people.
- * 404 while Groups is disabled on the server, before any database read.
+ * 404 while Groups is disabled on the server, before any database read; 404
+ * for a malformed (non-UUID) group id and 400 for any malformed body, both
+ * before any database access.
  */
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +22,8 @@ export async function PUT(req: NextRequest, { params }: { params: { groupId: str
   if (!isMyGroupsServerEnabled()) return notFoundWhileDisabled();
   const session = getSessionFromRequest(req);
   if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
+  // R1 F2: a malformed id can never be a group -- answered before any database access.
+  if (!isCanonicalId(params.groupId)) return NextResponse.json({ error: 'Group not found.' }, { status: 404 });
   const body = await parseJsonObject(req);
   if (!body) return NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 });
   const parsed = parsePeopleGroupMembersReplace(body);
