@@ -32,7 +32,7 @@ interface PanchangCalendarViewProps {
    * (optionally for one Good-for activity). Only offered for today or a
    * future date; Find a Time looks forward. */
   onFindTime?: (handoff: PanchangFindTimeHandoff) => void;
-  /** Opens the Birth Profile so the "For you" card can be filled in. */
+  /** Opens the Birth Profile so the "Your Personal Panchang" card can be filled in. */
   onOpenBirthProfile?: () => void;
 }
 
@@ -356,7 +356,7 @@ function DayNavigation({ selectedDate, timezone, isToday, onPrev, onNext, onToda
   );
 }
 
-/** An expandable card: the content is always visible; "What is this?"
+/** An expandable card: the content is always visible; "Learn more"
  * reveals short explanations for the items in the card. */
 function DetailCard({ id, title, accent, explanations, children }: { id: string; title: string; accent?: string; explanations?: PanchangExplanationKey[]; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -367,7 +367,7 @@ function DetailCard({ id, title, accent, explanations, children }: { id: string;
         <h2 id={`panchang-card-${id}`} style={{ ...sectionKickerStyle, margin: 0, color: accent ?? sectionKickerStyle.color }}>{title}</h2>
         {explanations && explanations.length > 0 && (
           <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls={panelId} style={explainToggleStyle}>
-            {open ? 'Hide' : 'What is this?'}
+            {open ? 'Hide' : 'Learn more'}
           </button>
         )}
       </div>
@@ -400,7 +400,7 @@ const EXPLANATION_TITLE: Record<PanchangExplanationKey, string> = {
   BRAHMA: 'Brahma Muhurta',
   ABHIJIT: 'Abhijit Muhurta',
   RAHU_KALAM: 'Rahu Kalam',
-  YAMA: 'Yama Gandam',
+  YAMA: 'Yamagandam',
   GULIKA: 'Gulika Kalam',
   KHARMAS: 'Kharmas',
   ADHIKA_MASA: 'Adhika Masa',
@@ -492,7 +492,7 @@ function PanchangDayDetail({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <InfoRow label="Sunrise" value={formatClockTime(day.solar.sunrise, timezone)} />
           <InfoRow label="Sunset" value={formatClockTime(day.solar.sunset, timezone)} />
-          {calendar && <InfoRow label="Solar noon" value={formatClockTime(calendar.solar.solarNoon, timezone)} />}
+          {calendar && <InfoRow label="Daylight midpoint" value={formatClockTime(calendar.solar.solarNoon, timezone)} />}
           {calendar && <InfoRow label="Day length" value={formatDayLength(calendar.solar.dayLengthMinutes)} />}
           {calendar && <InfoRow label="Surya Rashi" value={calendar.rashi.sun} />}
           {calendar && <InfoRow label="Chandra Rashi" value={calendar.rashi.moon} />}
@@ -532,7 +532,7 @@ function PanchangDayDetail({
       <PersonalCard calendar={calendar} timezone={timezone} onOpenBirthProfile={onOpenBirthProfile} />
 
       <section style={cardStyle} data-panchang-card="plan">
-        <h2 style={{ ...sectionKickerStyle, margin: 0, color: '#a78bfa' }}>✨ Good for this day</h2>
+        <h2 style={{ ...sectionKickerStyle, margin: 0, color: '#a78bfa' }}>✨ Traditionally Suitable Activities</h2>
         {goodForDay.length > 0 ? (
           <>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
@@ -592,14 +592,14 @@ function PersonalCard({ calendar, timezone, onOpenBirthProfile }: { calendar: Pa
   const personal = calendar?.personal;
   if (!personal) {
     return (
-      <DetailCard id="personal" title="For you" accent="#60a5fa">
+      <DetailCard id="personal" title="Your Personal Panchang" accent="#60a5fa">
         <div style={mutedNoteStyle}>Personal details aren&apos;t available right now.</div>
       </DetailCard>
     );
   }
   if (personal.status === 'NO_BIRTH_PROFILE' || personal.status === 'INVALID_BIRTH_PROFILE') {
     return (
-      <DetailCard id="personal" title="For you" accent="#60a5fa">
+      <DetailCard id="personal" title="Your Personal Panchang" accent="#60a5fa">
         <div style={{ fontSize: 13, color: '#dbe7f4', lineHeight: 1.45 }}>
           {personal.status === 'NO_BIRTH_PROFILE'
             ? 'Add your birth date, time and place to see Tara Balam, Chandra Balam and your Janma Nakshatra for this day.'
@@ -615,19 +615,19 @@ function PersonalCard({ calendar, timezone, onOpenBirthProfile }: { calendar: Pa
   }
   if (personal.status === 'UNAVAILABLE') {
     return (
-      <DetailCard id="personal" title="For you" accent="#60a5fa">
+      <DetailCard id="personal" title="Your Personal Panchang" accent="#60a5fa">
         <div style={mutedNoteStyle}>Personal details aren&apos;t available for this date.</div>
       </DetailCard>
     );
   }
   return (
-    <DetailCard id="personal" title="For you" accent="#60a5fa" explanations={['JANMA_NAKSHATRA', 'TARA_BALA', 'CHANDRA_BALA']}>
+    <DetailCard id="personal" title="Your Personal Panchang" accent="#60a5fa" explanations={['JANMA_NAKSHATRA', 'TARA_BALA', 'CHANDRA_BALA']}>
       {personal.isJanmaNakshatraDay && (
         <div style={janmaBadgeStyle} data-janma-day>The Moon is in your Janma Nakshatra at noon</div>
       )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <InfoRow label="Janma Nakshatra" value={personal.janmaNakshatra} sub={`Moon sign ${personal.janmaRashi}`} />
-        <InfoRow label="Tara Balam" value={`${personal.taraBala.name} Tara`} sub={personal.taraBala.favorable ? 'Supportive' : 'Less supportive'} />
+        <InfoRow label="Tara Balam" value={`${personal.taraBala.name} Tara`} sub={personal.taraBala.favorable ? 'Supportive' : 'Traditionally less supportive'} />
         <InfoRow
           label="Chandra Balam"
           value={`House ${personal.chandraBala.houseFromNatalMoon} from your Moon`}
@@ -643,6 +643,13 @@ function PersonalCard({ calendar, timezone, onOpenBirthProfile }: { calendar: Pa
   );
 }
 
+/** Display name for a window. The ranking-facing PanchangDay label (windows.ts)
+ * is left unchanged; only the caution names are standardised for display
+ * (e.g. "Yamagandam"). */
+function windowDisplayLabel(w: PanchangWindowSpan): string {
+  return CAUTION_LABEL[w.type] ?? w.label;
+}
+
 function WindowRow({ window, timezone, accent, label, overlaps }: { window: PanchangWindowSpan; timezone: string; accent: string; label?: string; overlaps: PanchangWindowSpan[] }) {
   return (
     <div style={{ borderLeft: `3px solid ${accent}`, paddingLeft: 10 }}>
@@ -652,7 +659,7 @@ function WindowRow({ window, timezone, accent, label, overlaps }: { window: Panc
       </div>
       {overlaps.length > 0 && (
         <div style={{ fontSize: 11, color: '#facc15', marginTop: 4 }}>
-          ⚠ overlaps {overlaps.map((o) => o.label).join(', ')} ({overlaps.map((o) => `${formatClockTime(o.start, timezone)}–${formatClockTime(o.end, timezone)}`).join(', ')})
+          ⚠ overlaps {overlaps.map((o) => windowDisplayLabel(o)).join(', ')} ({overlaps.map((o) => `${formatClockTime(o.start, timezone)}–${formatClockTime(o.end, timezone)}`).join(', ')})
         </div>
       )}
     </div>

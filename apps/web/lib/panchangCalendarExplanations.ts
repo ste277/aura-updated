@@ -10,6 +10,10 @@
  *     natalChart.ts, dailyAstroBriefing.ts), or
  *   - wording that already ships in muhurtaReasonFormat.ts or in a sourced
  *     rule pack note (muhurtaRulePacks.ts).
+ * Owner wording review (64004): Muhurtham and caution-period interpretations
+ * are phrased as traditional associations, not established effects, and
+ * "solar noon" is shown as the daylight midpoint (the calculation is the
+ * midpoint between sunrise and sunset).
  * No new interpretation, no festival or observance claims, no unsourced
  * traditional exceptions. The PX-7 glossary replaces this with reviewed
  * content.
@@ -48,17 +52,17 @@ export const PANCHANG_EXPLANATIONS: Readonly<Record<PanchangExplanationKey, stri
   KARANA: 'Half a Tithi, or 6° of the Moon’s lead over the Sun. Two Karanas make one Tithi.',
   VARA: 'The weekday of the selected date.',
   SUN_TIMES:
-    'Sunrise and sunset at your location, using the upper edge of the Sun. Solar noon is the midpoint between them. Day length is the time from sunrise to sunset, and the daytime periods below are built from it.',
+    'Sunrise and sunset at your location, using the upper edge of the Sun. The daylight midpoint is halfway between them. Day length is the time from sunrise to sunset, and the daytime periods below are built from it.',
   SURYA_RASHI: 'The sidereal sign the Sun is in at noon.',
   CHANDRA_RASHI: 'The sidereal sign the Moon is in at noon. The Moon changes sign about every two and a quarter days.',
   SANKRANTI: 'The moment the Sun enters a new sidereal sign.',
   BRAHMA:
-    'Brahma Muhurta supports quiet mental work. Aura uses a fixed window from 96 to 48 minutes before this date’s sunrise. Some Panchangs instead use the second-to-last of 15 equal parts of the night, which changes with the season and latitude. Your Daily Rhythm and Find a Time use the same fixed window shown here.',
-  ABHIJIT: 'Abhijit Muhurta is broadly favorable. It is the 8th of 15 equal parts of daylight, centred on solar noon.',
-  RAHU_KALAM: 'Rahu Kalam is a high-friction period. It is one of eight equal parts of daylight, and the weekday decides which part.',
-  YAMA: 'Yama Gandam is a high-friction period. It is one of eight equal parts of daylight, and the weekday decides which part.',
+    'Brahma Muhurta is traditionally associated with quiet mental work. Aura uses a fixed window from 96 to 48 minutes before this date’s sunrise. Some Panchangs instead use the second-to-last of 15 equal parts of the night, which changes with the season and latitude. Your Daily Rhythm and Find a Time use the same fixed window shown here.',
+  ABHIJIT: 'Abhijit Muhurta is traditionally regarded as broadly favorable. It is the 8th of 15 equal parts of daylight, centred on the daylight midpoint.',
+  RAHU_KALAM: 'Rahu Kalam is traditionally associated with friction. It is one of eight equal parts of daylight, and the weekday decides which part.',
+  YAMA: 'Yamagandam is traditionally associated with friction. It is one of eight equal parts of daylight, and the weekday decides which part.',
   GULIKA:
-    'One of eight equal parts of daylight, and the weekday decides which part. Aura treats it with care for significant beginnings.',
+    'One of eight equal parts of daylight, and the weekday decides which part. It is traditionally treated with care for significant beginnings, and Aura’s searches do the same.',
   KHARMAS: 'The Sun is in Dhanu or Meena. Aura’s Marriage Muhurtham search avoids this period (Dharma Sindhu).',
   ADHIKA_MASA: 'An extra lunar month that contains no Sankranti. Aura’s Marriage and Griha Pravesh searches avoid it.',
   CHATURMAS:

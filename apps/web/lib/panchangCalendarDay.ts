@@ -69,6 +69,8 @@ export interface PanchangCalendarDay {
     ayanamsa: 'LAHIRI';
   };
   location: { cityName: string | null; latitude: number; longitude: number; timezone: string };
+  /** `solarNoon` is displayed as "Daylight midpoint": the NOAA value used
+   * here is the midpoint between sunrise and sunset (field name unchanged). */
   solar: { solarNoon: string; dayLengthMinutes: number };
   rashi: { sun: string; moon: string };
   /** Present only when the Sun enters a new sidereal Rashi during this civil date. */

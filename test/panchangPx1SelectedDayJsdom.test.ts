@@ -102,12 +102,20 @@ const lastMonthUrl = () => [...urls].reverse().find((x) => x.startsWith('/api/pa
   const expected = getPanchangForDate({ localDate: FUTURE, ...LOC });
   check('S4. five limbs + Paksha shown with the API values', [expected.panchanga.vara, expected.panchanga.tithi.name, `${expected.panchanga.tithi.paksha} Paksha`, expected.panchanga.nakshatra.name, expected.panchanga.yoga.name, expected.panchanga.karana.name].every((v) => limbs.includes(v)));
   const sunMoon = text(card(root, 'sun-moon'));
-  check('S5. Sun & Moon card shows sunrise, sunset, solar noon, day length, Surya and Chandra Rashi', ['Sunrise', 'Sunset', 'Solar noon', 'Day length', 'Surya Rashi', 'Chandra Rashi'].every((v) => sunMoon.includes(v)));
+  check('S5. Sun & Moon card shows sunrise, sunset, daylight midpoint, day length, Surya and Chandra Rashi', ['Sunrise', 'Sunset', 'Daylight midpoint', 'Day length', 'Surya Rashi', 'Chandra Rashi'].every((v) => sunMoon.includes(v)));
   check('S6. Makara Sankranti on 2027-01-14 is shown', /Sun enters Makara/.test(sunMoon));
   check('S7. Muhurtham and caution cards show the existing five windows', /Brahma Muhurtham/.test(text(card(root, 'favorable'))) && /Abhijit Muhurtham/.test(text(card(root, 'favorable'))) && ['Rahu Kalam', 'Yamagandam', 'Gulika Kalam'].every((v) => text(card(root, 'caution')).includes(v)));
   check('S8. Kharmas (Sun in Dhanu at noon) is listed under periods in effect', /Kharmas/.test(text(card(root, 'observances'))));
   const personal = text(card(root, 'personal'));
-  check('S9. For you: Janma Nakshatra, Tara Balam, Chandra Balam', /Janma Nakshatra/.test(personal) && /Tara Balam/.test(personal) && /Chandra Balam/.test(personal));
+  check('S9. Your Personal Panchang: Janma Nakshatra, Tara Balam, Chandra Balam', /Janma Nakshatra/.test(personal) && /Tara Balam/.test(personal) && /Chandra Balam/.test(personal));
+  // Owner wording review (64004).
+  const all = text(root);
+  check('W1. card titles: "Your Personal Panchang" and "Traditionally Suitable Activities" (old titles gone)', /Your Personal Panchang/.test(personal) && /Traditionally Suitable Activities/.test(text(card(root, 'plan'))) && !/For you/.test(all) && !/Good for this day/.test(all));
+  check('W2. explanation toggles read "Learn more" (never "What is this?")', root.querySelectorAll('[data-panchang-card] button[aria-expanded]').length >= 6 && Array.from(root.querySelectorAll('[data-panchang-card] button[aria-expanded]')).every((b) => text(b).trim() === 'Learn more') && !/What is this\?/.test(all));
+  check('W3. "Solar noon" is shown as "Daylight midpoint"', /Daylight midpoint/.test(sunMoon) && !/Solar noon/i.test(all));
+  check('W4. Yamagandam spelled one way everywhere, including overlap warnings', !/Yama Gandam/.test(all) && /Yamagandam/.test(text(card(root, 'caution'))));
+  // 2027-01-14 with the synthetic birth profile is a Vipat Tara (less supportive).
+  check('W5. a less-supportive Tara reads "Traditionally less supportive"', /Vipat Tara/.test(personal) && /Traditionally less supportive/.test(personal));
 
   // Expandable explanations
   const limbsToggle = card(root, 'limbs')!.querySelector('button[aria-expanded]') as HTMLButtonElement;
@@ -167,6 +175,13 @@ const lastMonthUrl = () => [...urls].reverse().find((x) => x.startsWith('/api/pa
   if (goodChips[0]) await click(goodChips[0]);
   check('G2. tapping a chip hands off that date and its catalog activity id', findTimeCalls.length === before + 1 && findTimeCalls[before].date === '2027-01-05' && findTimeCalls[before].activityId === 'learning');
 
+  // ============ W6. overlap warning uses the standard spelling ============
+  // 2026-11-30 (Chennai): Abhijit overlaps Yamagandam.
+  await h.rerender(React.createElement(PanchangCalendarView, props('2026-11-30', 22)));
+  await settle();
+  const fav = text(card(root, 'favorable'));
+  check('W6. overlap warning names "Yamagandam" (not the ranking label "Yama Gandam")', /overlaps Yamagandam/.test(fav) && !/Yama Gandam/.test(text(root)));
+
   // ============ P. past date: no Find a Time ============
   await h.rerender(React.createElement(PanchangCalendarView, props('2025-03-10', 3)));
   await settle();
@@ -187,7 +202,7 @@ const lastMonthUrl = () => [...urls].reverse().find((x) => x.startsWith('/api/pa
   scenario.calendarNull = true;
   await h.rerender(React.createElement(PanchangCalendarView, props('2027-03-02', 5)));
   await settle();
-  check('D1. calendar extras null: the day still renders, extras say unavailable (nothing invented)', /Sunrise/.test(text(card(root, 'sun-moon'))) && !/Solar noon/.test(text(card(root, 'sun-moon'))) && /aren.t available/.test(text(card(root, 'sun-moon'))) && /aren.t available/.test(text(card(root, 'personal'))));
+  check('D1. calendar extras null: the day still renders, extras say unavailable (nothing invented)', /Sunrise/.test(text(card(root, 'sun-moon'))) && !/Daylight midpoint/.test(text(card(root, 'sun-moon'))) && /aren.t available/.test(text(card(root, 'sun-moon'))) && /aren.t available/.test(text(card(root, 'personal'))));
   scenario.calendarNull = false;
 
   scenario.dayErrorDates.add('2027-03-03');
