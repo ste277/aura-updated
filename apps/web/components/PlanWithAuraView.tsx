@@ -653,6 +653,13 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     // even when no specific activity was preselected -- the generic "Plan
     // tomorrow" link carries a horizon but no activity.
     if (initialHorizon) setHorizon(initialHorizon);
+    // AURA-PANCHANG-EXPLORE-01 PX-1 -- a date-only CUSTOM hand-off (Panchang
+    // Selected Day -> Find a Time) carries its dates without a person; the
+    // MP-3 person effect below still applies them for person hand-offs.
+    if (initialHorizon === 'CUSTOM' && initialCustomStartDate && initialCustomEndDate) {
+      setCustomStartDate(initialCustomStartDate);
+      setCustomEndDate(initialCustomEndDate);
+    }
 
     const nextActivity = initialActivity?.trim();
     if (!nextActivity) return;
@@ -682,6 +689,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     setPlanActionStates({});
     setPlannedOpportunityKeys(new Set());
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+    // PX-1: the custom dates always arrive together with a new initialActivityKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialActivity, initialActivityKey, initialActivityId, initialHorizon]);
 
   // AURA-MP-3 -- the My People part of a hand-off (same key as the activity

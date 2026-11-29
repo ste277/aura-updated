@@ -898,6 +898,19 @@ jobs:
       # timeout, malformed) are told apart from a genuine empty result, with Retry.
       - name: Run Find a Time error-state component test (AURA-READY-02-F4)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/findATimeErrorStatesJsdom.test.ts
+      # AURA-PANCHANG-EXPLORE-01 PX-1 -- Explore -> Panchang Selected Day.
+      # (1) ranking-facing outputs (getPanchangForDate, Good for, month
+      # summaries) unchanged vs a golden captured on pre-PX-1 300acadd, over
+      # the PX-0 12-city reference set; (2) display-only extras + day/month
+      # API (structured errors, no raw message, no-store); (3) the mounted
+      # screen: cards, explanations, day navigation, missing Birth Profile,
+      # unavailable data, API errors, Find a Time hand-off.
+      - name: Run Panchang PX-1 ranking regression test
+        run: npx ts-node test/panchangPx1RankingRegression.test.ts
+      - name: Run Panchang PX-1 calendar day + API test
+        run: npx ts-node test/panchangPx1CalendarDay.test.ts
+      - name: Run Panchang PX-1 Selected Day component test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/panchangPx1SelectedDayJsdom.test.ts
       # AURA-HPG5-V2-I2 -- conflict copy names the proposed save and the
       # existing plan in the user's timezone (pure).
       - name: Run conflict presentation test (HPG5-V2-I2)
