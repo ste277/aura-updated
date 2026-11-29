@@ -153,45 +153,72 @@ export interface QuarantinedSource { key: string; raw: string; entries: number; 
 /** R19 (39266 G12): one retired entry as decision evidence. */
 export interface RetiredEvidence { crid: string | null; candidates: string[]; intent: RecoveryIntent | null; payload: string | null; /** R20/R21: the entry's canonical content -- its IDENTITY; null when it could not be established within the limits (UNCOMPARABLE: never equal to anything, never deduplicated) */ canon: string | null; /** R20: an index into the evidence (FNV-1a of `canon`); it never establishes equality */ fp: string }
 /**
- * R21 (39274) -- bounded canonical content of one stored entry, with an explicit outcome. Object keys are sorted at
- * every depth and arrays keep their order; the walk is ITERATIVE (an explicit stack, never recursion) and stops at
- * CANONICAL_LIMITS. An unparseable value is represented by its own raw text when that text is known and within the
- * size limit. Anything else -- too deep, too many nodes, too large, an unexpected type, or an unparseable value whose
- * text is not known -- is a FAILURE: the entry is uncomparable and is never treated as equal to anything. Equal
- * successful canonical content is the ONLY ground for treating two entries as the same evidence.
+ * R21 (39274) / R22 (39278) -- bounded canonical content of one stored entry, with an explicit outcome. Object keys
+ * are sorted at every depth and arrays keep their order; the walk is ITERATIVE (an explicit stack, never recursion).
+ * CANONICAL_LIMITS are enforced as WORK limits, before the work is done:
+ *   depth  64 levels;
+ *   nodes  20,000 values -- a container's children are counted against the budget BEFORE any child is read or
+ *          scheduled (an array by its length; an object by an own-key count that stops at the remaining budget);
+ *   bytes  1 MiB of canonical output in actual UTF-8 bytes -- a string is rejected by its length (every UTF-16 code
+ *          unit is at least one output byte) before it is serialized, and every piece is counted in UTF-8 bytes.
+ * An unparseable value is represented by its own raw text when that text is known and within the byte limit.
+ * Anything else is a FAILURE: the entry is uncomparable and is never treated as equal to anything.
  */
-export const CANONICAL_LIMITS = { depth: 64, nodes: 20_000, chars: 1 << 20 } as const;
+export const CANONICAL_LIMITS = { depth: 64, nodes: 20_000, bytes: 1 << 20 } as const;
 export type CanonicalOutcome = { ok: true; canon: string } | { ok: false; reason: 'depth' | 'nodes' | 'size' | 'type' | 'unknown-raw' };
+/** UTF-8 byte length of a well-formed string (a surrogate pair is 4 bytes; a lone surrogate counts as 3, its replacement). */
+function utf8Bytes(str: string): number {
+  let n = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length && (str.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++; }
+    else n += 3;
+  }
+  return n;
+}
 function canonicalContent(v: unknown, raw?: string): CanonicalOutcome {
-  if (v === undefined) return typeof raw === 'string' ? (raw.length + 4 <= CANONICAL_LIMITS.chars ? { ok: true, canon: 'raw:' + raw } : { ok: false, reason: 'size' }) : { ok: false, reason: 'unknown-raw' };
+  const B = CANONICAL_LIMITS.bytes;
+  if (v === undefined) {
+    if (typeof raw !== 'string') return { ok: false, reason: 'unknown-raw' };
+    if (raw.length + 4 > B || utf8Bytes(raw) + 4 > B) return { ok: false, reason: 'size' };
+    return { ok: true, canon: 'raw:' + raw };
+  }
   const out: string[] = ['json:'];
-  let size = 5, nodes = 0;
+  let bytes = 5, nodes = 1; // the root value is counted when scheduled
+  const fits = (s: string) => s.length + bytes <= B; // cheap pre-check: UTF-8 bytes >= UTF-16 length
   const stack: Array<{ lit: string } | { val: unknown; depth: number }> = [{ val: v, depth: 0 }];
   while (stack.length) {
     const w = stack.pop()!;
-    let piece: string | null = null;
+    let piece: string;
     if ('lit' in w) piece = w.lit;
     else {
-      if (++nodes > CANONICAL_LIMITS.nodes) return { ok: false, reason: 'nodes' };
       const x = w.val;
-      if (x === null || typeof x === 'string' || typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x))) piece = JSON.stringify(x);
+      if (typeof x === 'string') { if (!fits(x)) return { ok: false, reason: 'size' }; piece = JSON.stringify(x); }
+      else if (x === null || typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x))) piece = JSON.stringify(x);
       else if (typeof x === 'object') {
         if (w.depth >= CANONICAL_LIMITS.depth) return { ok: false, reason: 'depth' };
-        const d = w.depth + 1;
+        const d = w.depth + 1, left = CANONICAL_LIMITS.nodes - nodes;
         if (Array.isArray(x)) {
+          if (x.length > left) return { ok: false, reason: 'nodes' }; // before any child is read
+          nodes += x.length;
           piece = '[';
           stack.push({ lit: ']' });
           for (let i = x.length - 1; i >= 0; i--) { stack.push({ val: x[i], depth: d }); if (i > 0) stack.push({ lit: ',' }); }
         } else {
-          const keys = Object.keys(x as object).sort();
+          const keys: string[] = [];
+          for (const k in x as object) { if (!Object.prototype.hasOwnProperty.call(x, k)) continue; if (keys.length >= left) return { ok: false, reason: 'nodes' }; keys.push(k); } // stops at the budget
+          nodes += keys.length;
+          keys.sort();
           piece = '{';
           stack.push({ lit: '}' });
-          for (let i = keys.length - 1; i >= 0; i--) { stack.push({ val: (x as Record<string, unknown>)[keys[i]], depth: d }); stack.push({ lit: JSON.stringify(keys[i]) + ':' }); if (i > 0) stack.push({ lit: ',' }); }
+          for (let i = keys.length - 1; i >= 0; i--) { if (!fits(keys[i])) return { ok: false, reason: 'size' }; stack.push({ val: (x as Record<string, unknown>)[keys[i]], depth: d }); stack.push({ lit: JSON.stringify(keys[i]) + ':' }); if (i > 0) stack.push({ lit: ',' }); }
         }
       } else return { ok: false, reason: 'type' };
     }
-    size += piece.length;
-    if (size > CANONICAL_LIMITS.chars) return { ok: false, reason: 'size' };
+    bytes += utf8Bytes(piece);
+    if (bytes > B) return { ok: false, reason: 'size' };
     out.push(piece);
   }
   return { ok: true, canon: out.join('') };
@@ -1600,6 +1627,13 @@ export async function discardOwned(owner: string, snap: DiscardSnapshot, { tab }
           for (const x of src.intents) if (x.crid === crid) { if (x.payload === null) incomplete = true; else payloads.add(x.payload); }
         }
         if (corrupt.some((c) => c.clientRequestId === crid)) incomplete = true;
+        // R22 (39278): evidence that may be this request but cannot be safely associated also makes the payload
+        // unknown -- a retired entry or IndexedDB copy naming this id only as a CANDIDATE (contradictory identity),
+        // an unreadable account-scoped source (its contents cannot be inspected), an entry or record naming no id at
+        // all, or an unreadable record. Only the marker's payload is affected: what cleanup may delete is unchanged.
+        if (sources.some((src) => !src.intents || src.intents.some((x) => x.crid === null && (x.candidates.length === 0 || x.candidates.includes(crid))))) incomplete = true;
+        if (resolved.some(({ r, id }) => !mine.includes(r) && (id.candidates.includes(crid) || id.candidates.length === 0))) incomplete = true;
+        if (corrupt.some((c) => c.clientRequestId === null)) incomplete = true;
         for (const r of mine) await asPromise(st.records.delete(r.recordId));
         await writeDecision(st, owner, crid, !incomplete && payloads.size === 1 ? [...payloads][0] : null, 'discarded', now, sent);
         // The dispatch mark stays while ANY copy still names this request (e.g. a preserved contradictory copy).

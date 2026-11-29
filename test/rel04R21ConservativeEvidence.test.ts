@@ -142,7 +142,7 @@ async function main() {
     let at = 0 as any; for (let i = 0; i < L.depth - 1; i++) at = [at];
     let over = 0 as any; for (let i = 0; i < L.depth + 1; i++) over = [over];
     const wide = Array.from({ length: L.nodes + 1 }, (_, i) => i);
-    const big = 'x'.repeat(L.chars);
+    const big = 'x'.repeat(L.bytes);
     let veryDeep: any = 0; for (let i = 0; i < 200_000; i++) veryDeep = [veryDeep];
     const t0 = Date.now(); const vd = c(veryDeep); const ms = Date.now() - t0;
     console.log('K-limits ' + JSON.stringify({ limits: L, atLimit: c(at).ok, over: c(over), wide: c(wide), big: c(big), unknownRaw: c(undefined), rawTooBig: c(undefined, big), veryDeep: vd, veryDeepMs: ms }));

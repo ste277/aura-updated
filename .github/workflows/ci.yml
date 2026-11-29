@@ -1098,6 +1098,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R21ConservativeEvidence.test.ts
+      - name: Run REL-04 R22 bounded recovery test (jsdom; UTF-8 byte limit, node limit before child reads, conservative discard, 39278 witnesses, negative controls N23-N26)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R22BoundedRecovery.test.ts
       - name: Run REL-04 R3-head (b323d2a) reproduction test
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
@@ -1367,6 +1371,10 @@ jobs:
         env:
           REL04_SKIP_BUILD: '1'
         run: npx ts-node test/rel04R21ConservativeEvidenceChromiumDb.test.ts
+      - name: Run REL-04 R22 bounded recovery test (production build, real Chromium, PostgreSQL; multibyte and wide retired entries in both orders, unrelated Save)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R22BoundedRecoveryChromiumDb.test.ts
   web-build:
     name: Next.js production build
     runs-on: ubuntu-latest
