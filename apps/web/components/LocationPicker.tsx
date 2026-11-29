@@ -13,29 +13,19 @@ import {
   waitWithTimeout,
 } from '../lib/nativeLocationRequest';
 import { isAppSettingsSupported, openAppSettings } from '../lib/appSettings';
-import { CITY_OPTIONS, parseCoordinate, formatCoordinateDirectional, MIN_VALID_LATITUDE, MAX_VALID_LATITUDE, MIN_VALID_LONGITUDE, MAX_VALID_LONGITUDE } from '../lib/cities';
-import { isValidIanaTimezone, searchTimezones, TimezoneOption } from '../lib/timezone';
+import { CITY_OPTIONS, MIN_VALID_LATITUDE, MAX_VALID_LATITUDE, MIN_VALID_LONGITUDE, MAX_VALID_LONGITUDE } from '../lib/cities';
+import { isValidIanaTimezone } from '../lib/timezone';
 import { submitLocationConfirmation } from '../lib/locationConfirmation';
+// AURA-LOCATION-01 -- manual entry, its validation and the low-confidence
+// rule are shared with BirthplaceField.tsx (one implementation, two callers).
+import { APPROXIMATE_SEARCH_MATCH_MESSAGE, EMPTY_MANUAL_LOCATION, LOW_CONFIDENCE_THRESHOLD, validateManualLocation, type GeocodeResultDto, type ManualLocationDraft } from '../lib/locationEntry';
+import { ManualLocationFields, locationInputStyle as inputStyle } from './ManualLocationFields';
 
 interface CityOption {
   cityName: string;
   latitude: number;
   longitude: number;
   timezone: string;
-}
-
-/** Mirrors lib/geocoding.ts's own GeocodeResult shape (never imported
- * directly -- that module is server-only; this is the normalized JSON
- * shape the two /api/location/* routes return). */
-interface GeocodeResultDto {
-  displayName: string;
-  cityName: string;
-  region?: string;
-  country?: string;
-  latitude: number;
-  longitude: number;
-  timezone: string;
-  confidence?: number;
 }
 
 interface LocationPickerProps {
@@ -75,10 +65,6 @@ interface LocationPickerProps {
 }
 
 const OTHER_VALUE = '__other__';
-/** OpenCage confidence is 1-10; below this, the result is disclosed as
- * approximate rather than presented as exact (ticket section B: "Accuracy
- * disclosure where appropriate"). */
-const LOW_CONFIDENCE_THRESHOLD = 5;
 /** GPS accuracy (meters) above which the result is disclosed as approximate. */
 const LOW_GPS_ACCURACY_METERS = 1000;
 
@@ -121,7 +107,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [customCities, setCustomCities] = useState<CityOption[]>([]);
-  const [custom, setCustom] = useState({ cityName: '', latitude: '', longitude: '', timezone: '' });
+  const [custom, setCustom] = useState<ManualLocationDraft>(EMPTY_MANUAL_LOCATION);
   const [touched, setTouched] = useState<Record<'cityName' | 'latitude' | 'longitude' | 'timezone', boolean>>({
     cityName: false,
     latitude: false,
@@ -129,8 +115,6 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
     timezone: false,
   });
   const [submitAttempted, setSubmitAttempted] = useState(false);
-  const [timezoneMenuOpen, setTimezoneMenuOpen] = useState(false);
-  const timezoneFieldRef = useRef<HTMLDivElement>(null);
 
   // AURA-MOBILE-01-M2-B/AND-02 follow-up -- the Android back button is now
   // one tap away from this modal at every point in the GPS flow below
@@ -317,18 +301,6 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
       .then((data: CityOption[]) => setCustomCities(data))
       .catch(() => {});
   }, []);
-
-  // Close the timezone suggestion menu on an outside click.
-  useEffect(() => {
-    if (!timezoneMenuOpen) return;
-    const handleClick = (e: MouseEvent) => {
-      if (timezoneFieldRef.current && !timezoneFieldRef.current.contains(e.target as Node)) {
-        setTimezoneMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, [timezoneMenuOpen]);
 
   // Debounced search -- fires ~400ms after the user stops typing, never on
   // every keystroke (keeps the free-tier provider quota and the rate
@@ -677,42 +649,8 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
   // stored, so it never drifts from what's actually typed. Range/timezone
   // validity is a separate check below (a format error and a range error
   // are reported with different messages).
-  const parsedLatitude = useMemo(() => parseCoordinate(custom.latitude, 'lat'), [custom.latitude]);
-  const parsedLongitude = useMemo(() => parseCoordinate(custom.longitude, 'lng'), [custom.longitude]);
-  const timezoneValid = useMemo(() => isValidIanaTimezone(custom.timezone.trim()), [custom.timezone]);
-  const timezoneSuggestions: TimezoneOption[] = useMemo(
-    () => (timezoneMenuOpen ? searchTimezones(custom.timezone) : []),
-    [custom.timezone, timezoneMenuOpen]
-  );
-  const selectedTimezoneInfo = useMemo(
-    () => (timezoneValid ? searchTimezones(custom.timezone.trim(), 1).find((t) => t.id.toLowerCase() === custom.timezone.trim().toLowerCase()) : undefined),
-    [custom.timezone, timezoneValid]
-  );
-
-  const cityNameError = !custom.cityName.trim() ? 'Enter a location name.' : null;
-  const latitudeError =
-    !custom.latitude.trim()
-      ? 'Enter a latitude.'
-      : parsedLatitude === null
-      ? 'Use a decimal latitude, e.g. 8.8932 or 8.8932 N.'
-      : parsedLatitude < MIN_VALID_LATITUDE || parsedLatitude > MAX_VALID_LATITUDE
-      ? `Latitude must be between ${MIN_VALID_LATITUDE} and ${MAX_VALID_LATITUDE}.`
-      : null;
-  const longitudeError =
-    !custom.longitude.trim()
-      ? 'Enter a longitude.'
-      : parsedLongitude === null
-      ? 'Use a decimal longitude, e.g. 76.6141 or 76.6141 E.'
-      : parsedLongitude < MIN_VALID_LONGITUDE || parsedLongitude > MAX_VALID_LONGITUDE
-      ? `Longitude must be between ${MIN_VALID_LONGITUDE} and ${MAX_VALID_LONGITUDE}.`
-      : null;
-  const timezoneError = !custom.timezone.trim() ? 'Enter a time zone.' : !timezoneValid ? 'Choose a valid time zone.' : null;
-
-  const formValid = !cityNameError && !latitudeError && !longitudeError && !timezoneError;
-
-  function showError(field: keyof typeof touched, message: string | null): string | null {
-    return (touched[field] || submitAttempted) && message ? message : null;
-  }
+  // AURA-LOCATION-01 -- the same rules, now in lib/locationEntry.ts.
+  const { parsedLatitude, parsedLongitude, valid: formValid } = useMemo(() => validateManualLocation(custom), [custom]);
 
   async function handleCustomSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -802,7 +740,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
           <div style={{ fontSize: 12, color: 'var(--as-text-muted)', marginTop: 4 }}>Time zone: {pending.result.timezone}</div>
           {lowConfidence && (
             <div style={{ fontSize: 11, color: 'var(--as-caution, #facc15)', marginTop: 6 }}>
-              {pending.source === 'gps' ? 'Approximate location -- GPS accuracy was low.' : 'This match is approximate -- double check it looks right.'}
+              {pending.source === 'gps' ? 'Approximate location -- GPS accuracy was low.' : APPROXIMATE_SEARCH_MATCH_MESSAGE}
             </div>
           )}
         </div>
@@ -855,11 +793,6 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
   }
 
   if (showCustomForm) {
-    const shownCityNameError = showError('cityName', cityNameError);
-    const shownLatitudeError = showError('latitude', latitudeError);
-    const shownLongitudeError = showError('longitude', longitudeError);
-    const shownTimezoneError = showError('timezone', timezoneError);
-
     return (
       <form
         onSubmit={handleCustomSubmit}
@@ -880,131 +813,13 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
           </div>
         </div>
 
-        <Field label="Location name" error={shownCityNameError}>
-          <input
-            required
-            placeholder="e.g. Kollam"
-            value={custom.cityName}
-            onChange={(e) => setCustom({ ...custom, cityName: e.target.value })}
-            onBlur={() => setTouched((t) => ({ ...t, cityName: true }))}
-            style={inputStyle(Boolean(shownCityNameError))}
-          />
-        </Field>
-
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--as-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>
-            Coordinates
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <div style={{ flex: 1 }}>
-              <Field
-                label="Latitude"
-                error={shownLatitudeError}
-                helper={!shownLatitudeError ? 'Example: 8.8932 or 8.8932 N' : undefined}
-                success={
-                  !shownLatitudeError && parsedLatitude !== null ? `= ${formatCoordinateDirectional(parsedLatitude, 'lat')}` : undefined
-                }
-              >
-                <input
-                  required
-                  inputMode="decimal"
-                  placeholder="8.8932"
-                  value={custom.latitude}
-                  onChange={(e) => setCustom({ ...custom, latitude: e.target.value })}
-                  onBlur={() => setTouched((t) => ({ ...t, latitude: true }))}
-                  style={inputStyle(Boolean(shownLatitudeError))}
-                />
-              </Field>
-            </div>
-            <div style={{ flex: 1 }}>
-              <Field
-                label="Longitude"
-                error={shownLongitudeError}
-                helper={!shownLongitudeError ? 'Example: 76.6141 or 76.6141 E' : undefined}
-                success={
-                  !shownLongitudeError && parsedLongitude !== null ? `= ${formatCoordinateDirectional(parsedLongitude, 'lng')}` : undefined
-                }
-              >
-                <input
-                  required
-                  inputMode="decimal"
-                  placeholder="76.6141"
-                  value={custom.longitude}
-                  onChange={(e) => setCustom({ ...custom, longitude: e.target.value })}
-                  onBlur={() => setTouched((t) => ({ ...t, longitude: true }))}
-                  style={inputStyle(Boolean(shownLongitudeError))}
-                />
-              </Field>
-            </div>
-          </div>
-        </div>
-
-        <div ref={timezoneFieldRef} style={{ position: 'relative' }}>
-          <Field
-            label="Time zone"
-            error={shownTimezoneError}
-            helper={!shownTimezoneError ? 'Search a city, e.g. Kolkata or Dubai — or type an IANA name like Asia/Kolkata' : undefined}
-            success={!shownTimezoneError && selectedTimezoneInfo ? `${selectedTimezoneInfo.label} · ${selectedTimezoneInfo.offsetLabel}` : undefined}
-          >
-            <input
-              required
-              placeholder="Asia/Kolkata"
-              value={custom.timezone}
-              onChange={(e) => {
-                setCustom({ ...custom, timezone: e.target.value });
-                setTimezoneMenuOpen(true);
-              }}
-              onFocus={() => setTimezoneMenuOpen(true)}
-              onBlur={() => setTouched((t) => ({ ...t, timezone: true }))}
-              style={inputStyle(Boolean(shownTimezoneError))}
-              autoComplete="off"
-            />
-          </Field>
-          {timezoneMenuOpen && timezoneSuggestions.length > 0 && (
-            <div
-              style={{
-                position: 'absolute',
-                top: '100%',
-                left: 0,
-                right: 0,
-                zIndex: 20,
-                marginTop: 2,
-                background: 'var(--as-surface)',
-                border: '1px solid var(--as-border)',
-                borderRadius: 8,
-                overflow: 'hidden',
-                boxShadow: '0 8px 20px rgba(0,0,0,0.35)',
-              }}
-            >
-              {timezoneSuggestions.map((tz) => (
-                <button
-                  key={tz.id}
-                  type="button"
-                  onClick={() => {
-                    setCustom((c) => ({ ...c, timezone: tz.id }));
-                    setTouched((t) => ({ ...t, timezone: true }));
-                    setTimezoneMenuOpen(false);
-                  }}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: '8px 10px',
-                    background: 'transparent',
-                    border: 'none',
-                    borderBottom: '1px solid var(--as-border-subtle, var(--as-border))',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--as-text)' }}>{tz.id}</div>
-                  <div style={{ fontSize: 11, color: 'var(--as-text-muted)' }}>
-                    {tz.label} · {tz.offsetLabel}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <ManualLocationFields
+          draft={custom}
+          onDraftChange={setCustom}
+          touched={touched}
+          onTouched={(field) => setTouched((t) => ({ ...t, [field]: true }))}
+          submitAttempted={submitAttempted}
+        />
 
         <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
           <button
@@ -1296,44 +1111,3 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
   );
 }
 
-function Field({
-  label,
-  error,
-  helper,
-  success,
-  children,
-}: {
-  label: string;
-  error?: string | null;
-  helper?: string;
-  success?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--as-text-secondary, var(--as-text))' }}>{label}</span>
-      {children}
-      {error ? (
-        <span style={{ fontSize: 11, color: 'var(--as-danger, var(--as-rahu))' }}>{error}</span>
-      ) : success ? (
-        <span style={{ fontSize: 11, color: 'var(--as-positive, var(--as-abhijit))' }}>{success}</span>
-      ) : helper ? (
-        <span style={{ fontSize: 11, color: 'var(--as-text-muted)' }}>{helper}</span>
-      ) : null}
-    </label>
-  );
-}
-
-function inputStyle(hasError: boolean): React.CSSProperties {
-  return {
-    fontFamily: 'var(--as-font-body)',
-    fontSize: 13,
-    padding: '8px 10px',
-    borderRadius: 6,
-    border: `1px solid ${hasError ? 'var(--as-danger, var(--as-rahu))' : 'var(--as-border)'}`,
-    background: 'var(--as-surface)',
-    color: 'var(--as-text)',
-    width: '100%',
-    boxSizing: 'border-box',
-  };
-}
