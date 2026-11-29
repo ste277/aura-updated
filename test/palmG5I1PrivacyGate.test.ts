@@ -419,7 +419,7 @@ function authoritativeVerdict(prod: Src[], tests: Src[] = testSources, manifests
     ...referenceViolations([...prod, ...manifests.filter((m) => !prodRels.has(m.rel))]).map((x) => `reference: ${x}`),
   ];
 }
-const realVerdict = [...scopeProblems.map((x) => `scope: ${x}`), ...authoritativeVerdict(realSources)];
+const realVerdict = [...[...new Set(scopeProblems)].map((x) => `scope: ${x}`), ...authoritativeVerdict(realSources)]; // a link seen by two scopes is one problem
 check('R4-0. the authoritative scanner accepts the real tree: every exception binds, no unapproved import or reference, no incomplete scan', realVerdict.length === 0);
 if (realVerdict.length) console.log('  verdict:', realVerdict.slice(0, 12));
 check(`R4-0b. the scanner covered the whole universe: ${realSources.length} files under apps/ and packages/ (JSON included) plus ${realManifests.length} repository manifests, none incomplete`, realSources.length > 600 && realSources.some((f) => f.rel.endsWith('.json')) && incompleteScans([...realSources, ...testSources, ...realManifests]).length === 0);
@@ -665,7 +665,7 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     check('R7-COV. independent link verification (find -type l) accounts for every link in the temporary tree, and catches an omission when a reported link (file or directory) is withheld', unaccountedLinks(tmp, problems).length === 0 && unaccountedLinks(tmp, problems.filter((x) => !x.includes('fileLink.ts'))).some((x) => x.startsWith('./fileLink.ts')) && unaccountedLinks(tmp, problems.filter((x) => !x.includes('dirLink'))).some((x) => x.startsWith('./dirLink')));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   const realUnaccounted = unaccountedLinks(ROOT, scopeProblems);
-  check(`R7-L. the real protected scopes: ${scopeProblems.length} scope problem(s), and every symlink find(1) lists is reported (the gate verdict R4-0 includes scope problems)`, scopeProblems.length === 0 && realUnaccounted.length === 0);
+  check(`R7-L. the real protected scopes: ${new Set(scopeProblems).size} scope problem(s), and every symlink find(1) lists is reported (the gate verdict R4-0 includes scope problems)`, scopeProblems.length === 0 && realUnaccounted.length === 0);
   if (scopeProblems.length || realUnaccounted.length) console.log('  scope:', [...scopeProblems, ...realUnaccounted].slice(0, 10));
 
   // ---- R6-J: every in-scope JSON file is parsed strictly by the authoritative scanner
