@@ -77,7 +77,15 @@ This corrects the two remaining 39248 findings, F2 and F5, on PR #407 (reviewed 
 | Offline replay (mount, `online`) | `authFetch` + stop at boundary / 401 + merge with the current queue |
 | Child-view own requests (HomeDashboard, Plan, People, Ask) | Views are mounted per tab; sign-out happens on You (no requests) and navigation is locked while pending; every view unmounts after logout. Their callbacks into Home (`onPlanCompleted`, `onMyDayChanged`) go through the boundary. |
 
-## Residual and pre-existing items (not changed)
+## Release blocker (owner decision, 39269 follow-up)
 
-- **Unowned offline queue:** a queued offline item carries no account. If a different account later signs in on the same browser, the mount-time replay sends the earlier account's items. This behaviour is unchanged and belongs with the Android online-first direction (#392).
+**Offline queue cross-account replay: RELEASE BLOCKER for I2, open.**
+- **Problem:** a queued offline item carries no account. If a different account later signs in on the same browser, the mount-time replay sends the earlier account's items under the new session.
+- **Status:** the behaviour pre-dates I2 and R5 does not change it (no unrelated corrections in R5).
+- **Resolution:** to be coordinated with Android #392 (online-first). The #392 correction is **not** assumed to protect an AUTH-only release. The web queue must be resolved or explicitly re-dispositioned before I2 ships.
+
+## Recorded separately (not changed in R5)
+
+- **CI-DEBT-13:** two Day Constructor DB suites fail their weekly precondition on IST Sundays. Hosted CI for R5 is run outside that window.
+- **Plan Day 87c:** see Verification above; not weakened.
 - **Cancellation:** dispatched requests are not cancelled server-side.
