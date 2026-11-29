@@ -78,7 +78,13 @@ check('6d. every write goes through the single-flight guard', (mg.match(/run\(as
 check('6e. no Moments, invitations, plans or timing in MG-2 screens', !/\/api\/(plans|aura-moments|timing-search|moments)|PlannedMoment|invite/i.test(mg.replace(/\/\*[\s\S]*?\*\//g, '')));
 const migs = fs.readdirSync(path.join(root, 'apps/web/prisma/migrations')).filter((d) => /^\d{4}_/.test(d)).sort();
 check('6f. no new migration (0059_people_groups is still the last)', migs[migs.length - 1] === '0059_people_groups', migs.slice(-2));
-check('6g. no new dependency', JSON.stringify(Object.keys(JSON.parse(read('apps/web/package.json')).dependencies).sort()) === JSON.stringify(Object.keys(JSON.parse(require('child_process').execSync('git show origin/main:apps/web/package.json', { cwd: root }).toString()).dependencies).sort()));
+// Pinned from main 300acadd (MG-2 base); CI checkouts are shallow, so no git lookup.
+const BASE_DEPS = ["@capacitor/android", "@capacitor/app", "@capacitor/cli", "@capacitor/core", "@capacitor/geolocation", "@capacitor/haptics", "@capacitor/ios", "@capacitor/local-notifications", "@mediapipe/tasks-vision", "@prisma/client", "astronomy-engine", "next", "pg", "react", "react-dom", "web-push"];
+const BASE_DEV_DEPS = ["@types/node", "@types/pg", "@types/react", "@types/react-dom", "@types/web-push", "dotenv", "prisma", "typescript"];
+{
+  const pkg = JSON.parse(read('apps/web/package.json'));
+  check('6g. no new dependency (apps/web dependencies and devDependencies equal the MG-2 base)', JSON.stringify(Object.keys(pkg.dependencies ?? {}).sort()) === JSON.stringify(BASE_DEPS) && JSON.stringify(Object.keys(pkg.devDependencies ?? {}).sort()) === JSON.stringify(BASE_DEV_DEPS));
+}
 
 console.log(`\n${count} checks`);
 console.log(allPassed ? 'ALL MG-02 MY GROUPS UI RULES CHECKS PASSED' : 'SOME MG-02 MY GROUPS UI RULES CHECKS FAILED');
