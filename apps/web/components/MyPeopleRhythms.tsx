@@ -46,7 +46,11 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
   const [rows, setRows] = useState<PersonRhythmRow[] | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [adding, setAdding] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // CI-DEBT-14: the row as it was when "Edit" was pressed. The edit form
+  // starts from and compares against this snapshot, never the live row, so a
+  // list reload landing while the form is open cannot turn an untouched Save
+  // into a write of the pre-reload value.
+  const [editing, setEditing] = useState<Readonly<PersonRhythmRow> | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -89,8 +93,8 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
       )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.md, marginTop: spacing.sm }}>
         {(rows ?? []).map((r) =>
-          editingId === r.id ? (
-            <EditRhythmForm key={r.id} row={r} personId={personId} onDone={() => { setEditingId(null); reload(); }} onCancel={() => setEditingId(null)} />
+          editing?.id === r.id ? (
+            <EditRhythmForm key={r.id} row={editing} personId={personId} onDone={() => { setEditing(null); reload(); }} onCancel={() => setEditing(null)} />
           ) : (
             <div key={r.id} data-testid="person-rhythm" style={{ display: 'flex', gap: spacing.md, alignItems: 'flex-start' }}>
               <span aria-hidden style={{ fontSize: 20, lineHeight: '24px' }}>🔁</span>
@@ -108,7 +112,7 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.lg, marginTop: spacing.xs }}>
-                    <TextButton onClick={() => { setConfirmingRemove(null); setEditingId(r.id); }}>Edit</TextButton>
+                    <TextButton onClick={() => { setConfirmingRemove(null); setEditing(Object.freeze({ ...r })); }}>Edit</TextButton>
                     <TextButton disabled={busy === r.id} onClick={() => act(r, r.paused ? 'RESUME' : 'PAUSE')}>{r.paused ? 'Resume' : 'Pause'}</TextButton>
                     <TextButton onClick={() => setConfirmingRemove(r.id)}>Remove</TextButton>
                   </div>
@@ -120,7 +124,7 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
       </div>
       {adding && <NewRhythmForm personId={personId} personName={personName} onDone={() => { setAdding(false); reload(); }} onCancel={() => setAdding(false)} />}
       {!adding && rows !== null && (
-        <SecondaryButton onClick={() => { setEditingId(null); setAdding(true); }} style={{ marginTop: spacing.md, width: '100%' }}>
+        <SecondaryButton onClick={() => { setEditing(null); setAdding(true); }} style={{ marginTop: spacing.md, width: '100%' }}>
           + Keep in touch with {personName}
         </SecondaryButton>
       )}

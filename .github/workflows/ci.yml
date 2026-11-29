@@ -1848,6 +1848,12 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleMp4RhythmsDb.test.ts
       - name: Run AURA-MP-4 Keep in touch screen DB test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleMp4UiDb.test.ts
+      # CI-DEBT-14 -- the "Keep in touch" rhythm editor diffs against the
+      # snapshot taken when "Edit" opened: a rhythms reload held on a gate and
+      # released while the form is open never turns an untouched Save into a
+      # write of the pre-reload target.
+      - name: Run CI-DEBT-14 rhythm edit baseline DB test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleRhythmEditBaselineDb.test.ts
       # AURA-MG-01-I1 (63002) -- My Groups with migration 0059: switch-off
       # exposes nothing, CRUD, case-insensitive names, atomic membership
       # replacement, limits under concurrency, same-account ownership (API +
