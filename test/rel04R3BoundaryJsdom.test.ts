@@ -108,7 +108,9 @@ async function main() {
   dev.signIn(B); // another tab signed in; this tab believes "signed out"
   const r4 = await (window as any).fetch('/api/captures');
   await settle(2);
-  check('B4 a tab that believes "signed out" states it; the server refuses B\'s data (409) and the tab re-verifies', r4.status === 409 && acct.getVerifiedAccount() === undefined);
+  // R24 (F3; rule agreed with AUTH #407): the ATTESTED 409 triggers the designated session check instead of a direct
+  // invalidation -- the session check alone switches the account (here: to B, whose session this device now holds).
+  check('B4 a tab that believes "signed out" states it; the server refuses B\'s data (attested 409) and the tab re-verifies through the session check (now B)', r4.status === 409 && acct.getVerifiedAccount() === B);
 
   // ---------------------------------------------------------------- B5 mounted standalone surfaces
   dev.signIn(A);

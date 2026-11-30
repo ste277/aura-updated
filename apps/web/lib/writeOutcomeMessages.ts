@@ -8,3 +8,5 @@
 export const NOT_SENT_MESSAGE = 'Not sent: you were signed out. Nothing was changed.';
 /** UNCONFIRMED: dispatched, but no valid answer (lost response, unreadable or invalid body, unreadable error page). */
 export const UNCONFIRMED_WRITE_MESSAGE = "Aura couldn't confirm whether this was saved. Check before trying again.";
+/** R24 (F2): a reconciliation read after a write failed; the view, any open picker and the write's outcome stay. */
+export const REFRESH_FAILED_MESSAGE = "Aura couldn't refresh this, so what you see may be out of date.";

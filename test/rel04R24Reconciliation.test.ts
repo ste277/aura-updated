@@ -260,14 +260,18 @@ async function f2(impl: Impl, kind: 'groups' | 'moments', mode: typeof reconcile
 }
 
 // ---------------------------------------------------------------- F3
-async function f3(impl: Impl, where: 'read' | 'write', attested: boolean, code: 'account_mismatch' | 'client_upgrade_required') {
+async function f3(impl: Impl, where: 'read' | 'write', attested: boolean, code: 'account_mismatch' | 'client_upgrade_required', sessionIs: 'acct-a' | 'acct-b' = 'acct-a') {
   await fresh(impl);
   const status = code === 'account_mismatch' ? 409 : 503;
   if (where === 'read') {
     readOverride = (p) => (p === '/api/groups' ? json({ error: 'x', code }, status, attested ? ATTESTED : {}) : null);
     const before = acct.getVerifiedAccount(), e0 = acct.getAccountEpoch();
+    serverAccount = sessionIs; // what the designated session check will answer
+    const i = log.length;
     await (window as any).fetch('/api/groups').catch(() => null);
-    return { where, attested, code, invalidated: acct.getVerifiedAccount() !== before || acct.getAccountEpoch() !== e0, upgrade: acct.isUpgradeRequired() };
+    await settle(3);
+    const sessionChecks = log.slice(i).filter((r) => r.path === '/api/auth/session').length;
+    return { where, attested, code, sessionIs, invalidated: acct.getVerifiedAccount() !== before || acct.getAccountEpoch() !== e0, account: acct.getVerifiedAccount(), sessionChecks, upgrade: acct.isUpgradeRequired() };
   }
   // a My Groups write through the production wrapper: the PUT answers 409 account_mismatch
   const { h, root } = await openPeople(impl);
@@ -290,7 +294,7 @@ async function main() {
       f1inflight: await f1InFlight(I),
       f1paths: await (async () => { const o: any[] = []; for (const wp of WRITE_PATHS) for (const sw of ['to-b', 'relogin-a'] as Switch[]) o.push(await f1Path(I, wp, sw)); return o; })(),
       f2: [await f2(I, 'groups', 'fail-500'), await f2(I, 'groups', 'malformed'), await f2(I, 'groups', 'network'), await f2(I, 'moments', 'fail-500'), await f2(I, 'moments', 'malformed'), await f2(I, 'moments', 'network'), await f2(I, 'groups', 'ok'), await f2(I, 'moments', 'ok')],
-      f3: [await f3(I, 'read', false, 'account_mismatch'), await f3(I, 'read', true, 'account_mismatch'), await f3(I, 'read', false, 'client_upgrade_required'), await f3(I, 'read', true, 'client_upgrade_required'), await f3(I, 'write', false, 'account_mismatch'), await f3(I, 'write', true, 'account_mismatch')],
+      f3: [await f3(I, 'read', false, 'account_mismatch'), await f3(I, 'read', true, 'account_mismatch'), await f3(I, 'read', false, 'client_upgrade_required'), await f3(I, 'read', true, 'client_upgrade_required'), await f3(I, 'write', false, 'account_mismatch'), await f3(I, 'write', true, 'account_mismatch'), await f3(I, 'read', true, 'account_mismatch', 'acct-b'), await f3(I, 'read', false, 'account_mismatch', 'acct-b')],
     };
     console.log(`${name} ` + JSON.stringify(res[name]));
   }
@@ -309,11 +313,13 @@ async function main() {
   check('F2 closed: after an unconfirmed write, a failed / malformed / unavailable reconciliation read keeps the picker and the unsaved selection, keeps the UNCONFIRMED message and shows the reconciliation failure alongside; one write, no retry (Groups and Moments)', bad(CUR.f2).every((o: any) => o.picker && o.selected && o.unconfirmed && o.reconcileShown && o.writes === 1), bad(CUR.f2));
   check('F2: a successful reconciliation keeps the normal behaviour (picker and selection kept, UNCONFIRMED shown, no extra failure message, one write)', CUR.f2.filter((o: any) => o.mode === 'ok').every((o: any) => o.picker && o.selected && o.unconfirmed && !o.reconcileShown && o.writes === 1), CUR.f2.filter((o: any) => o.mode === 'ok'));
   // F3
-  const [ru, ra, uu, ua, wu, wa] = CUR.f3, [oru, , ouu, , owu] = OLD.f3;
+  const [ru, ra, uu, ua, wu, wa, rab, rub] = CUR.f3, [oru, , ouu, , owu] = OLD.f3;
   check('F3 reproduces on f5a6e211: an UNATTESTED 409 account_mismatch body invalidates the verified account (read and write), and an unattested 503 client_upgrade_required raises the upgrade prompt', oru.invalidated && owu.invalidated && ouu.upgrade);
   check('F3 closed: an UNATTESTED 409 account_mismatch never invalidates the verified account (read or write); the write reports UNCONFIRMED instead of disappearing', !ru.invalidated && !wu.invalidated && wu.alerts.includes(UNCONFIRMED));
   check('F3 closed: an UNATTESTED 503 client_upgrade_required does not raise the upgrade prompt', !uu.upgrade);
-  check('F3 genuine protection kept: an ATTESTED 409 account_mismatch invalidates the verified account (read and write); an ATTESTED 503 client_upgrade_required raises the upgrade prompt', ra.invalidated && wa.invalidated && ua.upgrade);
+  check('F3 rule (agreed with AUTH #407): an UNATTESTED account_mismatch triggers no session check at all; an ATTESTED one triggers the designated session check but never invalidates by itself (session still A -> nothing changes)', ru.sessionChecks === 0 && rub.sessionChecks === 0 && !rub.invalidated && ra.sessionChecks >= 1 && !ra.invalidated && ra.account === 'acct-a');
+  check('F3 genuine protection kept: when the session really belongs to another account, an ATTESTED 409 account_mismatch leads the session check to switch the account (epoch advances; older bindings stale); an ATTESTED 503 client_upgrade_required raises the upgrade prompt', rab.invalidated && rab.account === 'acct-b' && ua.upgrade);
+  check('F3 write path: an ATTESTED account_mismatch on a My Groups write is a rejection (its message), the account stays A while the session check confirms A', !wa.invalidated && wa.alerts.some((x: string) => /Mismatch/.test(x)));
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

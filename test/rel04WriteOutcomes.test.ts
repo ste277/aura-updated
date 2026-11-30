@@ -41,7 +41,8 @@ const Module = require('module');
 let passed = 0, failed = 0;
 function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail).slice(0, 500) : ''}`); }
 /** git blob id of AUTH #407's lib/writeOutcomeContract.ts adopted by #392 (byte-identical; no competing copy). */
-const AUTH_CONTRACT_BLOB = '7581907b709330f99d2ed116dad07d6023e00440'; // AUTH #407 commit ee9717a8
+const AUTH_CONTRACT_BLOB = 'b1d4a45e404ac142b16c86f1b95a0fcfbea2d753'; // AUTH #407 commit ccf92b4b (imports PEOPLE_GROUP_KINDS)
+const PEOPLE_GROUP_REQUEST_BLOB = '478aefb5cd618c977c7a9048f756e335d5e1c758'; // lib/peopleGroupRequest.ts, identical on main / #407
 const fx: Record<string, string> = {};
 for (const rev of ['e71fbd85', 'c5c496c5', 'a76888a1']) for (const [name, file] of [['MyGroups', 'apps/web/components/MyGroups.tsx'], ['MyMoments', 'apps/web/components/MyMoments.tsx']]) {
   fx[`${rev}/${name}`] = fs.readFileSync(path.join(__dirname, 'fixtures', `rel04-${rev}`, `${name}.tsx.txt`), 'utf8');
@@ -246,7 +247,7 @@ async function main() {
   const r = reads.filter((x) => x.impl === 'R'), c2 = reads.filter((x) => x.impl === 'C2');
   const initial = r.filter((x) => !/reload after/.test(x.label)), reload = r.filter((x) => /reload after/.test(x.label));
   check('detail reads: a malformed record (null nested entry) on a FIRST read (GroupDetailView, MomentDetail, useGroupMembers) is a load error -- no crash, no render of the record', initial.every((x) => !x.crashed && x.alert !== '' && !/offline|Nothing was changed/.test(x.alert)));
-  check('detail reads (R24 F2): a malformed record on the RECONCILIATION read after an unconfirmed write is shown as a refresh failure beside the kept view -- no crash, the malformed record is never rendered, the UNCONFIRMED message stays', reload.every((x) => !x.crashed && /Couldn't refresh this moment/.test(x.alert) && /couldn't confirm whether this was saved/.test(x.alert)));
+  check('detail reads (R24 F2): a malformed record on the RECONCILIATION read after an unconfirmed write is shown as a refresh failure beside the kept view -- no crash, the malformed record is never rendered, the UNCONFIRMED message stays', reload.every((x) => !x.crashed && /Aura couldn't refresh this, so what you see may be out of date\./.test(x.alert) && /couldn't confirm whether this was saved/.test(x.alert)));
   check('negative control (a76888a1): a malformed detail record is rendered (crash or no load error) on at least the Moment / Group detail reads', c2.some((x) => x.crashed || x.alert === ''));
   // a76888a1 classified an UNATTESTED JSON 409 as a definitive rejection
   const un: string[] = [];
@@ -261,7 +262,18 @@ async function main() {
   const mw = fs.readFileSync(path.join(WEB, 'middleware.ts'), 'utf8');
   check('middleware refusals (before any route runs) are attested through the shared module', /const deny = [^\n]*markNotApplied\(NextResponse\.json\(/.test(mw) && /from '\.\/lib\/writeOutcomeContract'/.test(mw));
   const blob = (b: Buffer) => require('crypto').createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${b.length}\0`), b])).digest('hex');
-  check(`the shared contract module is AUTH's, byte-identical (blob ${AUTH_CONTRACT_BLOB.slice(0, 8)})`, blob(fs.readFileSync(path.join(WEB, 'lib', 'writeOutcomeContract.ts'))) === AUTH_CONTRACT_BLOB);
+  check(`the shared contract module is AUTH's, byte-identical (blob ${AUTH_CONTRACT_BLOB.slice(0, 8)}), and the module it imports (peopleGroupRequest, ${PEOPLE_GROUP_REQUEST_BLOB.slice(0, 8)}) matches`, blob(fs.readFileSync(path.join(WEB, 'lib', 'writeOutcomeContract.ts'))) === AUTH_CONTRACT_BLOB && blob(fs.readFileSync(path.join(WEB, 'lib', 'peopleGroupRequest.ts'))) === PEOPLE_GROUP_REQUEST_BLOB);
+  // R24 F2 (AUTH re-verification): the corrected validators enforce the route invariants; the previous contract (7581907b) did not
+  const oldContract = compileTsx(fs.readFileSync(path.join(__dirname, 'fixtures', 'rel04-contract-7581907b', 'writeOutcomeContract.ts.txt'), 'utf8'), path.join(WEB, 'lib', 'writeOutcomeContract.7581907b.js'));
+  const g0 = { id: 'g1', name: 'Group One', kind: 'FAMILY', memberCount: 1, members: [{ id: 'p1', name: 'P', relationshipType: 'FRIEND' }] };
+  const m0 = { id: 'm1', title: 'Moment', description: null, activityId: null, participants: [{ id: 'mp1', personId: 'p1', name: 'P', removed: false }], groups: [] };
+  const badGroups = { 'unsupported kind': { ...g0, kind: 'TEAM' }, 'memberCount != members': { ...g0, memberCount: 2 }, 'duplicate member ids': { ...g0, memberCount: 2, members: [g0.members[0], g0.members[0]] }, 'blank name': { ...g0, name: '   ' } };
+  const badMoments = { 'removed but linked': { ...m0, participants: [{ ...m0.participants[0], removed: true }] }, 'unlinked but not removed': { ...m0, participants: [{ ...m0.participants[0], personId: null }] }, 'no participants': { ...m0, participants: [] }, 'group removed but linked': { ...m0, groups: [{ id: 'mg', groupId: 'g1', name: 'G', removed: true }] }, 'blank title': { ...m0, title: ' ' } };
+  const goodGroups = { 'valid': g0, 'empty group': { ...g0, memberCount: 0, members: [] } };
+  const goodMoments = { 'valid': m0, 'removed history': { ...m0, participants: [...m0.participants, { id: 'mp2', personId: null, name: 'Gone', removed: true }], groups: [{ id: 'mg', groupId: null, name: 'Old group', removed: true }] } };
+  const vNow = { g: contract.isGroupRecord, m: contract.isMomentRecord }, vOld = { g: oldContract.isGroupRecord, m: oldContract.isMomentRecord };
+  check('R24 contract: the corrected validators REJECT unsupported kinds, memberCount != members, duplicate ids, removed/linked contradictions, empty participants and blank names; they ACCEPT valid records, empty groups and removed history', Object.values(badGroups).every((v) => !vNow.g(v)) && Object.values(badMoments).every((v) => !vNow.m(v)) && Object.values(goodGroups).every((v) => vNow.g(v)) && Object.values(goodMoments).every((v) => vNow.m(v)));
+  check('R24 contract negative control (7581907b): the previous validators ACCEPT the unsupported kind and the removed/linked contradictions', vOld.g(badGroups['unsupported kind']) && vOld.m(badMoments['removed but linked']) && vOld.m(badMoments['unlinked but not removed']));
   const routes = ['groups/route.ts', 'groups/[groupId]/route.ts', 'groups/[groupId]/members/route.ts', 'moments/route.ts', 'moments/[momentId]/route.ts', 'moments/[momentId]/participants/route.ts'].map((f) => fs.readFileSync(path.join(WEB, 'app', 'api', f), 'utf8'));
   check('the six /api/groups* and /api/moments* route files are not modified by #392 (AUTH owns them): none attests yet, so route rejections stay UNCONFIRMED until convergence', routes.every((x) => !/writeOutcomeContract|markNotApplied/.test(x)));
   const g = fs.readFileSync(path.join(WEB, 'components', 'MyGroups.tsx'), 'utf8'), m = fs.readFileSync(path.join(WEB, 'components', 'MyMoments.tsx'), 'utf8');

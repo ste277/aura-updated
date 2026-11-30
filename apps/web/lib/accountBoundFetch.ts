@@ -17,12 +17,12 @@
  *      - for mutations (POST/PATCH/PUT/DELETE): is refused during an auth
  *        transition and tracked, so sign-out waits for it (suspension and
  *        settling for existing plan and activity mutations);
- *      - on a 409 account_mismatch answer, invalidates the verified account so
+ *      - on an ATTESTED 409 account_mismatch answer (R24), triggers the designated session check so
  *        the UI re-verifies instead of showing data for the wrong account.
  *    Auth, guest, public and telemetry endpoints are left untouched, and an
  *    explicit expected-account header set by a caller always wins.
  */
-import { AccountUnavailableError, EXPECTED_ACCOUNT_HEADER, captureAccountBinding, ensureVerifiedAccount, getVerifiedAccount, invalidateAccount, isTransitionActiveNow, reportUpgradeRequired, runActivityOperation, type AccountBinding } from './accountSession';
+import { AccountUnavailableError, EXPECTED_ACCOUNT_HEADER, captureAccountBinding, ensureVerifiedAccount, fetchVerifiedSession, getVerifiedAccount, isTransitionActiveNow, reportUpgradeRequired, runActivityOperation, type AccountBinding } from './accountSession';
 import { classifyApiRoute, SIGNED_OUT_ACCOUNT } from './accountRoutePolicy';
 import { isAttestedRejection } from './writeOutcomeContract';
 
@@ -92,7 +92,7 @@ let installed = false;
  *   - it states the verified account, or "signed out", so the server refuses
  *     it if the session belongs to anyone else;
  *   - mutations are tracked, so sign-out aborts them and waits for them;
- *   - a 409 account_mismatch invalidates the account (the UI re-verifies);
+ *   - an ATTESTED 409 account_mismatch triggers the session check (the session check alone switches the account);
  *     a 503 client_upgrade_required raises the reload prompt.
  * OPTIONAL routes (telemetry) state the account when known and are never held.
  * EXEMPT routes and other origins pass unchanged. An explicit
@@ -111,15 +111,17 @@ export function installAccountBoundFetch(): void {
     const explicit = headers.has(EXPECTED_ACCOUNT_HEADER);
 
     const after = async (res: Response) => {
-      // AURA-ANDROID-REL-04 R24 (F3): a response body alone never changes the session. account_mismatch /
-      // client_upgrade_required are honoured only when the server ATTESTS the refusal (X-Aura-Write-Outcome:
-      // not-applied, lib/writeOutcomeContract.ts) -- as every genuine source does: the middleware denials and
-      // lib/expectedAccount.ts. A gateway, proxy or route body carrying the same code is ignored here (the write
-      // funnels then classify it as UNCONFIRMED). Authoritative invalidation (session re-verification, cross-tab
-      // announcements) is unchanged.
+      // AURA-ANDROID-REL-04 R24 (F3; rule agreed with AUTH #407): a response never changes the session by itself.
+      // account_mismatch / client_upgrade_required are honoured only when the server ATTESTS the refusal
+      // (X-Aura-Write-Outcome: not-applied, lib/writeOutcomeContract.ts) -- as every genuine source does: the
+      // middleware denials and lib/expectedAccount.ts. A gateway, proxy or route body carrying the same code is ignored
+      // (the write funnels then classify it as UNCONFIRMED). An attested account_mismatch at most TRIGGERS the
+      // designated session check (fetchVerifiedSession): the session check stays the single authority -- if the session
+      // really belongs to another account, its verified answer switches the account (epoch advances, every older
+      // binding becomes stale); otherwise nothing changes.
       if ((res.status === 409 || res.status === 503) && isAttestedRejection(res)) {
         const body = await res.clone().json().catch(() => null);
-        if (body?.code === 'account_mismatch') invalidateAccount();
+        if (body?.code === 'account_mismatch') void fetchVerifiedSession();
         if (body?.code === 'client_upgrade_required') reportUpgradeRequired();
       }
       return res;

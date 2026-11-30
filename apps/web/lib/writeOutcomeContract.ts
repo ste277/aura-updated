@@ -17,6 +17,7 @@
  *
  * Framework-free: imported by the API routes and by the client helpers.
  */
+import { PEOPLE_GROUP_KINDS } from './peopleGroupRequest';
 export const WRITE_OUTCOME_HEADER = 'X-Aura-Write-Outcome';
 export const WRITE_NOT_APPLIED = 'not-applied';
 export const NOT_APPLIED_STATUSES: ReadonlySet<number> = new Set([400, 401, 404, 409, 503]);
@@ -32,36 +33,51 @@ export function isAttestedRejection(res: { status: number; headers?: { get(name:
   return NOT_APPLIED_STATUSES.has(res.status) && res.headers?.get?.(WRITE_OUTCOME_HEADER) === WRITE_NOT_APPLIED;
 }
 
-// ---- record validators (the routes' response shapes: lib/plannedMomentView.ts, lib/peopleGroupView.ts)
+// ---- record validators: the routes' response shapes (lib/plannedMomentView.ts, lib/peopleGroupView.ts)
+// AND their documented invariants (migrations 0059 / 0060 CHECKs and unique indexes, the views'
+// derived fields). A record that breaks one was not produced by a correct route: not a confirmed result.
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
-const isNullableString = (v: unknown) => v === null || typeof v === 'string';
+/** Postgres char_length counts code points. */
+const codePoints = (s: string) => Array.from(s).length;
+const isText = (v: unknown, max: number): v is string => typeof v === 'string' && codePoints(v) >= 1 && codePoints(v) <= max;
+const isTrimmedText = (v: unknown, max: number): v is string => isText(v, max) && v === v.trim();
 /** createdAt / updatedAt: optional (unused by the client); a string when present. */
 const optionalTimestamp = (v: unknown) => v === undefined || typeof v === 'string';
-
-function isMomentParticipant(v: unknown): boolean {
-  return isObject(v) && isId(v.id) && (v.personId === null || isId(v.personId)) && typeof v.name === 'string' && typeof v.removed === 'boolean';
-}
-function isMomentGroup(v: unknown): boolean {
-  return isObject(v) && isId(v.id) && (v.groupId === null || isId(v.groupId)) && typeof v.name === 'string' && typeof v.removed === 'boolean';
+function unique(values: unknown[]): boolean {
+  return new Set(values).size === values.length;
 }
 
-/** toMomentResponse: the complete record, every nested entry included. */
+/** A snapshot entry: linked (id set, removed false) or historical (id null, removed true) -- never mixed. */
+function isLinkedEntry(v: unknown, link: 'personId' | 'groupId', nameMax: number): boolean {
+  if (!isObject(v) || !isId(v.id) || !isText(v.name, nameMax) || typeof v.removed !== 'boolean') return false;
+  const linkValue = v[link];
+  return v.removed ? linkValue === null : isId(linkValue);
+}
+
+/** toMomentResponse: complete record, every nested entry, and the 0060 invariants. */
 export function isMomentRecord(v: unknown): boolean {
+  if (!isObject(v)) return false;
+  const { participants, groups } = v;
   return (
-    isObject(v) &&
     isId(v.id) &&
-    typeof v.title === 'string' &&
-    isNullableString(v.description) &&
-    isNullableString(v.activityId) &&
+    isTrimmedText(v.title, 80) &&
+    (v.description === null || isTrimmedText(v.description, 500)) &&
+    (v.activityId === null || isText(v.activityId, 64)) &&
     optionalTimestamp(v.createdAt) &&
     optionalTimestamp(v.updatedAt) &&
-    Array.isArray(v.participants) &&
-    v.participants.every(isMomentParticipant) &&
-    Array.isArray(v.groups) &&
-    v.groups.every(isMomentGroup)
+    // A Moment always keeps at least one person (live or historical); groups may be empty.
+    Array.isArray(participants) &&
+    participants.length >= 1 &&
+    participants.every((p) => isLinkedEntry(p, 'personId', 200)) &&
+    Array.isArray(groups) &&
+    groups.every((g) => isLinkedEntry(g, 'groupId', 60)) &&
+    unique(participants.map((p: Json) => p.id)) &&
+    unique(groups.map((g: Json) => g.id)) &&
+    unique(participants.filter((p: Json) => p.personId !== null).map((p: Json) => p.personId)) &&
+    unique(groups.filter((g: Json) => g.groupId !== null).map((g: Json) => g.groupId))
   );
 }
 
@@ -69,20 +85,22 @@ function isGroupMember(v: unknown): boolean {
   return isObject(v) && isId(v.id) && typeof v.name === 'string' && typeof v.relationshipType === 'string';
 }
 
-/** toPeopleGroupResponse: the complete record, every member included (an empty group is valid). */
+/** toPeopleGroupResponse: complete record, every member, and the 0059 invariants (an empty group is valid). */
 export function isGroupRecord(v: unknown): boolean {
+  if (!isObject(v)) return false;
+  const { members } = v;
   return (
-    isObject(v) &&
     isId(v.id) &&
-    typeof v.name === 'string' &&
+    isTrimmedText(v.name, 60) &&
     typeof v.kind === 'string' &&
-    v.kind.length > 0 &&
-    Number.isInteger(v.memberCount) &&
-    (v.memberCount as number) >= 0 &&
+    (PEOPLE_GROUP_KINDS as readonly string[]).includes(v.kind) &&
     optionalTimestamp(v.createdAt) &&
     optionalTimestamp(v.updatedAt) &&
-    Array.isArray(v.members) &&
-    v.members.every(isGroupMember)
+    Array.isArray(members) &&
+    members.every(isGroupMember) &&
+    unique(members.map((m: Json) => m.id)) &&
+    // getPeopleGroupForOwner derives memberCount from the members it returns.
+    v.memberCount === members.length
   );
 }
 

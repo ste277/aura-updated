@@ -49,7 +49,7 @@ let hold: Promise<void> | null = null;
   if (method !== 'GET') writes.push({ method, url, account: h.get('X-Aura-Expected-Account') });
   if (hold) await hold;
   if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
-  const bodyOut = url.startsWith('/api/moments') ? { id: 'm1', title: 'Renamed Moment', description: null, activityId: null, participants: [], groups: [] } : { id: 'g1', name: 'Group', kind: 'OTHER', memberCount: 0, members: [] };
+  const bodyOut = url.startsWith('/api/moments') ? { id: 'm1', title: 'Renamed Moment', description: null, activityId: null, participants: [{ id: 'mp1', personId: 'p1', name: 'P1', removed: false }], groups: [] } : { id: 'g1', name: 'Group', kind: 'OTHER', memberCount: 0, members: [] };
   return new Response(JSON.stringify(bodyOut), { status: 201, headers: { 'content-type': 'application/json' } });
 };
 const settle = async () => { for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); }); };

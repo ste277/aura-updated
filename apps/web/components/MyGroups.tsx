@@ -39,7 +39,7 @@ import {
 } from '../lib/myGroupsUi';
 import { boundFetch, captureAccountBinding, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
 import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
-import { NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } from '../lib/writeOutcomeMessages';
+import { NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } from '../lib/writeOutcomeMessages';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
 
 type Action = 'create' | 'update' | 'members' | 'delete' | 'load';
@@ -298,7 +298,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
       .then((x) => { if (cancelled || !mounted.current || (b && !isBindingCurrent(b))) return; hasRecord.current = true; setReconcileError(''); setGroup(x); })
       .catch((err: Error) => {
         if (cancelled || !mounted.current || isStaleOutcome(err) || (b && !isBindingCurrent(b))) return;
-        if (reconciling) setReconcileError(`Couldn't refresh this group: ${err.message}`); else setLoadError(err.message);
+        if (reconciling) setReconcileError(REFRESH_FAILED_MESSAGE); else setLoadError(err.message); // AUTH #407's wording
       });
     return () => { cancelled = true; };
   }, [groupId, reloadKey]);
