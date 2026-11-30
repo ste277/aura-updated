@@ -184,7 +184,7 @@ check('three components preserved', normalizeName('Anna Maria Lopez').components
 
 check('empty name rejected', throwsCode(() => normalizeName(''), 'EMPTY_INPUT'));
 check('whitespace-only name rejected', throwsCode(() => normalizeName('   '), 'EMPTY_INPUT'));
-check('non-string name rejected', throwsCode(() => normalizeName(42 as unknown as string), 'EMPTY_INPUT'));
+check('non-string name rejected', throwsCode(() => normalizeName(42 as unknown as string), 'INVALID_TYPE'));
 check('over-long name rejected', throwsCode(() => normalizeName('A'.repeat(201)), 'INPUT_TOO_LONG'));
 for (const bad of ['José', 'Dilīp', 'Ünal', 'ദിലീപ്', 'तमिल', 'தமிழ்', 'R2D2', 'Smith.', 'A\tB', 'Jo\u{1F600}', 'Ａnna', 'Ann,Lee']) {
   check(`unsupported characters rejected: ${JSON.stringify(bad)}`, throwsCode(() => normalizeName(bad), 'UNSUPPORTED_CHARACTER'));
@@ -201,7 +201,7 @@ const inDirect = calculateIndianNameNumber('John Smith', 'CHALDEAN_DIRECT');
 const inComp = calculateIndianNameNumber('John Smith', 'CHALDEAN_COMPONENT');
 check('Indian name direct 35 -> 8 (Saturn)', eq(inDirect.reductionChain, [35, 8]) && inDirect.intermediate.planetaryAssociation === 'Saturn');
 check('Indian name component 17 -> 8', eq(inComp.reductionChain, [17, 8]) && inComp.intermediate.chaldeanMethodId === METHOD_IDS.CHALDEAN_COMPONENT);
-check('Indian name has its own method id', inDirect.methodId === METHOD_IDS.INDIAN_NAME && inDirect.tradition === 'INDIAN');
+check('Indian name ids distinguish the aggregation', inDirect.methodId === METHOD_IDS.INDIAN_NAME_CHALDEAN_DIRECT && inComp.methodId === METHOD_IDS.INDIAN_NAME_CHALDEAN_COMPONENT && inDirect.tradition === 'INDIAN');
 check('Indian name method must be explicit', throwsCode(() => calculateIndianNameNumber('Ram', undefined as never), 'INVALID_METHOD'));
 check(
   'planetary table 1-9',
@@ -268,7 +268,7 @@ const history = explorePersonalYears(birth, 1900, 2099);
 check('historical/future exploration 1900-2099 (200 years)', history.length === 200);
 check('year continuity across 200 years', history.every((r, i) => i === 0 || r.reducedValue === (history[i - 1].reducedValue % 9) + 1));
 check('exploration range limit', throwsCode(() => explorePersonalYears(birth, 1900, 2100), 'RANGE_TOO_LARGE'));
-check('exploration reversed range rejected', throwsCode(() => explorePersonalYears(birth, 2030, 2020), 'RANGE_TOO_LARGE'));
+check('exploration reversed range rejected', throwsCode(() => explorePersonalYears(birth, 2030, 2020), 'INVALID_RANGE'));
 check('personal year rejects year 1500', throwsCode(() => calculatePersonalYear(birth, 1500), 'YEAR_OUT_OF_RANGE'));
 check('personal month rejects month 0', throwsCode(() => calculatePersonalMonth(birth, 2026, 0), 'INVALID_DATE'));
 check('personal day rejects 2026-02-30', throwsCode(() => calculatePersonalDay(birth, d(2026, 2, 30)), 'INVALID_DATE'));
@@ -450,6 +450,109 @@ console.log('\n== Properties (seeded) ==');
   }
   check('digit strings preserved verbatim incl. leading zeros (500 random)', ok);
 }
+
+// ---------------------------------------------------------------------------
+console.log('\n== R1: independent-review fixes and coverage gaps ==');
+// Edge whitespace: only ASCII space/tab/CR/LF are trimmed; other code points are rejected, not dropped.
+check('ASCII edge whitespace trimmed', normalizeName('\tRAM \r\n').normalized === 'RAM');
+for (const bad of ['﻿RAM', 'RAM　', ' RAM', ' RAM', 'RAM\u0085', '\uD800RAM', 'RA\uDC00M']) {
+  check(`edge/odd code point rejected: ${JSON.stringify(bad)}`, throwsCode(() => normalizeName(bad), 'UNSUPPORTED_CHARACTER'));
+}
+check('practical rejects edge U+3000', throwsCode(() => calculateAlphanumericValue('　AB', 'CHALDEAN'), 'UNSUPPORTED_CHARACTER'));
+check('practical rejects edge BOM', throwsCode(() => calculateDigitStringSum('﻿123'), 'UNSUPPORTED_CHARACTER'));
+check('practical non-string -> INVALID_TYPE', throwsCode(() => calculateDigitStringSum(null as never), 'INVALID_TYPE'));
+// Raw length limit cannot be bypassed with padding.
+check('padded name over raw limit rejected', throwsCode(() => normalizeName(' '.repeat(1000) + 'RAM'), 'INPUT_TOO_LONG'));
+check('padded digit string over raw limit rejected', throwsCode(() => calculateDigitStringSum(' '.repeat(10000) + '1'), 'INPUT_TOO_LONG'));
+check('name of exactly 200 letters accepted', normalizeName('A'.repeat(200)).components[0].letters.length === 200);
+// Apostrophe structure.
+for (const bad of ["A''B", "A'-B", "A-'B", "A-'-B", "'-A", "A’'B"]) {
+  check(`apostrophe structure rejected: ${JSON.stringify(bad)}`, throwsCode(() => normalizeName(bad), 'INVALID_NAME_STRUCTURE'));
+}
+// 'T: T4 -> 4; HOOFT: H5 O7 O7 F8 T4 = 31. JONES': J1 O7 N5 E5 S3 = 21.
+check("single leading apostrophe allowed ('t Hooft direct 35 -> 8)", eq(calculateChaldeanName("'t Hooft", 'DIRECT').reductionChain, [35, 8]));
+check("single trailing apostrophe allowed (Jones' = 21 -> 3)", eq(calculateChaldeanName("Jones'", 'DIRECT').reductionChain, [21, 3]));
+// COMPONENT on a one-word name: DILEEP 26 -> 8; the compound kept is the reduced component (8), letters total in intermediate.
+const oneWord = calculateChaldeanName('DILEEP', 'COMPONENT');
+check('COMPONENT one-word: compound 8, letterTotal 26', eq(oneWord.reductionChain, [8]) && oneWord.intermediate.letterTotal === 26 && oneWord.intermediate.components[0].reduction.compoundTotal === 26);
+// NO_CONSONANTS: AEIOU consonant total 0.
+const noCons = calculatePythagoreanConsonantNumber('Aeiou');
+check('NO_CONSONANTS warning', noCons.compoundTotal === 0 && noCons.warnings.some((w) => w.code === 'NO_CONSONANTS'));
+// Calendar boundaries.
+check('1583-01-01 accepted', eq(validateGregorianDate(d(1583, 1, 1)), d(1583, 1, 1)));
+check('9999-12-31 accepted', eq(validateGregorianDate(d(9999, 12, 31)), d(9999, 12, 31)));
+// 1583-01-01 digits 1+5+8+3+0+1+0+1 = 19 -> 10 -> 1; 9999-12-31: 9*4+1+2+3+1 = 43 -> 7.
+check('destiny 1583-01-01 -> 19 -> 10 -> 1', eq(calculateIndianDestinyNumber(d(1583, 1, 1)).reductionChain, [19, 10, 1]));
+check('destiny 9999-12-31 -> 43 -> 7', eq(calculateIndianDestinyNumber(d(9999, 12, 31)).reductionChain, [43, 7]));
+check('nine-year cycle at 9991 ends 9999', generateNineYearCycle(birth, 9991)[8].intermediate.year === 9999);
+check('nine-year cycle at 9992 rejected naming startYear', (() => {
+  try { generateNineYearCycle(birth, 9992); return false; } catch (e) { return e instanceof NumerologyInputError && e.code === 'YEAR_OUT_OF_RANGE' && /startYear/.test(e.message); }
+})());
+// Personal month for months 10-12, PY 3 (2026): 3+10 = 13 -> 4; 3+11 = 14 -> 5; 3+12 = 15 -> 6.
+check('personal months 10-12', eq([10, 11, 12].map((m) => calculatePersonalMonth(birth, 2026, m).reductionChain), [[13, 4], [14, 5], [15, 6]]));
+// Date before birth within the birth year.
+check('DATE_BEFORE_BIRTH within same year', calculatePersonalDay(d(2026, 12, 1), d(2026, 1, 1)).warnings.some((w) => w.code === 'DATE_BEFORE_BIRTH'));
+check('no before-birth warning on/after birth date', calculatePersonalDay(d(2026, 12, 1), d(2026, 12, 1)).warnings.length === 0);
+// -0 normalized.
+check('-0 normalized to 0', Object.is(reduceToDigitalRoot(-0).compoundTotal, 0) && Object.is(reduceToDigitalRoot(-0).reducedValue, 0));
+// Results do not alias caller-owned date objects.
+{
+  const b = d(1988, 5, 24);
+  const r1 = calculateIndianPsychicNumber(b);
+  const r2 = calculatePersonalDay(b, d(2026, 9, 14));
+  const r3 = calculateLoShuGrid(b);
+  b.day = 1;
+  check('result input does not alias caller object', r1.input.day === 24 && r2.input.birthDate.day === 24 && r3.input.day === 24);
+}
+
+// Trace accuracy: every "a + b ... = c" / "a - b = c" step re-evaluates to its result, and the last step equals reducedValue.
+function evalStep(expr: string): number | null {
+  const m = /^([0-9 +\-]+) = (\d+)$/.exec(expr);
+  if (!m) return null;
+  const tokens = m[1].trim().split(' ');
+  let acc = Number(tokens[0]);
+  for (let i = 1; i < tokens.length; i += 2) acc = tokens[i] === '+' ? acc + Number(tokens[i + 1]) : acc - Number(tokens[i + 1]);
+  return acc === Number(m[2]) ? acc : NaN;
+}
+function stepsConsistent(r: { steps: { expression: string; result: number | string }[]; reducedValue?: number }): boolean {
+  for (const s of r.steps) {
+    const v = evalStep(s.expression);
+    if (v === null) continue;
+    if (Number.isNaN(v) || v !== s.result) return false;
+  }
+  const last = r.steps[r.steps.length - 1];
+  // A single-digit birth day has only the non-arithmetic 'day = n' step; the final-step check still applies.
+  return r.reducedValue === undefined || last.result === r.reducedValue;
+}
+{
+  const rnd = mulberry32(31337);
+  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  let ok = true;
+  for (let i = 0; i < 500; i++) {
+    const name = Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => Array.from({ length: 1 + Math.floor(rnd() * 9) }, () => alpha[Math.floor(rnd() * 26)]).join('')).join(' ');
+    const y = 1583 + Math.floor(rnd() * 8400);
+    const bd = d(y, 1 + Math.floor(rnd() * 12), 1 + Math.floor(rnd() * 28));
+    const sel = d(Math.min(9999, y + Math.floor(rnd() * 100)), 1 + Math.floor(rnd() * 12), 1 + Math.floor(rnd() * 28));
+    const all = [
+      calculateChaldeanName(name, 'DIRECT'), calculateChaldeanName(name, 'COMPONENT'),
+      calculateIndianNameNumber(name, 'CHALDEAN_COMPONENT'), calculatePythagoreanExpression(name),
+      calculateIndianPsychicNumber(bd), calculateIndianDestinyNumber(bd), calculatePythagoreanLifePath(bd),
+      calculatePersonalYear(bd, sel.year), calculatePersonalMonth(bd, sel.year, sel.month), calculatePersonalDay(bd, sel),
+      calculateSepharialAgeYear(bd.year, sel.year), calculateDigitStringSum(String(Math.floor(rnd() * 1e9))),
+    ];
+    if (!all.every((r) => stepsConsistent(r as never))) ok = false;
+    const v = calculatePythagoreanVowelNumber(name);
+    if (v.compoundTotal > 0 && !stepsConsistent(v)) ok = false;
+    // Lo Shu complete lines vs an independent oracle on the YYYYMMDD string.
+    const src = `${bd.year}${String(bd.month).padStart(2, '0')}${String(bd.day).padStart(2, '0')}`;
+    const has = (n: number) => src.includes(String(n));
+    const oracle = [[4, 9, 2], [3, 5, 7], [8, 1, 6], [4, 3, 8], [9, 5, 1], [2, 7, 6], [4, 5, 6], [2, 5, 8]].filter((l) => l.every(has));
+    if (!eq(calculateLoShuGrid(bd).intermediate.completeLines.map((l) => l.digits), oracle)) ok = false;
+  }
+  check('trace steps re-evaluate exactly; Lo Shu lines match oracle (500 random cases x 13 methods)', ok);
+}
+// Sepharial trace: last step is the first digit sum.
+check('Sepharial trace ends at first digit sum', calculateSepharialAgeYear(1769, 1801).steps[2].result === 15 && calculateSepharialAgeYear(1769, 1801).steps[2].expression === '1 + 8 + 3 + 3 = 15');
 
 console.log(`\n${count} checks`);
 if (!allPassed) {

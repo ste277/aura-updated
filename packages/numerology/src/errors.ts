@@ -5,6 +5,7 @@
  * or repairs an input it does not support.
  */
 export type NumerologyErrorCode =
+  | 'INVALID_TYPE'
   | 'EMPTY_INPUT'
   | 'INPUT_TOO_LONG'
   | 'UNSUPPORTED_CHARACTER'
@@ -13,6 +14,7 @@ export type NumerologyErrorCode =
   | 'INVALID_DATE'
   | 'YEAR_OUT_OF_RANGE'
   | 'RANGE_TOO_LARGE'
+  | 'INVALID_RANGE'
   | 'INVALID_AGE_YEAR'
   | 'INVALID_METHOD';
 

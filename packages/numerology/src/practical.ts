@@ -8,7 +8,7 @@
  */
 import { NumerologyInputError } from './errors';
 import { extractDigitsFromString, reduceToDigitalRoot, reductionSteps, sumSteps } from './core';
-import { alphabetFor, type AlphabetId } from './names';
+import { alphabetFor, trimAsciiWhitespace, type AlphabetId } from './names';
 import { METHOD_IDS, NUMEROLOGY_METHOD_VERSION } from './provenance';
 import type { ReducedNumerologyResult, ValidationWarning } from './types';
 
@@ -16,12 +16,15 @@ import type { ReducedNumerologyResult, ValidationWarning } from './types';
 export const MAX_PRACTICAL_INPUT_LENGTH = 10000;
 
 function prepare(input: unknown, allowed: RegExp, description: string): { trimmed: string; compact: string; warnings: ValidationWarning[] } {
-  if (typeof input !== 'string' || input.trim().length === 0) {
-    throw new NumerologyInputError('EMPTY_INPUT', 'input must be a non-empty string');
+  if (typeof input !== 'string') {
+    throw new NumerologyInputError('INVALID_TYPE', 'input must be a string');
   }
-  const trimmed = input.trim();
-  if (trimmed.length > MAX_PRACTICAL_INPUT_LENGTH) {
+  if (input.length > MAX_PRACTICAL_INPUT_LENGTH) {
     throw new NumerologyInputError('INPUT_TOO_LONG', `input must be at most ${MAX_PRACTICAL_INPUT_LENGTH} characters`);
+  }
+  const trimmed = trimAsciiWhitespace(input);
+  if (trimmed.length === 0) {
+    throw new NumerologyInputError('EMPTY_INPUT', 'input must be a non-empty string');
   }
   for (let i = 0; i < trimmed.length; i++) {
     if (!allowed.test(trimmed[i])) {

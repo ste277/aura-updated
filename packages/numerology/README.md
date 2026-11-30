@@ -14,7 +14,7 @@ Tests: `npx ts-node test/num02NumerologyCore.test.ts`
 | Chaldean | `NUM_CHALDEAN_NAME_COMPONENT_V1` | each component → digital root; Σ reduced → digital root |
 | Indian | `NUM_INDIAN_PSYCHIC_V1` | digital root(birth day) |
 | Indian | `NUM_INDIAN_DESTINY_V1` | digital root(Σ digits of YYYYMMDD) |
-| Indian | `NUM_INDIAN_NAME_V1` | Chaldean, caller must pick `CHALDEAN_DIRECT` or `CHALDEAN_COMPONENT` (no default) |
+| Indian | `NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1` / `NUM_INDIAN_NAME_CHALDEAN_COMPONENT_V1` | Chaldean, caller must pick `CHALDEAN_DIRECT` or `CHALDEAN_COMPONENT` (no default) |
 | Modern Pythagorean | `NUM_PYTHAGOREAN_LIFE_PATH_V1` | digital root(Σ digits of YYYYMMDD) |
 | Modern Pythagorean | `NUM_PYTHAGOREAN_EXPRESSION_V1` | digital root(Σ all letters) |
 | Modern Pythagorean | `NUM_PYTHAGOREAN_VOWEL_V1` | digital root(Σ A, E, I, O, U) |
@@ -42,17 +42,17 @@ Indian planetary metadata (Indian results only): 1 Sun · 2 Moon · 3 Jupiter ·
 - **Digital root** means repeated digit summation down to 0–9. The compound total is always kept.
 - **Master numbers.** The Pythagorean results list 11, 22 and 33 in `masterNumbersEncountered` when they appear in a reduction chain, but they are still reduced fully. No alternative reduction policy and no meaning is attached.
 - **Vowels** are A, E, I, O and U. Y is always a consonant. A name with no vowels gives a vowel total of 0 plus a `NO_VOWELS` warning.
-- **Direct and component aggregation.** Digital roots are additive mod 9, so both Chaldean conventions always reach the same final root. They differ only in the compound total they keep (JOHN SMITH: 35 direct, 17 component). Neither is presented as the historical authority.
-- **Personal cycles.** This is the calendar-year convention: the year changes on 1 January, not on the birthday. Exploration is limited to 200 years per call, and a year before the birth year gives a `YEAR_BEFORE_BIRTH` warning.
+- **Direct and component aggregation.** Digital roots are additive mod 9, so both Chaldean conventions always reach the same final root. They differ only in the compound total they keep (JOHN SMITH: 35 direct, 17 component). For a one-word name, COMPONENT keeps the already-reduced component as its compound (DILEEP: 8), and the letter total stays in `intermediate.letterTotal` (26). Neither is presented as the historical authority.
+- **Personal cycles.** This is the calendar-year convention: the year changes on 1 January, not on the birthday. Exploration is limited to 200 years per call. A reversed range raises `INVALID_RANGE`, and a nine-year cycle must end by 9999, so the latest start year is 9991. A year before the birth year gives a `YEAR_BEFORE_BIRTH` warning, and a personal-day date earlier in the birth year gives `DATE_BEFORE_BIRTH`.
 - **Lo Shu.** This is the modern birth-date grid, not the historical Lo Shu magic square as a mathematical object. Zeros are excluded and no psychic or destiny numbers are inserted. Absent digits are reported as data and are never treated as deficiencies.
 - **Sepharial.** The age-year total gets a single digit-sum pass. No Tarot reduction is assumed.
 - **Dates** use the Gregorian calendar with the full leap-year rule. Supported years are 1583–9999, starting at the first full Gregorian year, because a Julian conversion policy is not defined.
 
 ## Input normalization
 
-- **Names.** Accepted characters are A–Z (any case), spaces, `-`, `'` and U+2019. Leading and trailing whitespace is trimmed and repeated spaces are collapsed. Spaces split components, while hyphens join sub-parts inside one component. Hyphens and apostrophes carry no value, and warnings record that they were skipped. The original string is kept in `input`.
-- **Rejected names.** Empty names, names over 200 characters, components without letters, and leading, trailing or doubled hyphens are rejected. So is any other character, including accented Latin, Malayalam, Tamil, Devanagari, digits, tabs and emoji. Nothing is transliterated or silently dropped.
-- **Practical inputs.** Accepted characters are digits, plus letters for alphanumeric input, with spaces and hyphens as separators. Inputs are limited to 10,000 characters. Leading zeros are kept in `normalizedInput`.
+- **Names.** Accepted characters are A–Z (any case), spaces, `-`, `'` and U+2019. Only ASCII space, tab, CR and LF are trimmed at the edges. Any other whitespace-like code point (BOM, NBSP, U+3000, U+2028) is rejected, even at the edges. Repeated spaces are collapsed. Spaces split components, while hyphens join sub-parts inside one component. A single leading or trailing apostrophe is allowed ("'t Hooft", "Jones'"). Hyphens and apostrophes carry no value, and warnings record that they were skipped. The original string is kept in `input`.
+- **Rejected names.** Rejected inputs include non-strings (`INVALID_TYPE`), empty names, and raw input over 200 characters, padding included. Components without letters are rejected, as are leading, trailing or doubled hyphens and repeated apostrophes or apostrophes next to hyphens. Any other character is also rejected, including accented Latin, Malayalam, Tamil, Devanagari, digits, internal tabs and emoji. Nothing is transliterated or silently dropped.
+- **Practical inputs.** Accepted characters are digits, plus letters for alphanumeric input, with spaces and hyphens as separators. Inputs are limited to 10,000 raw characters, with the same edge-trimming rule as names. Leading zeros are kept in `normalizedInput`.
 
 ## Sources and evidence status
 

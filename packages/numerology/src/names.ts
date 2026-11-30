@@ -76,19 +76,28 @@ export interface NormalizedName {
   warnings: ValidationWarning[];
 }
 
+/** Trims ASCII space, tab, CR and LF only (unlike String.prototype.trim, which strips all Unicode whitespace). */
+export function trimAsciiWhitespace(value: string): string {
+  return value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+}
+
 export function normalizeName(input: unknown): NormalizedName {
   if (typeof input !== 'string') {
-    throw new NumerologyInputError('EMPTY_INPUT', 'name must be a string');
+    throw new NumerologyInputError('INVALID_TYPE', 'name must be a string');
   }
   const original = input;
-  const trimmed = input.trim();
+  // The limit applies to the raw input, so untrimmed padding cannot bypass it.
+  if (input.length > MAX_NAME_LENGTH) {
+    throw new NumerologyInputError('INPUT_TOO_LONG', `name must be at most ${MAX_NAME_LENGTH} characters`, {
+      length: input.length,
+    });
+  }
+  // Only ASCII space, tab, CR and LF are trimmed at the edges. Any other
+  // whitespace-like code point (BOM, NBSP, U+3000, U+2028 ...) reaches the
+  // per-character check below and is rejected.
+  const trimmed = trimAsciiWhitespace(input);
   if (trimmed.length === 0) {
     throw new NumerologyInputError('EMPTY_INPUT', 'name must not be empty');
-  }
-  if (trimmed.length > MAX_NAME_LENGTH) {
-    throw new NumerologyInputError('INPUT_TOO_LONG', `name must be at most ${MAX_NAME_LENGTH} characters`, {
-      length: trimmed.length,
-    });
   }
   for (let i = 0; i < trimmed.length; i++) {
     const ch = trimmed[i];
@@ -115,10 +124,13 @@ export function normalizeName(input: unknown): NormalizedName {
   }
 
   const components = trimmed.split(/ +/).map((part): NormalizedNameComponent => {
-    if (/^-|-$|--/.test(part)) {
+    // Hyphens: never leading, trailing or repeated. Apostrophes: never
+    // repeated and never adjacent to a hyphen. A single leading or trailing
+    // apostrophe is allowed ("'T HOOFT", "JONES'").
+    if (/^-|-$|[-'’]{2,}/.test(part)) {
       throw new NumerologyInputError(
         'INVALID_NAME_STRUCTURE',
-        `component "${part}" has a leading, trailing or repeated hyphen`,
+        `component "${part}" has a leading/trailing hyphen, or repeated or adjacent hyphens/apostrophes`,
         { component: part },
       );
     }

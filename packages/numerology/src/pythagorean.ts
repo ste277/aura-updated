@@ -31,7 +31,7 @@ export function calculatePythagoreanLifePath(birthDate: GregorianDate): Pythagor
     methodId: METHOD_IDS.PYTHAGOREAN_LIFE_PATH,
     methodVersion: NUMEROLOGY_METHOD_VERSION,
     tradition: 'MODERN_PYTHAGOREAN',
-    input: birthDate,
+    input: { ...date },
     normalizedInput: formatIsoDate(date),
     intermediate: { digits, masterNumbersEncountered: masterNumbersInChain(reduction.reductionChain) },
     ...reduction,

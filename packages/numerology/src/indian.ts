@@ -50,7 +50,7 @@ export function calculateIndianPsychicNumber(birthDate: GregorianDate): IndianPs
     methodId: METHOD_IDS.INDIAN_PSYCHIC,
     methodVersion: NUMEROLOGY_METHOD_VERSION,
     tradition: 'INDIAN',
-    input: birthDate,
+    input: { ...date },
     normalizedInput: formatIsoDate(date),
     intermediate: { birthDay: date.day, planetaryAssociation: indianPlanetFor(reduction.reducedValue) },
     ...reduction,
@@ -69,7 +69,7 @@ export function calculateIndianDestinyNumber(birthDate: GregorianDate): IndianDe
     methodId: METHOD_IDS.INDIAN_DESTINY,
     methodVersion: NUMEROLOGY_METHOD_VERSION,
     tradition: 'INDIAN',
-    input: birthDate,
+    input: { ...date },
     normalizedInput: formatIsoDate(date),
     intermediate: { digits, planetaryAssociation: indianPlanetFor(reduction.reducedValue) },
     ...reduction,
@@ -96,7 +96,8 @@ export function calculateIndianNameNumber(name: string, nameMethod: IndianNameMe
   }
   const chaldean = calculateChaldeanName(name, aggregation);
   return {
-    methodId: METHOD_IDS.INDIAN_NAME,
+    methodId:
+      nameMethod === 'CHALDEAN_DIRECT' ? METHOD_IDS.INDIAN_NAME_CHALDEAN_DIRECT : METHOD_IDS.INDIAN_NAME_CHALDEAN_COMPONENT,
     methodVersion: NUMEROLOGY_METHOD_VERSION,
     tradition: 'INDIAN',
     input: chaldean.input,

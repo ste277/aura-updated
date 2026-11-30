@@ -8,7 +8,7 @@
  * Arithmetic only; no symbolic meaning is attached to any value.
  */
 import { NumerologyInputError } from './errors';
-import { assertMonth, assertSupportedYear, formatIsoDate, reduceToDigitalRoot, reductionSteps, validateGregorianDate } from './core';
+import { MAX_SUPPORTED_YEAR, assertMonth, assertSupportedYear, formatIsoDate, reduceToDigitalRoot, reductionSteps, validateGregorianDate } from './core';
 import { METHOD_IDS, NUMEROLOGY_METHOD_VERSION } from './provenance';
 import type { GregorianDate, ReducedNumerologyResult, ValidationWarning } from './types';
 
@@ -32,6 +32,10 @@ function yearWarnings(birth: GregorianDate, year: number): ValidationWarning[] {
     : [];
 }
 
+function dateKey(d: GregorianDate): number {
+  return d.year * 10000 + d.month * 100 + d.day;
+}
+
 export function calculatePersonalYear(birthDate: GregorianDate, year: number): PersonalYearResult {
   const birth = validateGregorianDate(birthDate);
   assertSupportedYear(year, 'selected year');
@@ -41,7 +45,7 @@ export function calculatePersonalYear(birthDate: GregorianDate, year: number): P
     methodId: METHOD_IDS.PERSONAL_YEAR,
     methodVersion: NUMEROLOGY_METHOD_VERSION,
     tradition: 'MODERN_PERSONAL_CYCLE',
-    input: { birthDate, year },
+    input: { birthDate: { ...birth }, year },
     normalizedInput: `birth ${formatIsoDate(birth)}; year ${year}`,
     intermediate: { birthDay: birth.day, birthMonth: birth.month, year },
     ...reduction,
@@ -62,7 +66,7 @@ export function calculatePersonalMonth(birthDate: GregorianDate, year: number, m
     methodId: METHOD_IDS.PERSONAL_MONTH,
     methodVersion: NUMEROLOGY_METHOD_VERSION,
     tradition: 'MODERN_PERSONAL_CYCLE',
-    input: { birthDate, year, month },
+    input: { birthDate: { ...personalYear.input.birthDate }, year, month },
     normalizedInput: `${personalYear.normalizedInput}; month ${month}`,
     intermediate: { personalYear, month },
     ...reduction,
@@ -77,6 +81,7 @@ export function calculatePersonalMonth(birthDate: GregorianDate, year: number, m
 
 export function calculatePersonalDay(birthDate: GregorianDate, date: GregorianDate): PersonalDayResult {
   const selected = validateGregorianDate(date);
+  const birth = validateGregorianDate(birthDate);
   const personalMonth = calculatePersonalMonth(birthDate, selected.year, selected.month);
   const total = personalMonth.reducedValue + selected.day;
   const reduction = reduceToDigitalRoot(total);
@@ -84,8 +89,8 @@ export function calculatePersonalDay(birthDate: GregorianDate, date: GregorianDa
     methodId: METHOD_IDS.PERSONAL_DAY,
     methodVersion: NUMEROLOGY_METHOD_VERSION,
     tradition: 'MODERN_PERSONAL_CYCLE',
-    input: { birthDate, year: selected.year, month: selected.month, day: selected.day },
-    normalizedInput: `birth ${formatIsoDate(validateGregorianDate(birthDate))}; date ${formatIsoDate(selected)}`,
+    input: { birthDate: { ...birth }, year: selected.year, month: selected.month, day: selected.day },
+    normalizedInput: `birth ${formatIsoDate(birth)}; date ${formatIsoDate(selected)}`,
     intermediate: { personalMonth, day: selected.day },
     ...reduction,
     steps: [
@@ -93,7 +98,10 @@ export function calculatePersonalDay(birthDate: GregorianDate, date: GregorianDa
       { label: 'Personal month + day', expression: `${personalMonth.reducedValue} + ${selected.day} = ${total}`, result: total },
       ...reductionSteps(reduction),
     ],
-    warnings: personalMonth.warnings,
+    warnings:
+      dateKey(selected) < dateKey(birth) && !personalMonth.warnings.length
+        ? [{ code: 'DATE_BEFORE_BIRTH', message: 'selected date precedes the birth date; arithmetic is still applied' }]
+        : personalMonth.warnings,
   };
 }
 
@@ -102,7 +110,7 @@ export function explorePersonalYears(birthDate: GregorianDate, fromYear: number,
   assertSupportedYear(fromYear, 'fromYear');
   assertSupportedYear(toYear, 'toYear');
   if (toYear < fromYear) {
-    throw new NumerologyInputError('RANGE_TOO_LARGE', 'toYear must not precede fromYear', { fromYear, toYear });
+    throw new NumerologyInputError('INVALID_RANGE', 'toYear must not precede fromYear', { fromYear, toYear });
   }
   if (toYear - fromYear + 1 > MAX_PERSONAL_YEAR_RANGE) {
     throw new NumerologyInputError('RANGE_TOO_LARGE', `at most ${MAX_PERSONAL_YEAR_RANGE} years per call`, { fromYear, toYear });
@@ -115,5 +123,12 @@ export function explorePersonalYears(birthDate: GregorianDate, fromYear: number,
 /** Nine consecutive personal years starting at `startYear`. */
 export function generateNineYearCycle(birthDate: GregorianDate, startYear: number): PersonalYearResult[] {
   assertSupportedYear(startYear, 'startYear');
+  if (startYear + 8 > MAX_SUPPORTED_YEAR) {
+    throw new NumerologyInputError(
+      'YEAR_OUT_OF_RANGE',
+      `startYear must be at most ${MAX_SUPPORTED_YEAR - 8} so the nine-year cycle ends by ${MAX_SUPPORTED_YEAR}`,
+      { startYear },
+    );
+  }
   return explorePersonalYears(birthDate, startYear, startYear + 8);
 }

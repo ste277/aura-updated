@@ -51,6 +51,7 @@ export function sumDigits(value: number): number {
  */
 export function reduceToDigitalRoot(compoundTotal: number): Reduction {
   assertNonNegativeSafeInteger(compoundTotal, 'compound total');
+  compoundTotal = compoundTotal + 0; // normalizes -0 to 0
   const chain = [compoundTotal];
   let current = compoundTotal;
   while (current > 9) {

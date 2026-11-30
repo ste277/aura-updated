@@ -72,7 +72,7 @@ export function calculateLoShuGrid(birthDate: GregorianDate): LoShuResult {
     methodId: METHOD_IDS.LO_SHU_BIRTH_GRID,
     methodVersion: NUMEROLOGY_METHOD_VERSION,
     tradition: 'MODERN_LO_SHU_BIRTH_GRID',
-    input: birthDate,
+    input: { ...date },
     normalizedInput: formatIsoDate(date),
     intermediate: {
       digitSource,
