@@ -294,8 +294,21 @@ async function askAura() {
   await h2.unmount();
 }
 
+async function sharedClassifiers() {
+  // The finding's probe (plan-outcome-probe.ts), corrected: the shared AUTH classifiers are attestation-aware.
+  const { classifyFetchWrite, classifyWrite } = require('../apps/web/lib/sessionOperation');
+  const f = (res: Response) => (async () => res) as unknown as typeof fetch;
+  for (const status of [500, 502, 504, 401, 409]) {
+    check(`S1 classifyFetchWrite: unattested JSON ${status} -> unconfirmed (was confirmed_failure)`, (await classifyFetchWrite(f(json(status, { error: 'x' })), '/api/plans/p/log', { method: 'POST' })).kind === 'unconfirmed');
+    check(`S1 classifyWrite: unattested ${status} -> unconfirmed`, classifyWrite({ kind: 'response', generation: 1, response: json(status, {}) }).kind === 'unconfirmed');
+  }
+  check('S1 classifyFetchWrite: attested 409 -> confirmed_failure', (await classifyFetchWrite(f(attested(409)), '/x', { method: 'POST' })).kind === 'confirmed_failure');
+  check('S1 classifyFetchWrite: 2xx -> confirmed_success', (await classifyFetchWrite(f(json(200, {})), '/x', { method: 'POST' })).kind === 'confirmed_success');
+}
+
 (async () => {
   try {
+    await sharedClassifiers();
     await planTab();
     await home();
     await askAura();

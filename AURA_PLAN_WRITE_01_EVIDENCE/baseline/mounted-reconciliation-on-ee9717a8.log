@@ -1,0 +1,44 @@
+FAIL P1 gateway 502: "couldn't confirm whether this was skipped", never "Unable to skip" -- "Showing times for Chennai.Confirm your location for accurate guidance.Confirm locationPlan with Aura ✨Tell Aura what you want to do.We'll find your best moments.☷ My PlansFind a TimeCheck a TimeCompareWhen should I do this?1. What do you want to do?✦🎙Popular❤️Date Night🍽️Dinner Date☕Coffee / Tea🎬"
+FAIL P1 one read-only reconciliation GET /api/plans, sent by the ORIGINATING generation -- []
+FAIL P1 the reconciled list is applied (the plan the server skipped leaves the missed list)
+OK   P1 exactly one skip POST (no automatic retry)
+OK   P2 after A -> B the old write delivers nothing (no unconfirmed message in B's tree)
+OK   P2 after A -> B no reconciliation request is sent for the old write
+FAIL P3 reconciliation 500: it was attempted
+FAIL P3 reconciliation 500: the unconfirmed message stays
+OK   P3 reconciliation 500: the list is kept (the plan is still shown, Skip still offered)
+FAIL P3 reconciliation malformed rows: it was attempted
+FAIL P3 reconciliation malformed rows: the unconfirmed message stays
+OK   P3 reconciliation malformed rows: the list is kept (the plan is still shown, Skip still offered)
+FAIL P3 reconciliation network loss: it was attempted
+FAIL P3 reconciliation network loss: the unconfirmed message stays
+OK   P3 reconciliation network loss: the list is kept (the plan is still shown, Skip still offered)
+FAIL P4 readable JSON 500: unconfirmed, never "Unable to skip"
+FAIL P4 unreadable 504 page: unconfirmed, never "Unable to skip"
+FAIL P4 malformed 2xx record: unconfirmed, never "Unable to skip"
+FAIL P4 unattested 409: unconfirmed, never "Unable to skip"
+FAIL P5 attested 409: the route's definite message, not "couldn't confirm"
+OK   P5 attested 409: no reconciliation request
+OK   G1 unattested 401 write: the session stays active in the same generation (no sign-out, no account switch)
+OK   G1 unattested 401 write: no logout and no session re-verification request
+FAIL G1 unattested 401 write: reported as unconfirmed, the Plan tree stays mounted
+OK   G1 unattested 403 write: the session stays active in the same generation (no sign-out, no account switch)
+OK   G1 unattested 403 write: no logout and no session re-verification request
+FAIL G1 unattested 403 write: reported as unconfirmed, the Plan tree stays mounted
+OK   H1 (ok) Home shows Done for the active plan
+FAIL H1 (ok) gateway 504: "couldn't confirm whether this was marked done", never "Couldn't mark that done" -- "Showing times for Chennai.Confirm your location for accurate guidance.Confirm locationGood Afternoon, Pwa! 👋Monday, Nov 30, 2026Personalized Daily BriefingCouldn't load your daily briefing right now.Try again✦● Right NowFlexibleGood time to keep things movingNeutral Flow · FlexibleOpen until 4:38 AM tomorrow12h 40m leftFlexible period for steady progress. Good for existing work, everyday tasks, 
+FAIL H1 (ok) the reconciliation refresh runs in the originating generation -- []
+OK   H1 (ok) exactly one log POST (no automatic retry)
+OK   H1 (fails) Home shows Done for the active plan
+FAIL H1 (fails) gateway 504: "couldn't confirm whether this was marked done", never "Couldn't mark that done" -- "Showing times for Chennai.Confirm your location for accurate guidance.Confirm locationGood Afternoon, Pwa! 👋Monday, Nov 30, 2026Personalized Daily BriefingCouldn't load your daily briefing right now.Try again✦● Right NowFlexibleGood time to keep things movingNeutral Flow · FlexibleOpen until 4:38 AM tomorrow12h 40m leftFlexible period for steady progress. Good for existing work, everyday tasks, 
+FAIL H1 (fails) the reconciliation refresh runs in the originating generation -- []
+OK   H1 (fails) exactly one log POST (no automatic retry)
+FAIL H1 (fails) a failed refresh keeps the unconfirmed message and the plan actionable
+OK   K1 Ask Aura shows the Plan this action
+FAIL K1 attested 400: a definite message and the action is offered again
+FAIL K1 gateway 502: "Not confirmed" and disabled (a retry could duplicate the plan)
+FAIL K1 gateway 502: the notice says it could not be confirmed, never "Unable to save"
+FAIL K1 gateway 502: exactly one POST (no automatic retry) and the read-only refresh callback ran
+OK   K1 a complete saved record: Done
+
+17 passed, 25 failed
