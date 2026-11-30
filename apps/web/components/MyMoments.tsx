@@ -286,7 +286,7 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
   groups: GroupOption[];
   /** "Plan a moment" from a group page starts with that group selected. */
   initialGroupId?: string;
-  onSaved: (m: MomentDetailView) => void;
+  onSaved: (m: MomentDetailView, binding?: AccountBinding) => void;
   onCancel: () => void;
 }) {
   const [title, setTitle] = useState(moment?.title ?? '');
@@ -313,11 +313,11 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
           if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
           const b = buildMomentCreateBody({ title, description, activityId }, preview, sel);
           if (!b.ok) { setError(b.error); return; }
-          onSaved(await momentsRequest<MomentDetailView>('POST', '/api/moments', 'create', b.body, binding));
+          onSaved(await momentsRequest<MomentDetailView>('POST', '/api/moments', 'create', b.body, binding), binding);
         } else if (moment) {
           const b = buildMomentPatchBody(moment, { title, description, activityId });
           if (!b.ok) { setError(b.error); return; }
-          onSaved(b.body ? await momentsRequest<MomentDetailView>('PATCH', `/api/moments/${moment.id}`, 'update', b.body, binding) : moment);
+          onSaved(b.body ? await momentsRequest<MomentDetailView>('PATCH', `/api/moments/${moment.id}`, 'update', b.body, binding) : moment, binding);
         }
       } catch (err) {
         if (isStaleOutcome(err)) return; // the account changed: no result for this screen
@@ -366,13 +366,15 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
 
 // ---------------------------------------------------------------- Moment page
 
-export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onChanged, onOpenPerson }: {
+export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onChanged, onOpenPerson, originBinding }: {
   momentId: string;
   people: MomentPersonRef[];
   groups: GroupOption[];
   onEdit: (m: MomentDetailView) => void;
   onDeleted: () => void;
-  onChanged: () => void;
+  onChanged: (binding?: AccountBinding) => void;
+  /** R24: the binding of the write that opened this view (after a save): its first read is bound to it. */
+  originBinding?: AccountBinding;
   onOpenPerson: (personId: string) => void;
 }) {
   const [moment, setMoment] = useState<MomentDetailView | null>(null);
@@ -382,9 +384,18 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   const [editingPeople, setEditingPeople] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const reloadBinding = useRef<AccountBinding | null>(null);
-  /** Show what the server has now (never a guess), read under the operation's own account; a stale binding reloads nothing. */
-  const reloadVia = (b: AccountBinding) => { if (!isBindingCurrent(b)) return; reloadBinding.current = b; setReloadKey((k) => k + 1); };
+  /** R24 (F1): the binding a read must use -- the originating write's (reload after a write, or the first read after a
+   * save) -- consumed by the next read. */
+  const reloadBinding = useRef<AccountBinding | null>(originBinding ?? null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  /** R24 (F2): a failed RECONCILIATION read (after a write, while the record is shown) never replaces the view: the
+   * open picker, its unsaved selection and the write's outcome message stay; the failure is shown alongside. */
+  const [reconcileError, setReconcileError] = useState('');
+  const hasRecord = useRef(false);
+  /** Show what the server has now (never a guess), read under the operation's own account; a stale binding or an
+   * unmounted view reloads nothing. */
+  const reloadVia = (b: AccountBinding) => { if (!mounted.current || !isBindingCurrent(b)) return; reloadBinding.current = b; setReloadKey((k) => k + 1); };
   const { running, run } = useSingleFlight();
   const [sel, setSel] = useState<ParticipantSelection | null>(null);
   const { members, loading, error: membersError } = useGroupMembers(editingPeople && sel ? sel.groupIds : []);
@@ -392,13 +403,19 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
 
   useEffect(() => {
     let cancelled = false;
-    setLoadError('');
-    // A reload after a write goes through the ORIGINATING operation's binding and is applied only while it is current.
+    // A read that follows a write (or a save) goes through the ORIGINATING operation's binding: it is not dispatched,
+    // and its answer is not applied, once that operation is no longer valid (another account, a re-login, unmounted).
     const b = reloadBinding.current;
     reloadBinding.current = null;
+    if (b && !isBindingCurrent(b)) return () => { cancelled = true; };
+    const reconciling = hasRecord.current; // the record is on screen: this is a reconciliation, not the first load
+    if (!reconciling) setLoadError('');
     momentsRequest<MomentDetailView>('GET', `/api/moments/${momentId}`, 'load', undefined, b ?? undefined)
-      .then((x) => { if (!cancelled && (!b || isBindingCurrent(b))) setMoment(x); })
-      .catch((err: Error) => { if (cancelled || isStaleOutcome(err) || (b && !isBindingCurrent(b))) return; setLoadError(err.message); });
+      .then((x) => { if (cancelled || !mounted.current || (b && !isBindingCurrent(b))) return; hasRecord.current = true; setReconcileError(''); setMoment(x); })
+      .catch((err: Error) => {
+        if (cancelled || !mounted.current || isStaleOutcome(err) || (b && !isBindingCurrent(b))) return;
+        if (reconciling) setReconcileError(`Couldn't refresh this moment: ${err.message}`); else setLoadError(err.message);
+      });
     return () => { cancelled = true; };
   }, [momentId, reloadKey]);
 
@@ -416,7 +433,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
       setMoment(updated);
       setEditingPeople(false);
       setNotice('Saved.');
-      onChanged();
+      onChanged(binding);
     } catch (err) {
       if (isStaleOutcome(err)) return; // the account changed: no result (and no reload) for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'participants'));
@@ -431,13 +448,13 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
     if (!binding) { setError(NOT_SENT_MESSAGE); return; }
     try {
       await momentsRequest('DELETE', `/api/moments/${moment.id}`, 'delete', undefined, binding);
-      onChanged();
+      onChanged(binding);
       onDeleted();
     } catch (err) {
       if (isStaleOutcome(err)) return; // the account changed: no result for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'delete'));
       // Unconfirmed: it may be gone -- show the server's state (through this operation's binding) and refresh the list.
-      if (isUnconfirmedOutcome(err)) { reloadVia(binding); onChanged(); }
+      if (isUnconfirmedOutcome(err)) { reloadVia(binding); onChanged(binding); }
     }
   });
 
@@ -453,6 +470,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
           <ParticipantPicker sel={sel} setSel={setSel} people={people} groups={groups} historical={moment.groups} preview={preview} membersLoading={loading} membersError={membersError} />
         </div>
         {error && <div role="alert" style={{ ...theme.errorBoxStyle, marginTop: spacing.md }}>{error}</div>}
+        {reconcileError && <div role="alert" data-testid="reconcile-error" style={{ ...theme.errorBoxStyle, marginTop: spacing.sm }}>{reconcileError}</div>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, marginTop: spacing.lg }}>
           <PrimaryButton onClick={saveParticipants} disabled={running} style={{ width: '100%' }}>{running ? 'Saving…' : 'Save people'}</PrimaryButton>
           <SecondaryButton onClick={() => { setEditingPeople(false); setError(''); }} disabled={running} style={{ width: '100%' }}>Cancel</SecondaryButton>
@@ -481,6 +499,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
 
       {notice && <div role="status" style={{ fontSize: 12, color: colors.positive }}>{notice}</div>}
       {error && <div role="alert" style={theme.errorBoxStyle}>{error}</div>}
+      {reconcileError && <div role="alert" data-testid="reconcile-error" style={{ ...theme.errorBoxStyle, marginTop: spacing.sm }}>{reconcileError}</div>}
 
       {moment.groups.length > 0 && (
         <SurfaceCard>

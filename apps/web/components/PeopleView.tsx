@@ -16,6 +16,27 @@ import { BirthplaceField, BIRTHPLACE_CHOSEN_VALUE, type BirthplacePlace } from '
 import { ComingUpList, SpecialDaysSection, KIND_ICON, birthdayFromChartDate, formatSavedDay, occasionTitle, type OccasionRow, type UpcomingRow } from './MyPeopleOccasions';
 import { COMING_UP_DAYS, LIST_NEXT_OCCASION_DAYS, personNextOccasionLine, planHandoffForPerson, type PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
 import { isMyPeopleClientEffective, isMyPeoplePresentationEnabled, MY_PEOPLE_CAPABILITY_HEADER } from '../lib/myPeopleGate';
+import { boundFetch, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
+import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
+
+/**
+ * AURA-ANDROID-REL-04 R24 (F1): a collection read that RECONCILES an earlier write is bound to that write's operation
+ * (the account and session epoch captured when it started). It is not dispatched once the operation is no longer
+ * valid (another account, a re-login to the same account, a sign-out in progress), it is sent with boundFetch (never
+ * resolved to a new account through the global wrapper), and its answer is dropped if the operation became invalid
+ * while it was in flight. null = suppressed. Ordinary reads (no originating write) use the global wrapper as before.
+ */
+async function readFor(url: string, binding?: AccountBinding): Promise<Response | null> {
+  if (!binding) return fetch(url);
+  if (!isBindingCurrent(binding)) return null;
+  try {
+    const res = await boundFetch(binding, url);
+    return isBindingCurrent(binding) ? res : null;
+  } catch (e) {
+    if (e instanceof StaleAccountCompletionError || e instanceof AccountUnavailableError || !isBindingCurrent(binding)) return null;
+    throw e;
+  }
+}
 
 export type RelationshipType = 'PARTNER' | 'SPOUSE' | 'FAMILY' | 'FRIEND' | 'OTHER' | 'PARENT' | 'CHILD' | 'SIBLING';
 
@@ -109,11 +130,11 @@ type ViewMode =
   | { kind: 'DETAIL'; personId: string; fromGroupId?: string }
   | { kind: 'EDIT'; personId: string; fromGroupId?: string }
   | { kind: 'GROUP_ADD' }
-  | { kind: 'GROUP_DETAIL'; groupId: string }
+  | { kind: 'GROUP_DETAIL'; groupId: string; binding?: AccountBinding }
   | { kind: 'GROUP_EDIT'; group: GroupDetail }
   // AURA-MG-03: Moments share the My Groups switch (MG-D8).
   | { kind: 'MOMENT_ADD'; fromGroupId?: string }
-  | { kind: 'MOMENT_DETAIL'; momentId: string }
+  | { kind: 'MOMENT_DETAIL'; momentId: string; binding?: AccountBinding }
   | { kind: 'MOMENT_EDIT'; moment: MomentDetailView };
 type ListTab = 'PEOPLE' | 'GROUPS' | 'MOMENTS';
 
@@ -140,27 +161,37 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const [moments, setMoments] = useState<MomentListView[] | null>(null);
   const [momentsError, setMomentsError] = useState('');
 
-  const loadMoments = async () => {
+  const loadMoments = async (binding?: AccountBinding) => {
+    const stale = () => !!binding && !isBindingCurrent(binding);
+    if (stale()) return;
     setMomentsError('');
     try {
-      const res = await fetch('/api/moments');
+      const res = await readFor('/api/moments', binding);
+      if (res === null || stale()) return; // R24: the originating operation is no longer valid
       if (res.status === 404) { setMoments(null); return; }
       if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return; }
-      setMoments(await res.json());
+      const list = await res.json();
+      if (stale()) return;
+      setMoments(list);
     } catch {
+      if (stale()) return;
       setMomentsError(momentRequestErrorMessage(null, null, 'load'));
     }
   };
 
-  const loadGroups = async () => {
+  const loadGroups = async (binding?: AccountBinding) => {
+    const stale = () => !!binding && !isBindingCurrent(binding);
+    if (stale()) return;
     setGroupsError('');
-    let res: Response;
+    let res: Response | null;
     try {
-      res = await fetch('/api/groups');
+      res = await readFor('/api/groups', binding);
     } catch {
+      if (stale()) return;
       setGroupsError(groupRequestErrorMessage(null, null, 'load'));
       return;
     }
+    if (res === null || stale()) return; // R24: the originating operation is no longer valid
     // 404 = switched off on the server: hide Groups entirely.
     if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return; }
     // Any other failure came from the ENABLED path (a disabled server answers
@@ -169,8 +200,10 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
     setGroupsEffective(effective);
     if (!effective) { setListTab('PEOPLE'); return; }
-    setGroups(await res.json());
-    await loadMoments();
+    const list = await res.json();
+    if (stale()) return;
+    setGroups(list);
+    await loadMoments(binding);
   };
 
   const loadPeople = async () => {
@@ -256,7 +289,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           error={groupsError}
           onNewGroup={() => setMode({ kind: 'GROUP_ADD' })}
           onOpenGroup={(id) => setMode({ kind: 'GROUP_DETAIL', groupId: id })}
-          onRetry={loadGroups}
+          onRetry={() => loadGroups()}
         />
       )}
 
@@ -267,7 +300,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           canCreate={(people?.length ?? 0) > 0}
           onNew={() => setMode({ kind: 'MOMENT_ADD' })}
           onOpen={(id) => setMode({ kind: 'MOMENT_DETAIL', momentId: id })}
-          onRetry={loadMoments}
+          onRetry={() => loadMoments()}
         />
       )}
 
@@ -277,7 +310,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           people={momentPeople}
           groups={groupOptions}
           initialGroupId={mode.fromGroupId}
-          onSaved={(m) => { loadMoments(); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id }); }}
+          onSaved={(m, b) => { loadMoments(b); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id, binding: b }); }}
           onCancel={() => (mode.fromGroupId ? setMode({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId }) : toMomentsList())}
         />
       )}
@@ -288,7 +321,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           moment={mode.moment}
           people={momentPeople}
           groups={groupOptions}
-          onSaved={(m) => { loadMoments(); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id }); }}
+          onSaved={(m, b) => { loadMoments(b); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id, binding: b }); }}
           onCancel={() => setMode({ kind: 'MOMENT_DETAIL', momentId: mode.moment.id })}
         />
       )}
@@ -297,6 +330,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <MomentDetail
           key={mode.momentId}
           momentId={mode.momentId}
+          originBinding={mode.binding}
           people={momentPeople}
           groups={groupOptions}
           onEdit={(m) => setMode({ kind: 'MOMENT_EDIT', moment: m })}
@@ -309,7 +343,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       {mode.kind === 'GROUP_ADD' && (
         <GroupForm
           mode="ADD"
-          onSaved={(g) => { loadGroups(); setMode({ kind: 'GROUP_DETAIL', groupId: g.id }); }}
+          onSaved={(g, b) => { loadGroups(b); setMode({ kind: 'GROUP_DETAIL', groupId: g.id, binding: b }); }}
           onCancel={toGroupsList}
         />
       )}
@@ -318,7 +352,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <GroupForm
           mode="EDIT"
           group={mode.group}
-          onSaved={(g) => { loadGroups(); setMode({ kind: 'GROUP_DETAIL', groupId: g.id }); }}
+          onSaved={(g, b) => { loadGroups(b); setMode({ kind: 'GROUP_DETAIL', groupId: g.id, binding: b }); }}
           onCancel={() => setMode({ kind: 'GROUP_DETAIL', groupId: mode.group.id })}
         />
       )}
@@ -327,6 +361,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <GroupDetailView
           key={mode.groupId}
           groupId={mode.groupId}
+          originBinding={mode.binding}
           people={people === null ? null : pickable}
           onEdit={(g) => setMode({ kind: 'GROUP_EDIT', group: g })}
           onDeleted={toGroupsList}

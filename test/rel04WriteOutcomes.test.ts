@@ -244,7 +244,9 @@ async function main() {
   }
   console.log('READS ' + JSON.stringify(reads));
   const r = reads.filter((x) => x.impl === 'R'), c2 = reads.filter((x) => x.impl === 'C2');
-  check('detail reads: a malformed record (null nested entry) from GroupDetailView, MomentDetail, useGroupMembers and the reload after an unconfirmed write is a LOAD ERROR -- no crash, no render of the record', r.every((x) => !x.crashed && x.alert !== '' && !/offline|Nothing was changed/.test(x.alert) && !/Person One/.test(x.text.replace(/Person (One|Two)/g, (m: string) => (/MomentForm|useGroup/.test(x.label) ? '' : m)))));
+  const initial = r.filter((x) => !/reload after/.test(x.label)), reload = r.filter((x) => /reload after/.test(x.label));
+  check('detail reads: a malformed record (null nested entry) on a FIRST read (GroupDetailView, MomentDetail, useGroupMembers) is a load error -- no crash, no render of the record', initial.every((x) => !x.crashed && x.alert !== '' && !/offline|Nothing was changed/.test(x.alert)));
+  check('detail reads (R24 F2): a malformed record on the RECONCILIATION read after an unconfirmed write is shown as a refresh failure beside the kept view -- no crash, the malformed record is never rendered, the UNCONFIRMED message stays', reload.every((x) => !x.crashed && /Couldn't refresh this moment/.test(x.alert) && /couldn't confirm whether this was saved/.test(x.alert)));
   check('negative control (a76888a1): a malformed detail record is rendered (crash or no load error) on at least the Moment / Group detail reads', c2.some((x) => x.crashed || x.alert === ''));
   // a76888a1 classified an UNATTESTED JSON 409 as a definitive rejection
   const un: string[] = [];

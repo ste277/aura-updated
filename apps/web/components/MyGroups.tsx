@@ -186,7 +186,7 @@ export function MyGroupsList({ groups, error, onNewGroup, onOpenGroup, onRetry }
 export function GroupForm({ mode, group, onSaved, onCancel }: {
   mode: 'ADD' | 'EDIT';
   group?: GroupDetail;
-  onSaved: (group: GroupDetail) => void;
+  onSaved: (group: GroupDetail, binding?: AccountBinding) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(group?.name ?? '');
@@ -204,13 +204,13 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
         if (mode === 'ADD') {
           const b = buildGroupCreateBody(name, kind);
           if (!b.ok) { setError(b.error); return; }
-          onSaved(await groupsRequest<GroupDetail>('POST', '/api/groups', 'create', b.body, binding));
+          onSaved(await groupsRequest<GroupDetail>('POST', '/api/groups', 'create', b.body, binding), binding);
         } else {
           if (!group) return;
           const b = buildGroupPatchBody(group, name, kind);
           if (!b.ok) { setError(b.error); return; }
           // Nothing changed: nothing is sent.
-          onSaved(b.body ? await groupsRequest<GroupDetail>('PATCH', `/api/groups/${group.id}`, 'update', b.body, binding) : group);
+          onSaved(b.body ? await groupsRequest<GroupDetail>('PATCH', `/api/groups/${group.id}`, 'update', b.body, binding) : group, binding);
         }
       } catch (err) {
         if (isStaleOutcome(err)) return; // the account changed: no result for this screen
@@ -248,15 +248,17 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
 
 // ---------------------------------------------------------------- S2 detail
 
-export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPerson, onChanged, onAddPeopleInMyPeople, onPlanMoment }: {
+export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPerson, onChanged, onAddPeopleInMyPeople, onPlanMoment, originBinding }: {
   groupId: string;
   /** Everyone in My People (for the picker); null while loading. */
   people: PickablePerson[] | null;
   onEdit: (group: GroupDetail) => void;
   onDeleted: () => void;
   onOpenPerson: (personId: string) => void;
-  /** Membership or details changed: the list's counts should refresh. */
-  onChanged: () => void;
+  /** Membership or details changed: the list's counts should refresh -- under the ORIGINATING operation's binding. */
+  onChanged: (binding?: AccountBinding) => void;
+  /** R24: the binding of the write that opened this view (after a save): its first read is bound to it. */
+  originBinding?: AccountBinding;
   /** No one in My People yet: go and add someone. */
   onAddPeopleInMyPeople: () => void;
   /** AURA-MG-03: start a new Moment with this group selected. */
@@ -269,20 +271,35 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   const [picking, setPicking] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const reloadBinding = useRef<AccountBinding | null>(null);
-  /** Show what the server has now (never a guess), read under the operation's own account; a stale binding reloads nothing. */
-  const reloadVia = (b: AccountBinding) => { if (!isBindingCurrent(b)) return; reloadBinding.current = b; setReloadKey((k) => k + 1); };
+  /** R24 (F1): the binding a read must use -- the originating write's (reload after a write, or the first read after a
+   * save) -- consumed by the next read. */
+  const reloadBinding = useRef<AccountBinding | null>(originBinding ?? null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  /** R24 (F2): a failed RECONCILIATION read (after a write, while the record is shown) never replaces the view: the
+   * open picker, its unsaved selection and the write's outcome message stay; the failure is shown alongside. */
+  const [reconcileError, setReconcileError] = useState('');
+  const hasRecord = useRef(false);
+  /** Show what the server has now (never a guess), read under the operation's own account; a stale binding or an
+   * unmounted view reloads nothing. */
+  const reloadVia = (b: AccountBinding) => { if (!mounted.current || !isBindingCurrent(b)) return; reloadBinding.current = b; setReloadKey((k) => k + 1); };
   const { running, run } = useSingleFlight();
 
   useEffect(() => {
     let cancelled = false;
-    setLoadError('');
-    // A reload after a write goes through the ORIGINATING operation's binding and is applied only while it is current.
+    // A read that follows a write (or a save) goes through the ORIGINATING operation's binding: it is not dispatched,
+    // and its answer is not applied, once that operation is no longer valid (another account, a re-login, unmounted).
     const b = reloadBinding.current;
     reloadBinding.current = null;
+    if (b && !isBindingCurrent(b)) return () => { cancelled = true; };
+    const reconciling = hasRecord.current; // the record is on screen: this is a reconciliation, not the first load
+    if (!reconciling) setLoadError('');
     groupsRequest<GroupDetail>('GET', `/api/groups/${groupId}`, 'load', undefined, b ?? undefined)
-      .then((x) => { if (!cancelled && (!b || isBindingCurrent(b))) setGroup(x); })
-      .catch((err: Error) => { if (cancelled || isStaleOutcome(err) || (b && !isBindingCurrent(b))) return; setLoadError(err.message); });
+      .then((x) => { if (cancelled || !mounted.current || (b && !isBindingCurrent(b))) return; hasRecord.current = true; setReconcileError(''); setGroup(x); })
+      .catch((err: Error) => {
+        if (cancelled || !mounted.current || isStaleOutcome(err) || (b && !isBindingCurrent(b))) return;
+        if (reconciling) setReconcileError(`Couldn't refresh this group: ${err.message}`); else setLoadError(err.message);
+      });
     return () => { cancelled = true; };
   }, [groupId, reloadKey]);
 
@@ -297,7 +314,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
       setGroup(updated);
       setPicking(false);
       if (done) setNotice(done);
-      onChanged();
+      onChanged(binding);
     } catch (err) {
       if (isStaleOutcome(err)) return; // the account changed: no result (and no reload) for this screen
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'members'));
@@ -313,13 +330,13 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     if (!binding) { setError(NOT_SENT_MESSAGE); return; }
     try {
       await groupsRequest('DELETE', `/api/groups/${group.id}`, 'delete', undefined, binding);
-      onChanged();
+      onChanged(binding);
       onDeleted();
     } catch (err) {
       if (isStaleOutcome(err)) return; // the account changed: no result for this screen
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'delete'));
       // Unconfirmed: it may be gone -- show the server's state (through this operation's binding) and refresh the list.
-      if (isUnconfirmedOutcome(err)) { reloadVia(binding); onChanged(); }
+      if (isUnconfirmedOutcome(err)) { reloadVia(binding); onChanged(binding); }
     }
   });
 
@@ -328,6 +345,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
 
   if (picking) {
     return (
+      <>
       <MemberPicker
         group={group}
         people={people}
@@ -337,6 +355,8 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
         onCancel={() => { setPicking(false); setError(''); }}
         onAddPeopleInMyPeople={onAddPeopleInMyPeople}
       />
+      {reconcileError && <div role="alert" data-testid="reconcile-error" style={{ ...theme.errorBoxStyle, marginTop: spacing.sm }}>{reconcileError}</div>}
+      </>
     );
   }
 
@@ -362,6 +382,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
 
       {notice && <div role="status" style={{ fontSize: 12, color: colors.positive }}>{notice}</div>}
       {error && <div role="alert" style={theme.errorBoxStyle}>{error}</div>}
+      {reconcileError && <div role="alert" data-testid="reconcile-error" style={{ ...theme.errorBoxStyle, marginTop: spacing.sm }}>{reconcileError}</div>}
 
       <SurfaceCard>
         <div style={typography.sectionEyebrow}>People</div>

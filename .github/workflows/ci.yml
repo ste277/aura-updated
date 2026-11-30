@@ -1150,6 +1150,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04WriteOutcomes.test.ts
+      - name: Run REL-04 R24 reconciliation test (jsdom; PeopleView + production global wrapper; write-originated refresh bound to its operation on all eight write paths, picker kept on a failed reconciliation, unattested account_mismatch ignored; negative controls on f5a6e211)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R24Reconciliation.test.ts
       - name: Run REL-04 R3-head (b323d2a) reproduction test
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'

@@ -24,6 +24,7 @@
  */
 import { AccountUnavailableError, EXPECTED_ACCOUNT_HEADER, captureAccountBinding, ensureVerifiedAccount, getVerifiedAccount, invalidateAccount, isTransitionActiveNow, reportUpgradeRequired, runActivityOperation, type AccountBinding } from './accountSession';
 import { classifyApiRoute, SIGNED_OUT_ACCOUNT } from './accountRoutePolicy';
+import { isAttestedRejection } from './writeOutcomeContract';
 
 export class StaleAccountCompletionError extends Error {
   constructor() {
@@ -110,7 +111,13 @@ export function installAccountBoundFetch(): void {
     const explicit = headers.has(EXPECTED_ACCOUNT_HEADER);
 
     const after = async (res: Response) => {
-      if (res.status === 409 || res.status === 503) {
+      // AURA-ANDROID-REL-04 R24 (F3): a response body alone never changes the session. account_mismatch /
+      // client_upgrade_required are honoured only when the server ATTESTS the refusal (X-Aura-Write-Outcome:
+      // not-applied, lib/writeOutcomeContract.ts) -- as every genuine source does: the middleware denials and
+      // lib/expectedAccount.ts. A gateway, proxy or route body carrying the same code is ignored here (the write
+      // funnels then classify it as UNCONFIRMED). Authoritative invalidation (session re-verification, cross-tab
+      // announcements) is unchanged.
+      if ((res.status === 409 || res.status === 503) && isAttestedRejection(res)) {
         const body = await res.clone().json().catch(() => null);
         if (body?.code === 'account_mismatch') invalidateAccount();
         if (body?.code === 'client_upgrade_required') reportUpgradeRequired();
