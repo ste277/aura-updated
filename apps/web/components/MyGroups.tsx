@@ -47,9 +47,10 @@ type Action = 'create' | 'update' | 'members' | 'delete' | 'load';
  * AURA-ANDROID-REL-04 (#392; write-outcome contract agreed with AUTH #407, 2026-11-30) -- the outcome of one
  * Groups write, classified HERE (the one funnel) and nowhere else:
  *   not-sent     refused before dispatch while the operation's account is current -> NOT_SENT_MESSAGE
- *   rejected     the server answered non-2xx with a readable body -> the server-specific message
+ *   rejected     a DEFINITIVE answer from Aura (4xx in its error contract, or the pre-auth 503 refusal) -> its message
  *   unconfirmed  dispatched without a valid answer: a failure after dispatch, a 2xx whose body is unreadable or
- *                fails the operation's contract, or a non-2xx with no readable body -> UNCONFIRMED_WRITE_MESSAGE
+ *                fails the operation's COMPLETE record contract (nested entries included), or any other non-2xx
+ *                (5xx, gateway / proxy answers even as JSON) -> UNCONFIRMED_WRITE_MESSAGE
  *   stale        the operation's account is no longer current (refused, aborted or completed after the change)
  *                -> NO UI effect at all (callers return before any state change)
  * CONFIRMED is the normal return: 2xx and the contract holds (a record for POST / PATCH / PUT; any 2xx, with or
@@ -66,8 +67,20 @@ const outcome = (o: WriteOutcome, message = o === 'unconfirmed' ? UNCONFIRMED_WR
 function bindWrite(): AccountBinding | null {
   try { return captureAccountBinding(); } catch { return null; }
 }
-/** The record contract of POST / PATCH / PUT answers. */
-const isRecord = (v: unknown): boolean => { const o = v as Record<string, unknown> | null; return !!o && typeof o === 'object' && !Array.isArray(o) && typeof o.id === 'string' && o.id !== '' && typeof o.name === 'string' && Array.isArray(o.members) && typeof o.memberCount === 'number'; };
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+const isStr = (x: unknown) => typeof x === 'string';
+const isId = (x: unknown) => typeof x === 'string' && x !== '';
+const isStrOrNull = (x: unknown) => x === null || typeof x === 'string';
+/** REJECTED only for a definitive answer from Aura itself: a 4xx in Aura's error contract (a JSON object with a string
+ * `error`), or the account boundary's pre-authentication refusal (503 client_upgrade_required -- nothing was read or
+ * written). Anything else non-2xx -- 5xx (a route error may follow a commit), gateway / proxy answers even when they are
+ * JSON, other 4xx without Aura's error body -- is UNCONFIRMED. */
+const DEFINITIVE_REJECTION = new Set([400, 401, 403, 404, 409, 422]);
+const isDefinitiveRejection = (status: number, data: unknown) =>
+  (DEFINITIVE_REJECTION.has(status) && isObj(data) && isStr(data.error)) || (status === 503 && isObj(data) && data.code === 'client_upgrade_required');
+/** The complete Group record of POST / PATCH / PUT answers, nested members included. */
+const isMember = (m: unknown) => isObj(m) && isId(m.id) && isStr(m.name) && isStr(m.relationshipType);
+const isRecord = (v: unknown): boolean => isObj(v) && isId(v.id) && isStr(v.name) && isStr(v.kind) && Number.isInteger(v.memberCount) && (v.memberCount as number) >= 0 && Array.isArray(v.members) && v.members.every(isMember);
 
 /** The one place Groups requests are sent. Writes need the binding captured at operation initiation and are sent with
  * boundFetch; a GET with a binding is a reload bound to the operation's account (same classification for staleness).
@@ -89,7 +102,7 @@ async function groupsRequest<T>(method: string, url: string, action: Action, bod
   try { data = await res.json(); } catch { readable = false; }
   if (binding && !isBindingCurrent(binding)) throw outcome('stale'); // the account changed while the body was read
   if (!res.ok) {
-    if (write && !readable) throw outcome('unconfirmed'); // e.g. a proxy error page: no answer from Aura
+    if (write && !isDefinitiveRejection(res.status, data)) throw outcome('unconfirmed'); // a gateway / proxy / 5xx answer: not a definitive rejection
     throw write ? outcome('rejected', groupRequestErrorMessage(res.status, data?.error, action)) : new Error(groupRequestErrorMessage(res.status, data?.error, action));
   }
   if (method === 'DELETE') return data as T; // a successful delete may carry no body

@@ -11,13 +11,17 @@
  *   unreadable-2xx   2xx with an unreadable body                                  -> UNCONFIRMED, no callback, no null
  *   lost-response    the request reached the server; the response was lost       -> UNCONFIRMED (never "Nothing was changed")
  *   unreadable-502   a proxy error page                                           -> UNCONFIRMED
- *   rejected         409 with the server's JSON error                             -> that message, no callback
+ *   rejected         409 with the server's JSON error; the pre-auth 503 refusal   -> that message, no callback
+ *   gateway-json-*   JSON 502 / 504, a JSON 500, a non-Aura JSON 503              -> UNCONFIRMED (not a definitive rejection)
+ *   nested-null / nested-field  a 2xx record with a null or malformed nested entry -> UNCONFIRMED, no callback, no null
+ *   confirmed-nullable  a 2xx record with legitimately null fields / empty arrays    -> confirmed
  *   not-sent         no current verified account                                  -> NOT_SENT, ZERO requests
  *   switch-pending   the account changes while the response is pending           -> NO UI effect, no callback, no reload
  * Detail views reload server state only through the originating binding (the reload carries the operation's
  * account); nothing is retried (exactly one write per action).
- * Negative controls: the same matrix on the candidate e71fbd85 funnels (vendored, checked against git) reproduces
- * both original defects -- onSaved(null) / null state, and "Nothing was changed" after dispatch.
+ * Negative controls: the candidate e71fbd85 funnels reproduce the first two defects (onSaved(null) / null state, and
+ * "Nothing was changed" after dispatch); the c5c496c5 funnels (first correction) reproduce the next two (a JSON
+ * gateway error read as a definitive rejection; a record with a null nested entry accepted). Both vendored and checked.
  *
  *   TS_NODE_COMPILER_OPTIONS='{"jsx":"react-jsx"}' npx ts-node --project tsconfig.jsdom-tests.json test/rel04WriteOutcomes.test.ts
  */
@@ -31,11 +35,10 @@ const ts = require(require.resolve('typescript', { paths: [WEB] }));
 const Module = require('module');
 let passed = 0, failed = 0;
 function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail).slice(0, 500) : ''}`); }
-const CAND = 'e71fbd85';
 const fx: Record<string, string> = {};
-for (const [name, file] of [['MyGroups', 'apps/web/components/MyGroups.tsx'], ['MyMoments', 'apps/web/components/MyMoments.tsx']]) {
-  fx[name] = fs.readFileSync(path.join(__dirname, 'fixtures', 'rel04-e71fbd85', `${name}.tsx.txt`), 'utf8');
-  try { execFileSync('git', ['cat-file', '-e', `${CAND}^{commit}`], { stdio: 'ignore' }); check(`fixture rel04-e71fbd85/${name}.tsx.txt == ${CAND} ${file}`, execFileSync('git', ['show', `${CAND}:${file}`], { encoding: 'utf8' }) === fx[name]); } catch { console.log(`SKIP fixture re-check: ${CAND} not in this checkout (shallow clone)`); }
+for (const rev of ['e71fbd85', 'c5c496c5']) for (const [name, file] of [['MyGroups', 'apps/web/components/MyGroups.tsx'], ['MyMoments', 'apps/web/components/MyMoments.tsx']]) {
+  fx[`${rev}/${name}`] = fs.readFileSync(path.join(__dirname, 'fixtures', `rel04-${rev}`, `${name}.tsx.txt`), 'utf8');
+  try { execFileSync('git', ['cat-file', '-e', `${rev}^{commit}`], { stdio: 'ignore' }); check(`fixture rel04-${rev}/${name}.tsx.txt == ${rev} ${file}`, execFileSync('git', ['show', `${rev}:${file}`], { encoding: 'utf8' }) === fx[`${rev}/${name}`]); } catch { console.log(`SKIP fixture re-check: ${rev} not in this checkout (shallow clone)`); }
 }
 function compileTsx(source: string, fakeFile: string) {
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX } }).outputText;
@@ -45,17 +48,18 @@ const acct = require(path.join(WEB, 'lib', 'accountSession'));
 const { NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } = require(path.join(WEB, 'lib', 'writeOutcomeMessages'));
 const IMPL = {
   R: { MG: require(path.join(WEB, 'components', 'MyGroups')), MM: require(path.join(WEB, 'components', 'MyMoments')) },
-  OLD: { MG: compileTsx(fx.MyGroups, path.join(WEB, 'components', 'MyGroups.e71fbd85.js')), MM: compileTsx(fx.MyMoments, path.join(WEB, 'components', 'MyMoments.e71fbd85.js')) },
+  OLD: { MG: compileTsx(fx['e71fbd85/MyGroups'], path.join(WEB, 'components', 'MyGroups.e71fbd85.js')), MM: compileTsx(fx['e71fbd85/MyMoments'], path.join(WEB, 'components', 'MyMoments.e71fbd85.js')) },
+  C1: { MG: compileTsx(fx['c5c496c5/MyGroups'], path.join(WEB, 'components', 'MyGroups.c5c496c5.js')), MM: compileTsx(fx['c5c496c5/MyMoments'], path.join(WEB, 'components', 'MyMoments.c5c496c5.js')) },
 };
 
 const A = 'wo-account-a';
-type Scenario = 'confirmed' | 'confirmed-204' | 'invalid-2xx' | 'unreadable-2xx' | 'lost-response' | 'unreadable-502' | 'rejected' | 'not-sent' | 'switch-pending';
+type Scenario = 'confirmed' | 'confirmed-204' | 'confirmed-nullable' | 'invalid-2xx' | 'unreadable-2xx' | 'lost-response' | 'unreadable-502' | 'rejected' | 'rejected-upgrade' | 'gateway-json-502' | 'gateway-json-504' | 'json-500' | 'json-503-other' | 'nested-null' | 'nested-field' | 'not-sent' | 'switch-pending';
 let scenario: Scenario = 'confirmed';
 const log: Array<{ method: string; url: string; account: string | null; phase: 'before' | 'after' }> = [];
 let switched = false;
 let release: (() => void) | null = null;
 const P1 = { id: 'p1', name: 'Person One' }, P2 = { id: 'p2', name: 'Person Two' };
-const group = (name = 'Group One') => ({ id: 'g1', name, kind: 'OTHER', memberCount: 1, members: [{ id: 'p1', name: 'Person One' }] });
+const group = (name = 'Group One') => ({ id: 'g1', name, kind: 'OTHER', memberCount: 1, members: [{ id: 'p1', name: 'Person One', relationshipType: 'FRIEND' }] });
 const moment = (title = 'Moment One') => ({ id: 'm1', title, description: null, activityId: null, participants: [{ id: 'mp1', personId: 'p1', name: 'Person One', removed: false }], groups: [] });
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 (global as any).fetch = async (url: string, init: any = {}) => {
@@ -73,6 +77,14 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { sta
   if (scenario === 'unreadable-2xx') return new Response('<html>proxy page</html>', { status: 200, headers: { 'content-type': 'text/html' } });
   if (scenario === 'invalid-2xx') return json({ ok: true });
   if (scenario === 'rejected') return json({ error: 'A server-specific rejection.' }, 409);
+  if (scenario === 'rejected-upgrade') return json({ error: 'A server-specific rejection.', code: 'client_upgrade_required' }, 503);
+  if (scenario === 'gateway-json-502') return json({ message: 'Bad gateway' }, 502);
+  if (scenario === 'gateway-json-504') return json({ error: 'Gateway timeout' }, 504);
+  if (scenario === 'json-500') return json({ error: 'Could not save. Nothing was changed.' }, 500);
+  if (scenario === 'json-503-other') return json({ error: 'Service unavailable' }, 503);
+  if (method !== 'DELETE' && scenario === 'nested-null') return json(isMoment ? { ...moment(), participants: [null] } : { ...group(), members: [null] });
+  if (method !== 'DELETE' && scenario === 'nested-field') return json(isMoment ? { ...moment(), groups: [{ id: 'mg1', groupId: null, removed: false }] } : { ...group(), members: [{ id: 'p1', relationshipType: 'FRIEND' }] });
+  if (method !== 'DELETE' && scenario === 'confirmed-nullable') return json(isMoment ? { ...moment(), description: null, activityId: null, participants: [{ id: 'mp9', personId: null, name: 'Removed person', removed: true }, ...moment().participants], groups: [{ id: 'mg9', groupId: null, name: 'Removed group', removed: true }] } : { ...group(), memberCount: 0, members: [] });
   if (method === 'DELETE') return scenario === 'confirmed-204' ? new Response(null, { status: 204 }) : json({ ok: true });
   const renamed = typeof init.body === 'string' && JSON.parse(init.body);
   return json(isMoment ? moment(renamed?.title ?? 'Moment One') : group(renamed?.name ?? 'Group One'));
@@ -97,7 +109,7 @@ const PATHS: Path[] = [
 let mounted: any = null;
 async function mountEl(el: unknown) { mounted = await mount(el); await settle(); return mounted.container; }
 
-async function runCase(implName: 'R' | 'OLD', p: Path, sc: Scenario) {
+async function runCase(implName: 'R' | 'OLD' | 'C1', p: Path, sc: Scenario) {
   scenario = sc; switched = false; release = null; log.length = 0;
   await acct.fetchVerifiedSession();
   const cb: Callbacks = { saved: [], deleted: 0, changed: 0 };
@@ -105,18 +117,19 @@ async function runCase(implName: 'R' | 'OLD', p: Path, sc: Scenario) {
   const before = p.shown(root);
   if (sc === 'not-sent') await act(async () => { acct.invalidateAccount(); });
   log.length = 0;
-  try { await p.act(root); } catch (e) { console.log('ACT-FAIL', implName, p.name, sc, (root.textContent ?? '').slice(0, 400)); throw e; } // the write itself runs fire-and-forget inside the component (single-flight run)
+  let crashed = '';
+  try { await p.act(root); } catch (e) { if (implName === 'R') { console.log('ACT-FAIL', implName, p.name, sc, (root.textContent ?? '').slice(0, 400)); throw e; } crashed = String((e as Error)?.message ?? e); } // the write itself runs fire-and-forget inside the component (single-flight run)
   if (sc === 'switch-pending') {
     for (let i = 0; i < 20 && !release; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
     switched = true;
     await act(async () => { acct.invalidateAccount(); }); // another tab: a different account
     (release as any)?.();
   }
-  await settle();
+  try { await settle(); } catch (e) { if (implName === 'R') throw e; crashed = String((e as Error)?.message ?? e); } // a negative control may crash rendering an accepted malformed record
   const writes = log.filter((l) => l.method !== 'GET');
   const reloads = log.filter((l) => l.method === 'GET');
-  const out = { impl: implName, path: p.name, sc, writes: writes.length, writeAccount: writes[0]?.account ?? null, reloads: reloads.map((r) => ({ account: r.account, phase: r.phase })), saved: cb.saved, deleted: cb.deleted, changed: cb.changed, alert: alerts(root).trim(), before, after: p.shown(root) };
-  await mounted.unmount();
+  const out = { crashed, impl: implName, path: p.name, sc, writes: writes.length, writeAccount: writes[0]?.account ?? null, reloads: reloads.map((r) => ({ account: r.account, phase: r.phase })), saved: cb.saved, deleted: cb.deleted, changed: cb.changed, alert: alerts(root).trim(), before, after: p.shown(root) };
+  await mounted.unmount().catch(() => undefined);
   return out;
 }
 
@@ -127,14 +140,16 @@ function expectR(o: any, p: Path): boolean {
   const noNull = o.saved.every((x: any) => x !== null) && o.after !== '(no record)' && !/Loading/.test(o.after);
   const boundReload = o.reloads.every((r: any) => r.account === A);
   switch (o.sc as Scenario) {
-    case 'confirmed': case 'confirmed-204':
+    case 'confirmed': case 'confirmed-204': case 'confirmed-nullable':
       if (p.method === 'DELETE') return o.writes === 1 && o.deleted === 1 && o.changed === 1 && o.alert === '';
       if (form) return o.writes === 1 && o.saved.length === 1 && isRec(o.saved[0], p.name) && o.alert === '';
       return o.writes === 1 && o.changed === 1 && noNull && o.alert === '';
-    case 'invalid-2xx': case 'unreadable-2xx': case 'lost-response': case 'unreadable-502':
-      if (p.method === 'DELETE' && (o.sc === 'invalid-2xx' || o.sc === 'unreadable-2xx')) return o.writes === 1 && o.deleted === 1 && o.alert === ''; // any 2xx confirms a delete
+    case 'invalid-2xx': case 'unreadable-2xx': case 'lost-response': case 'unreadable-502': case 'gateway-json-502': case 'gateway-json-504': case 'json-500': case 'json-503-other': case 'nested-null': case 'nested-field':
+      if (p.method === 'DELETE' && ['invalid-2xx', 'unreadable-2xx', 'nested-null', 'nested-field'].includes(o.sc)) return o.writes === 1 && o.deleted === 1 && o.alert === ''; // any 2xx confirms a delete
       return o.writes === 1 && o.saved.length === 0 && o.deleted === 0 && noNull && o.alert === UNCONFIRMED_WRITE_MESSAGE && !/Nothing was changed/.test(o.alert)
         && (!detail || (o.reloads.length >= 1 && boundReload)) && (p.method !== 'DELETE' || o.changed === 1);
+    case 'rejected-upgrade': // the account boundary's definitive pre-auth refusal: a rejection (the per-action message), never UNCONFIRMED
+      return o.writes === 1 && o.saved.length === 0 && o.deleted === 0 && noNull && o.alert !== '' && o.alert !== UNCONFIRMED_WRITE_MESSAGE && (p.method !== 'DELETE' || o.changed === 0);
     case 'rejected':
       return o.writes === 1 && o.saved.length === 0 && o.deleted === 0 && noNull && o.alert === 'A server-specific rejection.' && boundReload;
     case 'not-sent':
@@ -146,7 +161,7 @@ function expectR(o: any, p: Path): boolean {
 }
 
 async function main() {
-  const scenarios: Scenario[] = ['confirmed', 'invalid-2xx', 'unreadable-2xx', 'lost-response', 'unreadable-502', 'rejected', 'not-sent', 'switch-pending'];
+  const scenarios: Scenario[] = ['confirmed', 'confirmed-nullable', 'invalid-2xx', 'unreadable-2xx', 'lost-response', 'unreadable-502', 'gateway-json-502', 'gateway-json-504', 'json-500', 'json-503-other', 'nested-null', 'nested-field', 'rejected', 'rejected-upgrade', 'not-sent', 'switch-pending'];
   const all: any[] = [];
   for (const p of PATHS) {
     const scs = p.method === 'DELETE' ? [...scenarios, 'confirmed-204' as Scenario] : scenarios;
@@ -169,6 +184,18 @@ async function main() {
   console.log('NEG ' + JSON.stringify({ nulls, nothing }));
   check('negative control (candidate e71fbd85): an unreadable 2xx record answer becomes a null result on all six record writes (POST / PATCH callback, PUT state)', nulls.length === 6, nulls);
   check('negative control (candidate e71fbd85): a lost response after dispatch reports "Nothing was changed" on all eight writes', nothing.length === 8, nothing);
+  // negative controls on the c5c496c5 funnels (the first correction)
+  const gw: string[] = [], nn: string[] = [];
+  for (const p of PATHS) {
+    const o = await runCase('C1', p, 'gateway-json-502');
+    if (o.alert !== UNCONFIRMED_WRITE_MESSAGE) gw.push(p.name);
+    if (p.method === 'DELETE') continue;
+    const n = await runCase('C1', p, 'nested-null');
+    if (n.saved.length > 0 || (p.method === 'PUT' && n.changed > 0) || n.crashed) nn.push(p.name);
+  }
+  console.log('NEG-C1 ' + JSON.stringify({ gw, nn }));
+  check('negative control (c5c496c5): a JSON gateway 502 is read as a definitive rejection (not UNCONFIRMED) on all eight writes', gw.length === 8, gw);
+  check('negative control (c5c496c5): a record with a null nested entry is accepted as confirmed on all six record writes', nn.length === 6, nn);
   const g = fs.readFileSync(path.join(WEB, 'components', 'MyGroups.tsx'), 'utf8'), m = fs.readFileSync(path.join(WEB, 'components', 'MyMoments.tsx'), 'utf8');
   check('source: no write funnel turns an unreadable body into a result (no `.json().catch(() => null)`), no automatic retry loop, one boundFetch per funnel', [g, m].every((s) => !/\.json\(\)\.catch\(\(\) => null\)/.test(s) && (s.match(/boundFetch\(binding/g) ?? []).length === 1 && !/retry\s*\(|for \(let attempt/.test(s)));
   console.log(`\n${passed} passed, ${failed} failed`);
