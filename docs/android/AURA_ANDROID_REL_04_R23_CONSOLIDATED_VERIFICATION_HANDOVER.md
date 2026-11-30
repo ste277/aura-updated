@@ -143,7 +143,21 @@ The owner approved AUTH's revised contract, and #392 aligns with it:
 
 ### 3.1 Pinned head, integration and CI
 
-_Filled in after the push._
+- **PR #392** was fast-forwarded from `ac565b1a`, with no force, to **`da07df73`** (handover and evidence). The final pinned head is the docs-only commit that adds this section; its own run is reported in the PR description.
+- **Hosted CI run 46387808916**, attempt 1, on head `da07df73`: **9/9 success**. Vercel and Preview Comments also pass, along with all 11 PR checks. Every job checked out integration **`c1434b7b`** (main `fdaeff9d` + `da07df73`), whose tree `37e4bc0f` equals the head tree.
+
+  | Suite | Result |
+  |---|---|
+  | `rel04WriteOutcomes` | 20 passed (its 6 provenance checks skip in the shallow clone and pass locally) |
+  | `rel04MyGroupsBinding` | 10 |
+  | `rel04MyGroupsBindingChromiumDb` | 8/8 |
+  | `rel04R22BoundedRecovery` | 18 |
+  | `rel04R22BoundedRecoveryChromiumDb` | 3/3 |
+  | cross-account | 11/11 |
+  | R18 | 7/7 |
+  | `myGroupsDb`, `myGroupsMg2UiDb`, `myMomentsDb`, `myMomentsUiDb` | all pass |
+
+  No reruns. Off-repo archive: `~/Desktop/Claude/AuraEvidence/REL-04-R23-CI-46387808916/` (9 job logs, `run.json`, `SHA256SUMS`).
 
 ### 3.2 Local sweeps on `a0353a8f` (clean tree; fresh UTF8 databases; PostgreSQL 16, Chromium 151, Node v26.5.0)
 
