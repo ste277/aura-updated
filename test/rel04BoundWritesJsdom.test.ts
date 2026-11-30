@@ -73,7 +73,9 @@ async function main() {
   try { await saveUpcomingPlanFromCandidate(candidate, 60, { overlapPolicy: 'ALLOW', binding: overlap.binding }); } catch (e) { overrideErr = e; }
   check('P4 "Save anyway" re-sent with A\'s binding under B\'s cookie -> refused by the server (409), nothing for B', overrideErr && postsTo('/api/plans').slice(-1)[0]?.status === 409 && plansOf(B).length === 0);
   await settle(2);
-  check('P5 the 409 account_mismatch answer makes this tab forget its account (re-verify)', acct.getVerifiedAccount() === undefined);
+  // R24 (F3; rule agreed with AUTH #407): the ATTESTED 409 triggers the designated session check (not a direct
+  // invalidation); the session check alone switches the account -- here to B, whose session this device now holds.
+  check('P5 the attested 409 account_mismatch answer makes this tab re-verify through the session check (now B)', acct.getVerifiedAccount() === B);
 
   // ---------------------------------------------------------------- P6 unbound plan creation
   await verifyAs(A);
@@ -103,7 +105,7 @@ async function main() {
   dev.signIn(B); // unrecognized cookie change: this tab still believes A
   const read = await window.fetch('/api/habit-logs');
   await settle(2);
-  check('P10 an account-sensitive read after an unrecognized cookie change is refused (409, no B data) and the tab re-verifies', read.status === 409 && acct.getVerifiedAccount() === undefined);
+  check('P10 an account-sensitive read after an unrecognized cookie change is refused (attested 409, no B data) and the tab re-verifies through the session check (now B)', read.status === 409 && acct.getVerifiedAccount() === B);
 
   // ---------------------------------------------------------------- F4 mounted /find: competing sign-in during verification
   dev.cookie = null;
