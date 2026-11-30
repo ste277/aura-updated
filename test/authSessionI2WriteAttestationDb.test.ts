@@ -101,6 +101,20 @@ async function main() {
   const hasHistory = Array.isArray(mhGet.body?.participants) && mhGet.body.participants.some((p: any) => p.personId === null && p.removed === true);
   check('B record with a removed participant passes isMomentRecord', hasHistory && isMomentRecord(mhGet.body), mhGet.body);
 
+  // Real records under the documented invariants: every supported kind, and a removed GROUP entry.
+  const { PEOPLE_GROUP_KINDS } = require('../apps/web/lib/peopleGroupRequest');
+  for (const kind of PEOPLE_GROUP_KINDS as string[]) {
+    const k = await call(groupsRoute.POST(req(token, { name: `Kind ${kind}`, kind, memberIds: [p2] })));
+    check(`B real ${kind} group record passes isGroupRecord (memberCount = members)`, k.status === 201 && isGroupRecord(k.body) && k.body.memberCount === k.body.members.length, k.body);
+  }
+  const tmpGroup = await call(groupsRoute.POST(req(token, { name: 'Temporary', kind: 'OTHER', memberIds: [p1] })));
+  const withGroup = await call(momentsRoute.POST(req(token, { title: 'With group', personIds: [p1], groupIds: [tmpGroup.body.id] })));
+  check('B real record with a linked group entry passes isMomentRecord', withGroup.status === 201 && isMomentRecord(withGroup.body) && withGroup.body.groups.some((g: any) => g.groupId && g.removed === false), withGroup.body);
+  await call(groupRoute.DELETE(req(token), { params: { groupId: tmpGroup.body.id } }));
+  const afterGroupDelete = await call(momentRoute.GET(req(token), { params: { momentId: withGroup.body.id } }));
+  check('B real record with a removed group entry (groupId null, removed true) passes isMomentRecord',
+    isMomentRecord(afterGroupDelete.body) && afterGroupDelete.body.groups.some((g: any) => g.groupId === null && g.removed === true), afterGroupDelete.body);
+
   // ---- A: documented rejections are attested, and nothing changed
   const unknownId = '00000000-0000-4000-8000-000000000000';
   type Case = { label: string; status: number; run: () => Promise<Res> };
@@ -167,6 +181,43 @@ async function main() {
     const src = readFileSync(join(__dirname, '../apps/web/app/api', f), 'utf8');
     check(`C ${f}: local notFound is attested by definition`, /const notFound = \(\) => markNotApplied\(NextResponse\.json\(/.test(src));
   }
+  // ---- D: real driver -- a rejected ROLLBACK discards the connection (pg release(err)), never pooled
+  {
+    const { resolve } = require('node:path');
+    const pg = require(require.resolve('pg', { paths: [resolve(__dirname, '../apps/web/lib')] }));
+    const original = pg.Pool.prototype.connect;
+    const runWith = async (failRollback: boolean) => {
+      let pid: number | null = null;
+      pg.Pool.prototype.connect = async function (this: any, ...args: unknown[]) {
+        const client = await original.apply(this, args);
+        pid = client.processID;
+        const query = client.query.bind(client);
+        client.query = (sql: any, ...rest: unknown[]) =>
+          failRollback && typeof sql === 'string' && sql.trim().toUpperCase() === 'ROLLBACK' ? Promise.reject(Object.assign(new Error('injected'), { code: '08006' })) : query(sql, ...rest);
+        return client;
+      };
+      const origError = console.error;
+      console.error = () => {};
+      try {
+        const r = await call(momentRoute.PATCH(req(token, { title: 'x' }), { params: { momentId: unknownId } }));
+        return { r, pid };
+      } finally {
+        console.error = origError;
+        pg.Pool.prototype.connect = original;
+      }
+    };
+    const alive = async (p: number | null) => (await q(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1`, [p])).rows[0].n === 1;
+    const ok = await runWith(false);
+    check('D real driver, ROLLBACK ok: 404 attested, connection kept in the pool', ok.r.status === 404 && isAttestedRejection(ok.r) && (await alive(ok.pid)), { status: ok.r.status });
+    const bad = await runWith(true);
+    let gone = false;
+    for (let i = 0; i < 50 && !gone; i++) { gone = !(await alive(bad.pid)); if (!gone) await new Promise((r) => setTimeout(r, 50)); }
+    check('D real driver, ROLLBACK rejected: 500, not attested', bad.r.status === 500 && bad.r.headers.get(WRITE_OUTCOME_HEADER) === null, { status: bad.r.status });
+    check('D real driver, ROLLBACK rejected: the backend connection is closed (discarded, not pooled)', bad.pid !== null && gone, { pid: bad.pid });
+    const next = await call(momentRoute.GET(req(token), { params: { momentId: unknownId } }));
+    check('D the pool keeps serving after a discarded connection', next.status === 404);
+  }
+
   // ---- C: source -- every write handler's non-2xx return is attested except 500; no 500 is
   const routeFiles = ['moments/route.ts', 'moments/[momentId]/route.ts', 'moments/[momentId]/participants/route.ts', 'groups/route.ts', 'groups/[groupId]/route.ts', 'groups/[groupId]/members/route.ts'];
   for (const f of routeFiles) {

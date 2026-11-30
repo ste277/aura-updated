@@ -15,7 +15,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
-import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptyState, FieldLabel, FieldHint, TextInput, TextAreaInput, ActivityChip } from './ui';
@@ -370,6 +370,10 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   const [editingPeople, setEditingPeople] = useSessionState(false);
   const [confirmingDelete, setConfirmingDelete] = useSessionState(false);
   const [reloadKey, setReloadKey] = useSessionState(0);
+  // A failed RECONCILIATION read (after the first load) never replaces the view: the open picker, its
+  // selection and the write's outcome message stay; only a note says the view may be out of date.
+  const [refreshNote, setRefreshNote] = useSessionState('');
+  const loadedId = useRef<string | null>(null);
   const { running, run } = useSingleFlight();
   const [sel, setSel] = useSessionState<ParticipantSelection | null>(null);
   const { members, loading, error: membersError } = useGroupMembers(editingPeople && sel ? sel.groupIds : []);
@@ -379,8 +383,12 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
     let cancelled = false;
     setLoadError('');
     momentsRequest<MomentDetailView>(apiFetch, 'GET', `/api/moments/${momentId}`, 'load')
-      .then((m) => { if (!cancelled) setMoment(m); })
-      .catch((err: Error) => { if (!cancelled) setLoadError(err.message); });
+      .then((m) => { if (cancelled) return; loadedId.current = momentId; setRefreshNote(''); setMoment(m); })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        if (loadedId.current === momentId) setRefreshNote(REFRESH_FAILED_MESSAGE);
+        else setLoadError(err.message);
+      });
     return () => { cancelled = true; };
   }, [momentId, reloadKey]);
 
@@ -438,6 +446,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
           <ParticipantPicker sel={sel} setSel={setSel} people={people} groups={groups} historical={moment.groups} preview={preview} membersLoading={loading} membersError={membersError} />
         </div>
         {error && <div role="alert" style={{ ...theme.errorBoxStyle, marginTop: spacing.md }}>{error}</div>}
+        {refreshNote && <div role="status" data-testid="refresh-note" style={{ fontSize: 12, color: colors.textSecondary, marginTop: spacing.sm }}>{refreshNote}</div>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, marginTop: spacing.lg }}>
           <PrimaryButton onClick={saveParticipants} disabled={running} style={{ width: '100%' }}>{running ? 'Saving…' : 'Save people'}</PrimaryButton>
           <SecondaryButton onClick={() => { setEditingPeople(false); setError(''); }} disabled={running} style={{ width: '100%' }}>Cancel</SecondaryButton>
@@ -466,6 +475,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
 
       {notice && <div role="status" style={{ fontSize: 12, color: colors.positive }}>{notice}</div>}
       {error && <div role="alert" style={theme.errorBoxStyle}>{error}</div>}
+      {refreshNote && <div role="status" data-testid="refresh-note" style={{ fontSize: 12, color: colors.textSecondary }}>{refreshNote}</div>}
 
       {moment.groups.length > 0 && (
         <SurfaceCard>

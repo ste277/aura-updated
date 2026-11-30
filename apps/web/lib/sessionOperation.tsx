@@ -134,6 +134,8 @@ export async function classifyFetchWrite(fetchImpl: typeof fetch, input: Request
 export const NOT_SENT_MESSAGE = 'Not sent: you were signed out. Nothing was changed.';
 export const UNCONFIRMED_WRITE_MESSAGE = "Aura couldn't confirm whether this was saved. Check before trying again.";
 export const CONFIRMED_NOT_SHOWN_MESSAGE = 'Done, but you were signed out before Aura could show it.';
+/** A reconciliation read failed: the current view (and any open picker) stays; it may be out of date. */
+export const REFRESH_FAILED_MESSAGE = "Aura couldn't refresh this, so what you see may be out of date.";
 
 /**
  * A write that is not a confirmed success, with its class. `stale` = the originating session ended or was

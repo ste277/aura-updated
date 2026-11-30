@@ -19,7 +19,10 @@
  *   confirmed success: the complete record, incl. legitimate nullable / optional fields;
  *                DELETE: any 2xx, including a real bodyless 204
  *
- * Detail reads (initial and reconciliation) deliver only complete records: a malformed one is a load failure.
+ * Detail reads deliver only complete records. An initial load failure shows the load error; a failed
+ * RECONCILIATION read keeps the view, any open picker and its selection, and the write's outcome, adding
+ * only a "couldn't refresh" note. No write response (any status / body code, e.g. an unattested 409
+ * account_mismatch or 401) changes the session.
  *
  * Unconfirmed never says "Nothing was changed", never retries, keeps form input, and detail screens
  * (deletes included) reconcile read-only through the originating session.
@@ -31,6 +34,7 @@ import {
   CONFIRMED_NOT_SHOWN_MESSAGE,
   NOT_SENT_MESSAGE,
   SessionOperationProvider,
+  REFRESH_FAILED_MESSAGE,
   UNCONFIRMED_WRITE_MESSAGE,
   createSessionOperation,
 } from '../apps/web/lib/sessionOperation';
@@ -217,6 +221,8 @@ const VARIANTS: Variant[] = [
     { name: `unconfirmed: unreadable ${s}`, respond: () => reply(s, THROW), expect: always('unconfirmed') },
   ]),
   { name: 'unconfirmed: readable 408', respond: () => reply(408, { error: 'Timeout.' }), expect: always('unconfirmed') },
+  { name: 'unconfirmed: unattested 409 account_mismatch', respond: () => reply(409, { error: 'This device is signed in to a different account.', code: 'account_mismatch' }), expect: always('unconfirmed') },
+  { name: 'unconfirmed: unattested 401', respond: () => reply(401, { error: 'Not authenticated.' }), expect: always('unconfirmed') },
   { name: 'unconfirmed: unattested session-outage 503', respond: () => reply(503, { error: 'Session check unavailable.' }, { 'Retry-After': '2' }), expect: always('unconfirmed') },
   { name: 'unconfirmed: readable 429', respond: () => reply(429, { error: 'Slow down.' }), expect: always('unconfirmed') },
   { name: 'unconfirmed: unattested JSON 409', respond: () => reply(409, { error: 'Server said no.' }), expect: always('unconfirmed') },
@@ -238,6 +244,15 @@ const VARIANTS: Variant[] = [
     ['wrong top-level type', (r: any) => ({ ...r, description: 7 }), (r: any) => ({ ...r, memberCount: '2' })],
     ['empty id', (r: any) => ({ ...r, id: '' }), (r: any) => ({ ...r, id: '' })],
     ['not an object', () => [MOMENT], () => [GROUP]],
+    // documented API invariants (0059 / 0060 CHECKs and unique indexes, view-derived fields)
+    ['unlinked participant not removed / unsupported kind', (r: any) => ({ ...r, participants: [{ ...PART, personId: null, removed: false }] }), (r: any) => ({ ...r, kind: 'NOT_A_GROUP_KIND' })],
+    ['linked participant marked removed / kind wrong case', (r: any) => ({ ...r, participants: [{ ...PART, removed: true }] }), (r: any) => ({ ...r, kind: 'family' })],
+    ['unlinked group entry not removed / memberCount drift', (r: any) => ({ ...r, groups: [{ id: 'mg1', groupId: null, name: 'Club', removed: false }] }), (r: any) => ({ ...r, memberCount: r.members.length + 1 })],
+    ['linked group entry marked removed / duplicate member', (r: any) => ({ ...r, groups: [{ id: 'mg1', groupId: 'g1', name: 'Club', removed: true }] }), (r: any) => ({ ...r, members: [MEMBER, MEMBER], memberCount: 2 })],
+    ['duplicate participant / untrimmed name', (r: any) => ({ ...r, participants: [PART, PART] }), (r: any) => ({ ...r, name: ' Family ' })],
+    ['same person twice / empty name', (r: any) => ({ ...r, participants: [PART, { ...PART, id: 'mp9' }] }), (r: any) => ({ ...r, name: '' })],
+    ['no participants / name over 60', (r: any) => ({ ...r, participants: [] }), (r: any) => ({ ...r, name: 'x'.repeat(61) })],
+    ['title over 80 / kind null', (r: any) => ({ ...r, title: 'x'.repeat(81) }), (r: any) => ({ ...r, kind: null })],
   ] as Array<[string, (r: any) => unknown, (r: any) => unknown]>).map(([label, m, g]): Variant => ({ name: `malformed record: ${label}`, respond: familyBody(m, g), expect: recordOrDelete })),
 ];
 
@@ -283,6 +298,7 @@ async function run(op: WriteOp, scenario: Special | Variant) {
   }
   if (special === 'not_dispatched_ended') store.confirmSignedOut();
   const textBefore = a.container.textContent ?? '';
+  const sessionBefore = `${store.lifecycle}/${store.generation}`;
 
   await op.fire(a.container);
   await tick();
@@ -331,6 +347,9 @@ async function run(op: WriteOp, scenario: Special | Variant) {
   } else {
     const expect = variant!.expect(op);
     check(writes === 1, `${tag}: exactly one dispatch (no automatic retry)`);
+    // No write response -- attested or not, any status or body code -- changes the session: only the
+    // designated session check and sign-out do.
+    check(`${store.lifecycle}/${store.generation}` === sessionBefore, `${tag}: session untouched by the response`);
     if (expect === 'success') {
       if (op.isDelete) check(calls.deleted === 1 && calls.changed === 1, `${tag}: onChanged + onDeleted`);
       else if (op.getUrl) check(calls.changed === 1 && (text.includes('Saved.') || text.includes('was removed from')), `${tag}: updated view + onChanged`);
@@ -358,13 +377,30 @@ async function run(op: WriteOp, scenario: Special | Variant) {
 }
 
 /** Detail reads are records too: a malformed one is a load failure, never a malformed render or a crash. */
-async function malformedRead(op: WriteOp, when: 'initial' | 'reconcile') {
-  const tag = `${op.name} / malformed detail read (${when})`;
+const BAD_DETAIL: Record<Family, unknown[]> = {
+  moment: [
+    { ...MOMENT, participants: [null] },
+    { ...MOMENT, participants: [{ ...PART, personId: null, removed: false }] },
+    { ...MOMENT, participants: [{ ...PART, removed: true }] },
+    { ...MOMENT, groups: [{ id: 'mg1', groupId: null, name: 'Club', removed: false }] },
+    { ...MOMENT, groups: [{ id: 'mg1', groupId: 'g1', name: 'Club', removed: true }] },
+  ],
+  group: [
+    { ...GROUP, members: [null] },
+    { ...GROUP, kind: 'NOT_A_GROUP_KIND' },
+    { ...GROUP, memberCount: 3 },
+    { ...GROUP, members: [MEMBER, MEMBER] },
+    { ...GROUP, name: ' Family ' },
+  ],
+};
+
+async function malformedRead(op: WriteOp, when: 'initial' | 'reconcile', badIndex: number) {
+  const tag = `${op.name} / malformed detail read #${badIndex} (${when})`;
   const store = new SessionStore();
   store.confirmSignedIn();
   const calls: Calls = { saved: [], changed: 0, deleted: 0 };
   let gets = 0;
-  const bad = op.family === 'moment' ? { ...MOMENT, participants: [null] } : { ...GROUP, members: [null] };
+  const bad = BAD_DETAIL[op.family][badIndex];
   const fetchDouble = (async (_i: RequestInfo | URL, init?: RequestInit) => {
     if ((init?.method ?? 'GET') === 'GET') {
       gets++;
@@ -385,13 +421,65 @@ async function malformedRead(op: WriteOp, when: 'initial' | 'reconcile') {
     }
     const text = a.container.textContent ?? '';
     check(errors.length === 0, `${tag}: no render crash`);
-    check(/Could not load|no longer available/.test(text), `${tag}: load failure shown`);
+    if (when === 'initial') check(/Could not load|no longer available/.test(text), `${tag}: load failure shown`);
+    else {
+      // A failed reconciliation read keeps the view and the write's outcome; it only adds a note.
+      check(text.includes(UNCONFIRMED_WRITE_MESSAGE), `${tag}: "couldn't confirm" still shown`);
+      check(text.includes(REFRESH_FAILED_MESSAGE), `${tag}: refresh note shown`);
+      check(!/Could not load|no longer available/.test(text), `${tag}: view not replaced by a load failure`);
+    }
     check(!text.includes('Saved.') && calls.deleted === 0 && calls.saved.length === 0, `${tag}: nothing delivered`);
     check(when === 'initial' ? gets === 1 : gets === 2, `${tag}: read-only reconciliation only (no retry)`);
     await a.unmount();
   } finally {
     window.removeEventListener('error', onError);
   }
+}
+
+/** An open picker survives an unconfirmed write and its reconciliation read, whatever that read returns. */
+async function pickerReconcile(family: Family, reload: 'ok' | 'http500' | 'network' | 'malformed') {
+  const tag = `${family === 'moment' ? 'Moment participants picker' : 'Group members picker'} / reconciliation read ${reload}`;
+  const store = new SessionStore();
+  store.confirmSignedIn();
+  const calls: Calls = { saved: [], changed: 0, deleted: 0 };
+  let gets = 0;
+  let writes = 0;
+  const detail = family === 'moment' ? MOMENT : { ...GROUP, memberCount: 1, members: [MEMBER] };
+  const fetchDouble = (async (_i: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? 'GET') === 'GET') {
+      gets++;
+      if (gets === 1 || reload === 'ok') return reply(200, detail);
+      if (reload === 'network') throw new TypeError('offline');
+      if (reload === 'malformed') return reply(200, family === 'moment' ? { ...MOMENT, participants: [null] } : { ...GROUP, kind: 'NOPE' });
+      return reply(500, { error: 'boom' });
+    }
+    writes++;
+    return reply(502, { error: 'Gateway.' });
+  }) as unknown as typeof fetch;
+  const element = family === 'moment'
+    ? h(MomentDetail, { momentId: 'm1', people: PEOPLE, groups: [], onEdit: () => {}, onDeleted: () => calls.deleted++, onChanged: () => calls.changed++, onOpenPerson: () => {} })
+    : h(GroupDetailView, { groupId: 'g1', people: PEOPLE, onEdit: () => {}, onDeleted: () => calls.deleted++, onOpenPerson: () => {}, onChanged: () => calls.changed++ });
+  const a = await mount(h(SessionOperationProvider, { operation: createSessionOperation(store, createTransport(store, fetchDouble)) }, element));
+  await tick();
+  const c = a.container;
+  const benBox = () => {
+    const sel = family === 'moment' ? '[data-testid=moment-person-option]' : '[data-testid=member-option]';
+    return Array.from(c.querySelectorAll(sel)).find((l) => (l.textContent ?? '').includes('Ben'))?.querySelector('input') as HTMLInputElement | undefined;
+  };
+  await clickEl(byText(c, 'button', family === 'moment' ? 'Change people' : 'Add or remove people'), 'open picker');
+  await clickEl(benBox(), 'Ben option');
+  const pickerSel = family === 'moment' ? '[data-testid=participant-picker]' : '[data-testid=member-picker]';
+  const saveBtn = Array.from(c.querySelectorAll('button')).find((b) => /^Save/.test((b.textContent ?? '').trim())) as HTMLElement | undefined;
+  await clickEl(saveBtn, 'Save');
+  await tick(40);
+  const text = c.textContent ?? '';
+  check(writes === 1 && gets === 2, `${tag}: one write, one read-only reconciliation, no retry`, { writes, gets });
+  check(!!c.querySelector(pickerSel), `${tag}: picker still open`);
+  check(benBox()?.checked === true, `${tag}: picker selection kept`);
+  check(text.includes(UNCONFIRMED_WRITE_MESSAGE), `${tag}: "couldn't confirm" still shown`);
+  check(reload === 'ok' ? !text.includes(REFRESH_FAILED_MESSAGE) : text.includes(REFRESH_FAILED_MESSAGE), `${tag}: refresh note ${reload === 'ok' ? 'absent' : 'shown'}`);
+  check(calls.deleted === 0 && !text.includes('Saved.'), `${tag}: no success delivered`);
+  await a.unmount();
 }
 
 async function main() {
@@ -404,11 +492,18 @@ async function main() {
       failures.push(`${op.name} / ${typeof s === 'string' ? s : s.name}: threw ${(err as Error).message}`);
     }
   }
-  for (const op of OPS.filter((o) => o.getUrl)) for (const when of ['initial', 'reconcile'] as const) {
+  for (const op of OPS.filter((o) => o.getUrl)) for (const when of ['initial', 'reconcile'] as const) for (let i = 0; i < BAD_DETAIL[op.family].length; i++) {
     try {
-      await malformedRead(op, when);
+      await malformedRead(op, when, i);
     } catch (err) {
-      failures.push(`${op.name} / malformed detail read (${when}): threw ${(err as Error).message}`);
+      failures.push(`${op.name} / malformed detail read #${i} (${when}): threw ${(err as Error).message}`);
+    }
+  }
+  for (const family of ['moment', 'group'] as Family[]) for (const reload of ['ok', 'http500', 'network', 'malformed'] as const) {
+    try {
+      await pickerReconcile(family, reload);
+    } catch (err) {
+      failures.push(`${family} picker / ${reload}: threw ${(err as Error).message}`);
     }
   }
   console.log(`Moments/Groups write-outcome contract: ${passed} passed, ${failures.length} failed (${OPS.length} writes x ${scenarios.length} scenarios)`);

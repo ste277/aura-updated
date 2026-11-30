@@ -14,7 +14,7 @@
  */
 import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
-import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
@@ -255,14 +255,22 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   const [picking, setPicking] = useSessionState(false);
   const [confirmingDelete, setConfirmingDelete] = useSessionState(false);
   const [reloadKey, setReloadKey] = useSessionState(0);
+  // A failed RECONCILIATION read (after the first load) never replaces the view: the open member picker,
+  // its selection and the write's outcome message stay; only a note says the view may be out of date.
+  const [refreshNote, setRefreshNote] = useSessionState('');
+  const loadedId = useRef<string | null>(null);
   const { running, run } = useSingleFlight();
 
   useEffect(() => {
     let cancelled = false;
     setLoadError('');
     groupsRequest<GroupDetail>(apiFetch, 'GET', `/api/groups/${groupId}`, 'load')
-      .then((g) => { if (!cancelled) setGroup(g); })
-      .catch((err: Error) => { if (!cancelled) setLoadError(err.message); });
+      .then((g) => { if (cancelled) return; loadedId.current = groupId; setRefreshNote(''); setGroup(g); })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        if (loadedId.current === groupId) setRefreshNote(REFRESH_FAILED_MESSAGE);
+        else setLoadError(err.message);
+      });
     return () => { cancelled = true; };
   }, [groupId, reloadKey]);
 
@@ -309,8 +317,12 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   if (loadError) return <SurfaceCard><div role="alert" style={theme.errorBoxStyle}>{loadError}</div></SurfaceCard>;
   if (!group) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>Loading…</div></SurfaceCard>;
 
+  const refreshStatus = refreshNote ? <div role="status" data-testid="refresh-note" style={{ fontSize: 12, color: colors.textSecondary }}>{refreshNote}</div> : null;
+
   if (picking) {
     return (
+      <>
+      {refreshStatus}
       <MemberPicker
         group={group}
         people={people}
@@ -320,6 +332,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
         onCancel={() => { setPicking(false); setError(''); }}
         onAddPeopleInMyPeople={onAddPeopleInMyPeople}
       />
+      </>
     );
   }
 
@@ -345,6 +358,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
 
       {notice && <div role="status" style={{ fontSize: 12, color: colors.positive }}>{notice}</div>}
       {error && <div role="alert" style={theme.errorBoxStyle}>{error}</div>}
+      {refreshStatus}
 
       <SurfaceCard>
         <div style={typography.sectionEyebrow}>People</div>

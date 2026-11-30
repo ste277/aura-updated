@@ -1041,6 +1041,14 @@ jobs:
       # never reported as unchanged (all eight writes, mounted, over the one session store and transport).
       - name: Run Moments and Groups write-outcome mounted test (AUTH-SESSION-01-I2)
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2MomentsWriteOutcomeJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- transaction fault injection behind the eight write routes: a not-applied
+      # attestation only after a successful ROLLBACK; a failed ROLLBACK is a 500 and discards the connection.
+      - name: Run Moments and Groups transaction fault-injection test (AUTH-SESSION-01-I2)
+        run: npx ts-node --transpile-only test/authSessionI2TransactionFaultJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- post-write collection reconciliation stays bound to the originating session
+      # (real PeopleView; account replacement and same-account re-login), with a negative control.
+      - name: Run operation-bound collection reconciliation test (AUTH-SESSION-01-I2)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2ReconciliationJsdom.test.ts
       # AURA-AUTH-SESSION-01-I1 R1 (39233) -- controlled-clock tests of the single
       # absolute caller deadline / outcome classification / revoke retry, and the
       # compile-time provisional-vs-committed result contract. No database.
