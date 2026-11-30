@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { markNotApplied } from '../../../../lib/writeOutcomeContract';
 import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../../lib/session';
 import { deletePeopleGroup, getPeopleGroupForOwner, PeopleGroupNameTakenError, PeopleGroupNotFoundError, updatePeopleGroup } from '../../../../lib/db';
 import { parseJsonObject } from '../../../../lib/request';
@@ -18,7 +19,8 @@ import { notFoundWhileDisabled, withGroupsCapability } from '../../../../lib/myG
  */
 export const dynamic = 'force-dynamic';
 
-const notFound = () => NextResponse.json({ error: 'Group not found.' }, { status: 404 });
+/** Unknown / another owner's / malformed id: answered before any write (or after rollback) -- attested. */
+const notFound = () => markNotApplied(NextResponse.json({ error: 'Group not found.' }, { status: 404 }));
 
 export async function GET(req: NextRequest, { params }: { params: { groupId: string } }) {
   if (!isMyGroupsServerEnabled()) return notFoundWhileDisabled();
@@ -38,19 +40,19 @@ export async function PATCH(req: NextRequest, { params }: { params: { groupId: s
   // AURA-AUTH-SESSION-01-I2: database-backed session check; an outage is 503, never "signed out".
   const session = await getSessionFromRequest(req);
   if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
+  if (!session) return markNotApplied(NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }));
   // R1 F2: a malformed id can never be a group -- answered before any database access.
   if (!isCanonicalId(params.groupId)) return notFound();
   const body = await parseJsonObject(req);
-  if (!body) return NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 });
+  if (!body) return markNotApplied(NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 }));
   const parsed = parsePeopleGroupPatch(body);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return markNotApplied(NextResponse.json({ error: parsed.error }, { status: 400 }));
   try {
     const group = await updatePeopleGroup(session.userId, params.groupId, parsed.value);
     return withGroupsCapability(NextResponse.json(toPeopleGroupResponse(group)), true);
   } catch (err) {
     if (err instanceof PeopleGroupNotFoundError) return notFound();
-    if (err instanceof PeopleGroupNameTakenError) return NextResponse.json({ error: err.message }, { status: 409 });
+    if (err instanceof PeopleGroupNameTakenError) return markNotApplied(NextResponse.json({ error: err.message }, { status: 409 }));
     console.error('[groups] update failed');
     return NextResponse.json({ error: 'Could not update this group.' }, { status: 500 });
   }
@@ -61,7 +63,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { groupId: 
   // AURA-AUTH-SESSION-01-I2: database-backed session check; an outage is 503, never "signed out".
   const session = await getSessionFromRequest(req);
   if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
+  if (!session) return markNotApplied(NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }));
   // R1 F2: a malformed id can never be a group -- answered before any database access.
   if (!isCanonicalId(params.groupId)) return notFound();
   try {
@@ -70,6 +72,6 @@ export async function DELETE(req: NextRequest, { params }: { params: { groupId: 
   } catch (err) {
     if (err instanceof PeopleGroupNotFoundError) return notFound();
     console.error('[groups] delete failed');
-    return NextResponse.json({ error: 'Could not delete this group. Nothing was changed.' }, { status: 500 });
+    return NextResponse.json({ error: 'Could not delete this group.' }, { status: 500 });
   }
 }

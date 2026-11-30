@@ -13,6 +13,7 @@
  * every failure leaves the screen showing the server's state.
  */
 import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
+import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
 import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as theme from './theme';
@@ -44,14 +45,9 @@ type Action = 'create' | 'update' | 'members' | 'delete' | 'load';
 
 /** One request to /api/groups*. Resolves with the JSON body or throws an
  * Error carrying the user-facing message. */
-/** The record a 2xx create / update / participants-or-members write must return to be a confirmed success. */
-function isRecord(d: any): boolean {
-  return !!d && typeof d === 'object' && typeof d.id === 'string' && d.id.length > 0 && typeof d.name === 'string' && Array.isArray(d.members) && typeof d.memberCount === 'number';
-}
-
 async function groupsRequest<T>(fetchImpl: typeof fetch, method: string, url: string, action: Action, body?: unknown): Promise<T> {
-  // AURA-AUTH-SESSION-01-I2 (write-outcome contract, same classes as Plan): never sent / confirmed failure (server
-  // status) / confirmed success (2xx with a usable body) / UNCONFIRMED (sent, no usable answer). A request is bound
+  // AURA-AUTH-SESSION-01-I2 (write-outcome contract, same classes as Plan): never sent / confirmed failure (a
+  // route-attested rejection) / confirmed success (2xx with the complete record) / UNCONFIRMED (anything else sent). A request is bound
   // to the caller's session operation: a stale dispatch is refused and a stale completion is withheld, never
   // turned into a successful null result.
   const isWrite = method !== 'GET';
@@ -73,11 +69,18 @@ async function groupsRequest<T>(fetchImpl: typeof fetch, method: string, url: st
     if (isSessionFencedError(err)) throw new SessionWriteOutcomeError('stale', res.ok ? CONFIRMED_NOT_SHOWN_MESSAGE : UNCONFIRMED_WRITE_MESSAGE);
     unreadable = true;
   }
-  // A non-2xx write with no readable answer (e.g. a proxy error page) does not confirm that nothing changed.
-  if (!res.ok && isWrite && unreadable) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
+  // A non-2xx write is a confirmed rejection ONLY when the route attests the mutation did not occur
+  // (lib/writeOutcomeContract.ts). Status or a readable JSON body alone prove nothing: a gateway, a
+  // platform error or a failure after commit can produce either.
+  if (!res.ok && isWrite && !isAttestedRejection(res)) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
   if (!res.ok) throw new SessionWriteOutcomeError('confirmed_failure', groupRequestErrorMessage(res.status, data?.error, action));
-  // A 2xx write whose result cannot be read (create / update / participants) is not a confirmed success.
-  if (isWrite && method !== 'DELETE' && (unreadable || !isRecord(data))) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
+  // A record is delivered only when complete (every nested entry valid): a 2xx write without one is
+  // UNCONFIRMED; a detail read without one is a load failure, never a malformed render.
+  const validRecord = recordValidatorFor(method, url);
+  if (validRecord && (unreadable || !validRecord(data))) {
+    if (isWrite) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
+    throw new Error(groupRequestErrorMessage(res.status, null, action));
+  }
   return data as T;
 }
 

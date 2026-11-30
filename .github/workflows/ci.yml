@@ -1972,6 +1972,10 @@ jobs:
       # interleavings in both orders.
       - name: Run AURA-MG-03-I1 Moments DB test
         run: npx ts-node test/myMomentsDb.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- Moments / Groups write-outcome contract, server side: every documented
+      # rejection is attested not-applied (and nothing changed), 2xx records pass the client validators.
+      - name: Run Moments and Groups write-outcome attestation DB test (AUTH-SESSION-01-I2)
+        run: npx ts-node test/authSessionI2WriteAttestationDb.test.ts
       # AURA-MG-03-I1 -- the Moments screens: real PeopleView in jsdom + real
       # routes + real database.
       - name: Run AURA-MG-03-I1 Moments screens DB test

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { markNotApplied } from '../../../../../lib/writeOutcomeContract';
 import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../../../lib/session';
 import {
   PlannedMomentNotFoundError,
@@ -27,18 +28,18 @@ export async function PUT(req: NextRequest, { params }: { params: { momentId: st
   // AURA-AUTH-SESSION-01-I2: database-backed session check; an outage is 503, never "signed out".
   const session = await getSessionFromRequest(req);
   if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
-  if (!isCanonicalId(params.momentId)) return NextResponse.json({ error: 'Moment not found.' }, { status: 404 });
+  if (!session) return markNotApplied(NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }));
+  if (!isCanonicalId(params.momentId)) return markNotApplied(NextResponse.json({ error: 'Moment not found.' }, { status: 404 }));
   const body = await parseJsonObject(req);
-  if (!body) return NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 });
+  if (!body) return markNotApplied(NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 }));
   const parsed = parseMomentParticipantsReplace(body);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return markNotApplied(NextResponse.json({ error: parsed.error }, { status: 400 }));
   try {
     return withGroupsCapability(NextResponse.json(toMomentResponse(await replacePlannedMomentParticipants(session.userId, params.momentId, parsed.value))), true);
   } catch (err) {
-    if (err instanceof PlannedMomentNotFoundError) return NextResponse.json({ error: err.message }, { status: 404 });
-    if (err instanceof PlannedMomentReferenceError || err instanceof PlannedMomentParticipantLimitError) return NextResponse.json({ error: err.message }, { status: 400 });
+    if (err instanceof PlannedMomentNotFoundError) return markNotApplied(NextResponse.json({ error: err.message }, { status: 404 }));
+    if (err instanceof PlannedMomentReferenceError || err instanceof PlannedMomentParticipantLimitError) return markNotApplied(NextResponse.json({ error: err.message }, { status: 400 }));
     console.error('[moments] participant update failed');
-    return NextResponse.json({ error: 'Could not update the people in this Moment. Nothing was changed.' }, { status: 500 });
+    return NextResponse.json({ error: 'Could not update the people in this Moment.' }, { status: 500 });
   }
 }

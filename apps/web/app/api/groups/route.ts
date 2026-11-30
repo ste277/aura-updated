@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { markNotApplied } from '../../../lib/writeOutcomeContract';
 import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../lib/session';
 import {
   createPeopleGroupWithinLimit,
@@ -45,18 +46,18 @@ export async function POST(req: NextRequest) {
   // AURA-AUTH-SESSION-01-I2: database-backed session check; an outage is 503, never "signed out".
   const session = await getSessionFromRequest(req);
   if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
+  if (!session) return markNotApplied(NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }));
   const body = await parseJsonObject(req);
-  if (!body) return NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 });
+  if (!body) return markNotApplied(NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 }));
   const parsed = parsePeopleGroupCreate(body);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return markNotApplied(NextResponse.json({ error: parsed.error }, { status: 400 }));
 
   let group;
   try {
     group = await createPeopleGroupWithinLimit(session.userId, parsed.value);
   } catch (err) {
-    if (err instanceof PeopleGroupPersonNotFoundError || err instanceof PeopleGroupMemberLimitError) return NextResponse.json({ error: err.message }, { status: 400 });
-    if (err instanceof PeopleGroupNameTakenError || err instanceof PeopleGroupLimitError) return NextResponse.json({ error: err.message }, { status: 409 });
+    if (err instanceof PeopleGroupPersonNotFoundError || err instanceof PeopleGroupMemberLimitError) return markNotApplied(NextResponse.json({ error: err.message }, { status: 400 }));
+    if (err instanceof PeopleGroupNameTakenError || err instanceof PeopleGroupLimitError) return markNotApplied(NextResponse.json({ error: err.message }, { status: 409 }));
     console.error('[groups] create failed');
     return NextResponse.json({ error: 'Could not save this group.' }, { status: 500 });
   }

@@ -1,20 +1,28 @@
 /**
- * AURA-AUTH-SESSION-01-I2 -- Moments / Groups write-outcome contract (focused correction).
+ * AURA-AUTH-SESSION-01-I2 -- Moments / Groups write-outcome contract (focused corrections).
  *
  * Mounted components (MomentForm ADD/EDIT, MomentDetail participants/delete, GroupForm ADD/EDIT,
  * GroupDetailView members/delete) inside a SessionOperationProvider, over the one session store and
- * transport, with a scripted fetch double. Extends the independent reviewer's MomentForm reproduction
- * (stale body read -> onSaved(null); lost response -> "Nothing was changed.") to every write:
+ * transport, with a scripted fetch double. Extends the independent reviewers' reproductions to every
+ * write path:
  *
- *   1  never dispatched (live view: verification unknown; ended view: signed out first)
- *   2  session ends during a pending response-body read  -> withheld: no callback, no message
- *   3  network rejection after dispatch                    -> "couldn't confirm", no retry
- *   3b unreadable 2xx body (non-DELETE)                    -> "couldn't confirm", no callback
- *   3c 2xx body that is not the operation's record (non-DELETE), or a non-2xx with no readable
- *      answer (502 proxy page)                             -> "couldn't confirm", no callback; DELETE: any 2xx confirms
- *   4  confirmed success under the originating session     -> callback with the server result
- *   5  confirmed server rejection                          -> server message, no callback
- *   6  session replaced (A -> signed out -> B) before completion -> nothing reaches A or B
+ * Session cases
+ *   never dispatched (live view: verification unknown; ended view: signed out first)
+ *   session ends during a pending response-body read            -> withheld: no callback, no message
+ *   session replaced (A -> B) / same account re-login, response pending -> nothing reaches either view
+ *
+ * Response variants (lib/writeOutcomeContract.ts)
+ *   confirmed rejection: ONLY a route-attested (X-Aura-Write-Outcome: not-applied) documented status
+ *   unconfirmed: network loss; readable or unreadable 500/502/503/504/408/429; an unattested 409;
+ *                an attested but undocumented status; an unreadable 2xx record; any malformed record
+ *                (null entries, wrong types, missing fields, malformed nested entries)
+ *   confirmed success: the complete record, incl. legitimate nullable / optional fields;
+ *                DELETE: any 2xx, including a real bodyless 204
+ *
+ * Detail reads (initial and reconciliation) deliver only complete records: a malformed one is a load failure.
+ *
+ * Unconfirmed never says "Nothing was changed", never retries, keeps form input, and detail screens
+ * (deletes included) reconcile read-only through the originating session.
  */
 import { React, mount, typeInto, act } from './jsdomReactHarness';
 import { MomentForm, MomentDetail } from '../apps/web/components/MyMoments';
@@ -28,6 +36,7 @@ import {
 } from '../apps/web/lib/sessionOperation';
 import { createTransport } from '../apps/web/lib/apiTransport';
 import { SessionStore } from '../apps/web/lib/sessionStore';
+import { WRITE_NOT_APPLIED, WRITE_OUTCOME_HEADER } from '../apps/web/lib/writeOutcomeContract';
 
 const h = React.createElement;
 const failures: string[] = [];
@@ -44,24 +53,30 @@ function deferred<T = unknown>() {
 }
 
 const PEOPLE = [{ id: 'p1', name: 'Asha' }, { id: 'p2', name: 'Ben' }];
-const MOMENT = { id: 'm1', title: 'Dinner', description: null, activityId: null, participants: [{ id: 'mp1', personId: 'p1', name: 'Asha', removed: false }], groups: [] };
-const GROUP = { id: 'g1', name: 'Family', kind: 'OTHER', memberCount: 2, members: [{ id: 'p1', name: 'Asha', relationshipType: 'FRIEND' }, { id: 'p2', name: 'Ben', relationshipType: 'FRIEND' }] };
-const OUTCOME_TEXTS = [NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE, CONFIRMED_NOT_SHOWN_MESSAGE, 'Nothing was changed', 'Saved.', 'Server said no.', 'was removed from'];
+const PART = { id: 'mp1', personId: 'p1', name: 'Asha', removed: false };
+const MOMENT = { id: 'm1', title: 'Dinner', description: null, activityId: null, participants: [PART], groups: [] as unknown[] };
+const MEMBER = { id: 'p1', name: 'Asha', relationshipType: 'FRIEND' };
+const GROUP = { id: 'g1', name: 'Family', kind: 'OTHER', memberCount: 2, members: [MEMBER, { id: 'p2', name: 'Ben', relationshipType: 'FRIEND' }] };
+const UNCONFIRMED_SIGNS = ["couldn't confirm"];
+const OUTCOME_TEXTS = [NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE, CONFIRMED_NOT_SHOWN_MESSAGE, 'Nothing was changed', 'Saved.', 'Server said no.', 'was removed from', 'Please sign in again.'];
 
 type Calls = { saved: unknown[]; changed: number; deleted: number };
+type Family = 'moment' | 'group';
 interface WriteOp {
   name: string;
+  family: Family;
   isDelete?: boolean;
-  /** Detail views reload server state after an unconfirmed write. */
-  reloadsOnUnconfirmed?: boolean;
   getUrl?: string;
   getBody?: unknown;
-  successBody: unknown;
+  successBody: Record<string, unknown>;
   element(calls: Calls): unknown;
   /** UI steps up to the write (run while the session is still active). */
   prepare(c: HTMLElement): Promise<void>;
   /** The action that sends the write. */
   fire(c: HTMLElement): Promise<void>;
+  /** A form field whose typed value must survive an unconfirmed outcome. */
+  inputSel?: string;
+  inputValue?: string;
 }
 
 const byText = (c: HTMLElement, sel: string, text: string) =>
@@ -76,7 +91,7 @@ const submit = (c: HTMLElement) => act(async () => {
 
 const OPS: WriteOp[] = [
   {
-    name: 'Moment create (POST)',
+    name: 'Moment create (POST)', family: 'moment', inputSel: '#moment-title', inputValue: 'Synthetic Moment',
     successBody: { ...MOMENT, id: 'm-new', title: 'Synthetic Moment' },
     element: (k) => h(MomentForm, { mode: 'ADD', people: PEOPLE, groups: [], onSaved: (v: unknown) => k.saved.push(v), onCancel: () => {} }),
     async prepare(c) {
@@ -86,7 +101,7 @@ const OPS: WriteOp[] = [
     fire: submit,
   },
   {
-    name: 'Moment update (PATCH)',
+    name: 'Moment update (PATCH)', family: 'moment', inputSel: '#moment-title', inputValue: 'Dinner (moved)',
     successBody: { ...MOMENT, title: 'Dinner (moved)' },
     element: (k) => h(MomentForm, { mode: 'EDIT', moment: MOMENT, people: PEOPLE, groups: [], onSaved: (v: unknown) => k.saved.push(v), onCancel: () => {} }),
     async prepare(c) {
@@ -95,11 +110,9 @@ const OPS: WriteOp[] = [
     fire: submit,
   },
   {
-    name: 'Moment participants (PUT)',
-    reloadsOnUnconfirmed: true,
-    getUrl: '/api/moments/m1',
-    getBody: MOMENT,
-    successBody: { ...MOMENT, participants: [...MOMENT.participants, { id: 'mp2', personId: 'p2', name: 'Ben', removed: false }] },
+    name: 'Moment participants (PUT)', family: 'moment',
+    getUrl: '/api/moments/m1', getBody: MOMENT,
+    successBody: { ...MOMENT, participants: [PART, { id: 'mp2', personId: 'p2', name: 'Ben', removed: false }] },
     element: (k) => h(MomentDetail, { momentId: 'm1', people: PEOPLE, groups: [], onEdit: () => {}, onDeleted: () => k.deleted++, onChanged: () => k.changed++, onOpenPerson: () => {} }),
     async prepare(c) {
       await clickEl(byText(c, 'button', 'Change people'), 'Change people');
@@ -109,11 +122,8 @@ const OPS: WriteOp[] = [
     fire: (c) => clickEl(byText(c, 'button', 'Save people'), 'Save people'),
   },
   {
-    name: 'Moment delete (DELETE)',
-    isDelete: true,
-    reloadsOnUnconfirmed: true,
-    getUrl: '/api/moments/m1',
-    getBody: MOMENT,
+    name: 'Moment delete (DELETE)', family: 'moment', isDelete: true,
+    getUrl: '/api/moments/m1', getBody: MOMENT,
     successBody: { ok: true },
     element: (k) => h(MomentDetail, { momentId: 'm1', people: PEOPLE, groups: [], onEdit: () => {}, onDeleted: () => k.deleted++, onChanged: () => k.changed++, onOpenPerson: () => {} }),
     async prepare(c) {
@@ -122,7 +132,7 @@ const OPS: WriteOp[] = [
     fire: (c) => clickEl(byText(c, 'button', 'Yes, delete Moment'), 'confirm delete'),
   },
   {
-    name: 'Group create (POST)',
+    name: 'Group create (POST)', family: 'group', inputSel: '#group-name', inputValue: 'Book club',
     successBody: { ...GROUP, id: 'g-new', name: 'Book club', memberCount: 0, members: [] },
     element: (k) => h(GroupForm, { mode: 'ADD', onSaved: (v: unknown) => k.saved.push(v), onCancel: () => {} }),
     async prepare(c) {
@@ -131,7 +141,7 @@ const OPS: WriteOp[] = [
     fire: submit,
   },
   {
-    name: 'Group update (PATCH)',
+    name: 'Group update (PATCH)', family: 'group', inputSel: '#group-name', inputValue: 'Whole family',
     successBody: { ...GROUP, name: 'Whole family' },
     element: (k) => h(GroupForm, { mode: 'EDIT', group: GROUP, onSaved: (v: unknown) => k.saved.push(v), onCancel: () => {} }),
     async prepare(c) {
@@ -140,21 +150,16 @@ const OPS: WriteOp[] = [
     fire: submit,
   },
   {
-    name: 'Group members (PUT)',
-    reloadsOnUnconfirmed: true,
-    getUrl: '/api/groups/g1',
-    getBody: GROUP,
+    name: 'Group members (PUT)', family: 'group',
+    getUrl: '/api/groups/g1', getBody: GROUP,
     successBody: { ...GROUP, memberCount: 1, members: [GROUP.members[1]] },
     element: (k) => h(GroupDetailView, { groupId: 'g1', people: PEOPLE, onEdit: () => {}, onDeleted: () => k.deleted++, onOpenPerson: () => {}, onChanged: () => k.changed++ }),
     async prepare() {},
     fire: (c) => clickEl(byText(c, 'button', 'Remove Asha from Family'), 'remove member'),
   },
   {
-    name: 'Group delete (DELETE)',
-    isDelete: true,
-    reloadsOnUnconfirmed: true,
-    getUrl: '/api/groups/g1',
-    getBody: GROUP,
+    name: 'Group delete (DELETE)', family: 'group', isDelete: true,
+    getUrl: '/api/groups/g1', getBody: GROUP,
     successBody: { ok: true },
     element: (k) => h(GroupDetailView, { groupId: 'g1', people: PEOPLE, onEdit: () => {}, onDeleted: () => k.deleted++, onOpenPerson: () => {}, onChanged: () => k.changed++ }),
     async prepare(c) {
@@ -164,10 +169,85 @@ const OPS: WriteOp[] = [
   },
 ];
 
-type Scenario = 'not_dispatched_live' | 'not_dispatched_ended' | 'stale_body' | 'network' | 'unreadable_2xx' | 'invalid_2xx' | 'unreadable_502' | 'success' | 'rejection' | 'replaced';
+// ---- response variants --------------------------------------------------------------------------
+const THROW = Symbol('unreadable');
+const ATTESTED = { [WRITE_OUTCOME_HEADER]: WRITE_NOT_APPLIED };
+function reply(status: number, body: unknown, headers: Record<string, string> = {}) {
+  return { ok: status >= 200 && status < 300, status, headers: new Headers(headers), json: async () => { if (body === THROW) throw new SyntaxError('Unexpected token <'); return body; } };
+}
+type Expect = 'success' | 'rejected' | 'unconfirmed';
+interface Variant {
+  name: string;
+  respond(op: WriteOp): unknown;
+  expect(op: WriteOp): Expect;
+  /** For 'rejected': the text the screen must show. */
+  message?(op: WriteOp): string;
+}
+const always = (e: Expect) => () => e;
+const recordOrDelete = (op: WriteOp): Expect => (op.isDelete ? 'success' : 'unconfirmed');
+const withRecord = (op: WriteOp, patch: (r: any) => unknown) => patch(JSON.parse(JSON.stringify(op.successBody)));
+const familyBody = (moment: (r: any) => unknown, group: (r: any) => unknown) => (op: WriteOp) =>
+  reply(200, op.isDelete ? { ok: true } : withRecord(op, op.family === 'moment' ? moment : group));
+/** Attested, no server text: create says it could not save; the others say nothing changed (both guaranteed). */
+const genericRejected = (op: WriteOp) => (op.name.includes('create') ? 'Could not save this' : 'Nothing was changed');
+const notFoundText = (op: WriteOp) => (op.family === 'moment' ? 'This Moment no longer exists. Nothing was changed.' : 'Nothing was changed');
 
-async function run(op: WriteOp, scenario: Scenario) {
-  const tag = `${op.name} / ${scenario}`;
+const VARIANTS: Variant[] = [
+  // confirmed success
+  { name: 'success: complete record', respond: (op) => reply(200, op.successBody), expect: always('success') },
+  { name: 'success: legitimate nullable/optional fields', expect: always('success'),
+    respond: familyBody(
+      (r) => ({ ...r, description: 'Bring snacks', activityId: 'cricket', createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:00:00.000Z',
+        participants: [...r.participants, { id: 'mpx', personId: null, name: 'Old friend', removed: true }], groups: [{ id: 'mg1', groupId: null, name: 'Old club', removed: true }] }),
+      (r) => ({ ...r, createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:00:00.000Z' })) },
+  { name: 'success: empty collections', expect: always('success'),
+    respond: familyBody((r) => ({ ...r, groups: [] }), (r) => ({ ...r, memberCount: 0, members: [] })) },
+  { name: 'success: bodyless 204 (DELETE) / record otherwise', expect: always('success'),
+    respond: (op) => (op.isDelete ? new Response(null, { status: 204 }) : reply(200, op.successBody)) },
+  // documented, route-attested rejections
+  { name: 'rejected: attested 400', respond: () => reply(400, { error: 'Server said no.' }, ATTESTED), expect: always('rejected'), message: () => 'Server said no.' },
+  { name: 'rejected: attested 409', respond: () => reply(409, { error: 'Server said no.' }, ATTESTED), expect: always('rejected'), message: () => 'Server said no.' },
+  { name: 'rejected: attested 404', respond: () => reply(404, { error: 'Not found.' }, ATTESTED), expect: always('rejected'), message: notFoundText },
+  { name: 'rejected: attested 401', respond: () => reply(401, { error: 'Not authenticated.' }, ATTESTED), expect: always('rejected'), message: () => 'Please sign in again.' },
+  { name: 'rejected: attested 503 (a pre-route refusal)', respond: () => reply(503, { error: 'Session check unavailable.' }, ATTESTED), expect: always('rejected'), message: genericRejected },
+  { name: 'rejected: attested 400, unreadable body', respond: () => reply(400, THROW, ATTESTED), expect: always('rejected'), message: genericRejected },
+  // unconfirmed: server / gateway failures and unattested answers
+  ...[500, 502, 503, 504].flatMap((s): Variant[] => [
+    { name: `unconfirmed: readable JSON ${s}`, respond: () => reply(s, { error: 'Upstream lost the response. Nothing was changed.' }), expect: always('unconfirmed') },
+    { name: `unconfirmed: unreadable ${s}`, respond: () => reply(s, THROW), expect: always('unconfirmed') },
+  ]),
+  { name: 'unconfirmed: readable 408', respond: () => reply(408, { error: 'Timeout.' }), expect: always('unconfirmed') },
+  { name: 'unconfirmed: unattested session-outage 503', respond: () => reply(503, { error: 'Session check unavailable.' }, { 'Retry-After': '2' }), expect: always('unconfirmed') },
+  { name: 'unconfirmed: readable 429', respond: () => reply(429, { error: 'Slow down.' }), expect: always('unconfirmed') },
+  { name: 'unconfirmed: unattested JSON 409', respond: () => reply(409, { error: 'Server said no.' }), expect: always('unconfirmed') },
+  { name: 'unconfirmed: unattested JSON 400', respond: () => reply(400, { error: 'Server said no.' }), expect: always('unconfirmed') },
+  { name: 'unconfirmed: attested but undocumented 500', respond: () => reply(500, { error: 'x' }, ATTESTED), expect: always('unconfirmed') },
+  { name: 'unconfirmed: network loss', respond: () => { throw new TypeError('Synthetic lost response'); }, expect: always('unconfirmed') },
+  { name: 'unconfirmed: unreadable 2xx (DELETE confirms)', respond: () => reply(200, THROW), expect: recordOrDelete },
+  // unconfirmed: malformed records (DELETE has no record: any 2xx confirms)
+  ...([
+    ['null array entry', (r: any) => ({ ...r, participants: [null] }), (r: any) => ({ ...r, members: [null] })],
+    ['null entry after valid ones', (r: any) => ({ ...r, participants: [...r.participants, null] }), (r: any) => ({ ...r, members: [...r.members, null] })],
+    ['nested entry missing id', (r: any) => ({ ...r, participants: [{ personId: 'p1', name: 'Asha', removed: false }] }), (r: any) => ({ ...r, members: [{ name: 'Asha', relationshipType: 'FRIEND' }] })],
+    ['nested entry wrong type', (r: any) => ({ ...r, participants: [{ ...PART, name: 5 }] }), (r: any) => ({ ...r, members: [{ ...MEMBER, name: 5 }] })],
+    ['nested entry wrong type (2)', (r: any) => ({ ...r, participants: [{ ...PART, removed: 'no' }] }), (r: any) => ({ ...r, members: [{ ...MEMBER, relationshipType: null }] })],
+    ['nested group / count malformed', (r: any) => ({ ...r, groups: [{ id: 'mg1', groupId: 3, name: 'G', removed: false }] }), (r: any) => ({ ...r, memberCount: -1 })],
+    ['nested null group / fractional count', (r: any) => ({ ...r, groups: [null] }), (r: any) => ({ ...r, memberCount: 1.5 })],
+    ['collection not an array', (r: any) => ({ ...r, participants: { 0: PART } }), (r: any) => ({ ...r, members: { 0: MEMBER } })],
+    ['missing required field', (r: any) => { const { title, ...rest } = r; return rest; }, (r: any) => { const { kind, ...rest } = r; return rest; }],
+    ['wrong top-level type', (r: any) => ({ ...r, description: 7 }), (r: any) => ({ ...r, memberCount: '2' })],
+    ['empty id', (r: any) => ({ ...r, id: '' }), (r: any) => ({ ...r, id: '' })],
+    ['not an object', () => [MOMENT], () => [GROUP]],
+  ] as Array<[string, (r: any) => unknown, (r: any) => unknown]>).map(([label, m, g]): Variant => ({ name: `malformed record: ${label}`, respond: familyBody(m, g), expect: recordOrDelete })),
+];
+
+// ---- runner -------------------------------------------------------------------------------------
+type Special = 'not_dispatched_live' | 'not_dispatched_ended' | 'stale_body' | 'replaced' | 'same_account';
+
+async function run(op: WriteOp, scenario: Special | Variant) {
+  const variant = typeof scenario === 'string' ? null : scenario;
+  const special = typeof scenario === 'string' ? scenario : null;
+  const tag = `${op.name} / ${variant ? variant.name : special}`;
   const store = new SessionStore();
   store.confirmSignedIn();
   const calls: Calls = { saved: [], changed: 0, deleted: 0 };
@@ -176,23 +256,17 @@ async function run(op: WriteOp, scenario: Scenario) {
   const bodyStarted = deferred<null>();
   const body = deferred<unknown>();
   const response = deferred<unknown>();
-  const fetchDouble = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const fetchDouble = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     if (method === 'GET') {
       gets++;
-      return { ok: true, status: 200, json: async () => op.getBody };
+      return reply(200, op.getBody);
     }
     writes++;
-    switch (scenario) {
-      case 'network': throw new TypeError('Synthetic lost response');
-      case 'rejection': return { ok: false, status: 409, json: async () => ({ error: 'Server said no.' }) };
-      case 'unreadable_2xx': return { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } };
-      case 'invalid_2xx': return { ok: true, status: 200, json: async () => ({ ok: true }) };
-      case 'unreadable_502': return { ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } };
-      case 'stale_body': return { ok: true, status: 201, json: () => { bodyStarted.resolve(null); return body.promise; } };
-      case 'replaced': return response.promise;
-      default: return { ok: true, status: 200, json: async () => op.successBody };
-    }
+    if (variant) return variant.respond(op);
+    if (special === 'stale_body') return { ok: true, status: 201, headers: new Headers(), json: () => { bodyStarted.resolve(null); return body.promise; } };
+    if (special === 'replaced' || special === 'same_account') return response.promise;
+    return reply(200, op.successBody);
   }) as unknown as typeof fetch;
   const transport = createTransport(store, fetchDouble);
   const a = await mount(h(SessionOperationProvider, { operation: createSessionOperation(store, transport) }, op.element(calls)));
@@ -201,13 +275,13 @@ async function run(op: WriteOp, scenario: Scenario) {
   await op.prepare(a.container);
   const getsBefore = gets;
 
-  if (scenario === 'not_dispatched_live') {
+  if (special === 'not_dispatched_live') {
     // Same generation, but the session is no longer verified and its check answers "unknown".
     store.startSignOut();
     store.endSignOut('failed');
     store.setVerifier(async () => 'unknown');
   }
-  if (scenario === 'not_dispatched_ended') store.confirmSignedOut();
+  if (special === 'not_dispatched_ended') store.confirmSignedOut();
   const textBefore = a.container.textContent ?? '';
 
   await op.fire(a.container);
@@ -215,7 +289,7 @@ async function run(op: WriteOp, scenario: Scenario) {
 
   let b: Awaited<ReturnType<typeof mount>> | null = null;
   const bCalls: Calls = { saved: [], changed: 0, deleted: 0 };
-  if (scenario === 'stale_body') {
+  if (special === 'stale_body') {
     await bodyStarted.promise;
     await act(async () => {
       store.confirmSignedOut();
@@ -223,83 +297,118 @@ async function run(op: WriteOp, scenario: Scenario) {
     });
     await tick();
   }
-  if (scenario === 'replaced') {
+  if (special === 'replaced' || special === 'same_account') {
     check(writes === 1, `${tag}: dispatched once before replacement`);
     await act(async () => {
       store.confirmSignedOut();
-      store.confirmSignedIn(); // account B
+      store.confirmSignedIn(); // account B, or the same account signing in again: a new session generation
     });
-    b = await mount(h(SessionOperationProvider, { operation: createSessionOperation(store, transport) }, h(MomentForm, { mode: 'ADD', people: [{ id: 'pb', name: 'Bea' }], groups: [], onSaved: (v: unknown) => bCalls.saved.push(v), onCancel: () => {} })));
+    b = await mount(h(SessionOperationProvider, { operation: createSessionOperation(store, transport) }, h(MomentForm, { mode: 'ADD', people: special === 'same_account' ? PEOPLE : [{ id: 'pb', name: 'Bea' }], groups: [], onSaved: (v: unknown) => bCalls.saved.push(v), onCancel: () => {} })));
     const bTextBefore = b.container.textContent ?? '';
-    await act(async () => { response.resolve({ ok: true, status: 201, json: async () => op.successBody }); });
+    await act(async () => { response.resolve(reply(201, op.successBody)); });
     await tick(20);
-    check(bCalls.saved.length === 0 && bCalls.changed === 0 && bCalls.deleted === 0, `${tag}: no callback reached account B`);
-    check((b.container.textContent ?? '') === bTextBefore, `${tag}: account B UI unchanged`);
-    check(!OUTCOME_TEXTS.some((t) => (b!.container.textContent ?? '').includes(t)), `${tag}: no outcome text in account B UI`);
+    check(bCalls.saved.length === 0 && bCalls.changed === 0 && bCalls.deleted === 0, `${tag}: no callback reached the new session`);
+    check((b.container.textContent ?? '') === bTextBefore, `${tag}: new session's UI unchanged`);
+    check(!OUTCOME_TEXTS.some((t) => (b!.container.textContent ?? '').includes(t)), `${tag}: no outcome text in the new session's UI`);
   }
   await tick(30); // room for any (forbidden) automatic retry
   const text = a.container.textContent ?? '';
   const noCallbacks = calls.saved.length === 0 && calls.changed === 0 && calls.deleted === 0;
 
-  switch (scenario) {
-    case 'not_dispatched_live':
-      check(writes === 0, `${tag}: nothing dispatched`);
-      check(noCallbacks, `${tag}: no callback`);
-      check(text.includes(NOT_SENT_MESSAGE), `${tag}: "not sent" shown`);
-      break;
-    case 'not_dispatched_ended':
-      check(writes === 0, `${tag}: nothing dispatched`);
-      check(noCallbacks, `${tag}: no callback`);
-      check(text === textBefore, `${tag}: ended view not mutated`);
-      break;
-    case 'stale_body':
-    case 'replaced':
-      check(writes === 1, `${tag}: exactly one dispatch`);
-      check(noCallbacks, `${tag}: stale completion withheld (no callback)`);
-      check(!calls.saved.includes(null), `${tag}: never a null success`);
-      check(!OUTCOME_TEXTS.some((t) => text.includes(t)), `${tag}: no outcome text in the ended view`);
-      break;
-    case 'network':
-    case 'unreadable_2xx':
-    case 'invalid_2xx':
-    case 'unreadable_502':
-      if ((scenario === 'unreadable_2xx' || scenario === 'invalid_2xx') && op.isDelete) {
-        // DELETE needs no body: any 2xx is a confirmed success.
-        check(calls.deleted === 1 && calls.changed === 1, `${tag}: confirmed delete delivered`);
-        break;
-      }
-      check(writes === 1, `${tag}: exactly one dispatch (no automatic retry)`);
-      check(calls.saved.length === 0 && calls.deleted === 0, `${tag}: no success callback`);
-      check(text.includes(UNCONFIRMED_WRITE_MESSAGE), `${tag}: "couldn't confirm" shown`);
-      check(!text.includes('Nothing was changed'), `${tag}: never claims nothing changed`);
-      check(!text.includes('Saved.') && !text.includes('was removed from'), `${tag}: no success notice`);
-      if (op.reloadsOnUnconfirmed) check(gets > getsBefore, `${tag}: server state reloaded`);
-      break;
-    case 'success':
-      check(writes === 1, `${tag}: exactly one dispatch`);
+  if (special === 'not_dispatched_live') {
+    check(writes === 0, `${tag}: nothing dispatched`);
+    check(noCallbacks, `${tag}: no callback`);
+    check(text.includes(NOT_SENT_MESSAGE), `${tag}: "not sent" shown`);
+  } else if (special === 'not_dispatched_ended') {
+    check(writes === 0, `${tag}: nothing dispatched`);
+    check(noCallbacks, `${tag}: no callback`);
+    check(text === textBefore, `${tag}: ended view not mutated`);
+  } else if (special) {
+    check(writes === 1, `${tag}: exactly one dispatch`);
+    check(noCallbacks, `${tag}: stale completion withheld (no callback)`);
+    check(!calls.saved.includes(null), `${tag}: never a null success`);
+    check(!OUTCOME_TEXTS.some((t) => text.includes(t)), `${tag}: no outcome text in the ended view`);
+  } else {
+    const expect = variant!.expect(op);
+    check(writes === 1, `${tag}: exactly one dispatch (no automatic retry)`);
+    if (expect === 'success') {
       if (op.isDelete) check(calls.deleted === 1 && calls.changed === 1, `${tag}: onChanged + onDeleted`);
       else if (op.getUrl) check(calls.changed === 1 && (text.includes('Saved.') || text.includes('was removed from')), `${tag}: updated view + onChanged`);
-      else check(calls.saved.length === 1 && JSON.stringify(calls.saved[0]) === JSON.stringify(op.successBody), `${tag}: onSaved(server result)`);
+      else check(calls.saved.length === 1 && !!calls.saved[0] && typeof calls.saved[0] === 'object', `${tag}: onSaved(server record)`);
       check(!text.includes(UNCONFIRMED_WRITE_MESSAGE) && !text.includes(NOT_SENT_MESSAGE), `${tag}: no failure text`);
-      break;
-    case 'rejection':
-      check(writes === 1, `${tag}: exactly one dispatch`);
+    } else {
       check(calls.saved.length === 0 && calls.deleted === 0, `${tag}: no success callback`);
-      check(text.includes('Server said no.'), `${tag}: server message shown`);
-      check(!text.includes(UNCONFIRMED_WRITE_MESSAGE), `${tag}: not reported as unconfirmed`);
-      break;
+      check(!calls.saved.includes(null), `${tag}: never a null success`);
+      check(!text.includes('Saved.') && !text.includes('was removed from'), `${tag}: no success notice`);
+      if (op.inputSel) check((a.container.querySelector(op.inputSel) as HTMLInputElement | null)?.value === op.inputValue, `${tag}: form input kept`);
+      if (expect === 'rejected') {
+        check(text.includes(variant!.message!(op)), `${tag}: confirmed rejection shown ("${variant!.message!(op)}")`);
+        check(!UNCONFIRMED_SIGNS.some((t) => text.includes(t)), `${tag}: not reported as unconfirmed`);
+      } else {
+        check(text.includes(UNCONFIRMED_WRITE_MESSAGE), `${tag}: "couldn't confirm" shown`);
+        check(!text.includes('Nothing was changed'), `${tag}: never claims nothing changed`);
+        check(!text.includes('Upstream lost') && !text.includes('Server said no.'), `${tag}: unattested server text not presented as the outcome`);
+        // Detail screens reconcile read-only through the originating session, deletes included.
+        if (op.getUrl) check(gets > getsBefore, `${tag}: server state reloaded (read-only)`);
+      }
+    }
   }
   await a.unmount();
   if (b) await b.unmount();
 }
 
+/** Detail reads are records too: a malformed one is a load failure, never a malformed render or a crash. */
+async function malformedRead(op: WriteOp, when: 'initial' | 'reconcile') {
+  const tag = `${op.name} / malformed detail read (${when})`;
+  const store = new SessionStore();
+  store.confirmSignedIn();
+  const calls: Calls = { saved: [], changed: 0, deleted: 0 };
+  let gets = 0;
+  const bad = op.family === 'moment' ? { ...MOMENT, participants: [null] } : { ...GROUP, members: [null] };
+  const fetchDouble = (async (_i: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? 'GET') === 'GET') {
+      gets++;
+      return reply(200, when === 'initial' || gets > 1 ? bad : op.getBody);
+    }
+    return reply(502, { error: 'Gateway.' });
+  }) as unknown as typeof fetch;
+  const errors: unknown[] = [];
+  const onError = (e: ErrorEvent) => { errors.push(e.error); e.preventDefault(); };
+  window.addEventListener('error', onError);
+  try {
+    const a = await mount(h(SessionOperationProvider, { operation: createSessionOperation(store, createTransport(store, fetchDouble)) }, op.element(calls)));
+    await tick();
+    if (when === 'reconcile') {
+      await op.prepare(a.container);
+      await op.fire(a.container);
+      await tick(30);
+    }
+    const text = a.container.textContent ?? '';
+    check(errors.length === 0, `${tag}: no render crash`);
+    check(/Could not load|no longer available/.test(text), `${tag}: load failure shown`);
+    check(!text.includes('Saved.') && calls.deleted === 0 && calls.saved.length === 0, `${tag}: nothing delivered`);
+    check(when === 'initial' ? gets === 1 : gets === 2, `${tag}: read-only reconciliation only (no retry)`);
+    await a.unmount();
+  } finally {
+    window.removeEventListener('error', onError);
+  }
+}
+
 async function main() {
-  const scenarios: Scenario[] = ['not_dispatched_live', 'not_dispatched_ended', 'stale_body', 'network', 'unreadable_2xx', 'invalid_2xx', 'unreadable_502', 'success', 'rejection', 'replaced'];
+  const specials: Special[] = ['not_dispatched_live', 'not_dispatched_ended', 'stale_body', 'replaced', 'same_account'];
+  const scenarios: Array<Special | Variant> = [...specials, ...VARIANTS];
   for (const op of OPS) for (const s of scenarios) {
     try {
       await run(op, s);
     } catch (err) {
-      failures.push(`${op.name} / ${s}: threw ${(err as Error).message}`);
+      failures.push(`${op.name} / ${typeof s === 'string' ? s : s.name}: threw ${(err as Error).message}`);
+    }
+  }
+  for (const op of OPS.filter((o) => o.getUrl)) for (const when of ['initial', 'reconcile'] as const) {
+    try {
+      await malformedRead(op, when);
+    } catch (err) {
+      failures.push(`${op.name} / malformed detail read (${when}): threw ${(err as Error).message}`);
     }
   }
   console.log(`Moments/Groups write-outcome contract: ${passed} passed, ${failures.length} failed (${OPS.length} writes x ${scenarios.length} scenarios)`);
