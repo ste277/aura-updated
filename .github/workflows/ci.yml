@@ -19,6 +19,8 @@ jobs:
         run: npm install
       - name: Run ephemeris test
         run: npx ts-node test/ephemeris.test.ts
+      - name: Run NUM-02 numerology core test
+        run: npx ts-node test/num02NumerologyCore.test.ts
       - name: Run PA-3B solar windows timezone fix test
         run: npx ts-node test/pa3bSolarWindowsTimezoneFix.test.ts
       - name: Run PA-3C-C1A typed solar errors test
