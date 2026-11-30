@@ -1,8 +1,8 @@
 /**
  * AURA-MR2 -- My Rhythm scheduling preferences and next-week planning, against
  * a disposable Postgres (full migration chain) and the REAL timing engine,
- * through the real route handlers. Clock-independent: every planning
- * assertion targets NEXT week, which is always wholly in the future.
+ * through the real route handlers. Ranking uses fixed evaluation dates.
+ * Acceptance uses the next week relative to the database wall clock.
  *
  * Proves: proposals honour weekday / time-of-day / duration preferences and
  * Daily Rhythm work hours, the engine's Panchang ranking still picks the time,
@@ -19,10 +19,9 @@ import { POST as proposalRoute } from '../apps/web/app/api/daily-assistant/goal-
 import { POST as acceptRoute } from '../apps/web/app/api/daily-assistant/goal-rhythm/weekly-accept/route';
 import { GET as homeRhythmRoute } from '../apps/web/app/api/daily-assistant/goal-rhythm/route';
 import { PATCH as rhythmRoute } from '../apps/web/app/api/goals/[goalId]/activities/[goalActivityId]/rhythm/route';
-import { upsertUserByEmail, updateBirthProfile, createGoalWithActivities, beginTransaction, getUserById, setDailyWorkPreferences, listGoalActivitiesWithLinkedPlanStatus } from '../apps/web/lib/db';
-
+import { upsertUserByEmail, updateBirthProfile, createGoalWithActivities, beginTransaction, getUserById, resetUserAvailabilityConfiguration, clearDailyWorkPreferences, setDailyWorkPreferences, listGoalActivitiesWithLinkedPlanStatus } from '../apps/web/lib/db';
 import { getDatePartsInTimezone, resolveTzOffsetMinutes } from '../apps/web/lib/timezone';
-import { resolveRhythmPlanningWeek } from '../apps/web/lib/goalActivityRhythmPreferences';
+import { type RhythmTimeOfDay, resolveRhythmPlanningWeek } from '../apps/web/lib/goalActivityRhythmPreferences';
 import { getWeekdayForDateStr } from '../apps/web/lib/availabilityContext';
 import { buildHomeGoalRhythmSuggestions, resolveGoalRhythmCardActions, type GoalRhythmHomeResponse } from '../apps/web/lib/homeGoalRhythmSuggestions';
 import { resolveAutomaticGoalDemand, resolveGoalActivityHandoff } from '../apps/web/lib/planDayBootstrap';
@@ -44,8 +43,8 @@ function check(label: string, condition: boolean) {
 const IST = 'Asia/Kolkata';
 const LA = 'America/Los_Angeles';
 
-function req(token: string, body?: unknown): any {
-  return { cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE ? { value: token } : undefined) }, headers: new Headers(), nextUrl: new URL('http://localhost/x'), json: async () => body };
+function req(token: string, body?: unknown, nowIso?: string): any {
+  return { cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE ? { value: token } : undefined) }, headers: new Headers(nowIso ? { 'x-e2e-now': nowIso } : {}), nextUrl: new URL('http://localhost/x'), json: async () => body };
 }
 async function sql(text: string, params: unknown[] = []): Promise<any[]> {
   const c = await beginTransaction();
@@ -60,8 +59,8 @@ async function sql(text: string, params: unknown[] = []): Promise<any[]> {
     c.release();
   }
 }
-const propose = async (tok: string, goalActivityId: string, week?: unknown) => {
-  const r: any = await proposalRoute(req(tok, week === undefined ? { goalActivityId } : { goalActivityId, week }));
+const propose = async (tok: string, goalActivityId: string, week?: unknown, nowIso?: string) => {
+  const r: any = await proposalRoute(req(tok, week === undefined ? { goalActivityId } : { goalActivityId, week }, nowIso));
   return { status: r.status, body: await r.json() };
 };
 const accept = async (tok: string, goalActivityId: string, acceptanceId: string, sessions: unknown[], week?: unknown) => {
@@ -85,6 +84,58 @@ async function makeUser(email: string, timezone: string) {
   return { user, tok: await createTestSessionToken(user.id, user.email) };
 }
 
+async function checkPanchangRanking(userId: string, tok: string, goalId: string, runId: string) {
+  // The fixture has no plans, occurrences, availability or work-hour rules.
+  // The eligible day has only the engine constraints and the saved preferences.
+  await resetUserAvailabilityConfiguration(userId);
+  await clearDailyWorkPreferences(userId);
+  const user = (await getUserById(userId))!;
+  const personalContext = buildPersonalMuhurtaContextForUser(user);
+  const cases: { nowIso: string; date: string; timePreference: RhythmTimeOfDay; weekdays: number[]; durationMinutes: number }[] = [
+    { nowIso: '2026-11-30T10:00:00+05:30', date: '2026-12-09', timePreference: 'MORNING', weekdays: [1, 3, 5], durationMinutes: 45 },
+    { nowIso: '2026-12-14T10:00:00+05:30', date: '2026-12-23', timePreference: 'AFTERNOON', weekdays: [1, 3], durationMinutes: 30 },
+    { nowIso: '2027-01-04T10:00:00+05:30', date: '2027-01-15', timePreference: 'EVENING', weekdays: [2, 5], durationMinutes: 60 },
+  ];
+
+  // Reuse the production-inert request clock from the weekly acceptance DB tests.
+  process.env.E2E_TIME_OVERRIDE_ENABLED = 'true';
+  for (const { nowIso, date, timePreference, weekdays, durationMinutes } of cases) {
+    const label = `${date} ${timePreference} ${durationMinutes} min`;
+    const status = await patch(tok, goalId, runId, { preferences: {
+      preferredWeekdays: weekdays, preferredTimeOfDay: timePreference, preferredDurationMinutes: durationMinutes,
+    } });
+    const now = new Date(nowIso);
+    const { status: proposalStatus, body } = await propose(tok, runId, 'NEXT', nowIso);
+    const sessions = (body.proposals ?? []) as { localDate: string; start: string; end: string; score: number; matchedPreferences: boolean }[];
+    const week = resolveRhythmPlanningWeek(getDatePartsInTimezone(IST, now).dateStr, 'NEXT');
+    check(`S7. ${label}: next week has two matched sessions including the target date`,
+      status === 200 && proposalStatus === 200 && body.status === 'OK'
+      && body.weekStartDate === week.startDate && body.weekEndDate === week.endDate
+      && sessions.length === 2 && sessions.every((session) => session.matchedPreferences && weekdays.includes(getWeekdayForDateStr(session.localDate)))
+      && sessions.some((session) => session.localDate === date));
+
+    for (const session of sessions) {
+      const { candidates } = runTimingSearchWithDailyRhythm({
+        mode: 'FIND', activityId: 'running', durationMinutes, timePreference, limit: 10,
+        dateRange: { start: session.localDate, end: session.localDate },
+        context: { now, latitude: user.latitude, longitude: user.longitude, timezone: IST, tzOffsetMinutes: resolveTzOffsetMinutes(IST, now), personalContext },
+      }, IST, { workStart: null, workEnd: null, workDays: [] });
+
+      // Both FIND paths put the highest engine rank first (earliest start on
+      // a tie). The displayed score summarizes the entire session separately.
+      const best = candidates[0];
+      check(`S7. ${session.localDate} ${timePreference}: proposal ${session.start} (${session.score}) matches FIND winner ${best?.start} (${best?.score})`,
+        !!best && session.start === best.start && session.end === best.end && session.score === best.score);
+
+      if (session.localDate === '2026-12-09') {
+        const early = candidates.find((candidate) => candidate.start === '2026-12-08T23:30:00.000Z');
+        check('S7. December 9: eligible 05:00 IST displays a higher score than the 06:30 IST FIND winner',
+          !!early && best?.start === '2026-12-09T01:00:00.000Z' && early.score > best.score);
+      }
+    }
+  }
+}
+
 async function main() {
   const emails = ['mr2-sched-a@example.com', 'mr2-sched-b@example.com', 'mr2-sched-la@example.com'];
   const cleanup = async () => {
@@ -100,6 +151,7 @@ async function main() {
     const next = resolveRhythmPlanningWeek(today, 'NEXT');
     const { goal, activities } = await createGoalWithActivities({ userId: userA.id, title: 'MR2 Fitness', targetDate: null, activities: [{ title: 'Run', activityId: 'running', rhythm: { kind: 'N_PER_WEEK', targetPerWeek: 2 } }] });
     const run = activities[0];
+    await checkPanchangRanking(userA.id, tokA, goal.id, run.id);
     check('S0. setup: preferences saved (Mon/Wed/Fri, MORNING, 45)', (await patch(tokA, goal.id, run.id, { preferences: { preferredWeekdays: [1, 3, 5], preferredTimeOfDay: 'MORNING', preferredDurationMinutes: 45 } })) === 200);
 
     const plansBefore = await planCount(userA.id);
@@ -112,18 +164,6 @@ async function main() {
     check('S5. matched sessions start in the morning; any fallback is explained', proposals.every((x) => (x.matchedPreferences ? localHour(x.start, IST) >= 5 && localHour(x.start, IST) < 12 : (x.notes ?? []).includes(describeTimeOfDayCompromise('MORNING')))));
     check('S6. sessions are on distinct days', new Set(proposals.map((x) => x.localDate)).size === proposals.length);
 
-    // Panchang/Aura Fit ranking still decides: each matched session is the engine's
-    // own best MORNING candidate for that day (same context, single-day search).
-    const userRow = (await getUserById(userA.id))!;
-    const now = new Date();
-    const ctx = { now, latitude: userRow.latitude, longitude: userRow.longitude, timezone: IST, tzOffsetMinutes: resolveTzOffsetMinutes(IST, now), personalContext: buildPersonalMuhurtaContextForUser(userRow) };
-    let rankingOk = true;
-    for (const x of proposals.filter((y) => y.matchedPreferences)) {
-      const top = runTimingSearchWithDailyRhythm({ mode: 'FIND', activityId: 'running', durationMinutes: 45, dateRange: { start: x.localDate, end: x.localDate }, timePreference: 'MORNING', limit: 10, context: ctx } as any, IST, { workStart: null, workEnd: null, workDays: [] });
-      const best = [...top.candidates].sort((a, b) => b.score - a.score)[0];
-      if (!best || best.score > x.score) rankingOk = false;
-    }
-    check("S7. Panchang ranking is preserved: no matched session scores below the engine's best morning slot that day", rankingOk);
     check('S7b. sessions carry the engine reasons/labels (explainable)', proposals.every((x) => typeof x.label === 'string' && Array.isArray(x.reasons)));
 
     // Explicit confirmation of NEXT week.
