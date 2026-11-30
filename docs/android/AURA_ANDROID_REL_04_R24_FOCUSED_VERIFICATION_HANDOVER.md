@@ -132,7 +132,19 @@ Both are corrected in `1624c96e` (test-only).
 
 ### 5.2 Hosted CI
 
-_Added after the push._
+- **PR #392** was fast-forwarded from `f5a6e211`, with no force, to **`8131d06e`**. The final pinned head is the docs-only commit that adds this section; its own run is reported in the PR description.
+- **Run 46410857898**, attempt 1, on `8131d06e`: **9/9 success**. Vercel and Preview Comments also pass, along with all 11 PR checks. Every job checked out integration **`d35a120a`** (main `38d1a377` + `8131d06e`), whose tree `8aedf503` equals the head tree.
+
+  | Suite | Result |
+  |---|---|
+  | `rel04R24Reconciliation` | 15 passed (its 4 provenance checks skip in the shallow clone and pass locally) |
+  | `rel04WriteOutcomes` | 23 |
+  | `rel04BoundWritesJsdom` | 22 |
+  | Chromium multi-tab | 30/30 |
+  | `rel04MyGroupsBindingChromiumDb` | 8/8 |
+  | cross-account | 11/11 |
+
+  No reruns. Off-repo archive: `~/Desktop/Claude/AuraEvidence/REL-04-R24-CI-46410857898/`.
 
 Evidence: `docs/android/evidence/rel04-r24/`, with `SHA256SUMS`:
 - `baseline-f5a6e211/`: the probes run on the unchanged code;
