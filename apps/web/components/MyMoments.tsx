@@ -46,41 +46,64 @@ import {
 } from '../lib/myMomentsUi';
 import { boundFetch, captureAccountBinding, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
 import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
+import { NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } from '../lib/writeOutcomeMessages';
 
 type Action = 'create' | 'update' | 'participants' | 'delete' | 'load';
 
 /**
- * AURA-ANDROID-REL-04 (#392 integration of MG-03 #418; owner requirement): the account changed while a Moment write
- * was being made -- refused before dispatch, aborted, or completed for another account. The caller shows NO result.
+ * AURA-ANDROID-REL-04 (#392; write-outcome contract agreed with AUTH #407, 2026-11-30) -- the outcome of one
+ * Moments write, classified HERE (the one funnel) and nowhere else:
+ *   not-sent     refused before dispatch while the operation's account is current -> NOT_SENT_MESSAGE
+ *   rejected     the server answered non-2xx with a readable body -> the server-specific message
+ *   unconfirmed  dispatched without a valid answer: a failure after dispatch, a 2xx whose body is unreadable or
+ *                fails the operation's contract, or a non-2xx with no readable body -> UNCONFIRMED_WRITE_MESSAGE
+ *   stale        the operation's account is no longer current (refused, aborted or completed after the change)
+ *                -> NO UI effect at all (callers return before any state change)
+ * CONFIRMED is the normal return: 2xx and the contract holds (a record for POST / PATCH / PUT; any 2xx, with or
+ * without a body, for DELETE). Writes are never retried.
  */
-class StaleMomentsOperation extends Error {}
-const isStale = (e: unknown) => e instanceof StaleMomentsOperation;
+type WriteOutcome = 'not-sent' | 'rejected' | 'unconfirmed' | 'stale';
+class MomentsWriteOutcomeError extends Error {
+  constructor(readonly outcome: WriteOutcome, message: string) { super(message); }
+}
+const isStaleOutcome = (e: unknown) => e instanceof MomentsWriteOutcomeError && e.outcome === 'stale';
+const isUnconfirmedOutcome = (e: unknown) => e instanceof MomentsWriteOutcomeError && e.outcome === 'unconfirmed';
+const outcome = (o: WriteOutcome, message = o === 'unconfirmed' ? UNCONFIRMED_WRITE_MESSAGE : o === 'not-sent' ? NOT_SENT_MESSAGE : '') => new MomentsWriteOutcomeError(o, message);
 /** The binding for a write, captured when the user acts, before any await (null: nothing is sent). */
 function bindWrite(): AccountBinding | null {
   try { return captureAccountBinding(); } catch { return null; }
 }
-/** Shown when a write cannot be bound (signing in or out, or the account is not verified yet): nothing was sent. */
-const ACCOUNT_NOT_READY = 'Your sign-in is changing, so nothing was saved. Try again in a moment.';
+/** The record contract of POST / PATCH / PUT answers. */
+const isRecord = (v: unknown): boolean => { const o = v as Record<string, unknown> | null; return !!o && typeof o === 'object' && !Array.isArray(o) && typeof o.id === 'string' && o.id !== '' && typeof o.title === 'string' && Array.isArray(o.participants) && Array.isArray(o.groups); };
 
-/** The one place Moments requests are sent. Throws an Error with the user-facing message.
- *
- * AURA-ANDROID-REL-04 (#392 integration): every WRITE (POST / PATCH / PUT / DELETE) is bound to the account captured
- * when the operation started (`binding`, required) and sent with boundFetch; stale dispatch is refused and a stale
- * completion -- success or error -- surfaces as StaleMomentsOperation (no UI effect). Reads use the global wrapper. */
+/** The one place Moments requests are sent. Writes need the binding captured at operation initiation and are sent with
+ * boundFetch; a GET with a binding is a reload bound to the operation's account (same classification for staleness).
+ * Unbound GETs use the global account-bound wrapper. */
 async function momentsRequest<T>(method: string, url: string, action: Action, body?: unknown, binding?: AccountBinding): Promise<T> {
   const write = method !== 'GET';
-  if (write && !binding) throw new Error(momentRequestErrorMessage(null, null, action)); // never an unbound write
+  if (write && !binding) throw outcome('not-sent'); // never an unbound write
   let res: Response;
   const init: RequestInit = { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined };
   try {
-    res = write ? await boundFetch(binding!, url, init) : await fetch(url, init);
+    res = binding ? await boundFetch(binding, url, init) : await fetch(url, init);
   } catch (e) {
-    if (write && (e instanceof StaleAccountCompletionError || e instanceof AccountUnavailableError || !isBindingCurrent(binding!))) throw new StaleMomentsOperation();
+    if (binding && (e instanceof StaleAccountCompletionError || !isBindingCurrent(binding))) throw outcome('stale');
+    if (binding && e instanceof AccountUnavailableError) throw outcome('not-sent'); // refused before dispatch, account still current
+    if (write) throw outcome('unconfirmed'); // the request may have reached the server
     throw new Error(momentRequestErrorMessage(null, null, action));
   }
-  const data = await res.json().catch(() => null);
-  if (write && !isBindingCurrent(binding!)) throw new StaleMomentsOperation(); // the account changed while the body was read
-  if (!res.ok) throw new Error(momentRequestErrorMessage(res.status, data?.error, action));
+  let data: any = null, readable = true;
+  try { data = await res.json(); } catch { readable = false; }
+  if (binding && !isBindingCurrent(binding)) throw outcome('stale'); // the account changed while the body was read
+  if (!res.ok) {
+    if (write && !readable) throw outcome('unconfirmed'); // e.g. a proxy error page: no answer from Aura
+    throw write ? outcome('rejected', momentRequestErrorMessage(res.status, data?.error, action)) : new Error(momentRequestErrorMessage(res.status, data?.error, action));
+  }
+  if (method === 'DELETE') return data as T; // a successful delete may carry no body
+  if (!readable || (write && !isRecord(data)) || (!write && (data === null || typeof data !== 'object'))) {
+    if (write) throw outcome('unconfirmed');
+    throw new Error(momentRequestErrorMessage(null, null, action));
+  }
   return data as T;
 }
 
@@ -277,7 +300,7 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
     void run(async () => {
       setError('');
       const binding = bindWrite(); // captured at initiation, before any await
-      if (!binding) { setError(ACCOUNT_NOT_READY); return; }
+      if (!binding) { setError(NOT_SENT_MESSAGE); return; }
       try {
         if (mode === 'ADD') {
           if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
@@ -290,7 +313,7 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
           onSaved(b.body ? await momentsRequest<MomentDetailView>('PATCH', `/api/moments/${moment.id}`, 'update', b.body, binding) : moment);
         }
       } catch (err) {
-        if (isStale(err)) return; // the account changed: no result for this screen
+        if (isStaleOutcome(err)) return; // the account changed: no result for this screen
         setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, mode === 'ADD' ? 'create' : 'update'));
       }
     });
@@ -352,6 +375,9 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   const [editingPeople, setEditingPeople] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const reloadBinding = useRef<AccountBinding | null>(null);
+  /** Show what the server has now (never a guess), read under the operation's own account; a stale binding reloads nothing. */
+  const reloadVia = (b: AccountBinding) => { if (!isBindingCurrent(b)) return; reloadBinding.current = b; setReloadKey((k) => k + 1); };
   const { running, run } = useSingleFlight();
   const [sel, setSel] = useState<ParticipantSelection | null>(null);
   const { members, loading, error: membersError } = useGroupMembers(editingPeople && sel ? sel.groupIds : []);
@@ -360,9 +386,12 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   useEffect(() => {
     let cancelled = false;
     setLoadError('');
-    momentsRequest<MomentDetailView>('GET', `/api/moments/${momentId}`, 'load')
-      .then((m) => { if (!cancelled) setMoment(m); })
-      .catch((err: Error) => { if (!cancelled) setLoadError(err.message); });
+    // A reload after a write goes through the ORIGINATING operation's binding and is applied only while it is current.
+    const b = reloadBinding.current;
+    reloadBinding.current = null;
+    momentsRequest<MomentDetailView>('GET', `/api/moments/${momentId}`, 'load', undefined, b ?? undefined)
+      .then((x) => { if (!cancelled && (!b || isBindingCurrent(b))) setMoment(x); })
+      .catch((err: Error) => { if (cancelled || isStaleOutcome(err) || (b && !isBindingCurrent(b))) return; setLoadError(err.message); });
     return () => { cancelled = true; };
   }, [momentId, reloadKey]);
 
@@ -370,7 +399,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
     if (!moment || !sel) return;
     setError('');
     const binding = bindWrite(); // captured at initiation, before any await
-    if (!binding) { setError(ACCOUNT_NOT_READY); return; }
+    if (!binding) { setError(NOT_SENT_MESSAGE); return; }
     if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
     const b = buildParticipantsBody(preview, sel);
     if (!b.ok) { setError(b.error); return; }
@@ -382,9 +411,9 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
       setNotice('Saved.');
       onChanged();
     } catch (err) {
-      if (isStale(err)) return; // the account changed: no result (and no reload) for this screen
+      if (isStaleOutcome(err)) return; // the account changed: no result (and no reload) for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'participants'));
-      setReloadKey((k) => k + 1);
+      reloadVia(binding);
     }
   });
 
@@ -392,14 +421,16 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
     if (!moment) return;
     setError('');
     const binding = bindWrite(); // captured at initiation, before any await
-    if (!binding) { setError(ACCOUNT_NOT_READY); return; }
+    if (!binding) { setError(NOT_SENT_MESSAGE); return; }
     try {
       await momentsRequest('DELETE', `/api/moments/${moment.id}`, 'delete', undefined, binding);
       onChanged();
       onDeleted();
     } catch (err) {
-      if (isStale(err)) return; // the account changed: no result for this screen
+      if (isStaleOutcome(err)) return; // the account changed: no result for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'delete'));
+      // Unconfirmed: it may be gone -- show the server's state (through this operation's binding) and refresh the list.
+      if (isUnconfirmedOutcome(err)) { reloadVia(binding); onChanged(); }
     }
   });
 

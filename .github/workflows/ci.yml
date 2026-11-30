@@ -1146,6 +1146,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04MyGroupsBinding.test.ts
+      - name: Run REL-04 write-outcome contract test (jsdom; all eight My Groups and Moments write paths -- confirmed, invalid / unreadable body, lost response, unreadable error page, rejection, not sent, account switch pending; negative controls on e71fbd85)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04WriteOutcomes.test.ts
       - name: Run REL-04 R3-head (b323d2a) reproduction test
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'

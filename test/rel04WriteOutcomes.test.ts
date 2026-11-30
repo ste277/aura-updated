@@ -1,0 +1,177 @@
+/**
+ * AURA-ANDROID-REL-04 (#392; owner-approved focused correction, contract agreed with AUTH #407 2026-11-30) -- the
+ * write-outcome contract of the My Groups and Moments write funnels, on the real mounted components (jsdom) with the
+ * real account session and account-bound fetch.
+ *
+ * Eight write paths -- Groups POST (GroupForm ADD), PATCH (GroupForm EDIT), PUT (GroupDetailView remove member),
+ * DELETE (GroupDetailView); Moments POST (MomentForm ADD), PATCH (MomentForm EDIT), PUT (MomentDetail change people),
+ * DELETE (MomentDetail) -- each under:
+ *   confirmed        2xx with a valid record (DELETE: a bodyless 204 too)        -> callback / state with the record
+ *   invalid-2xx      2xx JSON that fails the record contract                     -> UNCONFIRMED, no callback, no null
+ *   unreadable-2xx   2xx with an unreadable body                                  -> UNCONFIRMED, no callback, no null
+ *   lost-response    the request reached the server; the response was lost       -> UNCONFIRMED (never "Nothing was changed")
+ *   unreadable-502   a proxy error page                                           -> UNCONFIRMED
+ *   rejected         409 with the server's JSON error                             -> that message, no callback
+ *   not-sent         no current verified account                                  -> NOT_SENT, ZERO requests
+ *   switch-pending   the account changes while the response is pending           -> NO UI effect, no callback, no reload
+ * Detail views reload server state only through the originating binding (the reload carries the operation's
+ * account); nothing is retried (exactly one write per action).
+ * Negative controls: the same matrix on the candidate e71fbd85 funnels (vendored, checked against git) reproduces
+ * both original defects -- onSaved(null) / null state, and "Nothing was changed" after dispatch.
+ *
+ *   TS_NODE_COMPILER_OPTIONS='{"jsx":"react-jsx"}' npx ts-node --project tsconfig.jsdom-tests.json test/rel04WriteOutcomes.test.ts
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { execFileSync } from 'child_process';
+import { React, mount, typeInto, click, act } from './jsdomReactHarness';
+
+const WEB = path.join(__dirname, '..', 'apps', 'web');
+const ts = require(require.resolve('typescript', { paths: [WEB] }));
+const Module = require('module');
+let passed = 0, failed = 0;
+function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail).slice(0, 500) : ''}`); }
+const CAND = 'e71fbd85';
+const fx: Record<string, string> = {};
+for (const [name, file] of [['MyGroups', 'apps/web/components/MyGroups.tsx'], ['MyMoments', 'apps/web/components/MyMoments.tsx']]) {
+  fx[name] = fs.readFileSync(path.join(__dirname, 'fixtures', 'rel04-e71fbd85', `${name}.tsx.txt`), 'utf8');
+  try { execFileSync('git', ['cat-file', '-e', `${CAND}^{commit}`], { stdio: 'ignore' }); check(`fixture rel04-e71fbd85/${name}.tsx.txt == ${CAND} ${file}`, execFileSync('git', ['show', `${CAND}:${file}`], { encoding: 'utf8' }) === fx[name]); } catch { console.log(`SKIP fixture re-check: ${CAND} not in this checkout (shallow clone)`); }
+}
+function compileTsx(source: string, fakeFile: string) {
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const m = new Module(fakeFile, module); m.filename = fakeFile; m.paths = Module._nodeModulePaths(path.dirname(fakeFile)); m._compile(js, fakeFile); return m.exports;
+}
+const acct = require(path.join(WEB, 'lib', 'accountSession'));
+const { NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } = require(path.join(WEB, 'lib', 'writeOutcomeMessages'));
+const IMPL = {
+  R: { MG: require(path.join(WEB, 'components', 'MyGroups')), MM: require(path.join(WEB, 'components', 'MyMoments')) },
+  OLD: { MG: compileTsx(fx.MyGroups, path.join(WEB, 'components', 'MyGroups.e71fbd85.js')), MM: compileTsx(fx.MyMoments, path.join(WEB, 'components', 'MyMoments.e71fbd85.js')) },
+};
+
+const A = 'wo-account-a';
+type Scenario = 'confirmed' | 'confirmed-204' | 'invalid-2xx' | 'unreadable-2xx' | 'lost-response' | 'unreadable-502' | 'rejected' | 'not-sent' | 'switch-pending';
+let scenario: Scenario = 'confirmed';
+const log: Array<{ method: string; url: string; account: string | null; phase: 'before' | 'after' }> = [];
+let switched = false;
+let release: (() => void) | null = null;
+const P1 = { id: 'p1', name: 'Person One' }, P2 = { id: 'p2', name: 'Person Two' };
+const group = (name = 'Group One') => ({ id: 'g1', name, kind: 'OTHER', memberCount: 1, members: [{ id: 'p1', name: 'Person One' }] });
+const moment = (title = 'Moment One') => ({ id: 'm1', title, description: null, activityId: null, participants: [{ id: 'mp1', personId: 'p1', name: 'Person One', removed: false }], groups: [] });
+const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+(global as any).fetch = async (url: string, init: any = {}) => {
+  const method = String(init.method ?? 'GET').toUpperCase();
+  if (url === '/api/auth/session') return json({ user: { id: A, email: 'a@example.invalid' } });
+  const account = new Headers(init.headers ?? {}).get('X-Aura-Expected-Account');
+  log.push({ method, url, account, phase: switched ? 'after' : 'before' });
+  const isMoment = url.startsWith('/api/moments');
+  if (method === 'GET') return json(isMoment ? moment() : group());
+  // a write: the server receives (and commits) it
+  if (scenario === 'switch-pending') { await new Promise<void>((r) => { release = r; }); }
+  if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+  if (scenario === 'lost-response') throw new TypeError('Failed to fetch');
+  if (scenario === 'unreadable-502') return new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } });
+  if (scenario === 'unreadable-2xx') return new Response('<html>proxy page</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+  if (scenario === 'invalid-2xx') return json({ ok: true });
+  if (scenario === 'rejected') return json({ error: 'A server-specific rejection.' }, 409);
+  if (method === 'DELETE') return scenario === 'confirmed-204' ? new Response(null, { status: 204 }) : json({ ok: true });
+  const renamed = typeof init.body === 'string' && JSON.parse(init.body);
+  return json(isMoment ? moment(renamed?.title ?? 'Moment One') : group(renamed?.name ?? 'Group One'));
+};
+const settle = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 15)); }); };
+const alerts = (root: HTMLElement) => Array.from(root.querySelectorAll('[role="alert"]')).map((x) => x.textContent ?? '').join(' ');
+const byText = (root: HTMLElement, re: RegExp) => Array.from(root.querySelectorAll('button')).find((b) => (re.test((b.getAttribute('aria-label') ?? '').trim()) || re.test((b.textContent ?? '').trim()))) as HTMLButtonElement | undefined;
+const submit = async (root: HTMLElement) => { await act(async () => { root.querySelector('form')!.dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); }); };
+
+type Path = { name: string; method: string; start: (impl: any, cb: Callbacks) => Promise<HTMLElement & { unmount?: () => Promise<void> }>; act: (root: HTMLElement) => Promise<void>; shown: (root: HTMLElement) => string };
+type Callbacks = { saved: unknown[]; deleted: number; changed: number };
+const PATHS: Path[] = [
+  { name: 'Groups POST', method: 'POST', start: async (I, cb) => mountEl(React.createElement(I.MG.GroupForm, { mode: 'ADD', onSaved: (g: unknown) => cb.saved.push(g), onCancel: () => {} })), act: async (r) => { await typeInto(r.querySelector('#group-name') as HTMLInputElement, 'Group One'); await submit(r); }, shown: () => '' },
+  { name: 'Groups PATCH', method: 'PATCH', start: async (I, cb) => mountEl(React.createElement(I.MG.GroupForm, { mode: 'EDIT', group: group('Old name'), onSaved: (g: unknown) => cb.saved.push(g), onCancel: () => {} })), act: async (r) => { await typeInto(r.querySelector('#group-name') as HTMLInputElement, 'Group renamed'); await submit(r); }, shown: () => '' },
+  { name: 'Groups PUT', method: 'PUT', start: async (I, cb) => mountEl(React.createElement(I.MG.GroupDetailView, { groupId: 'g1', people: [P1, P2], onEdit: () => {}, onDeleted: () => { cb.deleted++; }, onOpenPerson: () => {}, onChanged: () => { cb.changed++; }, onAddPeopleInMyPeople: () => {} })), act: async (r) => { await click(byText(r, /^Remove Person One from/)!); }, shown: (r) => /Loading…/.test(r.textContent ?? '') ? 'Loading…' : r.querySelector('h2')?.textContent ?? (r.querySelector('[data-testid="moment-person-option"], [data-testid="member-picker"]') ? '(picker open: the record is still loaded)' : '(no record)') },
+  { name: 'Groups DELETE', method: 'DELETE', start: async (I, cb) => mountEl(React.createElement(I.MG.GroupDetailView, { groupId: 'g1', people: [P1, P2], onEdit: () => {}, onDeleted: () => { cb.deleted++; }, onOpenPerson: () => {}, onChanged: () => { cb.changed++; }, onAddPeopleInMyPeople: () => {} })), act: async (r) => { await click(byText(r, /Delete group/)!); await click(byText(r, /Yes, delete group/)!); }, shown: (r) => /Loading…/.test(r.textContent ?? '') ? 'Loading…' : r.querySelector('h2')?.textContent ?? (r.querySelector('[data-testid="moment-person-option"], [data-testid="member-picker"]') ? '(picker open: the record is still loaded)' : '(no record)') },
+  { name: 'Moments POST', method: 'POST', start: async (I, cb) => mountEl(React.createElement(I.MM.MomentForm, { mode: 'ADD', people: [P1, P2], groups: [], onSaved: (m: unknown) => cb.saved.push(m), onCancel: () => {} })), act: async (r) => { await typeInto(r.querySelector('#moment-title') as HTMLInputElement, 'Moment One'); await click(r.querySelector('[data-testid="moment-person-option"] input') ?? r.querySelector('[data-testid="moment-person-option"]')!); await submit(r); }, shown: () => '' },
+  { name: 'Moments PATCH', method: 'PATCH', start: async (I, cb) => mountEl(React.createElement(I.MM.MomentForm, { mode: 'EDIT', moment: moment('Old title'), people: [P1, P2], groups: [], onSaved: (m: unknown) => cb.saved.push(m), onCancel: () => {} })), act: async (r) => { await typeInto(r.querySelector('#moment-title') as HTMLInputElement, 'Moment renamed'); await submit(r); }, shown: () => '' },
+  { name: 'Moments PUT', method: 'PUT', start: async (I, cb) => mountEl(React.createElement(I.MM.MomentDetail, { momentId: 'm1', people: [P1, P2], groups: [], onEdit: () => {}, onDeleted: () => { cb.deleted++; }, onChanged: () => { cb.changed++; }, onOpenPerson: () => {} })), act: async (r) => { await click(byText(r, /^Change people$/)!); const opt = Array.from(r.querySelectorAll('[data-testid="moment-person-option"]')).find((x) => /Person Two/.test(x.textContent ?? '')) as HTMLElement; await click(opt.querySelector('input') ?? opt); await click(byText(r, /^Save people$/)!); }, shown: (r) => /Loading…/.test(r.textContent ?? '') ? 'Loading…' : r.querySelector('h2')?.textContent ?? (r.querySelector('[data-testid="moment-person-option"], [data-testid="member-picker"]') ? '(picker open: the record is still loaded)' : '(no record)') },
+  { name: 'Moments DELETE', method: 'DELETE', start: async (I, cb) => mountEl(React.createElement(I.MM.MomentDetail, { momentId: 'm1', people: [P1, P2], groups: [], onEdit: () => {}, onDeleted: () => { cb.deleted++; }, onChanged: () => { cb.changed++; }, onOpenPerson: () => {} })), act: async (r) => { await click(byText(r, /Delete Moment/)!); await click(byText(r, /Yes, delete Moment/)!); }, shown: (r) => /Loading…/.test(r.textContent ?? '') ? 'Loading…' : r.querySelector('h2')?.textContent ?? (r.querySelector('[data-testid="moment-person-option"], [data-testid="member-picker"]') ? '(picker open: the record is still loaded)' : '(no record)') },
+];
+let mounted: any = null;
+async function mountEl(el: unknown) { mounted = await mount(el); await settle(); return mounted.container; }
+
+async function runCase(implName: 'R' | 'OLD', p: Path, sc: Scenario) {
+  scenario = sc; switched = false; release = null; log.length = 0;
+  await acct.fetchVerifiedSession();
+  const cb: Callbacks = { saved: [], deleted: 0, changed: 0 };
+  const root = await p.start(IMPL[implName], cb);
+  const before = p.shown(root);
+  if (sc === 'not-sent') await act(async () => { acct.invalidateAccount(); });
+  log.length = 0;
+  try { await p.act(root); } catch (e) { console.log('ACT-FAIL', implName, p.name, sc, (root.textContent ?? '').slice(0, 400)); throw e; } // the write itself runs fire-and-forget inside the component (single-flight run)
+  if (sc === 'switch-pending') {
+    for (let i = 0; i < 20 && !release; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    switched = true;
+    await act(async () => { acct.invalidateAccount(); }); // another tab: a different account
+    (release as any)?.();
+  }
+  await settle();
+  const writes = log.filter((l) => l.method !== 'GET');
+  const reloads = log.filter((l) => l.method === 'GET');
+  const out = { impl: implName, path: p.name, sc, writes: writes.length, writeAccount: writes[0]?.account ?? null, reloads: reloads.map((r) => ({ account: r.account, phase: r.phase })), saved: cb.saved, deleted: cb.deleted, changed: cb.changed, alert: alerts(root).trim(), before, after: p.shown(root) };
+  await mounted.unmount();
+  return out;
+}
+
+const isRec = (v: any, m: string) => v && typeof v === 'object' && typeof v.id === 'string' && (m.startsWith('Groups') ? typeof v.name === 'string' : typeof v.title === 'string');
+function expectR(o: any, p: Path): boolean {
+  const form = p.method === 'POST' || p.method === 'PATCH';
+  const detail = !form;
+  const noNull = o.saved.every((x: any) => x !== null) && o.after !== '(no record)' && !/Loading/.test(o.after);
+  const boundReload = o.reloads.every((r: any) => r.account === A);
+  switch (o.sc as Scenario) {
+    case 'confirmed': case 'confirmed-204':
+      if (p.method === 'DELETE') return o.writes === 1 && o.deleted === 1 && o.changed === 1 && o.alert === '';
+      if (form) return o.writes === 1 && o.saved.length === 1 && isRec(o.saved[0], p.name) && o.alert === '';
+      return o.writes === 1 && o.changed === 1 && noNull && o.alert === '';
+    case 'invalid-2xx': case 'unreadable-2xx': case 'lost-response': case 'unreadable-502':
+      if (p.method === 'DELETE' && (o.sc === 'invalid-2xx' || o.sc === 'unreadable-2xx')) return o.writes === 1 && o.deleted === 1 && o.alert === ''; // any 2xx confirms a delete
+      return o.writes === 1 && o.saved.length === 0 && o.deleted === 0 && noNull && o.alert === UNCONFIRMED_WRITE_MESSAGE && !/Nothing was changed/.test(o.alert)
+        && (!detail || (o.reloads.length >= 1 && boundReload)) && (p.method !== 'DELETE' || o.changed === 1);
+    case 'rejected':
+      return o.writes === 1 && o.saved.length === 0 && o.deleted === 0 && noNull && o.alert === 'A server-specific rejection.' && boundReload;
+    case 'not-sent':
+      return o.writes === 0 && o.saved.length === 0 && o.deleted === 0 && o.alert === NOT_SENT_MESSAGE;
+    case 'switch-pending':
+      return o.writes === 1 && o.writeAccount === A && o.saved.length === 0 && o.deleted === 0 && o.changed === 0 && o.alert === '' && o.reloads.filter((r: any) => r.phase === 'after').length === 0;
+  }
+  return false;
+}
+
+async function main() {
+  const scenarios: Scenario[] = ['confirmed', 'invalid-2xx', 'unreadable-2xx', 'lost-response', 'unreadable-502', 'rejected', 'not-sent', 'switch-pending'];
+  const all: any[] = [];
+  for (const p of PATHS) {
+    const scs = p.method === 'DELETE' ? [...scenarios, 'confirmed-204' as Scenario] : scenarios;
+    const rows = [];
+    for (const sc of scs) rows.push(await runCase('R', p, sc));
+    all.push(...rows);
+    const bad = rows.filter((o) => !expectR(o, p));
+    check(`${p.name}: every scenario follows the agreed contract (${scs.join(', ')}); one write at most, bound to the originating account; no stale callback, no null record, no cross-account reload; "Nothing was changed" never follows a dispatched write`, bad.length === 0, bad);
+  }
+  console.log('R-MATRIX ' + JSON.stringify(all.map((o) => [o.path, o.sc, o.writes, o.saved.length, o.deleted, o.changed, o.alert.slice(0, 40), o.reloads.length])));
+  // negative controls on the candidate e71fbd85 funnels
+  const nulls: string[] = [], nothing: string[] = [];
+  for (const p of PATHS) {
+    if (p.method === 'DELETE') { const o = await runCase('OLD', p, 'lost-response'); if (/Nothing was changed/.test(o.alert)) nothing.push(p.name); continue; }
+    const u = await runCase('OLD', p, 'unreadable-2xx');
+    if (u.saved.some((x: any) => x === null) || u.after === '(no record)' || /Loading/.test(u.after)) nulls.push(p.name);
+    const l = await runCase('OLD', p, 'lost-response');
+    if (/Nothing was changed/.test(l.alert)) nothing.push(p.name);
+  }
+  console.log('NEG ' + JSON.stringify({ nulls, nothing }));
+  check('negative control (candidate e71fbd85): an unreadable 2xx record answer becomes a null result on all six record writes (POST / PATCH callback, PUT state)', nulls.length === 6, nulls);
+  check('negative control (candidate e71fbd85): a lost response after dispatch reports "Nothing was changed" on all eight writes', nothing.length === 8, nothing);
+  const g = fs.readFileSync(path.join(WEB, 'components', 'MyGroups.tsx'), 'utf8'), m = fs.readFileSync(path.join(WEB, 'components', 'MyMoments.tsx'), 'utf8');
+  check('source: no write funnel turns an unreadable body into a result (no `.json().catch(() => null)`), no automatic retry loop, one boundFetch per funnel', [g, m].every((s) => !/\.json\(\)\.catch\(\(\) => null\)/.test(s) && (s.match(/boundFetch\(binding/g) ?? []).length === 1 && !/retry\s*\(|for \(let attempt/.test(s)));
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+main().catch((e) => { console.log('FAIL unexpected error', e instanceof Error ? e.stack : e); process.exit(1); });

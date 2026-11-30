@@ -106,7 +106,7 @@ async function main() {
     console.log(`BIND ${label} ` + JSON.stringify({ cur, old }));
     check(`H ${label}: a write carries the ORIGINATING account (X-Aura-Expected-Account) and completes`, cur.h.sent.length === 1 && cur.h.sent[0].method === method && cur.h.sent[0].account === A && cur.h.saved === 1);
     check(`C ${label}: stale completion -- the account changed while the write was in flight -> NO result (no onSaved, no error shown)`, cur.c.sent === 1 && cur.c.saved === 0 && cur.c.alert.trim() === '');
-    check(`D ${label}: stale dispatch -- without a current verified account the write is refused BEFORE dispatch (no request), with a sign-in message`, cur.d.sent === 0 && cur.d.saved === 0 && /sign-in is changing/.test(cur.d.alert));
+    check(`D ${label}: stale dispatch -- without a current verified account the write is refused BEFORE dispatch (no request), with the agreed NOT-SENT message`, cur.d.sent === 0 && cur.d.saved === 0 && /^Not sent: you were signed out\. Nothing was changed\.$/.test(cur.d.alert.trim()));
     check(`N ${label} negative control (unchanged component): the write is sent WITHOUT the originating account; a stale completion is reported as a result; it dispatches with no verified account`, old.h.sent[0]?.account === null && (old.c.saved > 0 || old.c.alert.trim() !== '') && old.d.sent > 0);
     const src = fs.readFileSync(path.join(WEB, 'components', file), 'utf8');
     const calls = [...src.matchAll(new RegExp(helper + "<?[^(]*\\(\\s*'(POST|PATCH|PUT|DELETE)'[^;]*;", 'g'))].map((m) => m[0]);

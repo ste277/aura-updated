@@ -39,45 +39,64 @@ import {
 } from '../lib/myGroupsUi';
 import { boundFetch, captureAccountBinding, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
 import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
+import { NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } from '../lib/writeOutcomeMessages';
 
 type Action = 'create' | 'update' | 'members' | 'delete' | 'load';
 
 /**
- * AURA-ANDROID-REL-04 (#392 integration of MG-02): the account changed while a group write was being made. The
- * write was refused before dispatch, or its completion arrived for another account: the caller shows NO result.
+ * AURA-ANDROID-REL-04 (#392; write-outcome contract agreed with AUTH #407, 2026-11-30) -- the outcome of one
+ * Groups write, classified HERE (the one funnel) and nowhere else:
+ *   not-sent     refused before dispatch while the operation's account is current -> NOT_SENT_MESSAGE
+ *   rejected     the server answered non-2xx with a readable body -> the server-specific message
+ *   unconfirmed  dispatched without a valid answer: a failure after dispatch, a 2xx whose body is unreadable or
+ *                fails the operation's contract, or a non-2xx with no readable body -> UNCONFIRMED_WRITE_MESSAGE
+ *   stale        the operation's account is no longer current (refused, aborted or completed after the change)
+ *                -> NO UI effect at all (callers return before any state change)
+ * CONFIRMED is the normal return: 2xx and the contract holds (a record for POST / PATCH / PUT; any 2xx, with or
+ * without a body, for DELETE). Writes are never retried.
  */
-class StaleGroupsOperation extends Error {}
-const isStale = (e: unknown) => e instanceof StaleGroupsOperation;
-
-/** The account binding for a write, captured when the user acts (null: no verified account -- nothing is sent). */
+type WriteOutcome = 'not-sent' | 'rejected' | 'unconfirmed' | 'stale';
+class GroupsWriteOutcomeError extends Error {
+  constructor(readonly outcome: WriteOutcome, message: string) { super(message); }
+}
+const isStaleOutcome = (e: unknown) => e instanceof GroupsWriteOutcomeError && e.outcome === 'stale';
+const isUnconfirmedOutcome = (e: unknown) => e instanceof GroupsWriteOutcomeError && e.outcome === 'unconfirmed';
+const outcome = (o: WriteOutcome, message = o === 'unconfirmed' ? UNCONFIRMED_WRITE_MESSAGE : o === 'not-sent' ? NOT_SENT_MESSAGE : '') => new GroupsWriteOutcomeError(o, message);
+/** The binding for a write, captured when the user acts, before any await (null: nothing is sent). */
 function bindWrite(): AccountBinding | null {
   try { return captureAccountBinding(); } catch { return null; }
 }
-/** Shown when a write cannot be bound (signing in or out, or the account is not verified yet): nothing was sent. */
-const ACCOUNT_NOT_READY = 'Your sign-in is changing, so nothing was saved. Try again in a moment.';
+/** The record contract of POST / PATCH / PUT answers. */
+const isRecord = (v: unknown): boolean => { const o = v as Record<string, unknown> | null; return !!o && typeof o === 'object' && !Array.isArray(o) && typeof o.id === 'string' && o.id !== '' && typeof o.name === 'string' && Array.isArray(o.members) && typeof o.memberCount === 'number'; };
 
-/** One request to /api/groups*. Resolves with the JSON body or throws an
- * Error carrying the user-facing message.
- *
- * AURA-ANDROID-REL-04 (#392 integration of MG-02): every WRITE (POST / PATCH / PUT / DELETE) is bound to the account
- * captured when the operation started (`binding`, required) and sent with boundFetch: a write whose account is no
- * longer current is refused before dispatch, and a completion that arrives after the account changed is reported
- * as StaleGroupsOperation so no screen shows its result. Reads use the global account-bound fetch wrapper. */
+/** The one place Groups requests are sent. Writes need the binding captured at operation initiation and are sent with
+ * boundFetch; a GET with a binding is a reload bound to the operation's account (same classification for staleness).
+ * Unbound GETs use the global account-bound wrapper. */
 async function groupsRequest<T>(method: string, url: string, action: Action, body?: unknown, binding?: AccountBinding): Promise<T> {
   const write = method !== 'GET';
-  if (write && !binding) throw new Error(groupRequestErrorMessage(null, null, action)); // never an unbound write
+  if (write && !binding) throw outcome('not-sent'); // never an unbound write
   let res: Response;
   const init: RequestInit = { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined };
   try {
-    res = write ? await boundFetch(binding!, url, init) : await fetch(url, init);
+    res = binding ? await boundFetch(binding, url, init) : await fetch(url, init);
   } catch (e) {
-    // refused before dispatch, completed for another account, or aborted because the account changed: no result
-    if (write && (e instanceof StaleAccountCompletionError || e instanceof AccountUnavailableError || !isBindingCurrent(binding!))) throw new StaleGroupsOperation();
+    if (binding && (e instanceof StaleAccountCompletionError || !isBindingCurrent(binding))) throw outcome('stale');
+    if (binding && e instanceof AccountUnavailableError) throw outcome('not-sent'); // refused before dispatch, account still current
+    if (write) throw outcome('unconfirmed'); // the request may have reached the server
     throw new Error(groupRequestErrorMessage(null, null, action));
   }
-  const data = await res.json().catch(() => null);
-  if (write && !isBindingCurrent(binding!)) throw new StaleGroupsOperation(); // the account changed while the body was read
-  if (!res.ok) throw new Error(groupRequestErrorMessage(res.status, data?.error, action));
+  let data: any = null, readable = true;
+  try { data = await res.json(); } catch { readable = false; }
+  if (binding && !isBindingCurrent(binding)) throw outcome('stale'); // the account changed while the body was read
+  if (!res.ok) {
+    if (write && !readable) throw outcome('unconfirmed'); // e.g. a proxy error page: no answer from Aura
+    throw write ? outcome('rejected', groupRequestErrorMessage(res.status, data?.error, action)) : new Error(groupRequestErrorMessage(res.status, data?.error, action));
+  }
+  if (method === 'DELETE') return data as T; // a successful delete may carry no body
+  if (!readable || (write && !isRecord(data)) || (!write && (data === null || typeof data !== 'object'))) {
+    if (write) throw outcome('unconfirmed');
+    throw new Error(groupRequestErrorMessage(null, null, action));
+  }
   return data as T;
 }
 
@@ -173,7 +192,7 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
     void run(async () => {
       setError('');
       const binding = bindWrite();
-      if (!binding) { setError(ACCOUNT_NOT_READY); return; }
+      if (!binding) { setError(NOT_SENT_MESSAGE); return; }
       try {
         if (mode === 'ADD') {
           const b = buildGroupCreateBody(name, kind);
@@ -187,7 +206,7 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
           onSaved(b.body ? await groupsRequest<GroupDetail>('PATCH', `/api/groups/${group.id}`, 'update', b.body, binding) : group);
         }
       } catch (err) {
-        if (isStale(err)) return; // the account changed: no result for this screen
+        if (isStaleOutcome(err)) return; // the account changed: no result for this screen
         setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, mode === 'ADD' ? 'create' : 'update'));
       }
     });
@@ -243,14 +262,20 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   const [picking, setPicking] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const reloadBinding = useRef<AccountBinding | null>(null);
+  /** Show what the server has now (never a guess), read under the operation's own account; a stale binding reloads nothing. */
+  const reloadVia = (b: AccountBinding) => { if (!isBindingCurrent(b)) return; reloadBinding.current = b; setReloadKey((k) => k + 1); };
   const { running, run } = useSingleFlight();
 
   useEffect(() => {
     let cancelled = false;
     setLoadError('');
-    groupsRequest<GroupDetail>('GET', `/api/groups/${groupId}`, 'load')
-      .then((g) => { if (!cancelled) setGroup(g); })
-      .catch((err: Error) => { if (!cancelled) setLoadError(err.message); });
+    // A reload after a write goes through the ORIGINATING operation's binding and is applied only while it is current.
+    const b = reloadBinding.current;
+    reloadBinding.current = null;
+    groupsRequest<GroupDetail>('GET', `/api/groups/${groupId}`, 'load', undefined, b ?? undefined)
+      .then((x) => { if (!cancelled && (!b || isBindingCurrent(b))) setGroup(x); })
+      .catch((err: Error) => { if (cancelled || isStaleOutcome(err) || (b && !isBindingCurrent(b))) return; setLoadError(err.message); });
     return () => { cancelled = true; };
   }, [groupId, reloadKey]);
 
@@ -259,7 +284,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     setError('');
     setNotice('');
     const binding = bindWrite();
-    if (!binding) { setError(ACCOUNT_NOT_READY); return; }
+    if (!binding) { setError(NOT_SENT_MESSAGE); return; }
     try {
       const updated = await groupsRequest<GroupDetail>('PUT', `/api/groups/${group.id}/members`, 'members', { memberIds: uniqueSorted(ids) }, binding);
       setGroup(updated);
@@ -267,10 +292,10 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
       if (done) setNotice(done);
       onChanged();
     } catch (err) {
-      if (isStale(err)) return; // the account changed: no result (and no reload) for this screen
+      if (isStaleOutcome(err)) return; // the account changed: no result (and no reload) for this screen
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'members'));
       // Show what the server has now, never a guess.
-      setReloadKey((k) => k + 1);
+      reloadVia(binding);
     }
   });
 
@@ -278,14 +303,16 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     if (!group) return;
     setError('');
     const binding = bindWrite();
-    if (!binding) { setError(ACCOUNT_NOT_READY); return; }
+    if (!binding) { setError(NOT_SENT_MESSAGE); return; }
     try {
       await groupsRequest('DELETE', `/api/groups/${group.id}`, 'delete', undefined, binding);
       onChanged();
       onDeleted();
     } catch (err) {
-      if (isStale(err)) return; // the account changed: no result for this screen
+      if (isStaleOutcome(err)) return; // the account changed: no result for this screen
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'delete'));
+      // Unconfirmed: it may be gone -- show the server's state (through this operation's binding) and refresh the list.
+      if (isUnconfirmedOutcome(err)) { reloadVia(binding); onChanged(); }
     }
   });
 
