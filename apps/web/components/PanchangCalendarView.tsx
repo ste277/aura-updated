@@ -2,6 +2,8 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import type { PanchangDay, PanchangDaySummary, PanchangWindowSpan } from '../../../packages/panchang/src/panchangDay';
+import type { ObservancePeriodStatus, PanchangCalendarDay } from '../lib/panchangCalendarDay';
+import { PANCHANG_EXPLANATIONS, type PanchangExplanationKey } from '../lib/panchangCalendarExplanations';
 import { findWindowOverlaps } from '../../../packages/panchang/src/windowOverlap';
 import { getGoodForDayCategories } from '../../../packages/recommendation/src/dayActivitySuggestions';
 import { getDatePartsInTimezone } from '../lib/timezone';
@@ -26,7 +28,22 @@ interface PanchangCalendarViewProps {
    * even to a date that's already selected. */
   initialSelectedDate?: string;
   initialSelectedDateKey?: number;
+  /** AURA-PANCHANG-EXPLORE-01 PX-1 -- Find a Time on the selected date
+   * (optionally for one Good-for activity). Only offered for today or a
+   * future date; Find a Time looks forward. */
+  onFindTime?: (handoff: PanchangFindTimeHandoff) => void;
+  /** Opens the Birth Profile so the "Your Personal Panchang" card can be filled in. */
+  onOpenBirthProfile?: () => void;
 }
+
+export interface PanchangFindTimeHandoff {
+  date: string;
+  activityId?: string;
+}
+
+/** GET /api/panchang response: the unchanged PanchangDay plus the PX-1
+ * display-only extras (null when they could not be built). */
+export type PanchangDayResponse = PanchangDay & { calendar?: PanchangCalendarDay | null };
 
 const WEEKDAY_HEADER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -65,7 +82,34 @@ function formatFullDateLabel(dateStr: string, timezone: string): string {
   return approxNoonUTC.toLocaleDateString('en-US', { timeZone: timezone, weekday: 'long', month: 'long', day: 'numeric' });
 }
 
-export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onExploreActivities, onOpenMuhurtham, initialSelectedDate, initialSelectedDateKey }: PanchangCalendarViewProps) {
+function formatShortDateLabel(dateStr: string, timezone: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).toLocaleDateString('en-US', { timeZone: timezone, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** Calendar-date arithmetic on "YYYY-MM-DD" (no timezone involved). */
+export function shiftDateStr(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** "until 9:40 PM", or, when the change happens on a later local date
+ * (overnight -- PX-0 decision 5), "until 3:12 AM · Sun, Nov 30". */
+export function formatUntil(iso: string, selectedDate: string, timezone: string): string {
+  const time = formatClockTime(iso, timezone);
+  const localDate = getDatePartsInTimezone(timezone, new Date(iso)).dateStr;
+  if (localDate === selectedDate) return `until ${time}`;
+  const dateLabel = new Date(iso).toLocaleDateString('en-US', { timeZone: timezone, weekday: 'short', month: 'short', day: 'numeric' });
+  return `until ${time} · ${dateLabel}`;
+}
+
+export function formatDayLength(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h} h ${pad2(m)} min`;
+}
+
+export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onExploreActivities, onOpenMuhurtham, initialSelectedDate, initialSelectedDateKey, onFindTime, onOpenBirthProfile }: PanchangCalendarViewProps) {
   const todayParts = useMemo(() => getDatePartsInTimezone(timezone, new Date()), [timezone]);
   const [displayYear, setDisplayYear] = useState(todayParts.year);
   const [displayMonth, setDisplayMonth] = useState(todayParts.month);
@@ -85,7 +129,7 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
   const [monthLoading, setMonthLoading] = useState(true);
   const [monthError, setMonthError] = useState('');
 
-  const [dayDetail, setDayDetail] = useState<PanchangDay | null>(null);
+  const [dayDetail, setDayDetail] = useState<PanchangDayResponse | null>(null);
   const [dayLoading, setDayLoading] = useState(true);
   const [dayError, setDayError] = useState('');
 
@@ -125,7 +169,7 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Unable to load this date.');
         return res.json();
       })
-      .then((data: PanchangDay) => {
+      .then((data: PanchangDayResponse) => {
         if (cancelled) return;
         setDayDetail(data);
       })
@@ -166,6 +210,15 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
     setSelectedDate(todayParts.dateStr);
   };
 
+  // PX-1 previous/next day: keeps the month grid on the selected date's
+  // month, so stepping across a month boundary also moves the grid.
+  const selectDate = (dateStr: string) => {
+    const [y, m] = dateStr.split('-').map(Number);
+    setDisplayYear(y);
+    setDisplayMonth(m);
+    setSelectedDate(dateStr);
+  };
+
   const daysInMonth = new Date(Date.UTC(displayYear, displayMonth, 0)).getUTCDate();
   const leadingOffset = leadingOffsetForMonth(displayYear, displayMonth);
   const summaryByDate = useMemo(() => {
@@ -176,6 +229,7 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
 
   const isCurrentMonthView = displayYear === todayParts.year && displayMonth === todayParts.month;
   const isSelectedDateToday = selectedDate === todayParts.dateStr;
+  const isSelectedDatePast = selectedDate < todayParts.dateStr;
 
   const overlaps = useMemo(() => (dayDetail ? findWindowOverlaps(dayDetail.windows) : []), [dayDetail]);
   const overlapsFor = (type: string): PanchangWindowSpan[] => overlaps.find((o) => o.window.type === type)?.overlaps ?? [];
@@ -256,6 +310,15 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
         )}
       </section>
 
+      <DayNavigation
+        selectedDate={selectedDate}
+        timezone={timezone}
+        isToday={isSelectedDateToday}
+        onPrev={() => selectDate(shiftDateStr(selectedDate, -1))}
+        onNext={() => selectDate(shiftDateStr(selectedDate, 1))}
+        onToday={handleToday}
+      />
+
       {dayLoading ? (
         <section style={cardStyle}><DetailSkeleton /></section>
       ) : dayError ? (
@@ -269,11 +332,101 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
           goodForDay={goodForDay}
           onViewTodayRhythm={isSelectedDateToday ? onViewTodayRhythm : undefined}
           onExploreActivities={onExploreActivities}
+          onFindTime={onFindTime && !isSelectedDatePast ? onFindTime : undefined}
+          isPast={isSelectedDatePast}
+          onOpenBirthProfile={onOpenBirthProfile}
         />
       ) : null}
     </div>
   );
 }
+
+function DayNavigation({ selectedDate, timezone, isToday, onPrev, onNext, onToday }: { selectedDate: string; timezone: string; isToday: boolean; onPrev: () => void; onNext: () => void; onToday: () => void }) {
+  return (
+    <nav aria-label="Selected day" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <button type="button" onClick={onPrev} aria-label="Previous day" style={dayNavButtonStyle}>‹ Prev</button>
+      <div style={{ flex: 1, minWidth: 0, textAlign: 'center', fontSize: 13, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} aria-live="polite">
+        {formatShortDateLabel(selectedDate, timezone)}
+      </div>
+      <button type="button" onClick={onNext} aria-label="Next day" style={dayNavButtonStyle}>Next ›</button>
+      <button type="button" onClick={onToday} disabled={isToday} aria-label="Go to today" style={{ ...todayButtonStyle, opacity: isToday ? 0.5 : 1 }}>
+        Today
+      </button>
+    </nav>
+  );
+}
+
+/** An expandable card: the content is always visible; "Learn more"
+ * reveals short explanations for the items in the card. */
+function DetailCard({ id, title, accent, explanations, children }: { id: string; title: string; accent?: string; explanations?: PanchangExplanationKey[]; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const panelId = `panchang-explain-${id}`;
+  return (
+    <section style={cardStyle} aria-labelledby={`panchang-card-${id}`} data-panchang-card={id}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <h2 id={`panchang-card-${id}`} style={{ ...sectionKickerStyle, margin: 0, color: accent ?? sectionKickerStyle.color }}>{title}</h2>
+        {explanations && explanations.length > 0 && (
+          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls={panelId} style={explainToggleStyle}>
+            {open ? 'Hide' : 'Learn more'}
+          </button>
+        )}
+      </div>
+      <div style={{ marginTop: 10 }}>{children}</div>
+      {open && explanations && (
+        <div id={panelId} style={explainPanelStyle}>
+          {explanations.map((key) => (
+            <p key={key} style={{ margin: '0 0 8px', fontSize: 12, lineHeight: 1.5, color: '#cbd5e1' }}>
+              {!PANCHANG_EXPLANATIONS[key].startsWith(EXPLANATION_TITLE[key]) && <strong style={{ color: '#f8fafc' }}>{EXPLANATION_TITLE[key]}. </strong>}
+              {PANCHANG_EXPLANATIONS[key]}
+            </p>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+const EXPLANATION_TITLE: Record<PanchangExplanationKey, string> = {
+  BASIS: 'How these values are taken',
+  TITHI: 'Tithi and Paksha',
+  NAKSHATRA: 'Nakshatra',
+  YOGA: 'Yoga',
+  KARANA: 'Karana',
+  VARA: 'Vara',
+  SUN_TIMES: 'Sun times',
+  SURYA_RASHI: 'Surya Rashi',
+  CHANDRA_RASHI: 'Chandra Rashi',
+  SANKRANTI: 'Sankranti',
+  BRAHMA: 'Brahma Muhurta',
+  ABHIJIT: 'Abhijit Muhurta',
+  RAHU_KALAM: 'Rahu Kalam',
+  YAMA: 'Yamagandam',
+  GULIKA: 'Gulika Kalam',
+  KHARMAS: 'Kharmas',
+  ADHIKA_MASA: 'Adhika Masa',
+  CHATURMAS: 'Chaturmas',
+  TARA_BALA: 'Tara Balam',
+  CHANDRA_BALA: 'Chandra Balam',
+  JANMA_NAKSHATRA: 'Janma Nakshatra',
+};
+
+function InfoRow({ label, value, sub }: { label: string; value: React.ReactNode; sub?: React.ReactNode }) {
+  return (
+    <div style={infoRowStyle}>
+      <div style={{ fontSize: 11, color: '#94a3b8', fontFamily: 'var(--as-font-mono)', textTransform: 'uppercase', letterSpacing: '0.03em', flexShrink: 0 }}>{label}</div>
+      <div style={{ textAlign: 'right', minWidth: 0 }}>
+        <div style={{ fontSize: 14, fontWeight: 800, overflowWrap: 'anywhere' }}>{value}</div>
+        {sub && <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{sub}</div>}
+      </div>
+    </div>
+  );
+}
+
+const OBSERVANCE_LABEL: Record<'kharmas' | 'adhikaMasa' | 'chaturmas', { label: string; key: PanchangExplanationKey }> = {
+  kharmas: { label: 'Kharmas', key: 'KHARMAS' },
+  adhikaMasa: { label: 'Adhika Masa', key: 'ADHIKA_MASA' },
+  chaturmas: { label: 'Chaturmas', key: 'CHATURMAS' },
+};
 
 function PanchangDayDetail({
   day,
@@ -283,78 +436,143 @@ function PanchangDayDetail({
   goodForDay,
   onViewTodayRhythm,
   onExploreActivities,
+  onFindTime,
+  isPast,
+  onOpenBirthProfile,
 }: {
-  day: PanchangDay;
+  day: PanchangDayResponse;
   timezone: string;
   isToday: boolean;
   overlapsFor: (type: string) => PanchangWindowSpan[];
   goodForDay: ReturnType<typeof getGoodForDayCategories>;
   onViewTodayRhythm?: () => void;
   onExploreActivities?: () => void;
+  onFindTime?: (handoff: PanchangFindTimeHandoff) => void;
+  isPast: boolean;
+  onOpenBirthProfile?: () => void;
 }) {
   const favorableWindows = day.windows.filter((w) => FAVORABLE_WINDOW_TYPES.has(w.type));
   const cautionWindows = day.windows.filter((w) => CAUTION_WINDOW_TYPES.has(w.type));
+  const calendar = day.calendar ?? null;
+  const until = (iso: string | null) => (iso ? formatUntil(iso, day.date, timezone) : undefined);
+  const locationLabel = calendar?.location.cityName ? `${calendar.location.cityName} · ${day.location.timezone}` : day.location.timezone;
+  const activeObservances = calendar
+    ? (Object.keys(OBSERVANCE_LABEL) as Array<keyof typeof OBSERVANCE_LABEL>).filter((k) => calendar.observances[k] !== 'NOT_IN_EFFECT')
+    : [];
 
   return (
     <>
-      <section style={cardStyle}>
+      <section style={cardStyle} data-panchang-card="header">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-          <div>
+          <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 17, fontWeight: 800 }}>{formatFullDateLabel(day.date, timezone)}</div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>{day.location.timezone}</div>
+            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }} data-panchang-location>📍 {locationLabel}</div>
           </div>
           {isToday && <span style={todayBadgeStyle}>Today</span>}
         </div>
-
-        <div style={sectionKickerStyle}>Panchang</div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
-          {/* tithi.name already includes the paksha prefix where relevant
-              (e.g. "Shukla Panchami"; "Purnima"/"Amavasya" have none) --
-              .paksha is a separate structured field for callers that want
-              to branch on it, not something to prepend here. */}
-          <PanchangaCell label="Tithi" value={day.panchanga.tithi.name} endsAt={day.panchanga.tithi.endsAt} timezone={timezone} />
-          <PanchangaCell label="Nakshatra" value={day.panchanga.nakshatra.name} endsAt={day.panchanga.nakshatra.endsAt} timezone={timezone} />
-          <PanchangaCell label="Yoga" value={day.panchanga.yoga.name} endsAt={day.panchanga.yoga.endsAt} timezone={timezone} />
-          <PanchangaCell label="Karana" value={day.panchanga.karana.name} endsAt={day.panchanga.karana.endsAt} timezone={timezone} />
-          <PanchangaCell label="Vara" value={day.panchanga.vara} endsAt={null} timezone={timezone} />
+        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8, lineHeight: 1.45 }} data-panchang-basis>
+          Values as at 12:00 local time · Lahiri. Uses your profile location.
         </div>
       </section>
 
-      <section style={cardStyle}>
-        <div style={{ ...sectionKickerStyle, color: '#4ade80' }}>✨ Favorable periods</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
+      <DetailCard id="limbs" title="Panchangam · five limbs" explanations={['BASIS', 'VARA', 'TITHI', 'NAKSHATRA', 'YOGA', 'KARANA']}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <InfoRow label="Vara" value={day.panchanga.vara} />
+          {/* tithi.name already includes the paksha prefix where relevant
+              (e.g. "Shukla Panchami"; "Purnima"/"Amavasya" have none). */}
+          <InfoRow label="Tithi" value={day.panchanga.tithi.name} sub={until(day.panchanga.tithi.endsAt)} />
+          <InfoRow label="Paksha" value={`${day.panchanga.tithi.paksha} Paksha`} />
+          <InfoRow label="Nakshatra" value={day.panchanga.nakshatra.name} sub={until(day.panchanga.nakshatra.endsAt)} />
+          <InfoRow label="Yoga" value={day.panchanga.yoga.name} sub={until(day.panchanga.yoga.endsAt)} />
+          <InfoRow label="Karana" value={day.panchanga.karana.name} sub={until(day.panchanga.karana.endsAt)} />
+        </div>
+      </DetailCard>
+
+      <DetailCard id="sun-moon" title="☀ Sun & Moon" accent="#facc15" explanations={['SUN_TIMES', 'SURYA_RASHI', 'CHANDRA_RASHI', ...(calendar?.sankranti ? (['SANKRANTI'] as PanchangExplanationKey[]) : [])]}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <InfoRow label="Sunrise" value={formatClockTime(day.solar.sunrise, timezone)} />
+          <InfoRow label="Sunset" value={formatClockTime(day.solar.sunset, timezone)} />
+          {calendar && <InfoRow label="Daylight midpoint" value={formatClockTime(calendar.solar.solarNoon, timezone)} />}
+          {calendar && <InfoRow label="Day length" value={formatDayLength(calendar.solar.dayLengthMinutes)} />}
+          {calendar && <InfoRow label="Surya Rashi" value={calendar.rashi.sun} />}
+          {calendar && <InfoRow label="Chandra Rashi" value={calendar.rashi.moon} />}
+          {calendar?.sankranti && (
+            <InfoRow label="Sankranti" value={`Sun enters ${calendar.sankranti.rashi}`} sub={`at ${formatClockTime(calendar.sankranti.at, timezone)}`} />
+          )}
+        </div>
+        {!calendar && <div style={mutedNoteStyle}>More Sun and Moon details aren&apos;t available for this date right now.</div>}
+      </DetailCard>
+
+      <DetailCard id="favorable" title="✨ Muhurtham" accent="#4ade80" explanations={['BRAHMA', 'ABHIJIT']}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {favorableWindows.map((w) => (
             <WindowRow key={w.type} window={w} timezone={timezone} accent="#4ade80" overlaps={overlapsFor(w.type)} />
           ))}
         </div>
-      </section>
+      </DetailCard>
 
-      <section style={cardStyle}>
-        <div style={{ ...sectionKickerStyle, color: '#fb6b6b' }}>⚠ Caution periods</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
+      <DetailCard id="caution" title="⚠ Caution periods" accent="#fb6b6b" explanations={['RAHU_KALAM', 'YAMA', 'GULIKA']}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {cautionWindows.map((w) => (
             <WindowRow key={w.type} window={w} timezone={timezone} accent="#fb6b6b" label={CAUTION_LABEL[w.type]} overlaps={overlapsFor(w.type)} />
           ))}
         </div>
-      </section>
+      </DetailCard>
 
-      {goodForDay.length > 0 && (
-        <section style={cardStyle}>
-          <div style={{ ...sectionKickerStyle, color: '#a78bfa' }}>✨ Good for this day</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-            {goodForDay.map((category) => (
-              <span key={category.activityId} style={goodForDayChipStyle}>
-                {category.icon} {category.label}
-              </span>
+      {activeObservances.length > 0 && calendar && (
+        <DetailCard id="observances" title="Periods in effect" accent="#f59e0b" explanations={activeObservances.map((k) => OBSERVANCE_LABEL[k].key)}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {activeObservances.map((k) => (
+              <InfoRow key={k} label={OBSERVANCE_LABEL[k].label} value={observanceValue(calendar.observances[k])} />
             ))}
           </div>
-          {onExploreActivities && (
+        </DetailCard>
+      )}
+
+      <PersonalCard calendar={calendar} timezone={timezone} onOpenBirthProfile={onOpenBirthProfile} />
+
+      <section style={cardStyle} data-panchang-card="plan">
+        <h2 style={{ ...sectionKickerStyle, margin: 0, color: '#a78bfa' }}>✨ Traditionally Suitable Activities</h2>
+        {goodForDay.length > 0 ? (
+          <>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              {goodForDay.map((category) =>
+                onFindTime ? (
+                  <button
+                    key={category.activityId}
+                    type="button"
+                    onClick={() => onFindTime({ date: day.date, activityId: category.activityId })}
+                    aria-label={`Find a time for ${category.label} on this day`}
+                    style={{ ...goodForDayChipStyle, cursor: 'pointer' }}
+                  >
+                    {category.icon} {category.label} →
+                  </button>
+                ) : (
+                  <span key={category.activityId} style={goodForDayChipStyle}>
+                    {category.icon} {category.label}
+                  </span>
+                )
+              )}
+            </div>
+            {onFindTime && <div style={mutedNoteStyle}>Tap one to find a time for it on this day.</div>}
+          </>
+        ) : (
+          <div style={mutedNoteStyle}>No broad category stands out on this day.</div>
+        )}
+        {onFindTime ? (
+          <button type="button" onClick={() => onFindTime({ date: day.date })} style={{ ...findTimeButtonStyle, marginTop: 12 }}>
+            Find a time on this day →
+          </button>
+        ) : isPast ? (
+          <div style={mutedNoteStyle}>Find a Time looks ahead from today, so it isn&apos;t offered for past dates.</div>
+        ) : (
+          onExploreActivities && (
             <button type="button" onClick={onExploreActivities} style={{ ...linkButtonStyle, marginTop: 12 }}>
               Explore activities →
             </button>
-          )}
-        </section>
-      )}
+          )
+        )}
+      </section>
 
       {onViewTodayRhythm && (
         <button type="button" onClick={onViewTodayRhythm} style={{ ...linkButtonStyle, alignSelf: 'center' }}>
@@ -365,16 +583,71 @@ function PanchangDayDetail({
   );
 }
 
-function PanchangaCell({ label, value, endsAt, timezone }: { label: string; value: string; endsAt: string | null; timezone: string }) {
+function observanceValue(status: ObservancePeriodStatus): string {
+  if (status === 'IN_EFFECT') return 'In effect at noon';
+  return 'Can’t be determined here';
+}
+
+function PersonalCard({ calendar, timezone, onOpenBirthProfile }: { calendar: PanchangCalendarDay | null; timezone: string; onOpenBirthProfile?: () => void }) {
+  const personal = calendar?.personal;
+  if (!personal) {
+    return (
+      <DetailCard id="personal" title="Your Personal Panchang" accent="#60a5fa">
+        <div style={mutedNoteStyle}>Personal details aren&apos;t available right now.</div>
+      </DetailCard>
+    );
+  }
+  if (personal.status === 'NO_BIRTH_PROFILE' || personal.status === 'INVALID_BIRTH_PROFILE') {
+    return (
+      <DetailCard id="personal" title="Your Personal Panchang" accent="#60a5fa">
+        <div style={{ fontSize: 13, color: '#dbe7f4', lineHeight: 1.45 }}>
+          {personal.status === 'NO_BIRTH_PROFILE'
+            ? 'Add your birth date, time and place to see Tara Balam, Chandra Balam and your Janma Nakshatra for this day.'
+            : 'Your birth details couldn’t be read. Check your Birth Profile to see personal details for this day.'}
+        </div>
+        {onOpenBirthProfile && (
+          <button type="button" onClick={onOpenBirthProfile} style={{ ...linkButtonStyle, marginTop: 10 }}>
+            Open Birth Profile →
+          </button>
+        )}
+      </DetailCard>
+    );
+  }
+  if (personal.status === 'UNAVAILABLE') {
+    return (
+      <DetailCard id="personal" title="Your Personal Panchang" accent="#60a5fa">
+        <div style={mutedNoteStyle}>Personal details aren&apos;t available for this date.</div>
+      </DetailCard>
+    );
+  }
   return (
-    <div style={panchangaCellStyle}>
-      <div style={{ fontSize: 10, color: '#94a3b8', fontFamily: 'var(--as-font-mono)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{label}</div>
-      <div style={{ fontSize: 14, fontWeight: 800, marginTop: 3 }}>{value}</div>
-      {endsAt && (
-        <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>until {formatClockTime(endsAt, timezone)}</div>
+    <DetailCard id="personal" title="Your Personal Panchang" accent="#60a5fa" explanations={['JANMA_NAKSHATRA', 'TARA_BALA', 'CHANDRA_BALA']}>
+      {personal.isJanmaNakshatraDay && (
+        <div style={janmaBadgeStyle} data-janma-day>The Moon is in your Janma Nakshatra at noon</div>
       )}
-    </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <InfoRow label="Janma Nakshatra" value={personal.janmaNakshatra} sub={`Moon sign ${personal.janmaRashi}`} />
+        <InfoRow label="Tara Balam" value={`${personal.taraBala.name} Tara`} sub={personal.taraBala.favorable ? 'Supportive' : 'Traditionally less supportive'} />
+        <InfoRow
+          label="Chandra Balam"
+          value={`House ${personal.chandraBala.houseFromNatalMoon} from your Moon`}
+          sub={personal.chandraBala.favorable ? 'Traditionally favorable' : 'Calls for extra care'}
+        />
+      </div>
+      {personal.nakshatraChangeLaterToday && (
+        <div style={mutedNoteStyle}>
+          The Moon moves into {personal.nakshatraChangeLaterToday.toNakshatra} at {formatClockTime(personal.nakshatraChangeLaterToday.at, timezone)}, so Tara Balam changes then.
+        </div>
+      )}
+    </DetailCard>
   );
+}
+
+/** Display name for a window. The ranking-facing PanchangDay label (windows.ts)
+ * is left unchanged; only the caution names are standardised for display
+ * (e.g. "Yamagandam"). */
+function windowDisplayLabel(w: PanchangWindowSpan): string {
+  return CAUTION_LABEL[w.type] ?? w.label;
 }
 
 function WindowRow({ window, timezone, accent, label, overlaps }: { window: PanchangWindowSpan; timezone: string; accent: string; label?: string; overlaps: PanchangWindowSpan[] }) {
@@ -386,7 +659,7 @@ function WindowRow({ window, timezone, accent, label, overlaps }: { window: Panc
       </div>
       {overlaps.length > 0 && (
         <div style={{ fontSize: 11, color: '#facc15', marginTop: 4 }}>
-          ⚠ overlaps {overlaps.map((o) => o.label).join(', ')} ({overlaps.map((o) => `${formatClockTime(o.start, timezone)}–${formatClockTime(o.end, timezone)}`).join(', ')})
+          ⚠ overlaps {overlaps.map((o) => windowDisplayLabel(o)).join(', ')} ({overlaps.map((o) => `${formatClockTime(o.start, timezone)}–${formatClockTime(o.end, timezone)}`).join(', ')})
         </div>
       )}
     </div>
@@ -458,7 +731,40 @@ const dayCellStyle: React.CSSProperties = {
 
 const sectionKickerStyle: React.CSSProperties = { ...theme.sectionKickerStyle, marginTop: 4 };
 
-const panchangaCellStyle: React.CSSProperties = theme.cellStyle;
+const infoRowStyle: React.CSSProperties = { ...theme.cellStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 };
+
+const dayNavButtonStyle: React.CSSProperties = {
+  ...monthNavButtonStyle,
+  width: 'auto',
+  minHeight: 36,
+  padding: '0 10px',
+  fontSize: 12,
+  fontWeight: 800,
+  flexShrink: 0,
+};
+
+const explainToggleStyle: React.CSSProperties = { ...theme.linkButtonStyle, fontSize: 12, minHeight: 32, flexShrink: 0 };
+
+const explainPanelStyle: React.CSSProperties = {
+  marginTop: 12,
+  paddingTop: 10,
+  borderTop: '1px solid rgba(148, 163, 184, 0.16)',
+};
+
+const mutedNoteStyle: React.CSSProperties = { fontSize: 12, color: '#94a3b8', marginTop: 10, lineHeight: 1.45 };
+
+const janmaBadgeStyle: React.CSSProperties = {
+  border: '1px solid rgba(96, 165, 250, 0.35)',
+  borderRadius: 10,
+  background: 'rgba(96, 165, 250, 0.1)',
+  color: '#dbeafe',
+  padding: '8px 10px',
+  fontSize: 12,
+  fontWeight: 750,
+  marginBottom: 8,
+};
+
+const findTimeButtonStyle: React.CSSProperties = { ...theme.outlineButtonStyle, width: '100%', minHeight: 44, fontSize: 13 };
 
 const errorBoxStyle: React.CSSProperties = { ...theme.errorBoxStyle, padding: '12px 4px', textAlign: 'center' };
 
