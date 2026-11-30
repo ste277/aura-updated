@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { markNotApplied } from './writeOutcomeContract';
 
 /**
  * AURA-ANDROID-REL-04 IR-01 (R2) -- server-side account boundary for writes.
@@ -34,10 +35,11 @@ export function expectedAccountOf(req: NextRequest): string {
 /** Step 1, BEFORE authentication: refuse an unbound write from an out-of-date client. */
 export function refuseUnboundWrite(req: NextRequest): NextResponse | null {
   if (expectedAccountOf(req)) return null;
-  return NextResponse.json(
+  // Returned before authentication: nothing was read or written -- attested as not applied (lib/writeOutcomeContract.ts).
+  return markNotApplied(NextResponse.json(
     { error: 'This version of Aura is out of date. Reload to continue; nothing on this device was lost.', code: UPGRADE_REQUIRED_CODE },
     { status: 503, headers: { ...NO_STORE, 'Retry-After': '3600' } }
-  );
+  ));
 }
 
 /** Step 2, AFTER authentication: refuse a write whose session belongs to another account. */
@@ -48,8 +50,9 @@ export function refuseAccountMismatch(req: NextRequest, sessionUserId: string): 
 }
 
 export function accountMismatchResponse(): NextResponse {
-  return NextResponse.json(
+  // Checked before any read or write: attested as not applied (lib/writeOutcomeContract.ts).
+  return markNotApplied(NextResponse.json(
     { error: 'You are signed in to a different account. Nothing was saved.', code: ACCOUNT_MISMATCH_CODE },
     { status: 409, headers: NO_STORE }
-  );
+  ));
 }

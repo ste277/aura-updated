@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readEdgeSession } from './lib/edgeSession';
 import { classifyApiRoute, SIGNED_OUT_ACCOUNT } from './lib/accountRoutePolicy';
+import { markNotApplied } from './lib/writeOutcomeContract';
 
 /**
  * AURA-ANDROID-REL-04 IR-01 (R3) -- the server side of the shared account
@@ -22,7 +23,10 @@ import { classifyApiRoute, SIGNED_OUT_ACCOUNT } from './lib/accountRoutePolicy';
  * authorization.
  */
 const NO_STORE = { 'Cache-Control': 'no-store' };
-const deny = (status: number, code: string, error: string) => NextResponse.json({ error, code }, { status, headers: NO_STORE });
+// Every refusal here is returned before any route runs: nothing was read or written. It is ATTESTED as not applied
+// (lib/writeOutcomeContract.ts, the shared Moments / Groups write-outcome contract), so a client may report it as a
+// rejection rather than an unconfirmed write.
+const deny = (status: number, code: string, error: string) => markNotApplied(NextResponse.json({ error, code }, { status, headers: NO_STORE }));
 
 export async function middleware(req: NextRequest) {
   const cls = classifyApiRoute(req.nextUrl.pathname, req.method);

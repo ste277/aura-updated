@@ -40,6 +40,7 @@ import {
 import { boundFetch, captureAccountBinding, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
 import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
 import { NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } from '../lib/writeOutcomeMessages';
+import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
 
 type Action = 'create' | 'update' | 'members' | 'delete' | 'load';
 
@@ -47,10 +48,10 @@ type Action = 'create' | 'update' | 'members' | 'delete' | 'load';
  * AURA-ANDROID-REL-04 (#392; write-outcome contract agreed with AUTH #407, 2026-11-30) -- the outcome of one
  * Groups write, classified HERE (the one funnel) and nowhere else:
  *   not-sent     refused before dispatch while the operation's account is current -> NOT_SENT_MESSAGE
- *   rejected     a DEFINITIVE answer from Aura (4xx in its error contract, or the pre-auth 503 refusal) -> its message
+ *   rejected     a route-ATTESTED non-mutation (X-Aura-Write-Outcome: not-applied, lib/writeOutcomeContract.ts) -> its message
  *   unconfirmed  dispatched without a valid answer: a failure after dispatch, a 2xx whose body is unreadable or
- *                fails the operation's COMPLETE record contract (nested entries included), or any other non-2xx
- *                (5xx, gateway / proxy answers even as JSON) -> UNCONFIRMED_WRITE_MESSAGE
+ *                fails the COMPLETE record contract (recordValidatorFor, nested entries included), or any other
+ *                non-2xx (unattested: 5xx, gateway / proxy answers even as JSON) -> UNCONFIRMED_WRITE_MESSAGE
  *   stale        the operation's account is no longer current (refused, aborted or completed after the change)
  *                -> NO UI effect at all (callers return before any state change)
  * CONFIRMED is the normal return: 2xx and the contract holds (a record for POST / PATCH / PUT; any 2xx, with or
@@ -67,20 +68,6 @@ const outcome = (o: WriteOutcome, message = o === 'unconfirmed' ? UNCONFIRMED_WR
 function bindWrite(): AccountBinding | null {
   try { return captureAccountBinding(); } catch { return null; }
 }
-const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
-const isStr = (x: unknown) => typeof x === 'string';
-const isId = (x: unknown) => typeof x === 'string' && x !== '';
-const isStrOrNull = (x: unknown) => x === null || typeof x === 'string';
-/** REJECTED only for a definitive answer from Aura itself: a 4xx in Aura's error contract (a JSON object with a string
- * `error`), or the account boundary's pre-authentication refusal (503 client_upgrade_required -- nothing was read or
- * written). Anything else non-2xx -- 5xx (a route error may follow a commit), gateway / proxy answers even when they are
- * JSON, other 4xx without Aura's error body -- is UNCONFIRMED. */
-const DEFINITIVE_REJECTION = new Set([400, 401, 403, 404, 409, 422]);
-const isDefinitiveRejection = (status: number, data: unknown) =>
-  (DEFINITIVE_REJECTION.has(status) && isObj(data) && isStr(data.error)) || (status === 503 && isObj(data) && data.code === 'client_upgrade_required');
-/** The complete Group record of POST / PATCH / PUT answers, nested members included. */
-const isMember = (m: unknown) => isObj(m) && isId(m.id) && isStr(m.name) && isStr(m.relationshipType);
-const isRecord = (v: unknown): boolean => isObj(v) && isId(v.id) && isStr(v.name) && isStr(v.kind) && Number.isInteger(v.memberCount) && (v.memberCount as number) >= 0 && Array.isArray(v.members) && v.members.every(isMember);
 
 /** The one place Groups requests are sent. Writes need the binding captured at operation initiation and are sent with
  * boundFetch; a GET with a binding is a reload bound to the operation's account (same classification for staleness).
@@ -102,14 +89,21 @@ async function groupsRequest<T>(method: string, url: string, action: Action, bod
   try { data = await res.json(); } catch { readable = false; }
   if (binding && !isBindingCurrent(binding)) throw outcome('stale'); // the account changed while the body was read
   if (!res.ok) {
-    if (write && !isDefinitiveRejection(res.status, data)) throw outcome('unconfirmed'); // a gateway / proxy / 5xx answer: not a definitive rejection
-    throw write ? outcome('rejected', groupRequestErrorMessage(res.status, data?.error, action)) : new Error(groupRequestErrorMessage(res.status, data?.error, action));
+    // REJECTED only when the route ATTESTS the mutation did not occur (X-Aura-Write-Outcome: not-applied + a
+    // documented status; lib/writeOutcomeContract.ts, owned by AUTH #407). Any other non-2xx -- gateway / proxy
+    // answers even as JSON, any 5xx, an unattested 4xx -- is UNCONFIRMED.
+    if (write && !isAttestedRejection(res)) throw outcome('unconfirmed');
+    const m = groupRequestErrorMessage(res.status, readable ? data?.error : null, action);
+    throw write ? outcome('rejected', m) : new Error(m);
   }
-  if (method === 'DELETE') return data as T; // a successful delete may carry no body
-  if (!readable || (write && !isRecord(data)) || (!write && (data === null || typeof data !== 'object'))) {
+  // CONFIRMED needs the COMPLETE record (nested entries included) for every write and detail read that returns one;
+  // a successful DELETE / collection read needs none (a bodyless 204 is fine).
+  const validate = recordValidatorFor(method, url);
+  if (validate && (!readable || !validate(data))) {
     if (write) throw outcome('unconfirmed');
-    throw new Error(groupRequestErrorMessage(null, null, action));
+    throw new Error(groupRequestErrorMessage(res.status, null, action)); // an invalid detail record is a load error (the per-action text), never a render
   }
+  if (!validate && method === 'GET' && (!readable || data === null || typeof data !== 'object')) throw new Error(groupRequestErrorMessage(res.status, null, action));
   return data as T;
 }
 

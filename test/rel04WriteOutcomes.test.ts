@@ -19,6 +19,11 @@
  *   switch-pending   the account changes while the response is pending           -> NO UI effect, no callback, no reload
  * Detail views reload server state only through the originating binding (the reload carries the operation's
  * account); nothing is retried (exactly one write per action).
+ * Attestation (final AUTH #407 contract): REJECTED only for a route-attested non-mutation (X-Aura-Write-Outcome:
+ * not-applied + a documented status); an unattested JSON 409, an attested 500 / 403 -> UNCONFIRMED. Detail reads
+ * (GroupDetailView, MomentDetail, the post-write reload, useGroupMembers) validate the complete record: a malformed
+ * record is a load error, never a render. #392's own guard refusals are attested; the shared contract module is
+ * AUTH's, adopted byte-identical; the six /api/groups* and /api/moments* route files are untouched on #392.
  * Negative controls: the candidate e71fbd85 funnels reproduce the first two defects (onSaved(null) / null state, and
  * "Nothing was changed" after dispatch); the c5c496c5 funnels (first correction) reproduce the next two (a JSON
  * gateway error read as a definitive rejection; a record with a null nested entry accepted). Both vendored and checked.
@@ -35,8 +40,10 @@ const ts = require(require.resolve('typescript', { paths: [WEB] }));
 const Module = require('module');
 let passed = 0, failed = 0;
 function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail).slice(0, 500) : ''}`); }
+/** git blob id of AUTH #407's lib/writeOutcomeContract.ts adopted by #392 (byte-identical; no competing copy). */
+const AUTH_CONTRACT_BLOB = 'ffbce256e3ebb10b49d5d10563a909a1675c6d51';
 const fx: Record<string, string> = {};
-for (const rev of ['e71fbd85', 'c5c496c5']) for (const [name, file] of [['MyGroups', 'apps/web/components/MyGroups.tsx'], ['MyMoments', 'apps/web/components/MyMoments.tsx']]) {
+for (const rev of ['e71fbd85', 'c5c496c5', 'a76888a1']) for (const [name, file] of [['MyGroups', 'apps/web/components/MyGroups.tsx'], ['MyMoments', 'apps/web/components/MyMoments.tsx']]) {
   fx[`${rev}/${name}`] = fs.readFileSync(path.join(__dirname, 'fixtures', `rel04-${rev}`, `${name}.tsx.txt`), 'utf8');
   try { execFileSync('git', ['cat-file', '-e', `${rev}^{commit}`], { stdio: 'ignore' }); check(`fixture rel04-${rev}/${name}.tsx.txt == ${rev} ${file}`, execFileSync('git', ['show', `${rev}:${file}`], { encoding: 'utf8' }) === fx[`${rev}/${name}`]); } catch { console.log(`SKIP fixture re-check: ${rev} not in this checkout (shallow clone)`); }
 }
@@ -49,11 +56,12 @@ const { NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } = require(path.join(WEB, '
 const IMPL = {
   R: { MG: require(path.join(WEB, 'components', 'MyGroups')), MM: require(path.join(WEB, 'components', 'MyMoments')) },
   OLD: { MG: compileTsx(fx['e71fbd85/MyGroups'], path.join(WEB, 'components', 'MyGroups.e71fbd85.js')), MM: compileTsx(fx['e71fbd85/MyMoments'], path.join(WEB, 'components', 'MyMoments.e71fbd85.js')) },
+  C2: { MG: compileTsx(fx['a76888a1/MyGroups'], path.join(WEB, 'components', 'MyGroups.a76888a1.js')), MM: compileTsx(fx['a76888a1/MyMoments'], path.join(WEB, 'components', 'MyMoments.a76888a1.js')) },
   C1: { MG: compileTsx(fx['c5c496c5/MyGroups'], path.join(WEB, 'components', 'MyGroups.c5c496c5.js')), MM: compileTsx(fx['c5c496c5/MyMoments'], path.join(WEB, 'components', 'MyMoments.c5c496c5.js')) },
 };
 
 const A = 'wo-account-a';
-type Scenario = 'confirmed' | 'confirmed-204' | 'confirmed-nullable' | 'invalid-2xx' | 'unreadable-2xx' | 'lost-response' | 'unreadable-502' | 'rejected' | 'rejected-upgrade' | 'gateway-json-502' | 'gateway-json-504' | 'json-500' | 'json-503-other' | 'nested-null' | 'nested-field' | 'not-sent' | 'switch-pending';
+type Scenario = 'confirmed' | 'confirmed-204' | 'confirmed-nullable' | 'invalid-2xx' | 'unreadable-2xx' | 'lost-response' | 'unreadable-502' | 'rejected' | 'rejected-upgrade' | 'rejected-unattested' | 'attested-500' | 'attested-403' | 'gateway-json-502' | 'gateway-json-504' | 'json-500' | 'json-503-other' | 'nested-null' | 'nested-field' | 'not-sent' | 'switch-pending';
 let scenario: Scenario = 'confirmed';
 const log: Array<{ method: string; url: string; account: string | null; phase: 'before' | 'after' }> = [];
 let switched = false;
@@ -61,14 +69,24 @@ let release: (() => void) | null = null;
 const P1 = { id: 'p1', name: 'Person One' }, P2 = { id: 'p2', name: 'Person Two' };
 const group = (name = 'Group One') => ({ id: 'g1', name, kind: 'OTHER', memberCount: 1, members: [{ id: 'p1', name: 'Person One', relationshipType: 'FRIEND' }] });
 const moment = (title = 'Moment One') => ({ id: 'm1', title, description: null, activityId: null, participants: [{ id: 'mp1', personId: 'p1', name: 'Person One', removed: false }], groups: [] });
-const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+const json = (v: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...extra } });
+/** The route's attestation that the mutation did not occur (lib/writeOutcomeContract.ts). */
+const ATTESTED = { 'X-Aura-Write-Outcome': 'not-applied' };
+/** Detail-read answers: 'ok', or a malformed record for the initial / every / post-write read. */
+let getMode: 'ok' | 'nested-null' | 'after-write-nested-null' = 'ok';
+let wroteOnce = false;
 (global as any).fetch = async (url: string, init: any = {}) => {
   const method = String(init.method ?? 'GET').toUpperCase();
   if (url === '/api/auth/session') return json({ user: { id: A, email: 'a@example.invalid' } });
   const account = new Headers(init.headers ?? {}).get('X-Aura-Expected-Account');
   log.push({ method, url, account, phase: switched ? 'after' : 'before' });
   const isMoment = url.startsWith('/api/moments');
-  if (method === 'GET') return json(isMoment ? moment() : group());
+  if (method === 'GET') {
+    const bad = getMode === 'nested-null' || (getMode === 'after-write-nested-null' && wroteOnce);
+    const isGroupRead = url.startsWith('/api/groups');
+    return json(bad ? (isGroupRead ? { ...group(), members: [null] } : { ...moment(), participants: [null] }) : (isGroupRead ? group() : moment()));
+  }
+  wroteOnce = true;
   // a write: the server receives (and commits) it
   if (scenario === 'switch-pending') { await new Promise<void>((r) => { release = r; }); }
   if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
@@ -76,8 +94,11 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { sta
   if (scenario === 'unreadable-502') return new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } });
   if (scenario === 'unreadable-2xx') return new Response('<html>proxy page</html>', { status: 200, headers: { 'content-type': 'text/html' } });
   if (scenario === 'invalid-2xx') return json({ ok: true });
-  if (scenario === 'rejected') return json({ error: 'A server-specific rejection.' }, 409);
-  if (scenario === 'rejected-upgrade') return json({ error: 'A server-specific rejection.', code: 'client_upgrade_required' }, 503);
+  if (scenario === 'rejected') return json({ error: 'A server-specific rejection.' }, 409, ATTESTED);
+  if (scenario === 'rejected-upgrade') return json({ error: 'A server-specific rejection.', code: 'client_upgrade_required' }, 503, ATTESTED);
+  if (scenario === 'rejected-unattested') return json({ error: 'A server-specific rejection.' }, 409);
+  if (scenario === 'attested-500') return json({ error: 'Could not save.' }, 500, ATTESTED);
+  if (scenario === 'attested-403') return json({ error: 'Forbidden.' }, 403, ATTESTED);
   if (scenario === 'gateway-json-502') return json({ message: 'Bad gateway' }, 502);
   if (scenario === 'gateway-json-504') return json({ error: 'Gateway timeout' }, 504);
   if (scenario === 'json-500') return json({ error: 'Could not save. Nothing was changed.' }, 500);
@@ -109,8 +130,8 @@ const PATHS: Path[] = [
 let mounted: any = null;
 async function mountEl(el: unknown) { mounted = await mount(el); await settle(); return mounted.container; }
 
-async function runCase(implName: 'R' | 'OLD' | 'C1', p: Path, sc: Scenario) {
-  scenario = sc; switched = false; release = null; log.length = 0;
+async function runCase(implName: 'R' | 'OLD' | 'C1' | 'C2', p: Path, sc: Scenario) {
+  scenario = sc; switched = false; release = null; log.length = 0; wroteOnce = false;
   await acct.fetchVerifiedSession();
   const cb: Callbacks = { saved: [], deleted: 0, changed: 0 };
   const root = await p.start(IMPL[implName], cb);
@@ -144,7 +165,7 @@ function expectR(o: any, p: Path): boolean {
       if (p.method === 'DELETE') return o.writes === 1 && o.deleted === 1 && o.changed === 1 && o.alert === '';
       if (form) return o.writes === 1 && o.saved.length === 1 && isRec(o.saved[0], p.name) && o.alert === '';
       return o.writes === 1 && o.changed === 1 && noNull && o.alert === '';
-    case 'invalid-2xx': case 'unreadable-2xx': case 'lost-response': case 'unreadable-502': case 'gateway-json-502': case 'gateway-json-504': case 'json-500': case 'json-503-other': case 'nested-null': case 'nested-field':
+    case 'invalid-2xx': case 'unreadable-2xx': case 'lost-response': case 'unreadable-502': case 'gateway-json-502': case 'gateway-json-504': case 'json-500': case 'json-503-other': case 'nested-null': case 'nested-field': case 'rejected-unattested': case 'attested-500': case 'attested-403':
       if (p.method === 'DELETE' && ['invalid-2xx', 'unreadable-2xx', 'nested-null', 'nested-field'].includes(o.sc)) return o.writes === 1 && o.deleted === 1 && o.alert === ''; // any 2xx confirms a delete
       return o.writes === 1 && o.saved.length === 0 && o.deleted === 0 && noNull && o.alert === UNCONFIRMED_WRITE_MESSAGE && !/Nothing was changed/.test(o.alert)
         && (!detail || (o.reloads.length >= 1 && boundReload)) && (p.method !== 'DELETE' || o.changed === 1);
@@ -161,7 +182,7 @@ function expectR(o: any, p: Path): boolean {
 }
 
 async function main() {
-  const scenarios: Scenario[] = ['confirmed', 'confirmed-nullable', 'invalid-2xx', 'unreadable-2xx', 'lost-response', 'unreadable-502', 'gateway-json-502', 'gateway-json-504', 'json-500', 'json-503-other', 'nested-null', 'nested-field', 'rejected', 'rejected-upgrade', 'not-sent', 'switch-pending'];
+  const scenarios: Scenario[] = ['confirmed', 'confirmed-nullable', 'invalid-2xx', 'unreadable-2xx', 'lost-response', 'unreadable-502', 'gateway-json-502', 'gateway-json-504', 'json-500', 'json-503-other', 'nested-null', 'nested-field', 'rejected', 'rejected-upgrade', 'rejected-unattested', 'attested-500', 'attested-403', 'not-sent', 'switch-pending'];
   const all: any[] = [];
   for (const p of PATHS) {
     const scs = p.method === 'DELETE' ? [...scenarios, 'confirmed-204' as Scenario] : scenarios;
@@ -196,6 +217,51 @@ async function main() {
   console.log('NEG-C1 ' + JSON.stringify({ gw, nn }));
   check('negative control (c5c496c5): a JSON gateway 502 is read as a definitive rejection (not UNCONFIRMED) on all eight writes', gw.length === 8, gw);
   check('negative control (c5c496c5): a record with a null nested entry is accepted as confirmed on all six record writes', nn.length === 6, nn);
+  // ================================================================ detail reads validate the complete record
+  const readCase = async (implName: 'R' | 'C2', label: string, el: any, after?: (r: HTMLElement) => Promise<void>) => {
+    log.length = 0; wroteOnce = false; scenario = 'confirmed';
+    await acct.fetchVerifiedSession();
+    let crashed = '';
+    let root: HTMLElement | null = null;
+    try { root = await mountEl(el); if (after) await after(root!); await settle(); } catch (e) { crashed = String((e as Error)?.message ?? e); }
+    const out = { label, crashed, alert: root ? alerts(root).trim() : '', text: root ? (root.textContent ?? '').slice(0, 120) : '' };
+    await mounted?.unmount().catch(() => undefined);
+    return out;
+  };
+  const reads: any[] = [];
+  for (const impl of ['R', 'C2'] as const) {
+    const I = IMPL[impl];
+    getMode = 'nested-null';
+    reads.push({ impl, ...(await readCase(impl, 'GroupDetailView initial read', React.createElement(I.MG.GroupDetailView, { groupId: 'g1', people: [P1, P2], onEdit: () => {}, onDeleted: () => {}, onOpenPerson: () => {}, onChanged: () => {}, onAddPeopleInMyPeople: () => {} }))) });
+    reads.push({ impl, ...(await readCase(impl, 'MomentDetail initial read', React.createElement(I.MM.MomentDetail, { momentId: 'm1', people: [P1, P2], groups: [], onEdit: () => {}, onDeleted: () => {}, onChanged: () => {}, onOpenPerson: () => {} }))) });
+    reads.push({ impl, ...(await readCase(impl, 'useGroupMembers (MomentForm ADD, a group selected)', React.createElement(I.MM.MomentForm, { mode: 'ADD', people: [P1, P2], groups: [{ id: 'g1', name: 'Group One', kind: 'OTHER', memberCount: 1 }], onSaved: () => {}, onCancel: () => {} }),
+      async (r) => { const chip = Array.from(r.querySelectorAll('button')).find((b) => /Group One/.test(b.textContent ?? '')) as HTMLElement; await click(chip); })) });
+    getMode = 'after-write-nested-null'; scenario = 'lost-response';
+    reads.push({ impl, ...(await (async () => { log.length = 0; wroteOnce = false; await acct.fetchVerifiedSession(); let crashed = ''; let root: HTMLElement | null = null;
+      try { root = await mountEl(React.createElement(IMPL[impl].MM.MomentDetail, { momentId: 'm1', people: [P1, P2], groups: [], onEdit: () => {}, onDeleted: () => {}, onChanged: () => {}, onOpenPerson: () => {} })); await PATHS[6].act(root!); await settle(); } catch (e) { crashed = String((e as Error)?.message ?? e); }
+      const o = { label: 'MomentDetail reload after an unconfirmed people change', crashed, alert: root ? alerts(root).trim() : '', text: root ? (root.textContent ?? '').slice(0, 120) : '' }; await mounted?.unmount().catch(() => undefined); return o; })()) });
+    getMode = 'ok'; scenario = 'confirmed';
+  }
+  console.log('READS ' + JSON.stringify(reads));
+  const r = reads.filter((x) => x.impl === 'R'), c2 = reads.filter((x) => x.impl === 'C2');
+  check('detail reads: a malformed record (null nested entry) from GroupDetailView, MomentDetail, useGroupMembers and the reload after an unconfirmed write is a LOAD ERROR -- no crash, no render of the record', r.every((x) => !x.crashed && x.alert !== '' && !/offline|Nothing was changed/.test(x.alert) && !/Person One/.test(x.text.replace(/Person (One|Two)/g, (m: string) => (/MomentForm|useGroup/.test(x.label) ? '' : m)))));
+  check('negative control (a76888a1): a malformed detail record is rendered (crash or no load error) on at least the Moment / Group detail reads', c2.some((x) => x.crashed || x.alert === ''));
+  // a76888a1 classified an UNATTESTED JSON 409 as a definitive rejection
+  const un: string[] = [];
+  for (const p of PATHS) { const o = await runCase('C2', p, 'rejected-unattested'); if (o.alert === 'A server-specific rejection.') un.push(p.name); }
+  check('negative control (a76888a1): an UNATTESTED JSON 409 is read as a definitive rejection on all eight writes (status-plus-body inference)', un.length === 8, un);
+  // ================================================================ attestation sources and ownership
+  const { refuseUnboundWrite, refuseAccountMismatch } = require(path.join(WEB, 'lib', 'expectedAccount'));
+  const contract = require(path.join(WEB, 'lib', 'writeOutcomeContract'));
+  const fakeReq = (h: Record<string, string>) => ({ headers: new Headers(h) }) as any;
+  const u = refuseUnboundWrite(fakeReq({})), mm = refuseAccountMismatch(fakeReq({ 'x-aura-expected-account': 'someone-else' }), 'me');
+  check('#392 guard refusals are ATTESTED not-applied: 503 client_upgrade_required and 409 account_mismatch carry X-Aura-Write-Outcome: not-applied', !!u && !!mm && contract.isAttestedRejection(u) && contract.isAttestedRejection(mm));
+  const mw = fs.readFileSync(path.join(WEB, 'middleware.ts'), 'utf8');
+  check('middleware refusals (before any route runs) are attested through the shared module', /const deny = [^\n]*markNotApplied\(NextResponse\.json\(/.test(mw) && /from '\.\/lib\/writeOutcomeContract'/.test(mw));
+  const blob = (b: Buffer) => require('crypto').createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${b.length}\0`), b])).digest('hex');
+  check(`the shared contract module is AUTH's, byte-identical (blob ${AUTH_CONTRACT_BLOB.slice(0, 8)})`, blob(fs.readFileSync(path.join(WEB, 'lib', 'writeOutcomeContract.ts'))) === AUTH_CONTRACT_BLOB);
+  const routes = ['groups/route.ts', 'groups/[groupId]/route.ts', 'groups/[groupId]/members/route.ts', 'moments/route.ts', 'moments/[momentId]/route.ts', 'moments/[momentId]/participants/route.ts'].map((f) => fs.readFileSync(path.join(WEB, 'app', 'api', f), 'utf8'));
+  check('the six /api/groups* and /api/moments* route files are not modified by #392 (AUTH owns them): none attests yet, so route rejections stay UNCONFIRMED until convergence', routes.every((x) => !/writeOutcomeContract|markNotApplied/.test(x)));
   const g = fs.readFileSync(path.join(WEB, 'components', 'MyGroups.tsx'), 'utf8'), m = fs.readFileSync(path.join(WEB, 'components', 'MyMoments.tsx'), 'utf8');
   check('source: no write funnel turns an unreadable body into a result (no `.json().catch(() => null)`), no automatic retry loop, one boundFetch per funnel', [g, m].every((s) => !/\.json\(\)\.catch\(\(\) => null\)/.test(s) && (s.match(/boundFetch\(binding/g) ?? []).length === 1 && !/retry\s*\(|for \(let attempt/.test(s)));
   console.log(`\n${passed} passed, ${failed} failed`);
