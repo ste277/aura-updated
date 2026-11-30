@@ -9,6 +9,7 @@
  * runTimingSearch candidates. Scope: the component's own save flow and DOM
  * -- the server side is covered by findATimeConstraintsDb.test.ts.
  */
+import { attested } from './planRecordFixtures';
 import { React, mount, click, flush, typeInto, act } from './jsdomReactHarness';
 import { runTimingSearch, type TimingSearchRequest } from '../packages/recommendation/src/timingSearch';
 import { resolveTzOffsetMinutes, localDateTimeToUTC, getDatePartsInTimezone, addDaysToDateStr } from '../apps/web/lib/timezone';
@@ -55,7 +56,7 @@ const json = (status: number, body: unknown) => ({ ok: status >= 200 && status <
 };
 (global as any).requestAnimationFrame = (cb: () => void) => setTimeout(cb, 0);
 
-const savedRow = (body: any) => ({ id: `plan-${posts.length}`, userId: 'u', title: body.title, activityType: body.activityType, icon: null, plannedStartAt: body.plannedStartAt, plannedEndAt: body.plannedEndAt, durationMinutes: body.durationMinutes, windowType: body.windowType, windowLabel: body.windowLabel ?? null, matchLabel: body.matchLabel ?? null, score: body.score ?? null, recommendation: body.recommendation ?? null, calendarUrl: null, status: 'UPCOMING', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), activityId: null });
+const savedRow = (body: any) => ({ id: `plan-${posts.length}`, userId: 'u', title: body.title, activityType: body.activityType, icon: null, plannedStartAt: body.plannedStartAt, plannedEndAt: body.plannedEndAt, durationMinutes: body.durationMinutes, windowType: body.windowType, windowLabel: body.windowLabel ?? null, matchLabel: body.matchLabel ?? null, score: body.score == null ? null : Math.round(body.score) /* POST /api/plans parseScore: an Int */, recommendation: body.recommendation ?? null, calendarUrl: null, status: 'UPCOMING', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), activityId: null });
 const conflictBody = { error: 'That time overlaps another plan.', code: 'PLAN_OVERLAP', conflict: { title: 'Team call', plannedStartAt: localDateTimeToUTC(D1, '19:30', TZ).toISOString(), plannedEndAt: localDateTimeToUTC(D1, '20:00', TZ).toISOString() } };
 
 // ---- real timing search ----
@@ -92,7 +93,7 @@ async function main() {
   check('setup: Find a Time rendered results with "Use this time"', useButtons().length >= 1);
 
   // ---- 1. refusal ----
-  postQueue.push(() => json(409, conflictBody));
+  postQueue.push(() => attested(409, conflictBody));
   await click(useButtons()[0]);
   await settle();
   const alert = () => root.querySelector('[data-testid="plan-overlap-conflict"]') as HTMLElement | null;
@@ -120,7 +121,7 @@ async function main() {
   check('T24 Choose another time writes nothing', posts.length === 1);
 
   // ---- 3. refusal again, then Save anyway (held response -> double-click guard) ----
-  postQueue.push(() => json(409, conflictBody));
+  postQueue.push(() => attested(409, conflictBody));
   await click(useButtons()[0]);
   await settle();
   check('T24 second attempt refused again', !!alert() && posts.length === 2 && posts[1].overlapPolicy === 'REJECT_ACTIVE_OVERLAP');
@@ -141,7 +142,7 @@ async function main() {
   check('T24 goal link consumed only on success (linker reset)', byTextIncludes(root, 'p', 'Linked to').length === 0);
 
   // ---- 4. a new search hides a pending conflict (stale) ----
-  postQueue.push(() => json(409, conflictBody));
+  postQueue.push(() => attested(409, conflictBody));
   const unplanned = useButtons();
   await click(unplanned[0]);
   await settle();
@@ -161,7 +162,7 @@ async function main() {
   check('T24 relink setup: goal activity linked again', byTextIncludes(root, 'p', 'Linked to').length === 1);
   await click(byTextIncludes(root, 'button', 'Find My Best Time')[0]);
   await settle();
-  postQueue.push(() => json(409, conflictBody));
+  postQueue.push(() => attested(409, conflictBody));
   await click(useButtons()[0]);
   await settle();
   check('T24 relinked attempt carries the goal link and is refused', !!alert() && posts[posts.length - 1].goalActivityId === 'ga-run');
@@ -170,10 +171,16 @@ async function main() {
   check('T24 Unlink hides the pending conflict (it belonged to the old link)', !alert());
 
   // ---- 5. a non-overlap failure keeps the old generic handling ----
+  // AURA-PLAN-WRITE-01: a definite non-overlap failure is an ATTESTED rejection.
+  postQueue.push(() => attested(400, { error: 'boom' }));
+  await click(useButtons()[0]);
+  await settle();
+  check('T24 non-overlap failure (attested): generic error, no conflict panel', !alert() && byTextIncludes(root, '[role="alert"]', 'Unable to save this plan').length === 1);
+  // AURA-PLAN-WRITE-01: an unattested 500 may have saved -- never "Unable to save"; no panel; the search stays.
   postQueue.push(() => json(500, { error: 'boom' }));
   await click(useButtons()[0]);
   await settle();
-  check('T24 non-overlap failure: generic error, no conflict panel', !alert() && byTextIncludes(root, '[role="alert"]', 'Unable to save this plan').length === 1);
+  check('T24 unattested 500: "couldn\'t confirm" (never "Unable to save"), no conflict panel, results still shown', !alert() && byTextIncludes(root, '[role="alert"]', "couldn't confirm whether this was saved").length === 1 && byTextIncludes(root, '[role="alert"]', 'Unable to save this plan').length === 0 && useButtons().length > 0);
   const postsBeforeCheck = posts.length;
 
   // ---- 6. Check a Time keeps explicit-time behaviour (no overlapPolicy) ----

@@ -9,6 +9,7 @@ import type { EverydaySharedCandidate } from '../../../packages/recommendation/s
 import type { DailyStoryPhase } from '../lib/dailyStory';
 import type { DailyIntentionGroupId } from '../lib/dailyIntentions';
 import { RESULT_LABEL_TEXT, EVERYDAY_SHARED_RATING_TEXT, saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
+import { planSaveErrorMessage } from '../lib/planWriteOutcome';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { trackEvent } from '../lib/trackEvent';
@@ -222,7 +223,9 @@ export function DayBuilderCard({
         setDbOverlap({ suggestionId: suggestion.id, candidate, durationMinutes, options, conflict: err.conflict, proposed: { title: err.proposed.title, plannedStartAt: err.proposed.plannedStartAt, plannedEndAt: err.proposed.plannedEndAt } });
         setState(suggestion.id, { addStatus: 'IDLE', error: undefined });
       } else {
-        setState(suggestion.id, { addStatus: 'ERROR', error: 'Could not add this to your day. Try again.' });
+        // AURA-PLAN-WRITE-01: unconfirmed/not-sent copy (clientRequestId dedups a manual retry); stale: nothing.
+        const message = planSaveErrorMessage(err, 'Could not add this to your day. Try again.');
+        if (message) setState(suggestion.id, { addStatus: 'ERROR', error: message });
       }
     } finally {
       addingRef.current = false;

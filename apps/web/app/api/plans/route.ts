@@ -11,6 +11,7 @@ import { getActivityProfileById } from '../../../../../packages/recommendation/s
 import { getDatePartsInTimezone } from '../../../lib/timezone';
 import { findBlockingPlanForRange } from '../../../lib/planMove';
 import { describeFirstBlockingPlanForRange, parseOverlapPolicy, PLAN_OVERLAP_CODE, type PlanOverlapConflict } from '../../../lib/findATimeConstraints';
+import { markNotApplied } from '../../../lib/writeOutcomeContract';
 import { SchedulingEligibilityError, SCHEDULING_ELIGIBILITY_STATUS_BY_CODE, materializeFailureToSchedulingEligibilityError, goalActivityNotAvailableError, goalNotActiveError } from '../../../lib/schedulingEligibilityError';
 
 const MIN_PLAN_DURATION_MINUTES = 15;
@@ -136,12 +137,21 @@ export async function POST(req: NextRequest) {
   if (unbound) return unbound;
   const session = await getSessionFromRequest(req, { enforceExpectedAccount: false }); // compared below: 409 (route-level guard)
   if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
-  const accountMismatch = refuseAccountMismatch(req, session.userId);
+  if (!session) return markNotApplied(NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }));
+  const accountMismatch = refuseAccountMismatch(req, session.userId); // attested by accountMismatchResponse
   if (accountMismatch) return accountMismatch;
 
+  // AURA-PLAN-WRITE-01 -- a rejection answered before the save transaction is attested not-applied
+  // (lib/writeOutcomeContract.ts) only while THIS request has written nothing: claiming an idempotency key
+  // (guest conversion / clientRequestId) is a write, so a later rejection is left unattested (UNCONFIRMED).
+  // Refusals inside the save transaction (409 overlap, scheduling eligibility) are not attested yet: the
+  // catch below swallows a failed ROLLBACK, and attestation must never follow an unestablished rollback.
+  // They wait for the AUTH-owned transaction mechanism (TransactionRollbackError, AUTH #407 correction).
+  let claimWritten = false;
+  const rejectBeforeWrite = (res: NextResponse) => (claimWritten ? res : markNotApplied(res));
+
   const body = await parseJsonObject(req);
-  if (!body) return NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 });
+  if (!body) return rejectBeforeWrite(NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 }));
 
   // Recipient Conversion V1 Hardening (brief section 10) -- an OPTIONAL
   // idempotency key. Only the guest-conversion save path ever sends this;
@@ -152,7 +162,7 @@ export async function POST(req: NextRequest) {
   let guestConversionTokenHash: string | undefined;
   if (guestConversionToken) {
     if (!verifyGuestStateToken(guestConversionToken)) {
-      return NextResponse.json({ error: 'That guest session is no longer valid.' }, { status: 400 });
+      return rejectBeforeWrite(NextResponse.json({ error: 'That guest session is no longer valid.' }, { status: 400 }));
     }
     guestConversionTokenHash = hashGuestConversionToken(guestConversionToken);
 
@@ -177,6 +187,7 @@ export async function POST(req: NextRequest) {
       // Plan rather than blocking the user's save forever.
     } else {
       const claimed = await claimGuestConversionToken(guestConversionTokenHash, session.userId);
+      if (claimed) claimWritten = true;
       if (!claimed) {
         // Lost a genuine sub-second race to a concurrent request from the
         // same user. Previously this checked ONCE immediately and gave up
@@ -202,7 +213,7 @@ export async function POST(req: NextRequest) {
   // ownership is already guaranteed by session.userId.
   const clientRequestId = typeof body?.clientRequestId === 'string' ? body.clientRequestId.trim() : undefined;
   if (clientRequestId && clientRequestId.length > MAX_CLIENT_REQUEST_ID_LENGTH) {
-    return NextResponse.json({ error: `clientRequestId must be ${MAX_CLIENT_REQUEST_ID_LENGTH} characters or fewer.` }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: `clientRequestId must be ${MAX_CLIENT_REQUEST_ID_LENGTH} characters or fewer.` }, { status: 400 }));
   }
   if (clientRequestId) {
     const existing = await getPlanCreationClaim(session.userId, clientRequestId);
@@ -214,6 +225,7 @@ export async function POST(req: NextRequest) {
       if (filled) return NextResponse.json(filled);
     } else {
       const claimed = await claimPlanCreation(session.userId, clientRequestId);
+      if (claimed) claimWritten = true;
       if (!claimed) {
         const filled = await awaitPlanCreationFill(clientRequestId, session.userId);
         if (filled) return NextResponse.json(filled);
@@ -252,7 +264,7 @@ export async function POST(req: NextRequest) {
   if (typeof activityId === 'string' && activityId.trim()) {
     const activity = getActivityProfileById(activityId.trim());
     if (!activity) {
-      return NextResponse.json({ error: 'Unknown activity.' }, { status: 400 });
+      return rejectBeforeWrite(NextResponse.json({ error: 'Unknown activity.' }, { status: 400 }));
     }
     validatedActivityId = activity.id;
   }
@@ -279,34 +291,34 @@ export async function POST(req: NextRequest) {
   // explicitly chooses "Save anyway".
   const overlapPolicy = parseOverlapPolicy(body?.overlapPolicy);
   if (!overlapPolicy) {
-    return NextResponse.json({ error: 'overlapPolicy must be ALLOW or REJECT_ACTIVE_OVERLAP.' }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: 'overlapPolicy must be ALLOW or REJECT_ACTIVE_OVERLAP.' }, { status: 400 }));
   }
 
-  if (!title || title.length > 200) return NextResponse.json({ error: 'A title of up to 200 characters is required.' }, { status: 400 });
+  if (!title || title.length > 200) return rejectBeforeWrite(NextResponse.json({ error: 'A title of up to 200 characters is required.' }, { status: 400 }));
   if (!plannedStartAt || !plannedEndAt || plannedEndAt <= plannedStartAt) {
-    return NextResponse.json({ error: 'Valid plannedStartAt and plannedEndAt values are required.' }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: 'Valid plannedStartAt and plannedEndAt values are required.' }, { status: 400 }));
   }
   if (!Number.isFinite(durationMinutes) || durationMinutes < MIN_PLAN_DURATION_MINUTES || durationMinutes > MAX_PLAN_DURATION_MINUTES) {
-    return NextResponse.json({ error: `durationMinutes must be between ${MIN_PLAN_DURATION_MINUTES} and ${MAX_PLAN_DURATION_MINUTES}.` }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: `durationMinutes must be between ${MIN_PLAN_DURATION_MINUTES} and ${MAX_PLAN_DURATION_MINUTES}.` }, { status: 400 }));
   }
   const timestampDurationMinutes = Math.round((plannedEndAt.getTime() - plannedStartAt.getTime()) / 60000);
   if (Math.abs(timestampDurationMinutes - durationMinutes) > DURATION_TOLERANCE_MINUTES) {
-    return NextResponse.json({ error: 'durationMinutes must match the planned start and end times.' }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: 'durationMinutes must match the planned start and end times.' }, { status: 400 }));
   }
   if (status !== 'UPCOMING') {
-    return NextResponse.json({ error: 'New plans must be created as upcoming.' }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: 'New plans must be created as upcoming.' }, { status: 400 }));
   }
   if (matchLabel === '') {
-    return NextResponse.json({ error: 'matchLabel must be Best Match or Good Match.' }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: 'matchLabel must be Best Match or Good Match.' }, { status: 400 }));
   }
   if (!windowType) {
-    return NextResponse.json({ error: 'windowType must be a known Panchang window type.' }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: 'windowType must be a known Panchang window type.' }, { status: 400 }));
   }
   if (calendarUrl === '') {
-    return NextResponse.json({ error: 'calendarUrl must be a Google Calendar render URL.' }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: 'calendarUrl must be a Google Calendar render URL.' }, { status: 400 }));
   }
   if (!eventLocationSnapshot.ok) {
-    return NextResponse.json({ error: eventLocationSnapshot.error }, { status: 400 });
+    return rejectBeforeWrite(NextResponse.json({ error: eventLocationSnapshot.error }, { status: 400 }));
   }
 
   // AURA-MP-1 -- OPTIONAL My People link. Honoured ONLY while My People is
@@ -317,7 +329,7 @@ export async function POST(req: NextRequest) {
   let savedPersonId: string | null = null;
   if (isMyPeopleServerEnabled() && typeof body?.savedPersonId === 'string' && body.savedPersonId.trim()) {
     const person = await getSavedPersonForOwner(session.userId, body.savedPersonId.trim());
-    if (!person) return NextResponse.json({ error: 'Person not found.' }, { status: 404 });
+    if (!person) return rejectBeforeWrite(NextResponse.json({ error: 'Person not found.' }, { status: 404 }));
     savedPersonId = person.id;
   }
 

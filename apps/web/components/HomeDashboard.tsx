@@ -41,6 +41,7 @@ import type { HomeTimelineContextWindow, HomeTimelineItem } from '../lib/homeTim
 import { buildWhyAuraExplanation } from '../lib/whyAuraViewModel';
 import type { GuidanceUiState } from '../lib/bestForYouViewModel';
 import { HomeQuickCapture } from './HomeQuickCapture';
+import { planSaveErrorMessage, planWriteMessage } from '../lib/planWriteOutcome';
 import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId, overlayExecutionFacts, agendaWithoutResolvedNext, visibleCompletionError, type CompletionError, type ExecutionOutcome } from '../lib/homeCompletion';
 import { selectVisibleStartingSoonReminder } from '../lib/reminderConsistency';
 import { createSuccessorFocusController, successorOnAgendaDay, type SuccessorFocusController } from '../lib/homeSuccessorFocus';
@@ -967,6 +968,15 @@ export function HomeDashboard({
 
   // `origin` only chooses where focus lands afterwards (Right Now region vs the resolved Timeline row); the lifecycle path is identical.
   const focusTimelineRow = (planId: string) => setTimeout(() => (document.querySelector<HTMLElement>(`[data-timeline-item-id="plan:${planId}"]`) ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus(), 0);
+  // AURA-PLAN-WRITE-01 -- after an UNCONFIRMED Plan write: the existing read-only Home refresh (GET only,
+  // last-known-good on failure, lib/homeRefresh.ts) shows what the server actually holds. Never a write.
+  const reconcileAfterUnconfirmed = async () => {
+    try {
+      await onPlanCompleted?.();
+    } catch {
+      // last valid Home stays
+    }
+  };
   const handleCompleteRightNow = async (planId: string, origin: 'RIGHT_NOW' | 'TIMELINE' = 'RIGHT_NOW') => {
     // planId is captured at click time; every state change below is keyed by it,
     // never by whichever plan Right Now shows when the response arrives. The
@@ -983,9 +993,16 @@ export function HomeDashboard({
       next.delete(planId);
       return next;
     });
+    if (result === 'STALE') return; // the originating session ended: nothing is delivered
     if (result === 'FAILED') {
-      // Pre-commit failure: the completion did not happen; the plan stays actionable.
+      // AURA-PLAN-WRITE-01: an attested rejection -- the completion did not happen; the plan stays actionable.
       setCompleteError({ planId, message: "Couldn't mark that done. Try again." });
+      return;
+    }
+    if (result === 'UNCONFIRMED' || result === 'NOT_SENT') {
+      // Never reported as failed, never retried: the server may have logged it. A read-only refresh reconciles.
+      setCompleteError({ planId, message: planWriteMessage(result === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'marked done', '')! });
+      if (result === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
       return;
     }
     // The server CONFIRMED LOGGED for this plan id: remember it and clear its error.
@@ -1017,9 +1034,15 @@ export function HomeDashboard({
       next.delete(planId);
       return next;
     });
+    if (result === 'STALE') return;
     if (result === 'FAILED') {
-      // Pre-confirmation failure: nothing is recorded; the plan stays actionable.
+      // AURA-PLAN-WRITE-01: an attested rejection -- nothing is recorded; the plan stays actionable.
       setSkipError({ planId, message: "Couldn't skip that. Try again." });
+      return;
+    }
+    if (result === 'UNCONFIRMED' || result === 'NOT_SENT') {
+      setSkipError({ planId, message: planWriteMessage(result === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'skipped', '')! });
+      if (result === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
       return;
     }
     setExecutionFacts((current) => new Map(current).set(planId, 'SKIPPED'));
@@ -1100,8 +1123,15 @@ export function HomeDashboard({
       next.delete(planId);
       return next;
     });
+    if (result.status === 'STALE') return;
+    if (result.status === 'UNCONFIRMED' || result.status === 'NOT_SENT') {
+      // AURA-PLAN-WRITE-01: the picker keeps the chosen time; never retried; a read-only refresh reconciles.
+      setMoveError({ planId, message: planWriteMessage(result.status === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'moved', '')! });
+      if (result.status === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
+      return;
+    }
     if (result.status !== 'MOVED') {
-      // Nothing is confirmed: A stays actionable, the picker stays open with the chosen time.
+      // An attested rejection: nothing changed. A stays actionable, the picker stays open with the chosen time.
       setMoveError({ planId, message: moveFailureMessage(result.status) });
       if (result.status === 'INVALID_STATE' || result.status === 'ALREADY_MOVED') {
         try {
@@ -1472,7 +1502,9 @@ export function HomeDashboard({
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
-      setOpportunityError('Could not plan this. Try again.');
+      // AURA-PLAN-WRITE-01: an unconfirmed save is never "could not" (it may have been saved); stale: nothing.
+      const message = planSaveErrorMessage(err, 'Could not plan this. Try again.');
+      if (message) setOpportunityError(message);
     } finally {
       planningOpportunityRef.current = false;
       setPlanningOpportunityId(null);
@@ -1500,7 +1532,9 @@ export function HomeDashboard({
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
-      setOpportunityError('Could not plan this. Try again.');
+      // AURA-PLAN-WRITE-01: an unconfirmed save is never "could not" (it may have been saved); stale: nothing.
+      const message = planSaveErrorMessage(err, 'Could not plan this. Try again.');
+      if (message) setOpportunityError(message);
     } finally {
       planningOpportunityRef.current = false;
       setPlanningOpportunityId(null);

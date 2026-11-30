@@ -1,0 +1,308 @@
+/**
+ * AURA-PLAN-WRITE-01 -- mounted Plan write outcomes across the entry points (the real page over the one
+ * session store and transport, and Ask Aura), with a scripted fetch double. Harness follows
+ * test/authSessionI2R9OperationJsdom.test.ts (AUTH); no new session authority is introduced.
+ *
+ *   P1  Plan skip, gateway 502: "couldn't confirm", and ONE read-only reconciliation GET /api/plans sent by the
+ *       ORIGINATING generation, applied to the list
+ *   P2  Plan skip held, A -> B: after release nothing is delivered and no reconciliation request is sent
+ *   P3  failed reconciliation (500, malformed rows, network): the unconfirmed message stays and the list is kept
+ *   P4  readable JSON 500 / unreadable 504 page / malformed 2xx record: never "Unable to skip"
+ *   P5  attested 409: the definite failure copy; no reconciliation
+ *   G1  an UNATTESTED 401 / 403 write answer is not an account signal: no sign-out, no new generation,
+ *       no session re-verification, the tree stays mounted
+ *   H1  Home Done, gateway 504: "couldn't confirm whether this was marked done", the plan stays actionable,
+ *       the reconciliation refresh runs in the originating generation; its failure keeps the message
+ *   K1  Ask Aura "Plan this": 502 -> "Not confirmed" (disabled; no retry offered), notice shown, no automatic
+ *       retry; attested 400 -> the button is offered again with a definite message; complete record -> Done
+ *
+ *   npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/planWriteReconciliationJsdom.test.ts
+ */
+import { React, mount, click, act } from './jsdomReactHarness';
+import { sessionStore, __resetSessionStoreForTests } from '../apps/web/lib/sessionStore';
+import { attested, planRecord } from './planRecordFixtures';
+import { buildDailyAgenda } from '../apps/web/lib/dailyAgenda';
+import { getDatePartsInTimezone } from '../apps/web/lib/timezone';
+
+const mem = new Map<string, string>();
+const ls = { getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null), setItem: (k: string, v: string) => void mem.set(k, String(v)), removeItem: (k: string) => void mem.delete(k), clear: () => mem.clear(), key: (i: number) => [...mem.keys()][i] ?? null, get length() { return mem.size; } };
+Object.defineProperty(global, 'localStorage', { value: ls, configurable: true });
+Object.defineProperty((global as any).window, 'localStorage', { value: ls, configurable: true });
+
+let passes = 0;
+let failures = 0;
+function check(label: string, ok: boolean, note: unknown = '') {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && note !== '' ? ' -- ' + JSON.stringify(note).slice(0, 400) : ''}`);
+  if (ok) passes++;
+  else failures++;
+}
+setTimeout(() => { console.log('FAIL WATCHDOG the run did not finish within 480 s'); console.log(`\n${passes} passed, ${failures + 1} failed`); process.exit(1); }, 480000).unref();
+function deferred<T>() { let resolve!: (v: T) => void; let reject!: (e: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
+
+type Reply = { status: number; body: unknown } | Response;
+const calls: Array<{ method: string; url: string; generation: number; lifecycle: string }> = [];
+const handlers = new Map<string, (body: any) => any>();
+const A = { id: 'u-pw-a', email: 'pwa@example.test', cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata' };
+const B = { id: 'u-pw-b', email: 'pwb@example.test', cityName: 'Kochi', latitude: 9.93, longitude: 76.26, timezone: 'Asia/Kolkata' };
+const session = (u: unknown) => ({ status: 200, body: { user: u, onboardingResolved: true } });
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
+/** A MISSED plan (persisted UPCOMING, ended yesterday): a complete record. */
+const missed = (id: string) => planRecord(id, 'UPCOMING', { title: `PW missed ${id}`, plannedStartAt: hoursAgo(30), plannedEndAt: hoursAgo(29), durationMinutes: 60 });
+const skippedOf = (id: string) => ({ plan: planRecord(id, 'SKIPPED', { title: `PW missed ${id}`, plannedStartAt: hoursAgo(30), plannedEndAt: hoursAgo(29), durationMinutes: 60 }) });
+function defaults() {
+  handlers.clear();
+  handlers.set('GET /api/auth/session', () => session(A));
+  for (const u of ['/api/plans', '/api/habit-logs', '/api/habits', '/api/people', '/api/goals', '/api/aura-moments']) handlers.set(`GET ${u}`, () => ({ status: 200, body: [] }));
+  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { ok: true } }));
+  handlers.set('POST /api/product-events', () => ({ status: 200, body: {} }));
+}
+const mockFetch = async (input: string, init?: { method?: string; body?: string }) => {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const url = String(input);
+  let body: any;
+  try { body = init?.body ? JSON.parse(init.body) : undefined; } catch { body = undefined; }
+  calls.push({ method, url, generation: sessionStore.generation, lifecycle: sessionStore.lifecycle });
+  const path = url.split('?')[0];
+  const h = handlers.get(`${method} ${path}`) ?? (/^\/api\/plans\/[^/]+\/(skip|log|move)$/.test(path) ? handlers.get(`${method} /api/plans/:id/${path.split('/').pop()}`) : undefined);
+  const r: any = h ? await h(body) : { status: 404, body: {} };
+  if (r instanceof Response) return r;
+  return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
+};
+const raw = (status: number, text: string) => new Response(text, { status, headers: { 'content-type': 'text/html' } });
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+async function settle(n = 25) { for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); }); }
+async function until(cond: () => boolean, ms = 5000) { const t0 = Date.now(); while (!cond() && Date.now() - t0 < ms) await settle(2); return cond(); }
+const Page = require('../apps/web/app/page').default;
+function findFiber(container: HTMLElement, pred: (f: any) => boolean): any {
+  const key = Object.keys(container).find((k) => k.startsWith('__reactContainer$'));
+  const hostRoot = key ? (container as any)[key] : null;
+  const stack = [hostRoot?.stateNode?.current ?? hostRoot];
+  while (stack.length) { const f = stack.pop(); if (!f) continue; if (pred(f)) return f; if (f.sibling) stack.push(f.sibling); if (f.child) stack.push(f.child); }
+  return null;
+}
+const text = (r: HTMLElement) => r.textContent ?? '';
+const btn = (r: HTMLElement, t: string) => [...r.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === t) as HTMLButtonElement | undefined;
+const skipBtn = (r: HTMLElement) => [...r.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith('Skip') && !(b.textContent ?? '').includes('all')) as HTMLButtonElement | undefined;
+async function freshPage(plans: () => Reply) {
+  defaults();
+  handlers.set('GET /api/plans', plans);
+  calls.length = 0;
+  mem.clear();
+  __resetSessionStoreForTests();
+  (global as any).fetch = mockFetch;
+  const h = await mount(React.createElement(Page));
+  await settle(40);
+  return { h, root: h.container as HTMLElement };
+}
+async function freshPageWith(extra: Record<string, () => Reply>) {
+  defaults();
+  for (const [k, v] of Object.entries(extra)) handlers.set(k, v);
+  calls.length = 0;
+  mem.clear();
+  __resetSessionStoreForTests();
+  (global as any).fetch = mockFetch;
+  const h = await mount(React.createElement(Page));
+  await settle(40);
+  return { h, root: h.container as HTMLElement };
+}
+async function openPlan(root: HTMLElement) { await click(btn(root, '✨Plan')!); await settle(40); }
+async function switchToB(root: HTMLElement) {
+  if (!btn(root, 'Sign out')) { await click(btn(root, '👤You')!); await settle(); }
+  await click(btn(root, 'Sign out')!);
+  await settle(30);
+  handlers.set('GET /api/auth/session', () => session(B));
+  const login = findFiber(root, (f) => typeof f.memoizedProps?.onLoggedInCheck === 'function');
+  await act(async () => { await login.memoizedProps.onLoggedInCheck(); });
+  await settle(40);
+}
+const UNCONFIRMED_SKIP = "Aura couldn't confirm whether this was skipped. Check before trying again.";
+const planGets = (from: number) => calls.slice(from).filter((c) => c.method === 'GET' && c.url === '/api/plans');
+
+async function planTab() {
+  // P1 -- 502 -> unconfirmed + one reconciliation in the originating generation, applied.
+  {
+    let listed = [missed('p1')];
+    const { h, root } = await freshPage(() => ({ status: 200, body: listed }));
+    await openPlan(root);
+    const gen = sessionStore.generation;
+    handlers.set('POST /api/plans/:id/skip', () => { listed = []; return json(502, { error: 'Bad gateway' }); }); // the server DID skip it
+    const mark = calls.length;
+    await click(skipBtn(root)!);
+    await settle(40);
+    const gets = planGets(mark);
+    check('P1 gateway 502: "couldn\'t confirm whether this was skipped", never "Unable to skip"', text(root).includes(UNCONFIRMED_SKIP) && !text(root).includes('Unable to skip'), text(root).slice(0, 300));
+    check('P1 one read-only reconciliation GET /api/plans, sent by the ORIGINATING generation', gets.length >= 1 && gets.every((c) => c.generation === gen), gets);
+    check('P1 the reconciled list is applied (the plan the server skipped leaves the missed list)', !text(root).includes('PW missed p1'));
+    check('P1 exactly one skip POST (no automatic retry)', calls.slice(mark).filter((c) => c.method === 'POST' && /\/skip$/.test(c.url)).length === 1);
+    await h.unmount();
+  }
+  // P2 -- held skip, A -> B: nothing delivered, no reconciliation request.
+  {
+    const { h, root } = await freshPage(() => ({ status: 200, body: [missed('p2')] }));
+    await openPlan(root);
+    const wire = deferred<Response>();
+    let started = false;
+    handlers.set('POST /api/plans/:id/skip', () => { started = true; return wire.promise; });
+    await click(skipBtn(root)!);
+    await until(() => started);
+    await click(btn(root, '👤You')!);
+    await settle();
+    await switchToB(root);
+    const mark = calls.length;
+    await act(async () => wire.resolve(json(502, { error: 'x' })));
+    await settle(40);
+    check('P2 after A -> B the old write delivers nothing (no unconfirmed message in B\'s tree)', !text(root).includes(UNCONFIRMED_SKIP));
+    check('P2 after A -> B no reconciliation request is sent for the old write', planGets(mark).length === 0, planGets(mark));
+    await h.unmount();
+  }
+  // P3 -- failed reconciliation keeps the outcome and the list.
+  for (const [label, reply] of [
+    ['500', () => json(500, { error: 'x' })],
+    ['malformed rows', () => json(200, [{ id: 'junk' }])],
+    ['network loss', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ] as Array<[string, () => any]>) {
+    let sent = false;
+    const { h, root } = await freshPage(() => (sent ? reply() : { status: 200, body: [missed('p3')] }));
+    await openPlan(root);
+    handlers.set('POST /api/plans/:id/skip', () => { sent = true; return json(504, { error: 'Timeout' }); });
+    const mark = calls.length;
+    await click(skipBtn(root)!);
+    await settle(40);
+    check(`P3 reconciliation ${label}: it was attempted`, planGets(mark).length >= 1);
+    check(`P3 reconciliation ${label}: the unconfirmed message stays`, text(root).includes(UNCONFIRMED_SKIP));
+    check(`P3 reconciliation ${label}: the list is kept (the plan is still shown, Skip still offered)`, text(root).includes('PW missed p3') && !!skipBtn(root));
+    await h.unmount();
+  }
+  // P4 -- other unconfirmed shapes.
+  for (const [label, reply] of [
+    ['readable JSON 500', () => json(500, { error: 'Could not skip plan.' })],
+    ['unreadable 504 page', () => raw(504, '<html>timeout</html>')],
+    ['malformed 2xx record', () => json(200, { plan: { id: 'p4', status: 'SKIPPED' } })],
+    ['unattested 409', () => json(409, { error: 'Plan cannot be skipped.' })],
+  ] as Array<[string, () => any]>) {
+    const { h, root } = await freshPage(() => ({ status: 200, body: [missed('p4')] }));
+    await openPlan(root);
+    handlers.set('POST /api/plans/:id/skip', reply);
+    await click(skipBtn(root)!);
+    await settle(40);
+    check(`P4 ${label}: unconfirmed, never "Unable to skip"`, text(root).includes(UNCONFIRMED_SKIP) && !text(root).includes('Unable to skip'));
+    await h.unmount();
+  }
+  // P5 -- attested 409: definite failure, no reconciliation.
+  {
+    const { h, root } = await freshPage(() => ({ status: 200, body: [missed('p5')] }));
+    await openPlan(root);
+    handlers.set('POST /api/plans/:id/skip', () => attested(409, { error: 'Plan cannot be skipped.' }));
+    const mark = calls.length;
+    await click(skipBtn(root)!);
+    await settle(40);
+    check('P5 attested 409: the route\'s definite message, not "couldn\'t confirm"', text(root).includes('Plan cannot be skipped.') && !text(root).includes(UNCONFIRMED_SKIP));
+    check('P5 attested 409: no reconciliation request', planGets(mark).length === 0);
+    await h.unmount();
+  }
+  // G1 -- an unattested 401 / 403 write answer is not an account-mismatch signal.
+  for (const status of [401, 403]) {
+    const { h, root } = await freshPage(() => ({ status: 200, body: [missed('g1')] }));
+    await openPlan(root);
+    const gen = sessionStore.generation;
+    handlers.set('POST /api/plans/:id/skip', () => json(status, { error: 'Not authenticated.' }));
+    const mark = calls.length;
+    await click(skipBtn(root)!);
+    await settle(40);
+    const after = calls.slice(mark);
+    check(`G1 unattested ${status} write: the session stays active in the same generation (no sign-out, no account switch)`, sessionStore.lifecycle === 'active' && sessionStore.generation === gen, { lifecycle: sessionStore.lifecycle, generation: sessionStore.generation, gen });
+    check(`G1 unattested ${status} write: no logout and no session re-verification request`, !after.some((c) => c.url === '/api/auth/logout' || c.url === '/api/auth/session'), after.map((c) => c.url));
+    check(`G1 unattested ${status} write: reported as unconfirmed, the Plan tree stays mounted`, text(root).includes(UNCONFIRMED_SKIP) && !!btn(root, '✨Plan'));
+    await h.unmount();
+  }
+}
+
+async function home() {
+  // H1 -- Home Done: gateway 504.
+  const active = () => planRecord('h1', 'UPCOMING', { title: 'PW active h1', plannedStartAt: hoursAgo(0.25), plannedEndAt: new Date(Date.now() + 45 * 60e3).toISOString(), durationMinutes: 60 });
+  for (const refresh of ['ok', 'fails'] as const) {
+    let sent = false;
+    const agenda = () => {
+      const p = active();
+      const now = new Date();
+      return buildDailyAgenda({ now, localDate: getDatePartsInTimezone('Asia/Kolkata', now).dateStr, timezone: 'Asia/Kolkata', plans: [{ ...p, plannedStartAt: new Date(p.plannedStartAt as string), plannedEndAt: new Date(p.plannedEndAt as string) }] as any, moments: [], momentIdsWithSuccessor: new Set(), habitLogs: [] });
+    };
+    defaults();
+    const myDay = () => (sent && refresh === 'fails' ? json(500, {}) : { status: 200, body: { agenda: agenda(), story: null, reflection: null, tomorrowPreview: null } });
+    const plansReply = () => (sent && refresh === 'fails' ? json(500, {}) : { status: 200, body: [active()] });
+    const { h, root } = await freshPageWith({ 'GET /api/plans': plansReply, 'GET /api/my-day': myDay });
+    const gen = sessionStore.generation;
+    // Home's Right Now comes from GET /api/my-day (the server's DailyAgenda): the same pure builder the route uses.
+    void gen;
+    const done = [...root.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === 'Done' || (b.getAttribute('aria-label') ?? '').startsWith('Mark "PW active h1" done')) as HTMLButtonElement | undefined;
+    check(`H1 (${refresh}) Home shows Done for the active plan`, !!done);
+    if (!done) { await h.unmount(); continue; }
+    handlers.set('POST /api/plans/:id/log', () => { sent = true; return json(504, { error: 'Timeout' }); });
+    const mark = calls.length;
+    await click(done);
+    await settle(50);
+    const reconciles = planGets(mark);
+    check(`H1 (${refresh}) gateway 504: "couldn't confirm whether this was marked done", never "Couldn't mark that done"`, text(root).includes("couldn't confirm whether this was marked done") && !text(root).includes("Couldn't mark that done"), text(root).slice(0, 400));
+    check(`H1 (${refresh}) the reconciliation refresh runs in the originating generation`, reconciles.length >= 1 && reconciles.every((c) => c.generation === gen), reconciles);
+    check(`H1 (${refresh}) exactly one log POST (no automatic retry)`, calls.slice(mark).filter((c) => c.method === 'POST' && /\/log$/.test(c.url)).length === 1);
+    if (refresh === 'fails') check('H1 (fails) a failed refresh keeps the unconfirmed message and the plan actionable', text(root).includes("couldn't confirm whether this was marked done") && text(root).includes('PW active h1'));
+    await h.unmount();
+  }
+}
+
+async function askAura() {
+  const { AskAuraView } = require('../apps/web/components/AskAuraView');
+  const planPayload = { title: 'Walk', activityType: 'Walk', plannedStartAt: '2031-01-01T04:00:00.000Z', plannedEndAt: '2031-01-01T05:00:00.000Z', durationMinutes: 60, windowType: 'NEUTRAL' };
+  defaults();
+  handlers.set('POST /api/ask-aura', () => ({ status: 200, body: { intent: 'TIMING', message: 'A good time is tomorrow morning.', actions: [{ type: 'PLAN_THIS', label: 'Plan this', planPayload }] } }));
+  calls.length = 0;
+  __resetSessionStoreForTests();
+  sessionStore.confirmSignedIn();
+  (global as any).fetch = mockFetch;
+  let logged = 0;
+  const h = await mount(React.createElement(AskAuraView, { userName: 'Pat', pendingHandoffRequest: { key: 'k1', text: 'when should I walk?' }, onHandoffConsumed: () => {}, onPlanLogged: () => { logged++; } }));
+  await settle(40);
+  const planBtn = () => [...h.container.querySelectorAll('button')].find((b) => ['Plan this', 'Not confirmed', 'Done ✓', 'Saving…'].includes((b.textContent ?? '').trim())) as HTMLButtonElement | undefined;
+  check('K1 Ask Aura shows the Plan this action', !!planBtn() && planBtn()!.textContent!.trim() === 'Plan this');
+  // attested 400 first: definite, the action stays available
+  handlers.set('POST /api/plans', () => attested(400, { error: 'Unknown activity.' }));
+  await click(planBtn()!);
+  await settle(30);
+  check('K1 attested 400: a definite message and the action is offered again', text(h.container).includes('Unable to save this plan.') && planBtn()!.textContent!.trim() === 'Plan this' && !planBtn()!.disabled);
+  // gateway 502: unconfirmed, not offered again, reconciliation callback
+  handlers.set('POST /api/plans', () => json(502, { error: 'Bad gateway' }));
+  const mark = calls.length;
+  await click(planBtn()!);
+  await settle(30);
+  check('K1 gateway 502: "Not confirmed" and disabled (a retry could duplicate the plan)', planBtn()!.textContent!.trim() === 'Not confirmed' && planBtn()!.disabled);
+  check('K1 gateway 502: the notice says it could not be confirmed, never "Unable to save"', text(h.container).includes("couldn't confirm whether this was saved") && !/Unable to save this plan/.test(text(h.container).split("couldn't confirm")[1] ?? ''));
+  check('K1 gateway 502: exactly one POST (no automatic retry) and the read-only refresh callback ran', calls.slice(mark).filter((c) => c.method === 'POST' && c.url === '/api/plans').length === 1 && logged === 1);
+  await h.unmount();
+  // complete record -> Done
+  defaults();
+  handlers.set('POST /api/ask-aura', () => ({ status: 200, body: { intent: 'TIMING', message: 'Tomorrow.', actions: [{ type: 'PLAN_THIS', label: 'Plan this', planPayload }] } }));
+  handlers.set('POST /api/plans', () => json(200, planRecord('k1')));
+  __resetSessionStoreForTests();
+  sessionStore.confirmSignedIn();
+  const h2 = await mount(React.createElement(AskAuraView, { userName: 'Pat', pendingHandoffRequest: { key: 'k2', text: 'walk?' }, onHandoffConsumed: () => {} }));
+  await settle(40);
+  const b2 = [...h2.container.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === 'Plan this') as HTMLButtonElement;
+  await click(b2);
+  await settle(30);
+  check('K1 a complete saved record: Done', [...h2.container.querySelectorAll('button')].some((b) => (b.textContent ?? '').trim() === 'Done ✓'));
+  handlers.set('POST /api/plans', () => json(200, { id: 'k1', status: 'UPCOMING' }));
+  await h2.unmount();
+}
+
+(async () => {
+  try {
+    await planTab();
+    await home();
+    await askAura();
+  } catch (err) {
+    console.log('FAIL EXCEPTION', err);
+    failures++;
+  }
+  console.log(`\n${passes} passed, ${failures} failed`);
+  process.exit(failures === 0 ? 0 : 1);
+})();

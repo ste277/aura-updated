@@ -124,14 +124,18 @@ function main() {
     );
     // I2-R8 (39276): the same 4 call sites now go through the explicit authenticated transport (apiFetch);
     // a raw fetch() would be a boundary bypass, so none may remain.
-    const fetchCallSites = askAuraView.match(/\bapiFetch\(/g) ?? [];
+    // AURA-PLAN-WRITE-01: runAction's /api/plans call site is now sendPlanWrite(apiFetch, '/api/plans', ...) --
+    // the SAME single request through apiFetch, classified -- so it counts as that one pre-existing site.
+    const directApiFetchSites = askAuraView.match(/\bapiFetch\(/g) ?? [];
+    const planWriteSites = askAuraView.match(/\bsendPlanWrite\(apiFetch, '\/api\/plans', /g) ?? [];
+    const fetchCallSites = [...directApiFetchSites, ...planWriteSites];
     const rawFetchSites = askAuraView.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').match(/(?<![\w.$])fetch\(/g) ?? [];
     // The pre-existing call sites are: handleSend's own /api/ask-aura,
     // runAction's /api/plans, /api/aura-moments, and the FORWARD_PLAN
     // CHECK call to /api/timing-search -- exactly 4, unchanged by this
     // PR. If HOME-INTENT-1 had added a second /api/ask-aura (or any
     // other) call site, this count would grow.
-    check('7c. [STRUCTURAL] no new fetch() call site was introduced in AskAuraView.tsx (still exactly 4, all pre-existing, all through apiFetch)', fetchCallSites.length === 4 && rawFetchSites.length === 0);
+    check('7c. [STRUCTURAL] no new fetch() call site was introduced in AskAuraView.tsx (still exactly 4, all pre-existing, all through apiFetch)', fetchCallSites.length === 4 && directApiFetchSites.length === 3 && planWriteSites.length === 1 && (askAuraView.match(/\bsendPlanWrite\(/g) ?? []).length === 1 && rawFetchSites.length === 0);
   }
 
   // ============================================================

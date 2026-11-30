@@ -57,7 +57,8 @@ async function main() {
       const res = await handler(fakeReq(tokA), { params: { planId: decodeURIComponent(m[1]) } });
       const body = await res.text();
       if (opts.dropResponseOnce && !dropped) { dropped = true; throw new TypeError('Failed to fetch'); } // server committed; the client never saw it
-      return new Response(body, { status: res.status });
+      // AURA-PLAN-WRITE-01: keep the real route's headers -- its X-Aura-Write-Outcome attestation is part of the answer.
+      return new Response(body, { status: res.status, headers: res.headers });
     }) as unknown as typeof fetch;
   };
   const save = async (r: AcceptConstructedDayRequest, day: string, cap = new Map<string, string>(), goal = new Map<string, string>()) => {
@@ -99,7 +100,8 @@ async function main() {
     const lossy = createPlanExecutor(homeFetch({ dropResponseOnce: true }));
     const lost = await lossy.skip(p2.id);
     const committed = await row(p2.id);
-    check('35/52. server COMMITTED SKIPPED but the client got no response: FAILED locally (no confirmation, stays actionable)', lost === 'FAILED' && committed.status === 'SKIPPED' && !!committed.skippedAt);
+    // AURA-PLAN-WRITE-01: a lost response is UNCONFIRMED (it may have applied -- here it did), never FAILED.
+    check('35/52. server COMMITTED SKIPPED but the client got no response: UNCONFIRMED locally (no confirmation, stays actionable)', lost === 'UNCONFIRMED' && committed.status === 'SKIPPED' && !!committed.skippedAt);
     const retried = await lossy.skip(p2.id);
     const after2 = await row(p2.id);
     const one = await sql(`SELECT count(*)::int AS n FROM "PlannedActivity" WHERE id = $1`, [p2.id]);
@@ -157,7 +159,8 @@ async function main() {
     const cancelledPlan = await mkActive('Home skip cancelled');
     await sql(`UPDATE "PlannedActivity" SET status = 'CANCELLED' WHERE id = $1`, [cancelledPlan.id]);
     const rc = await createPlanExecutor(homeFetch()).skip(cancelledPlan.id);
-    check('6/44. Skip of a plan the server cannot skip (409) is FAILED: no confirmation is produced and the row is unchanged', rc === 'FAILED' && (await row(cancelledPlan.id)).status === 'CANCELLED');
+    // AURA-PLAN-WRITE-01: the real skip route ATTESTS its 409 (markNotApplied), so this stays a definite FAILED.
+    check('6/44. Skip of a plan the server cannot skip (attested 409) is FAILED: no confirmation is produced and the row is unchanged', rc === 'FAILED' && (await row(cancelledPlan.id)).status === 'CANCELLED');
   } finally {
     for (const id of planIds) {
       await sql(`UPDATE "Capture" SET "plannedActivityId" = NULL WHERE "plannedActivityId" = $1`, [id]).catch(() => {});

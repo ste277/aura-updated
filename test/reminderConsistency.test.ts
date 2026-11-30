@@ -16,6 +16,7 @@ import { buildHomeTimeline } from '../apps/web/lib/homeTimelineComposer';
 import { selectRightNowState } from '../apps/web/lib/rightNowSelection';
 import type { AuraReminder } from '../apps/web/lib/auraReminders';
 import type { PlannedActivity } from '../apps/web/lib/db';
+import { logBody } from './planRecordFixtures';
 
 let allPassed = true;
 function check(label: string, condition: boolean) {
@@ -62,7 +63,8 @@ function home(plans: PlannedActivity[], now: Date, confirmed: ReadonlySet<string
   const next = deriveNextMeaningfulThing({ topMomentUpdate: null, startingSoonReminder: visible, agenda });
   return { timeline, rightNow, visible, next };
 }
-const okLog = (id: string) => (async () => new Response(JSON.stringify({ plan: { id, status: 'LOGGED', loggedAt: 'x' }, habitLog: { id: 'h' } }), { status: 200 })) as unknown as typeof fetch;
+// AURA-PLAN-WRITE-01: a confirmed Done returns the complete LOGGED record of THIS plan (shared fixtures).
+const okLog = (id: string) => (async () => new Response(logBody(id), { status: 200 })) as unknown as typeof fetch;
 function deps(auraMode: 'ok' | 'reject' | 'stale', all = false, upcomingHolder: { list: readonly AuraReminder[] }): HomeRefreshDeps {
   const fail = async () => { throw new Error('down'); };
   const rej = (async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
@@ -124,7 +126,8 @@ async function main() {
     const confirmed = new Set<string>(res === 'DONE' ? ['A'] : []);
     return { res, view: home([soon], at('10:00'), confirmed, holder.list) };
   })();
-  check('20/36. Done fails BEFORE confirmation: A never enters the confirmed set, its reminder stays and A stays actionable', failed.res === 'FAILED' && idOf(failed.view.visible) === 'A' && completablePlanId(failed.view.rightNow) === 'A');
+  // AURA-PLAN-WRITE-01: an unattested 500 is UNCONFIRMED (may have applied), never FAILED; nothing is confirmed either way.
+  check('20/36. Done is UNCONFIRMED (unattested 500) BEFORE confirmation: A never enters the confirmed set, its reminder stays and A stays actionable', failed.res === 'UNCONFIRMED' && idOf(failed.view.visible) === 'A' && completablePlanId(failed.view.rightNow) === 'A');
   const lost = await (async () => {
     const drop = (async () => { throw new TypeError('response lost'); }) as unknown as typeof fetch;
     const first = await createPlanCompleter(drop)('A');
@@ -134,7 +137,8 @@ async function main() {
     const afterRetry = home([soon], at('10:00'), new Set(retry === 'DONE' ? ['A'] : []), [A]);
     return { first, beforeRetry, retry, afterRetry };
   })();
-  check('21. LOST response: no local completion is invented (reminder stays); after the idempotent retry confirms LOGGED, the reminder is filtered', lost.first === 'FAILED' && idOf(lost.beforeRetry.visible) === 'A' && lost.retry === 'DONE' && lost.afterRetry.visible === null);
+  // AURA-PLAN-WRITE-01: a lost response is UNCONFIRMED, never FAILED.
+  check('21. LOST response: UNCONFIRMED, no local completion is invented (reminder stays); after the idempotent retry confirms LOGGED, the reminder is filtered', lost.first === 'UNCONFIRMED' && idOf(lost.beforeRetry.visible) === 'A' && lost.retry === 'DONE' && lost.afterRetry.visible === null);
 
   const oppContext = await doneThenReconcile([soon, bPlan], at('10:00'), [A, B], 'A', 'ok');
   check('17/37. reminder selection is independent of Right Now: after A completes Right Now follows its own hierarchy while the reminder keeps showing the next eligible plan', idOf(oppContext.immediately.visible) === 'B' && oppContext.immediately.rightNow.kind === 'IMMINENT_PLAN');

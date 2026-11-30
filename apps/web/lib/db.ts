@@ -2137,8 +2137,22 @@ export async function cancelPlannedActivity(userId: string, planId: string): Pro
      RETURNING *`,
     [planId, userId]
   );
-  if (result.rows.length === 0) throw new Error('Plan not found or cannot be cancelled.');
+  if (result.rows.length === 0) throw new PlanNotChangedError('Plan not found or cannot be cancelled.');
   return result.rows[0];
+}
+
+/**
+ * AURA-PLAN-WRITE-01 -- a Plan write the database REFUSED without changing anything: a conditional
+ * single-statement write that matched no row, or a refusal thrown inside a transaction before COMMIT
+ * (the caller's catch rolls it back). Only this class may be answered as an attested not-applied
+ * rejection (lib/writeOutcomeContract.ts); any other error -- a driver, pool or COMMIT failure -- may
+ * follow a committed change and is never attested. Messages are unchanged.
+ */
+export class PlanNotChangedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PlanNotChangedError';
+  }
 }
 
 export class PlanSkipError extends Error {
@@ -2186,7 +2200,7 @@ export async function deletePlannedActivity(userId: string, planId: string): Pro
     `DELETE FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2 AND status IN ('LOGGED', 'CANCELLED')`,
     [planId, userId]
   );
-  if (result.rowCount === 0) throw new Error('Plan not found or cannot be removed.');
+  if (result.rowCount === 0) throw new PlanNotChangedError('Plan not found or cannot be removed.');
 }
 
 // Goals V2 G2.2.2 -- optional, backward-compatible: every existing caller
@@ -2206,7 +2220,7 @@ export async function logPlannedActivity(userId: string, planId: string, options
       `SELECT * FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2 FOR UPDATE`,
       [planId, userId]
     );
-    if (planRes.rows.length === 0) throw new Error('Plan not found.');
+    if (planRes.rows.length === 0) throw new PlanNotChangedError('Plan not found.');
     const plan: PlannedActivity = planRes.rows[0];
 
     if (plan.status === 'LOGGED' && plan.habitLogId) {
@@ -2232,7 +2246,7 @@ export async function logPlannedActivity(userId: string, planId: string, options
     }
 
     if (plan.status !== 'UPCOMING') {
-      throw new Error('Plan is not available to log.');
+      throw new PlanNotChangedError('Plan is not available to log.');
     }
 
     // Goals V2 G2.2.2 -- resolve Goal linkage and validate actualValue
@@ -2327,7 +2341,7 @@ export async function logPlannedActivity(userId: string, planId: string, options
           });
 
       const actualValueResult = resolveCompletionActualValue(requirement, options?.actualValue);
-      if (!actualValueResult.ok) throw new Error(actualValueResult.error);
+      if (!actualValueResult.ok) throw new PlanNotChangedError(actualValueResult.error);
 
       executionWrite = { goalActivityId: goalActivity.id, occurrenceId, existingExecutionId: existingExecution ? existingExecution.id : null, requirement, currentValue: actualValueResult.value };
     } else if (options?.actualValue !== undefined && options?.actualValue !== null) {
@@ -2336,7 +2350,7 @@ export async function logPlannedActivity(userId: string, planId: string, options
       // than silently discard it, same "never store meaningless numeric
       // progress" principle resolveCompletionActualValue already applies to
       // a DONE-kind Goal activity.
-      throw new Error('actualValue was supplied, but this plan is not linked to a Goal activity.');
+      throw new PlanNotChangedError('actualValue was supplied, but this plan is not linked to a Goal activity.');
     }
 
     // Insights V1 PR6 -- Durable Completion Attribution. `executionWrite`

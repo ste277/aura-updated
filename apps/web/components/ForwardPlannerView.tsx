@@ -7,6 +7,7 @@ import { PageHeader, SectionHeader, SurfaceCard, ActivityChip, DurationChip, Pri
 import { spacing, typography, colors, backButtonStyle } from './theme';
 import { formatPlanTimeRange, RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
+import { planSaveErrorMessage } from '../lib/planWriteOutcome';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import type { ForwardPlannerHorizon } from '../lib/forwardPlanner';
 import type { ForwardPlannerResult, ForwardPlannerOption } from '../lib/forwardPlannerOrchestrator';
@@ -137,8 +138,10 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
       if (!candidate) throw new Error('no-candidate');
       await saveUpcomingPlanFromCandidate(candidate, effectiveDurationMinutes, { activityId, fetchImpl: apiFetch });
       setScheduledRanks((current) => new Set(current).add(option.rank));
-    } catch {
-      setScheduleError('Unable to schedule this time. Please try again.');
+    } catch (err) {
+      // AURA-PLAN-WRITE-01: an unconfirmed save is never "unable to" (it may have been saved); stale shows nothing.
+      const message = planSaveErrorMessage(err, 'Unable to schedule this time. Please try again.');
+      if (message) setScheduleError(message);
     } finally {
       setSavingRank(null);
     }

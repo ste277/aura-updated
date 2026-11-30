@@ -1,0 +1,199 @@
+/**
+ * AURA-PLAN-WRITE-01 -- Plan write outcomes (save, log, skip, remove, move) over the AUTH #407
+ * write-outcome contract (lib/writeOutcomeContract.ts) and session transport (lib/apiTransport.ts).
+ * This module adds no attestation, transport or rollback mechanism of its own; it only classifies a
+ * Plan write and validates the Plan records the routes return.
+ *
+ *   not_dispatched      never sent (the originating session ended or was never verified first)
+ *   stale               sent, but the originating session ended before an answer: deliver nothing
+ *   unconfirmed         sent, no definitive answer: network loss, any unattested non-2xx (500, 502,
+ *                       503, 504, 408, 429, an unattested 4xx), or a 2xx without a valid record
+ *   rejected            a route-ATTESTED not-applied rejection: nothing was changed
+ *   confirmed_not_shown a 2xx whose body could not be read because the session ended: done, withheld
+ *   success             a 2xx whose record passed the operation's validator
+ *
+ * Never retried automatically. Framework-free (no React), so the Home executor, the Plan tab, the
+ * shared save helper and Ask Aura use the one classification.
+ */
+import { isAttestedRejection } from './writeOutcomeContract';
+import { isNotDispatchedError, isSessionFencedError } from './apiTransport';
+
+export type PlanWriteResult<T> =
+  | { readonly kind: 'not_dispatched' }
+  | { readonly kind: 'stale' }
+  | { readonly kind: 'unconfirmed' }
+  | { readonly kind: 'rejected'; readonly status: number; readonly error: string | null; readonly code: string | null; readonly body: unknown }
+  | { readonly kind: 'confirmed_not_shown' }
+  | { readonly kind: 'success'; readonly value: T };
+
+/** Validates a 2xx answer for one operation; null = not a valid record (the write is then UNCONFIRMED). */
+export type PlanRecordAccept<T> = (body: unknown, status: number) => T | null;
+
+export async function sendPlanWrite<T>(fetchImpl: typeof fetch, url: string, init: RequestInit, accept: PlanRecordAccept<T>): Promise<PlanWriteResult<T>> {
+  let res: Response;
+  try {
+    res = await fetchImpl(url, init);
+  } catch (err) {
+    if (isNotDispatchedError(err)) return { kind: 'not_dispatched' };
+    if (isSessionFencedError(err)) return { kind: 'stale' };
+    return { kind: 'unconfirmed' };
+  }
+  if (!res.ok) {
+    // Status or a readable JSON body prove nothing: only the route's attestation does.
+    if (!isAttestedRejection(res)) return { kind: 'unconfirmed' };
+    let body: any = null;
+    try {
+      body = await res.json();
+    } catch (err) {
+      if (isSessionFencedError(err)) return { kind: 'stale' };
+      body = null; // attested: nothing changed, even if the message is unreadable
+    }
+    return {
+      kind: 'rejected',
+      status: res.status,
+      error: body && typeof body.error === 'string' && body.error.length > 0 ? body.error : null,
+      code: body && typeof body.code === 'string' && body.code.length > 0 ? body.code : null,
+      body,
+    };
+  }
+  let body: unknown = null;
+  if (res.status !== 204) {
+    try {
+      body = await res.json();
+    } catch (err) {
+      if (isSessionFencedError(err)) return { kind: 'confirmed_not_shown' };
+      return { kind: 'unconfirmed' };
+    }
+  }
+  const value = accept(body, res.status);
+  return value === null ? { kind: 'unconfirmed' } : { kind: 'success', value };
+}
+
+// ---------------------------------------------------------------- record validators
+
+/** The persisted PlannedActivity lifecycle (schema.prisma: PlannedActivity.status). */
+export const PLAN_STATUSES = ['UPCOMING', 'LOGGED', 'CANCELLED', 'SKIPPED', 'MOVED'] as const;
+export type PlanRecordStatus = (typeof PLAN_STATUSES)[number];
+/** POST /api/plans VALID_WINDOW_TYPES -- the Panchang window types a plan is persisted with. */
+const WINDOW_TYPES = new Set(['BRAHMA', 'ABHIJIT', 'RAHU_KALAM', 'GULIKA', 'YAMA', 'NEUTRAL']);
+const MATCH_LABELS = new Set(['Best Match', 'Good Match']);
+
+type Json = Record<string, any>;
+const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isId = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+const isNullableString = (v: unknown) => v === null || v === undefined || typeof v === 'string';
+/** An ISO-8601 instant as the routes serialize it (JSON Date): parseable, with an explicit offset. */
+function instant(v: unknown): number | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(v)) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+}
+const isNullableInstant = (v: unknown) => v === null || v === undefined || instant(v) !== null;
+
+/**
+ * The complete PlannedActivity record (SELECT * / RETURNING *), types AND documented value invariants:
+ *   - id non-empty; title a non-empty string (schema: String, required; POST: 1..200 characters);
+ *   - status one of PLAN_STATUSES; windowType one of the Panchang window types;
+ *   - plannedStartAt / plannedEndAt ISO instants with end > start;
+ *   - durationMinutes a positive integer within 1 minute of end - start (POST's own tolerance);
+ *   - score null or an integer 0..100; matchLabel null or Best Match / Good Match;
+ *   - lifecycle timestamps: loggedAt set iff LOGGED, skippedAt set iff SKIPPED, movedAt never on an
+ *     UPCOMING / LOGGED / SKIPPED plan;
+ *   - eventTimezone / eventLocationName both present or both absent (Event Location snapshot);
+ *   - rescheduledFromPlanId null or a non-empty id other than the plan's own.
+ */
+export function isPlanRecord(v: unknown): v is Json {
+  if (!isObject(v)) return false;
+  if (!isId(v.id) || typeof v.title !== 'string' || v.title.trim().length === 0) return false;
+  if (!(PLAN_STATUSES as readonly string[]).includes(v.status)) return false;
+  if (typeof v.windowType !== 'string' || !WINDOW_TYPES.has(v.windowType)) return false;
+  const start = instant(v.plannedStartAt);
+  const end = instant(v.plannedEndAt);
+  if (start === null || end === null || end <= start) return false;
+  if (!Number.isInteger(v.durationMinutes) || v.durationMinutes <= 0) return false;
+  if (Math.abs((end - start) / 60_000 - v.durationMinutes) > 1) return false;
+  if (!(v.score === null || v.score === undefined || (Number.isInteger(v.score) && v.score >= 0 && v.score <= 100))) return false;
+  if (!(v.matchLabel === null || v.matchLabel === undefined || MATCH_LABELS.has(v.matchLabel))) return false;
+  for (const key of ['activityType', 'activityId', 'icon', 'windowLabel', 'recommendation', 'calendarUrl', 'habitLogId', 'savedPersonId']) {
+    if (!isNullableString(v[key])) return false;
+  }
+  if (!isNullableInstant(v.loggedAt) || !isNullableInstant(v.skippedAt) || !isNullableInstant(v.movedAt)) return false;
+  const present = (x: unknown) => x !== null && x !== undefined;
+  if ((v.status === 'LOGGED') !== present(v.loggedAt)) return false;
+  if ((v.status === 'SKIPPED') !== present(v.skippedAt)) return false;
+  if (present(v.movedAt) && (v.status === 'UPCOMING' || v.status === 'LOGGED' || v.status === 'SKIPPED')) return false;
+  const tz = v.eventTimezone;
+  const loc = v.eventLocationName;
+  if (!isNullableString(tz) || !isNullableString(loc)) return false;
+  if (present(tz) !== present(loc) || (present(tz) && (!isId(tz) || !isId(loc)))) return false;
+  if (!(v.rescheduledFromPlanId === null || v.rescheduledFromPlanId === undefined || (isId(v.rescheduledFromPlanId) && v.rescheduledFromPlanId !== v.id))) return false;
+  return true;
+}
+
+const planWith = (v: unknown, status: PlanRecordStatus, id?: string): Json | null =>
+  isPlanRecord(v) && v.status === status && (id === undefined || v.id === id) ? v : null;
+
+/** POST /api/plans: the NEW plan, UPCOMING. */
+export const acceptSavedPlan: PlanRecordAccept<Json> = (body) => planWith(body, 'UPCOMING');
+
+/** POST /api/plans/:id/log: { plan: LOGGED (this id), habitLog } with plan.habitLogId === habitLog.id. */
+export function acceptLoggedPlan(planId: string): PlanRecordAccept<Json> {
+  return (body) => {
+    if (!isObject(body)) return null;
+    const plan = planWith(body.plan, 'LOGGED', planId);
+    const log = body.habitLog;
+    if (!plan || !isObject(log) || !isId(log.id) || plan.habitLogId !== log.id) return null;
+    return plan;
+  };
+}
+
+/** POST /api/plans/:id/skip: { plan: SKIPPED (this id) }. */
+export function acceptSkippedPlan(planId: string): PlanRecordAccept<Json> {
+  return (body) => (isObject(body) ? planWith(body.plan, 'SKIPPED', planId) : null);
+}
+
+/** DELETE /api/plans/:id: 200 with the CANCELLED plan (this id), or a bodyless 204 (permanently removed). */
+export function acceptRemovedPlan(planId: string): PlanRecordAccept<'CANCELLED' | 'REMOVED'> {
+  return (body, status) => (status === 204 ? 'REMOVED' : status === 200 && planWith(body, 'CANCELLED', planId) ? 'CANCELLED' : null);
+}
+
+/** POST /api/plans/:id/move: { from: MOVED (this id), plan: UPCOMING successor whose rescheduledFromPlanId is this id }. */
+export function acceptMovedPlan(planId: string): PlanRecordAccept<{ from: Json; plan: Json }> {
+  return (body) => {
+    if (!isObject(body)) return null;
+    const from = planWith(body.from, 'MOVED', planId);
+    const plan = planWith(body.plan, 'UPCOMING');
+    if (!from || !plan || plan.id === planId || plan.rescheduledFromPlanId !== planId) return null;
+    return { from, plan };
+  };
+}
+
+// ---------------------------------------------------------------- user-facing outcome
+
+/** A Plan write that did not end in a shown success. `stale` delivers nothing. */
+export class PlanWriteOutcomeError extends Error {
+  constructor(readonly outcome: 'not_dispatched' | 'unconfirmed' | 'stale' | 'confirmed_not_shown' | 'rejected', message: string, readonly code: string | null = null, readonly status: number | null = null) {
+    super(message);
+    this.name = 'PlanWriteOutcomeError';
+  }
+}
+
+export const PLAN_CONFIRMED_NOT_SHOWN = 'Done. You were signed out before Aura could show the update.';
+
+/** Copy for a non-success outcome, or null when nothing may be shown (stale). Never calls an unconfirmed write failed. */
+export function planWriteMessage(kind: Exclude<PlanWriteResult<unknown>['kind'], 'success'>, action: string, rejected: string): string | null {
+  if (kind === 'stale') return null;
+  if (kind === 'not_dispatched') return `Not sent: you were signed out, so nothing was ${action}.`;
+  if (kind === 'unconfirmed') return `Aura couldn't confirm whether this was ${action}. Check before trying again.`;
+  if (kind === 'confirmed_not_shown') return PLAN_CONFIRMED_NOT_SHOWN;
+  return rejected;
+}
+
+/** The message for an error thrown by saveUpcomingPlanFromCandidate (or anything else a save caller catches). */
+export function planSaveErrorMessage(err: unknown, rejected: string): string | null {
+  // An attested rejection keeps the caller's own copy (its pre-existing wording); the others never claim failure.
+  if (err instanceof PlanWriteOutcomeError) return planWriteMessage(err.outcome, 'saved', rejected);
+  if (isNotDispatchedError(err)) return planWriteMessage('not_dispatched', 'saved', rejected);
+  if (isSessionFencedError(err)) return null;
+  return rejected; // a pre-save step (e.g. the CHECK re-resolve) failed: nothing was sent to POST /api/plans
+}

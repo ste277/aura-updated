@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../../../lib/session';
 import { parseJsonObject } from '../../../../../lib/request';
 import { movePlannedActivity, MovePlanError, type MovePlanErrorCode } from '../../../../../lib/planMove';
+import { markNotApplied } from '../../../../../lib/writeOutcomeContract';
 
 const STATUS_BY_CODE: Record<MovePlanErrorCode, number> = {
   NOT_FOUND: 404,
@@ -25,19 +26,22 @@ const STATUS_BY_CODE: Record<MovePlanErrorCode, number> = {
 export async function POST(req: NextRequest, { params }: { params: { planId: string } }) {
   const session = await getSessionFromRequest(req);
   if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
+  if (!session) return markNotApplied(NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }));
 
   const body = await parseJsonObject(req);
   const raw = body?.newStartAt;
   const newStartAt = typeof raw === 'string' ? new Date(raw) : null;
   if (!newStartAt || !Number.isFinite(newStartAt.getTime())) {
-    return NextResponse.json({ error: 'newStartAt must be a valid ISO instant.', code: 'INVALID_DESTINATION' }, { status: 400 });
+    return markNotApplied(NextResponse.json({ error: 'newStartAt must be a valid ISO instant.', code: 'INVALID_DESTINATION' }, { status: 400 }));
   }
 
   try {
     const { from, to } = await movePlannedActivity(session.userId, params.planId, { newStartAt });
     return NextResponse.json({ from, plan: to });
   } catch (err) {
+    // AURA-PLAN-WRITE-01 -- NOT attested yet: movePlannedActivity's catch swallows a failed ROLLBACK, so a
+    // MovePlanError can follow an unestablished rollback. Attestation waits for the AUTH-owned transaction
+    // mechanism (TransactionRollbackError, AUTH #407 correction); until then the client reads it as UNCONFIRMED.
     if (err instanceof MovePlanError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: STATUS_BY_CODE[err.code] });
     }

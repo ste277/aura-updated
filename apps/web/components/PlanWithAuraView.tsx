@@ -1,5 +1,6 @@
 'use client';
-import { classifyFetchWrite, useSessionFetch, useSessionOperation, useSessionState, writeOutcomeMessage } from '../lib/sessionOperation';
+import { useSessionFetch, useSessionOperation, useSessionState, writeOutcomeMessage } from '../lib/sessionOperation';
+import { acceptLoggedPlan, acceptMovedPlan, acceptRemovedPlan, acceptSavedPlan, acceptSkippedPlan, isPlanRecord, PLAN_CONFIRMED_NOT_SHOWN, planWriteMessage, PlanWriteOutcomeError, sendPlanWrite, type PlanWriteResult } from '../lib/planWriteOutcome';
 import { ambientApiFetch, isNotDispatchedError } from '../lib/apiTransport';
 
 import { describeFindATimePreferenceHint } from '../lib/preferenceLinks';
@@ -392,8 +393,6 @@ function skipAllUnresolvedText(n: { succeeded: number; failed: number; unconfirm
   return parts.join(' ');
 }
 
-/** I2-R9: a confirmed Plan write whose body could not be shown because the session ended. */
-const PLAN_CONFIRMED_NOT_SHOWN = 'Done. You were signed out before Aura could show the update.';
 
 export async function saveUpcomingPlanFromCandidate(candidate: TimingCandidate, durationMinutes: number, options: SaveUpcomingPlanOptions = {}): Promise<UpcomingPlan> {
   // AURA-ANDROID-REL-04 IR-01 (R2) -- bound before any await: the account
@@ -406,7 +405,7 @@ export async function saveUpcomingPlanFromCandidate(candidate: TimingCandidate, 
   const { sharedWithName, guestConversionToken, clientRequestId, eventLocation, activityId, overlapPolicy } = options;
   const send = (input: string, init: RequestInit) => (options.fetchImpl ? options.fetchImpl(input, init) : boundFetch(binding!, input, init));
   const plan = planPayloadFromCandidate(candidate, durationMinutes, sharedWithName, eventLocation);
-  const res = await send('/api/plans', {
+  const outcome = await sendPlanWrite(send, '/api/plans', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -431,18 +430,16 @@ export async function saveUpcomingPlanFromCandidate(candidate: TimingCandidate, 
       ...(eventLocation ? { eventLocation } : {}),
       ...(overlapPolicy ? { overlapPolicy } : {}),
     }),
-  });
-  if (!res.ok) {
-    // AURA-HPG5-V2-I2 (R1-05) -- a refused REJECT_ACTIVE_OVERLAP save is a
-    // typed, overridable conflict (nothing was written), not a generic
-    // failure. Every other non-2xx keeps the exact previous behaviour.
-    if (res.status === 409) {
-      const body = await res.json().catch(() => null);
-      if (isPlanOverlapResponse(body)) throw new PlanOverlapSaveError(parsePlanOverlapConflict(body), plan, binding);
-    }
-    throw new Error('Unable to save plan.');
+  }, acceptSavedPlan);
+  if (outcome.kind === 'success') return mapPlanRow(outcome.value as PlanApiRow);
+  if (outcome.kind === 'rejected') {
+    // AURA-HPG5-V2-I2 (R1-05) -- a refused REJECT_ACTIVE_OVERLAP save is a typed, overridable conflict.
+    // AURA-PLAN-WRITE-01 -- only when the route ATTESTED that nothing was written.
+    if (outcome.status === 409 && isPlanOverlapResponse(outcome.body)) throw new PlanOverlapSaveError(parsePlanOverlapConflict(outcome.body), plan, binding);
+    throw new PlanWriteOutcomeError('rejected', outcome.error ?? 'Unable to save plan.', outcome.code, outcome.status);
   }
-  return mapPlanRow(await res.json());
+  // Never sent / unconfirmed / stale / done-but-not-shown: never "not saved", never retried here.
+  throw new PlanWriteOutcomeError(outcome.kind, planWriteMessage(outcome.kind, 'saved', '') ?? 'Unable to save plan.');
 }
 
 /** AURA-HPG5-V2-I2 (R1-05) -- thrown by saveUpcomingPlanFromCandidate for a
@@ -1030,25 +1027,36 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // instant. See AURA_DR4_F_RESCHEDULING_AUDIT.md for the full audit this
   // fixes (goal association silently lost; activity title silently
   // renamed via the search's own catalog match).
+  // AURA-PLAN-WRITE-01 -- read-only reconciliation after an UNCONFIRMED Plan write: one GET /api/plans through
+  // THIS view's originating operation (apiFetch; it never re-acquires a newer session), applied through the
+  // session-guarded setter. It replaces the list only with a complete, valid answer; any failure keeps the list
+  // and the unconfirmed message exactly as they are, and never touches the search, results or selections.
+  const reconcilePlans = async (): Promise<boolean> => {
+    try {
+      const res = await apiFetch('/api/plans');
+      if (!res.ok) return false;
+      const rows = await res.json();
+      if (!Array.isArray(rows) || !rows.every(isPlanRecord)) return false;
+      setSavedPlans((rows as PlanApiRow[]).map((row) => mapPlanRow(row, timezone)));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const handleReschedulePlanViaMove = async (replacedPlanId: string, newStartAt: string): Promise<UpcomingPlan> => {
-    const res = await apiFetch(`/api/plans/${replacedPlanId}/move`, {
+    const outcome = await sendPlanWrite(apiFetch, `/api/plans/${replacedPlanId}/move`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ newStartAt }),
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => null);
-      // HPG3-A3b -- Move's own route (apps/web/app/api/plans/[planId]/move/route.ts)
-      // already returns `{error, code}`; 3 of its codes (CAPACITY_EXCEEDED,
-      // DAILY_CAPACITY_EXCEEDED, DAILY_ATTRIBUTION_UNRESOLVED) are the EXACT
-      // same strings schedulingEligibilityError.ts reuses, so the SAME typed
-      // presentation applies here too -- carried through as a PlanActionError
-      // rather than a plain Error so the catch below can distinguish it
-      // without re-parsing the response body a second time.
-      throw new PlanActionError((body && typeof body.error === 'string' && body.error) || 'Unable to reschedule this activity.', typeof body?.code === 'string' ? body.code : undefined);
+    }, acceptMovedPlan(replacedPlanId));
+    if (outcome.kind === 'rejected') {
+      // HPG3-A3b -- Move's own route returns `{error, code}`; 3 of its codes are the scheduling-eligibility
+      // codes, carried as a PlanActionError. AURA-PLAN-WRITE-01 -- only for an ATTESTED rejection.
+      throw new PlanActionError(outcome.error || 'Unable to reschedule this activity.', outcome.code ?? undefined);
     }
-    const body = await res.json();
-    const saved = mapPlanRow(body.plan, timezone);
+    if (outcome.kind !== 'success') throw new PlanWriteOutcomeError(outcome.kind, planWriteMessage(outcome.kind, 'rescheduled', '') ?? '');
+    const saved = mapPlanRow(outcome.value.plan as PlanApiRow, timezone);
     setSavedPlans((plans) => [
       saved,
       ...plans.filter((item) => item.id !== saved.id && item.id !== replacedPlanId),
@@ -1088,16 +1096,19 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
         // existing message text via the plain `error` state, unchanged.
         if (err instanceof PlanActionError && isKnownSchedulingEligibilityCode(err.code)) {
           setSchedulingConflict(presentSchedulingEligibilityError(err.code));
+        } else if (err instanceof PlanWriteOutcomeError) {
+          // AURA-PLAN-WRITE-01: never sent / unconfirmed / stale -- never a definite failure, never retried.
+          if (err.message) setError(err.message);
+          if (err.outcome === 'unconfirmed') void reconcilePlans();
         } else {
-          // I2-R9: never sent / sent but unconfirmed are not definite failures.
-          setError(isNotDispatchedError(err) ? writeOutcomeMessage('not_dispatched', 'rescheduled', '') : !(err instanceof PlanActionError) ? writeOutcomeMessage('unconfirmed', 'rescheduled', '') : err.message || 'Unable to reschedule this activity. Please check your connection and try again.');
+          setError(err instanceof PlanActionError ? err.message || 'Unable to reschedule this activity. Please check your connection and try again.' : writeOutcomeMessage('unconfirmed', 'rescheduled', ''));
         }
         triggerHaptic('warning');
         throw err instanceof Error ? err : new Error('Unable to reschedule plan.');
       }
     }
     try {
-      const res = await apiFetch('/api/plans', {
+      const outcome = await sendPlanWrite(apiFetch, '/api/plans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1136,24 +1147,19 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
           // save omits the field (manual-overlap contract unchanged).
           ...(options?.overlapPolicy ? { overlapPolicy: options.overlapPolicy } : {}),
         }),
-      });
-      if (!res.ok) {
-        // HPG3-A3b -- POST /api/plans already returns `{error, code}` for
-        // every rejection (schedulingEligibilityError.ts, HPG3-A3a); this
-        // was previously discarded entirely (the body was never even
-        // read), so EVERY failure -- including the pre-A3a "goal no
-        // longer active"/"not available to link" cases -- showed the
-        // exact same generic text. Reading it now is a strict
-        // improvement, not a changed success flow.
-        const body = await res.json().catch(() => null);
-        if (res.status === 409 && isPlanOverlapResponse(body)) {
-          throw new PlanOverlapActionError((body && typeof body.error === 'string' && body.error) || 'That time overlaps another plan.', parsePlanOverlapConflict(body), selectedGoalActivityId ?? null, binding);
+      }, acceptSavedPlan);
+      if (outcome.kind === 'rejected') {
+        // HPG3-A3b -- POST /api/plans returns `{error, code}` for every rejection. AURA-PLAN-WRITE-01 -- a
+        // definite rejection ONLY when the route attested nothing was written.
+        if (outcome.status === 409 && isPlanOverlapResponse(outcome.body)) {
+          throw new PlanOverlapActionError(outcome.error || 'That time overlaps another plan.', parsePlanOverlapConflict(outcome.body), selectedGoalActivityId ?? null, binding);
         }
-        throw new PlanActionError((body && typeof body.error === 'string' && body.error) || 'Unable to save plan.', typeof body?.code === 'string' ? body.code : undefined);
+        throw new PlanActionError(outcome.error || 'Unable to save plan.', outcome.code ?? undefined);
       }
-      const row = await res.json();
+      if (outcome.kind !== 'success') throw new PlanWriteOutcomeError(outcome.kind, planWriteMessage(outcome.kind, 'saved', '') ?? '');
+      const row = outcome.value;
       setPlanOverlap(null);
-      const saved = mapPlanRow(row, timezone);
+      const saved = mapPlanRow(row as PlanApiRow, timezone);
       setSavedPlans((plans) => [saved, ...plans.filter((item) => item.id !== saved.id)]);
       setExpandedPlanId(saved.id);
       setShowAllPlans(true);
@@ -1184,6 +1190,11 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       }
       if (err instanceof PlanActionError && isKnownSchedulingEligibilityCode(err.code)) {
         setSchedulingConflict(presentSchedulingEligibilityError(err.code));
+      } else if (err instanceof PlanWriteOutcomeError) {
+        // AURA-PLAN-WRITE-01: not sent / unconfirmed / stale (stale shows nothing). The search, its results and
+        // any Goal / person selection are kept; nothing is retried. Unconfirmed: a read-only list reconciliation.
+        if (err.message) setError(err.message);
+        if (err.outcome === 'unconfirmed') void reconcilePlans();
       } else if (isNotDispatchedError(err)) {
         // I2-R9: never sent -> definitely not saved.
         setError(writeOutcomeMessage('not_dispatched', 'saved', ''));
@@ -1266,25 +1277,25 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  /** AURA-PLAN-WRITE-01 -- a non-success single-plan write: message (none when stale) and, when unconfirmed, a read-only reconciliation. */
+  const reportPlanWrite = (outcome: Exclude<PlanWriteResult<unknown>, { kind: 'success' }>, action: string, rejected: string) => {
+    const message = planWriteMessage(outcome.kind, action, outcome.kind === 'rejected' ? outcome.error || rejected : rejected);
+    if (message) setError(message);
+    if (outcome.kind !== 'stale' && outcome.kind !== 'confirmed_not_shown') triggerHaptic('warning');
+    if (outcome.kind === 'unconfirmed') void reconcilePlans();
+  };
+
   const handleLogPlan = async (plan: UpcomingPlan) => {
     if (planActionStates[plan.id] || plan.status === 'LOGGED' || plan.status === 'CANCELLED' || plan.status === 'SKIPPED' || plan.status === 'MOVED') return;
     setPlanActionStates((states) => ({ ...states, [plan.id]: 'LOGGING' }));
     try {
       // I2-R9 (39280): never sent / sent but unconfirmed / confirmed -- never collapsed into one failure.
-      const outcome = await classifyFetchWrite(apiFetch, `/api/plans/${plan.id}/log`, { method: 'POST' });
-      if (outcome.kind !== 'confirmed_success') {
-        setError(writeOutcomeMessage(outcome.kind, 'logged', 'Unable to log this activity. Please check your connection and try again.'));
-        triggerHaptic('warning');
+      const outcome = await sendPlanWrite(apiFetch, `/api/plans/${plan.id}/log`, { method: 'POST' }, acceptLoggedPlan(plan.id));
+      if (outcome.kind !== 'success') {
+        reportPlanWrite(outcome, 'logged', 'Unable to log this activity.');
         return;
       }
-      let result: any;
-      try {
-        result = await outcome.response.json();
-      } catch {
-        setError(PLAN_CONFIRMED_NOT_SHOWN);
-        return;
-      }
-      const updated = mapPlanRow(result.plan, timezone);
+      const updated = mapPlanRow(outcome.value as PlanApiRow, timezone);
       setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
       setExpandedPlanId(plan.id);
       onPlanLogged?.();
@@ -1302,7 +1313,9 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       // completion state now comes exclusively from the server's own
       // response above; a failure surfaces as a real, visible error
       // instead of a false success.
-      setError('Unable to log this activity. Please check your connection and try again.');
+      // AURA-PLAN-WRITE-01: sendPlanWrite never throws for a request outcome; reaching here is local, after the
+      // request -- so the write itself is not confirmed either way.
+      setError(writeOutcomeMessage('unconfirmed', 'logged', ''));
       triggerHaptic('warning');
     } finally {
       setPlanActionStates((states) => {
@@ -1321,11 +1334,12 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       // Server decides cancel vs. permanent removal from the plan's own
       // status -- UPCOMING gets cancelled, LOGGED/CANCELLED gets removed
       // for good (see app/api/plans/[planId]/route.ts).
-      const outcome = await classifyFetchWrite(apiFetch, `/api/plans/${plan.id}`, { method: 'DELETE' });
-      if (outcome.kind !== 'confirmed_success') {
-        // I2-R9: a removal that was sent but not confirmed is NOT reported as failed (it may have happened).
-        if (outcome.kind !== 'confirmed_failure') setError(writeOutcomeMessage(outcome.kind, 'removed', ''));
-        throw new Error('Unable to remove plan.');
+      const outcome = await sendPlanWrite(apiFetch, `/api/plans/${plan.id}`, { method: 'DELETE' }, acceptRemovedPlan(plan.id));
+      if (outcome.kind !== 'success') {
+        // AURA-PLAN-WRITE-01: an unconfirmed removal is never reported as failed (it may have happened) and is
+        // reconciled read-only; an attested rejection says so.
+        reportPlanWrite(outcome, 'removed', 'Unable to remove this plan.');
+        return;
       }
       setSavedPlans((plans) => plans.filter((item) => item.id !== plan.id));
       setExpandedPlanId(null);
@@ -1356,25 +1370,17 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (planActionStates[plan.id]) return;
     setPlanActionStates((states) => ({ ...states, [plan.id]: 'SKIPPING' }));
     try {
-      const outcome = await classifyFetchWrite(apiFetch, `/api/plans/${plan.id}/skip`, { method: 'POST' });
-      if (outcome.kind !== 'confirmed_success') {
-        setError(writeOutcomeMessage(outcome.kind, 'skipped', 'Unable to skip this activity. Please check your connection and try again.'));
-        triggerHaptic('warning');
+      const outcome = await sendPlanWrite(apiFetch, `/api/plans/${plan.id}/skip`, { method: 'POST' }, acceptSkippedPlan(plan.id));
+      if (outcome.kind !== 'success') {
+        reportPlanWrite(outcome, 'skipped', 'Unable to skip this activity.');
         return;
       }
-      let result: any;
-      try {
-        result = await outcome.response.json();
-      } catch {
-        setError(PLAN_CONFIRMED_NOT_SHOWN);
-        return;
-      }
-      const updated = mapPlanRow(result.plan, timezone);
+      const updated = mapPlanRow(outcome.value as PlanApiRow, timezone);
       setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
       onPlanLogged?.();
       triggerHaptic('success');
     } catch {
-      setError('Unable to skip this activity. Please check your connection and try again.');
+      setError(writeOutcomeMessage('unconfirmed', 'skipped', ''));
       triggerHaptic('warning');
     } finally {
       setPlanActionStates((states) => {
@@ -1406,20 +1412,19 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
         setPlanActionStates((states) => ({ ...states, [plan.id]: 'SKIPPING' }));
         try {
           // I2-R9: each item's outcome stays classified; an unconfirmed skip is never a definite failure.
-          const outcome = await classifyFetchWrite(apiFetch, `/api/plans/${plan.id}/skip`, { method: 'POST' });
+          const outcome = await sendPlanWrite(apiFetch, `/api/plans/${plan.id}/skip`, { method: 'POST' }, acceptSkippedPlan(plan.id));
           if (outcome.kind === 'not_dispatched') return 'NOT_SENT';
-          if (outcome.kind === 'unconfirmed') return 'UNCONFIRMED';
-          if (outcome.kind === 'confirmed_failure') return 'FAILED';
-          try {
-            const result = await outcome.response.json();
-            const updated = mapPlanRow(result.plan, timezone);
+          // AURA-PLAN-WRITE-01: only an attested rejection is FAILED; stale counts as unconfirmed (never failed).
+          if (outcome.kind === 'rejected') return 'FAILED';
+          if (outcome.kind === 'unconfirmed' || outcome.kind === 'stale') return 'UNCONFIRMED';
+          if (outcome.kind === 'success') {
+            const updated = mapPlanRow(outcome.value as PlanApiRow, timezone);
             setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
-          } catch {
-            // Confirmed by the server; only its presentation was withheld.
           }
+          // confirmed_not_shown: confirmed by the server; only its presentation was withheld.
           return 'SKIPPED';
         } catch {
-          return 'FAILED';
+          return 'UNCONFIRMED';
         } finally {
           setPlanActionStates((states) => {
             const next = { ...states };
@@ -1437,6 +1442,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     const { succeeded } = summary;
     setSkipAllMissedNotice(summary);
     if (succeeded > 0) onPlanLogged?.();
+    if (summary.unconfirmed) void reconcilePlans();
   };
 
   const handleFindTime = async () => {

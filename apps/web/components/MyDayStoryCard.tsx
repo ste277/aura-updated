@@ -10,6 +10,7 @@ import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/pers
 import type { TimingCandidate } from '../../../packages/recommendation/src/timingSearch';
 import type { EverydaySharedCandidate } from '../../../packages/recommendation/src/everydayTimingFit';
 import { RESULT_LABEL_TEXT, EVERYDAY_SHARED_RATING_TEXT, saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
+import { planSaveErrorMessage } from '../lib/planWriteOutcome';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { RELATIONSHIP_ICON, SavedPersonRow } from './PeopleView';
@@ -313,7 +314,7 @@ export function MyDayStoryCard({
         setOverlap({ candidate: target, conflict: err.conflict, proposed: { title: err.proposed.title, plannedStartAt: err.proposed.plannedStartAt, plannedEndAt: err.proposed.plannedEndAt }, binding: err.binding });
         setPhase('CONFLICT');
       } else {
-        setError('Could not add this to your day. Try again.');
+        setError(planSaveErrorMessage(err, 'Could not add this to your day. Try again.') ?? '');
         setPhase(overlap ? 'CONFLICT' : 'RESULT');
       }
     } finally {

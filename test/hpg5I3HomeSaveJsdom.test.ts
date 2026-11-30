@@ -12,6 +12,7 @@
  * fetch is a scripted router (no network); CHECK candidates come from the
  * REAL runTimingSearch. Server behaviour: hpg5I3HomeSaveDb.test.ts.
  */
+import { attested } from './planRecordFixtures';
 import { React, mount, click, flush, act } from './jsdomReactHarness';
 import { runTimingSearch, type TimingSearchRequest } from '../packages/recommendation/src/timingSearch';
 import { resolveTzOffsetMinutes, getDatePartsInTimezone, getMinuteOfDayInTimezone } from '../apps/web/lib/timezone';
@@ -113,7 +114,7 @@ async function homeTimeline() {
   const hasSpotlight = planButtons().length >= 2;
 
   // ---- 1. refused from the TIMELINE row ----
-  postQueue.push(() => json(409, conflictBody('Dentist', OPP_START, OPP_END)));
+  postQueue.push(() => attested(409, conflictBody('Dentist', OPP_START, OPP_END)));
   const tlBtn = timelinePlan();
   await click(tlBtn);
   await settle();
@@ -140,7 +141,7 @@ async function homeTimeline() {
   check('HT Choose another time opens Plan prefilled with the activity and writes nothing', !panel() && posts.length === 1 && planClicks.length === 1 && planClicks[0][0] === 'Meditation' && planClicks[0][1] === 'meditation');
 
   // ---- 3. refuse again, Save anyway with a same-tick double click ----
-  postQueue.push(() => json(409, conflictBody('Dentist', OPP_START, OPP_END)));
+  postQueue.push(() => attested(409, conflictBody('Dentist', OPP_START, OPP_END)));
   await click(timelinePlan());
   await settle();
   const refused2 = posts[posts.length - 1];
@@ -159,7 +160,7 @@ async function homeTimeline() {
   // ---- 4. same-tick double click on Plan -> one CHECK, one POST ----
   const checksBefore = checks.length;
   const postsBefore = posts.length;
-  postQueue.push(() => json(409, conflictBody('Dentist', OPP_START, OPP_END)));
+  postQueue.push(() => attested(409, conflictBody('Dentist', OPP_START, OPP_END)));
   await clickTwiceSameTick(timelinePlan());
   await settle();
   check('HT same-tick double click on Plan runs one CHECK and one POST', checks.length === checksBefore + 1 && posts.length === postsBefore + 1);
@@ -177,7 +178,7 @@ async function homeTimeline() {
 
   // ---- 6. refused from the Right Now SPOTLIGHT: panel beside the spotlight ----
   if (hasSpotlight) {
-    postQueue.push(() => json(409, conflictBody('Dentist', OPP_START, OPP_END)));
+    postQueue.push(() => attested(409, conflictBody('Dentist', OPP_START, OPP_END)));
     const spot = planButtons()[0];
     await click(spot);
     await settle();
@@ -193,7 +194,7 @@ async function homeTimeline() {
   // Now spotlight; a timeline-row failure shows no inline text -- unchanged
   // by I3 and recorded as a finding, not fixed here.)
   const p7 = posts.length;
-  postQueue.push(() => json(500, { error: 'boom' }));
+  postQueue.push(() => attested(400, { error: 'boom' })); // AURA-PLAN-WRITE-01: a definite failure is attested
   await click(timelinePlan());
   await settle();
   check('HT a non-overlap failure takes the generic path: one POST, no conflict panel, Plan re-enabled', posts.length === p7 + 1 && !panel() && timelinePlan() && !(timelinePlan() as HTMLButtonElement).disabled);
@@ -208,7 +209,7 @@ async function homeTimeline() {
   await settle();
   const plans2 = byText(root2, 'button', 'Plan');
   check('HT spotlight setup: the active opportunity has a Right Now Plan button and a timeline Plan button', plans2.length >= 2);
-  postQueue.push(() => json(409, conflictBody('Dentist', curStart, curEnd)));
+  postQueue.push(() => attested(409, conflictBody('Dentist', curStart, curEnd)));
   const spot = plans2[0];
   await click(spot);
   await settle();
@@ -226,17 +227,23 @@ async function homeTimeline() {
   // belongs in the timeline row.
   const rowContainer = byText(root2, 'button', 'Plan')[0].parentElement as HTMLElement;
   await click(rowContainer);
-  postQueue.push(() => json(409, conflictBody('Dentist', curStart, curEnd)));
+  postQueue.push(() => attested(409, conflictBody('Dentist', curStart, curEnd)));
   await click(byText(root2, 'button', 'Plan')[byText(root2, 'button', 'Plan').length - 1]);
   await settle();
   check('HT RV-1: after a non-Plan click in the Right Now row, a timeline tap shows its panel in the timeline row', !!root2.querySelector('#home-overlap-timeline-heading') && !root2.querySelector('#home-overlap-spotlight-heading'));
   await click(byText(root2.querySelector('[data-testid="home-overlap-conflict"]')!, 'button', 'Choose another time')[0]);
   await settle();
   const p8 = posts.length;
-  postQueue.push(() => json(500, { error: 'boom' }));
+  // AURA-PLAN-WRITE-01: a definite non-overlap failure is an ATTESTED rejection.
+  postQueue.push(() => attested(400, { error: 'boom' }));
   await click(byText(root2, 'button', 'Plan')[0]);
   await settle();
-  check('HT spotlight non-overlap failure still shows the existing "Could not plan this" text, no panel', posts.length === p8 + 1 && !root2.querySelector('[data-testid="home-overlap-conflict"]') && byTextIncludes(root2, 'div', 'Could not plan this').length >= 1);
+  check('HT spotlight non-overlap failure (attested) still shows the existing "Could not plan this" text, no panel', posts.length === p8 + 1 && !root2.querySelector('[data-testid="home-overlap-conflict"]') && byTextIncludes(root2, 'div', 'Could not plan this').length >= 1);
+  const p9 = posts.length;
+  postQueue.push(() => json(502, { error: 'Bad gateway' }));
+  await click(byText(root2, 'button', 'Plan')[0]);
+  await settle();
+  check('HT spotlight unattested 502: "couldn\'t confirm", never "Could not plan this", no panel, exactly one POST (no automatic retry)', posts.length === p9 + 1 && !root2.querySelector('[data-testid="home-overlap-conflict"]') && byTextIncludes(root2, 'div', "couldn't confirm whether this was saved").length >= 1 && byTextIncludes(root2, 'div', 'Could not plan this').length === 0);
   await h2.unmount();
 }
 
@@ -260,7 +267,7 @@ async function dayBuilder() {
   const postsStart = posts.length;
 
   // ---- 1. refused Add ----
-  postQueue.push(() => json(409, conflictBody('Team call', found[0].start, found[0].end)));
+  postQueue.push(() => attested(409, conflictBody('Team call', found[0].start, found[0].end)));
   await click(addBtn());
   await settle();
   const refused = posts[postsStart];
@@ -281,7 +288,7 @@ async function dayBuilder() {
   check('DB Choose another time closes the panel, writes nothing, focuses the time chips', !panel() && posts.length === postsStart + 1 && (document.activeElement as HTMLElement | null)?.closest?.('[data-slot-group="sugg-1"]') !== null && (document.activeElement as HTMLElement | null)?.tagName === 'BUTTON');
 
   // ---- 3. stale: selecting another chip clears a pending conflict ----
-  postQueue.push(() => json(409, conflictBody('Team call', found[0].start, found[0].end)));
+  postQueue.push(() => attested(409, conflictBody('Team call', found[0].start, found[0].end)));
   await click(addBtn());
   await settle();
   check('DB stale setup: conflict visible', !!panel());
@@ -291,7 +298,7 @@ async function dayBuilder() {
   check('DB selecting a different time chip clears the pending conflict (no override for an old slot)', !panel());
 
   // ---- 4. refuse the second chip, then Save anyway (same-tick double click) ----
-  postQueue.push(() => json(409, conflictBody('Team call', found[1].start, found[1].end)));
+  postQueue.push(() => attested(409, conflictBody('Team call', found[1].start, found[1].end)));
   await click(addBtn());
   await settle();
   const refused2 = posts[posts.length - 1];
@@ -314,7 +321,7 @@ async function dayBuilder() {
   await settle();
   const root2 = h2.container;
   const p0 = posts.length;
-  postQueue.push(() => json(500, { error: 'boom' }));
+  postQueue.push(() => attested(400, { error: 'boom' })); // AURA-PLAN-WRITE-01: a definite failure is attested
   holdNextPost = true;
   await clickTwiceSameTick(byText(root2, 'button', '+ Add')[0]);
   await settle();
