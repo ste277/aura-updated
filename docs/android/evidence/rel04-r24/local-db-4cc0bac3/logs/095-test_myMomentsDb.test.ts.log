@@ -1,0 +1,57 @@
+$ npx ts-node test/myMomentsDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run AURA-MG-03-I1 Moments DB test env={}
+OK   0a. 7 FKs: owner and moment links CASCADE; person and group links NO ACTION (app unlinks, history kept)
+OK   0b. every cross-table link is composite (x, ownerUserId)
+OK   0c. 0060 recorded as applied
+OK   1a. on: POST creates (201); title normalized; description keeps one blank line; duplicates collapse (Ravi once); both groups kept as context
+OK   1b. response is allow-listed: no ownerUserId anywhere; participants carry {id, personId, name, removed}
+OK   1c. Groups off: every Moments route -> 404 {error:"Not found."}, header disabled, no Moment data
+OK   1c. My People off: every Moments route -> 404 {error:"Not found."}, header disabled, no Moment data
+OK   1c. both off: every Moments route -> 404 {error:"Not found."}, header disabled, no Moment data
+OK   1d. switching back on: the Moment is unchanged and nothing was written while off
+OK   2a. FROZEN: shrinking Family afterwards does not change the saved Moment
+OK   2b. PATCH edits title and clears description and activity; participants untouched
+OK   2c. an unchanged PATCH writes nothing (updatedAt kept)
+OK   2d. explicit participant update replaces the list (Amma, Priya) and groups (Friends) with fresh snapshots
+OK   2e. a later rename of Priya does not rewrite the frozen name
+OK   3a. deleting Ravi keeps him in the Moment as history (name kept, removed: true, personId null)
+OK   3b. deleting Friends keeps it as history on both Moments (name kept, removed: true)
+OK   3c. an explicit update can KEEP history (Ravi, Friends) while changing live people
+OK   3d. ...or DROP it by not listing it
+OK   3e. keepRemovedIds naming anything but this Moment's history -> 400, nothing changed
+OK   3f. deleting a Moment removes its rows only; people and groups untouched
+OK   4a. another owner's Moment, an unknown id and a malformed id all -> 404 "Moment not found."
+OK   4b. another account's person or group -> 400 and nothing created or changed
+OK   4c. SQL refuses cross-account links whichever ownerUserId the writer claims, and a duplicate person in one Moment
+OK   4d. malformed / invalid bodies -> 400 (empty key, NUL id, invisible title, no people, ceremonial activity, bidi description, too long, 101 people, unknown PATCH field, empty PATCH, empty PUT) and nothing changed
+OK   5a. export: moments [{title, description, activityId, groups: [name], people: [name]}] with history names, no ids / owner / timestamps
+OK   5b. PLANNED_MOMENT_CREATED: counts and activityId only, no title / names
+OK   6a. create-then-delete person: delete waits; create commits; the deletion then unlinks the participation and the name stays as history
+OK   6b. delete-person-then-create: create waits on the person, then 400 and NO Moment is created
+OK   6c. update-then-delete person: delete waits; update commits; Race C stays as history (unlinked)
+OK   6d. delete-person-then-update: update waits, then 400, Moment unchanged
+OK   6e. delete-group-then-create: create waits on the group, then 400 and no Moment
+OK   6f. create-then-delete group: delete waits; create commits; the group stays as history on the Moment
+OK   6g. delete-moment-then-update: update waits on the Moment, then 404, nothing left behind
+OK   6h. every observed write ran at READ COMMITTED
+OK   6i. after all races: no orphaned or dangling links anywhere
+OK   7a. 6 concurrent creates at 497 Moments: exactly 3 succeed, 3 get 409 at the 500 limit
+OK   8a. deleting the account removes every Moment, participant (incl. history snapshots) and group row
+OK   8b. all three Moments tables reference "User" directly with CASCADE (ACCOUNT-01 enumeration-compatible)
+OK   9a0. baseline export 200 with the stable Moment and its history snapshot
+OK   9a. exact witness: delete (200, detail then 404) after the export read -> export still 200, nothing thrown, stable Moment + history intact
+OK   9a2. the concurrently deleted Moment is exported WHOLE from the snapshot (title, group and people), never partial or null
+OK   9a3. the next export omits the deleted Moment and keeps the stable one
+OK   9b. deletion before the export read -> 200, deleted Moment absent, stable Moment intact
+OK   9c. export during an in-flight deletion: 200 without waiting on the deletion; Moment still whole (uncommitted)
+OK   9c2. once the deletion commits (200), the next export omits it; no orphans
+OK   9d. deletion after export: first export has it whole, the next omits it
+OK   9e. an unexpected database error in the Moments read fails the export (not a silent partial 200)
+OK   9f. toPlannedMomentsExportPayload throws on a malformed (null) row -- no silent suppression
+OK   9g. the other account's export contains none of this account's Moments
+OK   9h. export people / groups equal the detail view's snapshot names in the same order
+
+50 checks
+ALL MG-03 MOMENTS DB CHECKS PASSED
+
+# exit=0 signal=

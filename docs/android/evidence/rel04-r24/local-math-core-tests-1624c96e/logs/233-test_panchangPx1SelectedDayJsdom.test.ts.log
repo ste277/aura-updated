@@ -1,0 +1,54 @@
+$ npx ts-node --project tsconfig.jsdom-tests.json test/panchangPx1SelectedDayJsdom.test.ts
+# job=math-core-tests step=Run Panchang PX-1 Selected Day component test env={}
+OK   U1. shiftDateStr crosses month and year boundaries
+OK   U2. formatUntil same-day has no date suffix
+OK   U3. formatUntil overnight names the following date (PX-0 decision 5)
+OK   U4. formatUntil uses the location timezone, not the process timezone
+OK   U5. formatDayLength
+OK   S1. fetches the selected date and its month
+OK   S2. card rendered: header
+OK   S2. card rendered: limbs
+OK   S2. card rendered: sun-moon
+OK   S2. card rendered: favorable
+OK   S2. card rendered: caution
+OK   S2. card rendered: personal
+OK   S2. card rendered: plan
+OK   S3. header shows the profile location and states the noon/Lahiri basis
+OK   S4. five limbs + Paksha shown with the API values
+OK   S5. Sun & Moon card shows sunrise, sunset, daylight midpoint, day length, Surya and Chandra Rashi
+OK   S6. Makara Sankranti on 2027-01-14 is shown
+OK   S7. Muhurtham and caution cards show the existing five windows
+OK   S8. Kharmas (Sun in Dhanu at noon) is listed under periods in effect
+OK   S9. Your Personal Panchang: Janma Nakshatra, Tara Balam, Chandra Balam
+OK   W1. card titles: "Your Personal Panchang" and "Traditionally Suitable Activities" (old titles gone)
+OK   W2. explanation toggles read "Learn more" (never "What is this?")
+OK   W3. "Solar noon" is shown as "Daylight midpoint"
+OK   W4. Yamagandam spelled one way everywhere, including overlap warnings
+OK   W5. a less-supportive Tara reads "Traditionally less supportive"
+OK   S10. explanation toggle starts collapsed
+OK   S11. expanding shows explanations including the noon-basis note
+OK   S12. Brahma convention (fixed 96/48 min) is documented on screen
+OK   S13. Find a time on this day is offered for a future date
+OK   S14. generic Find a Time hands off the selected date with no activity
+OK   S15. (no Good-for category this day) chips absent, generic CTA still present
+OK   S16. Next day fetches the following date
+OK   S17. Previous day twice lands on the day before the start
+OK   S18. crossing a month boundary moves the month grid too
+OK   S19. Today returns to the current local date
+OK   G1. Good-for chips are tappable Find a Time buttons
+OK   G2. tapping a chip hands off that date and its catalog activity id
+OK   W6. overlap warning names "Yamagandam" (not the ranking label "Yama Gandam")
+OK   P1. past date: no Find a Time buttons, explanation shown
+OK   B1. no birth profile: invitation copy, no Tara/Chandra values
+OK   B2. Open Birth Profile calls back
+OK   D1. calendar extras null: the day still renders, extras say unavailable (nothing invented)
+OK   D2. day API error shows the API's safe message and no day cards
+OK   D3. navigation still works after an error
+OK   D4. month API error shows the generic month message; the day still renders
+OK   F1. Plan opens on Pick dates with start = end = the selected Panchang date
+OK   F2. a date-only hand-off (no activity, no person) still applies the dates
+
+47 checks
+ALL PX-1 SELECTED DAY JSDOM CHECKS PASSED
+
+# exit=0 signal=
