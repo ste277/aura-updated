@@ -75,7 +75,19 @@ async function route(method: string, url: string, body?: unknown): Promise<Respo
   if (path === '/api/cities/custom') return new Response('[]', { status: 200 });
   throw new Error(`unrouted ${method} ${url}`);
 }
-(global as any).fetch = async (url: string, init: any = {}) => route(init.method ?? 'GET', url, init.body ? JSON.parse(init.body) : undefined);
+// AURA-ANDROID-REL-04 (#392; AUTH #407 write-outcome contract): a write rejection is shown as the route's message
+// only when the route ATTESTS it (X-Aura-Write-Outcome: not-applied); until AUTH's route changes converge, these routes
+// do not attest, so the client reports it as UNCONFIRMED. The duplicate-name checks follow the route's own answer.
+let lastWriteAttested = false;
+(global as any).fetch = async (url: string, init: any = {}) => {
+  const res = await route(init.method ?? 'GET', url, init.body ? JSON.parse(init.body) : undefined);
+  if (String(init.method ?? 'GET').toUpperCase() !== 'GET') lastWriteAttested = res.headers?.get?.('X-Aura-Write-Outcome') === 'not-applied';
+  return res;
+};
+const DUPLICATE = /You already have a group with this name\./;
+const UNCONFIRMED = /Aura couldn't confirm whether this was saved\. Check before trying again\./;
+/** The duplicate rejection as the client must show it: the route's message when attested, otherwise UNCONFIRMED. */
+const duplicateShown = (t: string) => (lastWriteAttested ? DUPLICATE.test(t) : UNCONFIRMED.test(t) && !/Nothing was changed/.test(t));
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 25)); });
 const settle = async () => { for (let i = 0; i < 8; i++) await flush(); };
 const buttons = (root: HTMLElement) => Array.from(root.querySelectorAll('button')) as HTMLButtonElement[];
@@ -182,14 +194,14 @@ async function main() {
   await typeInto(root.querySelector('#group-name') as HTMLInputElement, 'CRICKET FRIENDS');
   requests.length = 0;
   await submit(form());
-  check('2f. a duplicate name (any case) shows "You already have a group with this name." and creates nothing', /You already have a group with this name\./.test(text(root)) && (await groupRows()).length === 1 && writes().length === 1);
+  check('2f. a duplicate name (any case) shows "You already have a group with this name." (attested; UNCONFIRMED until the routes attest) and creates nothing', duplicateShown(text(root)) && (await groupRows()).length === 1 && writes().length === 1);
   await typeInto(root.querySelector('#group-name') as HTMLInputElement, 'Σίγμα');
   await submit(form());
   await click(buttons(root).find((b) => b.getAttribute('aria-label') === 'Back')!); await settle();
   await click(btn(root, /^\+ New group$/)!); await settle();
   await typeInto(root.querySelector('#group-name') as HTMLInputElement, 'ςίγμα');
   await submit(form());
-  check('2g. Greek final-sigma variant of an existing name is reported as a duplicate (DB Unicode folding)', /You already have a group with this name\./.test(text(root)) && (await groupRows()).length === 2);
+  check('2g. Greek final-sigma variant of an existing name is reported as a duplicate (DB Unicode folding; attested, else UNCONFIRMED) and creates nothing', duplicateShown(text(root)) && (await groupRows()).length === 2);
   await click(btn(form(), /^Cancel$/)!); await settle();
   const listRows = Array.from(root.querySelectorAll('[data-testid="group-row"]')).map((e) => e.textContent ?? '');
   check('2h. Cancel returns to the Groups list: each group shows name, kind and member count', listRows.length === 2 && listRows.some((r) => /Cricket friends/.test(r) && /Friends · No one yet/.test(r)) && listRows.some((r) => /Σίγμα/.test(r) && /Other · No one yet/.test(r)), listRows);
@@ -251,7 +263,7 @@ async function main() {
   await click(btn(root, /^Edit$/)!); await settle();
   await typeInto(root.querySelector('#group-name') as HTMLInputElement, 'σίγμα');
   await submit(form());
-  check('4c. renaming onto another group\'s name (case variant) shows the duplicate message and changes nothing', /You already have a group with this name\./.test(text(root)) && (await groupRows()).find((g: any) => g.id === cricket.id).name === 'Weekend cricket');
+  check('4c. renaming onto another group\'s name (case variant) shows the duplicate message (attested, else UNCONFIRMED) and changes nothing', duplicateShown(text(root)) && (await groupRows()).find((g: any) => g.id === cricket.id).name === 'Weekend cricket');
   await click(btn(form(), /^Cancel$/)!); await settle();
 
   // ============ 5. delete with confirmation ============

@@ -10,8 +10,10 @@
  *
  * The routes set it only on responses returned before any write, or after the write's
  * transaction rolled back (validation 400, 401, 404, the 409 limits / name conflict, the
- * pre-write 503 session outage, the switched-off 404). A 500 is never attested. Every other
- * non-2xx write answer is UNCONFIRMED.
+ * switched-off 404). A 500 is never attested. The session-outage 503 is left unattested (the
+ * AUTH session-coverage guard pins its exact form), so it reads as UNCONFIRMED; 503 stays in
+ * the documented set for pre-route refusals that do attest. Every other non-2xx write answer is
+ * UNCONFIRMED.
  *
  * Framework-free: imported by the API routes and by the client helpers.
  */

@@ -41,7 +41,7 @@ const Module = require('module');
 let passed = 0, failed = 0;
 function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail).slice(0, 500) : ''}`); }
 /** git blob id of AUTH #407's lib/writeOutcomeContract.ts adopted by #392 (byte-identical; no competing copy). */
-const AUTH_CONTRACT_BLOB = 'ffbce256e3ebb10b49d5d10563a909a1675c6d51';
+const AUTH_CONTRACT_BLOB = '7581907b709330f99d2ed116dad07d6023e00440'; // AUTH #407 commit ee9717a8
 const fx: Record<string, string> = {};
 for (const rev of ['e71fbd85', 'c5c496c5', 'a76888a1']) for (const [name, file] of [['MyGroups', 'apps/web/components/MyGroups.tsx'], ['MyMoments', 'apps/web/components/MyMoments.tsx']]) {
   fx[`${rev}/${name}`] = fs.readFileSync(path.join(__dirname, 'fixtures', `rel04-${rev}`, `${name}.tsx.txt`), 'utf8');
