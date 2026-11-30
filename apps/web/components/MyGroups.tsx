@@ -12,8 +12,8 @@
  * guarded against double submission (in-flight ref + disabled button), and
  * every failure leaves the screen showing the server's state.
  */
-import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
+import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
@@ -44,19 +44,40 @@ type Action = 'create' | 'update' | 'members' | 'delete' | 'load';
 
 /** One request to /api/groups*. Resolves with the JSON body or throws an
  * Error carrying the user-facing message. */
+/** The record a 2xx create / update / participants-or-members write must return to be a confirmed success. */
+function isRecord(d: any): boolean {
+  return !!d && typeof d === 'object' && typeof d.id === 'string' && d.id.length > 0 && typeof d.name === 'string' && Array.isArray(d.members) && typeof d.memberCount === 'number';
+}
+
 async function groupsRequest<T>(fetchImpl: typeof fetch, method: string, url: string, action: Action, body?: unknown): Promise<T> {
+  // AURA-AUTH-SESSION-01-I2 (write-outcome contract, same classes as Plan): never sent / confirmed failure (server
+  // status) / confirmed success (2xx with a usable body) / UNCONFIRMED (sent, no usable answer). A request is bound
+  // to the caller's session operation: a stale dispatch is refused and a stale completion is withheld, never
+  // turned into a successful null result.
+  const isWrite = method !== 'GET';
   let res: Response;
   try {
-    // AURA-AUTH-SESSION-01-I2-R9: the caller's session operation fetch -- bound to the account/session the
-    // operation started in; a stale dispatch is refused and a stale completion is withheld.
     res = await fetchImpl(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
   } catch (err) {
-    if (isNotDispatchedError(err)) throw new Error('Not sent: you were signed out. Nothing was changed.');
-    if (isSessionFencedError(err) && method !== 'GET') throw new Error("Aura couldn't confirm whether this was saved. Check before trying again.");
+    if (isNotDispatchedError(err)) throw new SessionWriteOutcomeError('not_dispatched', NOT_SENT_MESSAGE);
+    // Sent (or possibly sent) with no answer -- network failure, abort, or the session ended: never "nothing changed".
+    if (isWrite) throw new SessionWriteOutcomeError(isSessionFencedError(err) ? 'stale' : 'unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
     throw new Error(groupRequestErrorMessage(null, null, action));
   }
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(groupRequestErrorMessage(res.status, data?.error, action));
+  let data: any = null;
+  let unreadable = false;
+  try {
+    data = await res.json();
+  } catch (err) {
+    // The session ended before the body could be read: the completion is stale -- withheld, never a null success.
+    if (isSessionFencedError(err)) throw new SessionWriteOutcomeError('stale', res.ok ? CONFIRMED_NOT_SHOWN_MESSAGE : UNCONFIRMED_WRITE_MESSAGE);
+    unreadable = true;
+  }
+  // A non-2xx write with no readable answer (e.g. a proxy error page) does not confirm that nothing changed.
+  if (!res.ok && isWrite && unreadable) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
+  if (!res.ok) throw new SessionWriteOutcomeError('confirmed_failure', groupRequestErrorMessage(res.status, data?.error, action));
+  // A 2xx write whose result cannot be read (create / update / participants) is not a confirmed success.
+  if (isWrite && method !== 'DELETE' && (unreadable || !isRecord(data))) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
   return data as T;
 }
 
@@ -143,7 +164,8 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
   onCancel: () => void;
 }) {
   // I2-R9: requests bound to this component's originating session operation.
-  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const apiFetch = sessionOp.fetch;
   const [name, setName] = useSessionState(group?.name ?? '');
   const [kind, setKind] = useSessionState<PeopleGroupKind>(group?.kind ?? 'OTHER');
   const [error, setError] = useSessionState('');
@@ -157,15 +179,21 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
         if (mode === 'ADD') {
           const b = buildGroupCreateBody(name, kind);
           if (!b.ok) { setError(b.error); return; }
-          onSaved(await groupsRequest<GroupDetail>(apiFetch, 'POST', '/api/groups', 'create', b.body));
+          const created = await groupsRequest<GroupDetail>(apiFetch, 'POST', '/api/groups', 'create', b.body);
+          // A confirmed result reaches the caller only while the originating session is live.
+          sessionOp.deliver(() => onSaved(created));
         } else {
           if (!group) return;
           const b = buildGroupPatchBody(group, name, kind);
           if (!b.ok) { setError(b.error); return; }
           // Nothing changed: nothing is sent.
-          onSaved(b.body ? await groupsRequest<GroupDetail>(apiFetch, 'PATCH', `/api/groups/${group.id}`, 'update', b.body) : group);
+          const saved = b.body ? await groupsRequest<GroupDetail>(apiFetch, 'PATCH', `/api/groups/${group.id}`, 'update', b.body) : group;
+          sessionOp.deliver(() => onSaved(saved));
         }
       } catch (err) {
+        // A stale completion (the session ended or was replaced) is withheld: no callback, no message.
+        // Unconfirmed is reported as such; nothing is retried automatically.
+        if (isStaleOutcome(err)) return;
         setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, mode === 'ADD' ? 'create' : 'update'));
       }
     });
@@ -215,7 +243,8 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   onPlanMoment?: (groupId: string) => void;
 }) {
   // I2-R9: requests bound to this component's originating session operation.
-  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const apiFetch = sessionOp.fetch;
   const [group, setGroup] = useSessionState<GroupDetail | null>(null);
   const [loadError, setLoadError] = useSessionState('');
   const [error, setError] = useSessionState('');
@@ -240,11 +269,14 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     setNotice('');
     try {
       const updated = await groupsRequest<GroupDetail>(apiFetch, 'PUT', `/api/groups/${group.id}/members`, 'members', { memberIds: uniqueSorted(ids) });
-      setGroup(updated);
-      setPicking(false);
-      if (done) setNotice(done);
-      onChanged();
+      sessionOp.deliver(() => {
+        setGroup(updated);
+        setPicking(false);
+        if (done) setNotice(done);
+        onChanged();
+      });
     } catch (err) {
+      if (isStaleOutcome(err)) return;
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'members'));
       // Show what the server has now, never a guess.
       setReloadKey((k) => k + 1);
@@ -256,10 +288,18 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     setError('');
     try {
       await groupsRequest(apiFetch, 'DELETE', `/api/groups/${group.id}`, 'delete');
-      onChanged();
-      onDeleted();
+      sessionOp.deliver(() => {
+        onChanged();
+        onDeleted();
+      });
     } catch (err) {
+      if (isStaleOutcome(err)) return;
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'delete'));
+      // Unconfirmed: show what the server has now (never a guess, never a retry).
+      if (isUnconfirmedOutcome(err)) {
+        setReloadKey((k) => k + 1);
+        sessionOp.deliver(onChanged);
+      }
     }
   });
 

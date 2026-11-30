@@ -130,6 +130,28 @@ export async function classifyFetchWrite(fetchImpl: typeof fetch, input: Request
   return response.ok ? { kind: 'confirmed_success', response } : { kind: 'confirmed_failure', response };
 }
 
+/** AURA-AUTH-SESSION-01-I2: the shared write-outcome wording (Plan, Moments, Groups). */
+export const NOT_SENT_MESSAGE = 'Not sent: you were signed out. Nothing was changed.';
+export const UNCONFIRMED_WRITE_MESSAGE = "Aura couldn't confirm whether this was saved. Check before trying again.";
+export const CONFIRMED_NOT_SHOWN_MESSAGE = 'Done, but you were signed out before Aura could show it.';
+
+/**
+ * A write that is not a confirmed success, with its class. `stale` = the originating session ended or was
+ * replaced: callers deliver nothing for it (the message is only for a still-live view, which it never is).
+ */
+export class SessionWriteOutcomeError extends Error {
+  constructor(readonly outcome: 'not_dispatched' | 'unconfirmed' | 'confirmed_failure' | 'stale', message: string) {
+    super(message);
+    this.name = 'SessionWriteOutcomeError';
+  }
+}
+export function isStaleOutcome(err: unknown): boolean {
+  return err instanceof SessionWriteOutcomeError && err.outcome === 'stale';
+}
+export function isUnconfirmedOutcome(err: unknown): boolean {
+  return err instanceof SessionWriteOutcomeError && (err.outcome === 'unconfirmed' || err.outcome === 'stale');
+}
+
 /** User-facing copy for a write that is not a confirmed success; never claims an unconfirmed write failed. */
 export function writeOutcomeMessage(kind: WriteOutcome['kind'], action: string, confirmedFailure: string): string {
   if (kind === 'not_dispatched') return `Not sent: you were signed out, so nothing was ${action}.`;

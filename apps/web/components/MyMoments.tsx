@@ -13,8 +13,8 @@
  * change in this one function.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
+import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptyState, FieldLabel, FieldHint, TextInput, TextAreaInput, ActivityChip } from './ui';
@@ -50,19 +50,40 @@ import {
 type Action = 'create' | 'update' | 'participants' | 'delete' | 'load';
 
 /** The one place Moments requests are sent. Throws an Error with the user-facing message. */
+/** The record a 2xx create / update / participants-or-members write must return to be a confirmed success. */
+function isRecord(d: any): boolean {
+  return !!d && typeof d === 'object' && typeof d.id === 'string' && d.id.length > 0 && typeof d.title === 'string' && Array.isArray(d.participants) && Array.isArray(d.groups);
+}
+
 async function momentsRequest<T>(fetchImpl: typeof fetch, method: string, url: string, action: Action, body?: unknown): Promise<T> {
+  // AURA-AUTH-SESSION-01-I2 (write-outcome contract, same classes as Plan): never sent / confirmed failure (server
+  // status) / confirmed success (2xx with a usable body) / UNCONFIRMED (sent, no usable answer). A request is bound
+  // to the caller's session operation: a stale dispatch is refused and a stale completion is withheld, never
+  // turned into a successful null result.
+  const isWrite = method !== 'GET';
   let res: Response;
   try {
-    // AURA-AUTH-SESSION-01-I2-R9: the caller's session operation fetch -- bound to the session the operation
-    // started in; a stale dispatch is refused and a stale completion is withheld.
     res = await fetchImpl(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
   } catch (err) {
-    if (isNotDispatchedError(err)) throw new Error('Not sent: you were signed out. Nothing was changed.');
-    if (isSessionFencedError(err) && method !== 'GET') throw new Error("Aura couldn't confirm whether this was saved. Check before trying again.");
+    if (isNotDispatchedError(err)) throw new SessionWriteOutcomeError('not_dispatched', NOT_SENT_MESSAGE);
+    // Sent (or possibly sent) with no answer -- network failure, abort, or the session ended: never "nothing changed".
+    if (isWrite) throw new SessionWriteOutcomeError(isSessionFencedError(err) ? 'stale' : 'unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
     throw new Error(momentRequestErrorMessage(null, null, action));
   }
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(momentRequestErrorMessage(res.status, data?.error, action));
+  let data: any = null;
+  let unreadable = false;
+  try {
+    data = await res.json();
+  } catch (err) {
+    // The session ended before the body could be read: the completion is stale -- withheld, never a null success.
+    if (isSessionFencedError(err)) throw new SessionWriteOutcomeError('stale', res.ok ? CONFIRMED_NOT_SHOWN_MESSAGE : UNCONFIRMED_WRITE_MESSAGE);
+    unreadable = true;
+  }
+  // A non-2xx write with no readable answer (e.g. a proxy error page) does not confirm that nothing changed.
+  if (!res.ok && isWrite && unreadable) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
+  if (!res.ok) throw new SessionWriteOutcomeError('confirmed_failure', momentRequestErrorMessage(res.status, data?.error, action));
+  // A 2xx write whose result cannot be read (create / update / participants) is not a confirmed success.
+  if (isWrite && method !== 'DELETE' && (unreadable || !isRecord(data))) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
   return data as T;
 }
 
@@ -141,7 +162,8 @@ export function MyMomentsList({ moments, error, onNew, onOpen, onRetry, canCreat
 /** Loads (and caches) the members of each selected group. */
 function useGroupMembers(groupIds: string[]) {
   // I2-R9: group-member reads bound to the originating session operation (a stale read is withheld).
-  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const apiFetch = sessionOp.fetch;
   const [members, setMembers] = useSessionState<Map<string, MomentPersonRef[]>>(new Map());
   const [error, setError] = useSessionState('');
   const key = [...groupIds].sort().join(',');
@@ -244,7 +266,8 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
   onCancel: () => void;
 }) {
   // I2-R9: requests bound to this component's originating session operation.
-  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const apiFetch = sessionOp.fetch;
   const [title, setTitle] = useSessionState(moment?.title ?? '');
   const [description, setDescription] = useSessionState(moment?.description ?? '');
   const [activityId, setActivityId] = useSessionState<string | null>(moment?.activityId ?? null);
@@ -267,13 +290,19 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
           if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
           const b = buildMomentCreateBody({ title, description, activityId }, preview, sel);
           if (!b.ok) { setError(b.error); return; }
-          onSaved(await momentsRequest<MomentDetailView>(apiFetch, 'POST', '/api/moments', 'create', b.body));
+          const created = await momentsRequest<MomentDetailView>(apiFetch, 'POST', '/api/moments', 'create', b.body);
+          // A confirmed result reaches the caller only while the originating session is live.
+          sessionOp.deliver(() => onSaved(created));
         } else if (moment) {
           const b = buildMomentPatchBody(moment, { title, description, activityId });
           if (!b.ok) { setError(b.error); return; }
-          onSaved(b.body ? await momentsRequest<MomentDetailView>(apiFetch, 'PATCH', `/api/moments/${moment.id}`, 'update', b.body) : moment);
+          const saved = b.body ? await momentsRequest<MomentDetailView>(apiFetch, 'PATCH', `/api/moments/${moment.id}`, 'update', b.body) : moment;
+          sessionOp.deliver(() => onSaved(saved));
         }
       } catch (err) {
+        // A stale completion (the session ended or was replaced) is withheld: no callback, no message.
+        // Unconfirmed is reported as such; nothing is retried automatically.
+        if (isStaleOutcome(err)) return;
         setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, mode === 'ADD' ? 'create' : 'update'));
       }
     });
@@ -329,7 +358,8 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   onOpenPerson: (personId: string) => void;
 }) {
   // I2-R9: requests bound to this component's originating session operation.
-  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const apiFetch = sessionOp.fetch;
   const [moment, setMoment] = useSessionState<MomentDetailView | null>(null);
   const [loadError, setLoadError] = useSessionState('');
   const [error, setError] = useSessionState('');
@@ -360,11 +390,14 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
     if (!participantsChanged(moment, b.body)) { setEditingPeople(false); return; }
     try {
       const updated = await momentsRequest<MomentDetailView>(apiFetch, 'PUT', `/api/moments/${moment.id}/participants`, 'participants', b.body);
-      setMoment(updated);
-      setEditingPeople(false);
-      setNotice('Saved.');
-      onChanged();
+      sessionOp.deliver(() => {
+        setMoment(updated);
+        setEditingPeople(false);
+        setNotice('Saved.');
+        onChanged();
+      });
     } catch (err) {
+      if (isStaleOutcome(err)) return;
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'participants'));
       setReloadKey((k) => k + 1);
     }
@@ -375,10 +408,18 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
     setError('');
     try {
       await momentsRequest(apiFetch, 'DELETE', `/api/moments/${moment.id}`, 'delete');
-      onChanged();
-      onDeleted();
+      sessionOp.deliver(() => {
+        onChanged();
+        onDeleted();
+      });
     } catch (err) {
+      if (isStaleOutcome(err)) return;
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'delete'));
+      // Unconfirmed: show what the server has now (never a guess, never a retry).
+      if (isUnconfirmedOutcome(err)) {
+        setReloadKey((k) => k + 1);
+        sessionOp.deliver(onChanged);
+      }
     }
   });
 
