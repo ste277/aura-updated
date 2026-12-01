@@ -14,7 +14,7 @@
  */
 import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
-import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState, useViewDelivery } from '../lib/sessionOperation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
@@ -160,15 +160,19 @@ export function MyGroupsList({ groups, error, onNewGroup, onOpenGroup, onRetry }
 
 // ---------------------------------------------------------------- S3 new / edit
 
-export function GroupForm({ mode, group, onSaved, onCancel }: {
+export function GroupForm({ mode, group, onSaved, onPersisted, onCancel }: {
   mode: 'ADD' | 'EDIT';
   group?: GroupDetail;
+  /** Navigation to the saved group: only while this form is still shown. */
   onSaved: (group: GroupDetail) => void;
+  /** A confirmed write changed the collection: reconcile it even if the form was left (while the session lives). */
+  onPersisted?: () => void;
   onCancel: () => void;
 }) {
   // I2-R9: requests bound to this component's originating session operation.
   const sessionOp = useSessionOperation();
   const apiFetch = sessionOp.fetch;
+  const viewDeliver = useViewDelivery();
   const [name, setName] = useSessionState(group?.name ?? '');
   const [kind, setKind] = useSessionState<PeopleGroupKind>(group?.kind ?? 'OTHER');
   const [error, setError] = useSessionState('');
@@ -183,15 +187,17 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
           const b = buildGroupCreateBody(name, kind);
           if (!b.ok) { setError(b.error); return; }
           const created = await groupsRequest<GroupDetail>(apiFetch, 'POST', '/api/groups', 'create', b.body);
-          // A confirmed result reaches the caller only while the originating session is live.
-          sessionOp.deliver(() => onSaved(created));
+          // Confirmed: the collection is reconciled while the session lives; navigation only while this form is shown.
+          sessionOp.deliver(() => onPersisted?.());
+          viewDeliver(() => onSaved(created));
         } else {
           if (!group) return;
           const b = buildGroupPatchBody(group, name, kind);
           if (!b.ok) { setError(b.error); return; }
           // Nothing changed: nothing is sent.
           const saved = b.body ? await groupsRequest<GroupDetail>(apiFetch, 'PATCH', `/api/groups/${group.id}`, 'update', b.body) : group;
-          sessionOp.deliver(() => onSaved(saved));
+          if (b.body) sessionOp.deliver(() => onPersisted?.());
+          viewDeliver(() => onSaved(saved));
         }
       } catch (err) {
         // A stale completion (the session ended or was replaced) is withheld: no callback, no message.
@@ -248,6 +254,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   // I2-R9: requests bound to this component's originating session operation.
   const sessionOp = useSessionOperation();
   const apiFetch = sessionOp.fetch;
+  const viewDeliver = useViewDelivery();
   const [group, setGroup] = useSessionState<GroupDetail | null>(null);
   const [loadError, setLoadError] = useSessionState('');
   const [error, setError] = useSessionState('');
@@ -280,11 +287,11 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     setNotice('');
     try {
       const updated = await groupsRequest<GroupDetail>(apiFetch, 'PUT', `/api/groups/${group.id}/members`, 'members', { memberIds: uniqueSorted(ids) });
-      sessionOp.deliver(() => {
+      sessionOp.deliver(onChanged);
+      viewDeliver(() => {
         setGroup(updated);
         setPicking(false);
         if (done) setNotice(done);
-        onChanged();
       });
     } catch (err) {
       if (isStaleOutcome(err)) return;
@@ -299,10 +306,9 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     setError('');
     try {
       await groupsRequest(apiFetch, 'DELETE', `/api/groups/${group.id}`, 'delete');
-      sessionOp.deliver(() => {
-        onChanged();
-        onDeleted();
-      });
+      sessionOp.deliver(onChanged);
+      // Leaving the deleted group is navigation: never after Back / unmount.
+      viewDeliver(onDeleted);
     } catch (err) {
       if (isStaleOutcome(err)) return;
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'delete'));

@@ -15,7 +15,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
-import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState, useViewDelivery } from '../lib/sessionOperation';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptyState, FieldLabel, FieldHint, TextInput, TextAreaInput, ActivityChip } from './ui';
@@ -258,19 +258,23 @@ function ParticipantPicker({ sel, setSel, people, groups, historical, preview, m
 
 // ---------------------------------------------------------------- new / edit form
 
-export function MomentForm({ mode, moment, people, groups, initialGroupId, onSaved, onCancel }: {
+export function MomentForm({ mode, moment, people, groups, initialGroupId, onSaved, onPersisted, onCancel }: {
   mode: 'ADD' | 'EDIT';
   moment?: MomentDetailView;
   people: MomentPersonRef[];
   groups: GroupOption[];
   /** "Plan a moment" from a group page starts with that group selected. */
   initialGroupId?: string;
+  /** Navigation to the saved Moment: only while this form is still shown. */
   onSaved: (m: MomentDetailView) => void;
+  /** A confirmed write changed the collection: reconcile it even if the form was left (while the session lives). */
+  onPersisted?: () => void;
   onCancel: () => void;
 }) {
   // I2-R9: requests bound to this component's originating session operation.
   const sessionOp = useSessionOperation();
   const apiFetch = sessionOp.fetch;
+  const viewDeliver = useViewDelivery();
   const [title, setTitle] = useSessionState(moment?.title ?? '');
   const [description, setDescription] = useSessionState(moment?.description ?? '');
   const [activityId, setActivityId] = useSessionState<string | null>(moment?.activityId ?? null);
@@ -294,13 +298,15 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
           const b = buildMomentCreateBody({ title, description, activityId }, preview, sel);
           if (!b.ok) { setError(b.error); return; }
           const created = await momentsRequest<MomentDetailView>(apiFetch, 'POST', '/api/moments', 'create', b.body);
-          // A confirmed result reaches the caller only while the originating session is live.
-          sessionOp.deliver(() => onSaved(created));
+          // Confirmed: the collection is reconciled while the session lives; navigation only while this form is shown.
+          sessionOp.deliver(() => onPersisted?.());
+          viewDeliver(() => onSaved(created));
         } else if (moment) {
           const b = buildMomentPatchBody(moment, { title, description, activityId });
           if (!b.ok) { setError(b.error); return; }
           const saved = b.body ? await momentsRequest<MomentDetailView>(apiFetch, 'PATCH', `/api/moments/${moment.id}`, 'update', b.body) : moment;
-          sessionOp.deliver(() => onSaved(saved));
+          if (b.body) sessionOp.deliver(() => onPersisted?.());
+          viewDeliver(() => onSaved(saved));
         }
       } catch (err) {
         // A stale completion (the session ended or was replaced) is withheld: no callback, no message.
@@ -363,6 +369,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   // I2-R9: requests bound to this component's originating session operation.
   const sessionOp = useSessionOperation();
   const apiFetch = sessionOp.fetch;
+  const viewDeliver = useViewDelivery();
   const [moment, setMoment] = useSessionState<MomentDetailView | null>(null);
   const [loadError, setLoadError] = useSessionState('');
   const [error, setError] = useSessionState('');
@@ -401,11 +408,11 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
     if (!participantsChanged(moment, b.body)) { setEditingPeople(false); return; }
     try {
       const updated = await momentsRequest<MomentDetailView>(apiFetch, 'PUT', `/api/moments/${moment.id}/participants`, 'participants', b.body);
-      sessionOp.deliver(() => {
+      sessionOp.deliver(onChanged);
+      viewDeliver(() => {
         setMoment(updated);
         setEditingPeople(false);
         setNotice('Saved.');
-        onChanged();
       });
     } catch (err) {
       if (isStaleOutcome(err)) return;
@@ -419,10 +426,9 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
     setError('');
     try {
       await momentsRequest(apiFetch, 'DELETE', `/api/moments/${moment.id}`, 'delete');
-      sessionOp.deliver(() => {
-        onChanged();
-        onDeleted();
-      });
+      sessionOp.deliver(onChanged);
+      // Leaving the deleted Moment is navigation: never after Back / unmount.
+      viewDeliver(onDeleted);
     } catch (err) {
       if (isStaleOutcome(err)) return;
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'delete'));

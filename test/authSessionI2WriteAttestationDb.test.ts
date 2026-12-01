@@ -13,7 +13,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Pool } from 'pg';
 import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
-import { isAttestedRejection, isGroupRecord, isMomentRecord, WRITE_OUTCOME_HEADER } from '../apps/web/lib/writeOutcomeContract';
+import { isAttestedRejection, isGroupList, isGroupRecord, isMomentList, isMomentRecord, WRITE_OUTCOME_HEADER } from '../apps/web/lib/writeOutcomeContract';
 const db = require('../apps/web/lib/db');
 const momentsRoute = require('../apps/web/app/api/moments/route');
 const momentRoute = require('../apps/web/app/api/moments/[momentId]/route');
@@ -114,6 +114,19 @@ async function main() {
   const afterGroupDelete = await call(momentRoute.GET(req(token), { params: { momentId: withGroup.body.id } }));
   check('B real record with a removed group entry (groupId null, removed true) passes isMomentRecord',
     isMomentRecord(afterGroupDelete.body) && afterGroupDelete.body.groups.some((g: any) => g.groupId === null && g.removed === true), afterGroupDelete.body);
+
+  // NFC: decomposed input is normalized ONCE by the server (0059/0060 CHECKs); the record it returns is NFC
+  // and passes; the real collections pass the list validators.
+  const decomposed = 'Cafe\u0301';
+  const nfcGroup = await call(groupsRoute.POST(req(token, { name: `${decomposed} club`, kind: 'FRIENDS' })));
+  check('B decomposed group name is stored and returned as NFC; record passes', nfcGroup.status === 201 && nfcGroup.body.name === 'Caf\u00e9 club' && isGroupRecord(nfcGroup.body), nfcGroup.body);
+  const nfcMoment = await call(momentsRoute.POST(req(token, { title: `${decomposed} night`, description: `${decomposed} with friends`, personIds: [p1] })));
+  check('B decomposed title/description are stored and returned as NFC; record passes',
+    nfcMoment.status === 201 && nfcMoment.body.title === 'Caf\u00e9 night' && nfcMoment.body.description === 'Caf\u00e9 with friends' && isMomentRecord(nfcMoment.body), nfcMoment.body);
+  const momentList = await call(momentsRoute.GET(req(token)));
+  check('B real Moments collection passes isMomentList', momentList.status === 200 && isMomentList(momentList.body) && momentList.body.length > 0, momentList.body);
+  const groupList = await call(groupsRoute.GET(req(token)));
+  check('B real Groups collection passes isGroupList', groupList.status === 200 && isGroupList(groupList.body) && groupList.body.length > 0, groupList.body);
 
   // ---- A: documented rejections are attested, and nothing changed
   const unknownId = '00000000-0000-4000-8000-000000000000';

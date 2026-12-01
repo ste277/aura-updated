@@ -24,7 +24,7 @@
  * resumes after a logout is refused where it acts -- not by an earlier check
  * before the Promise resolved.
  */
-import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { sessionStore, type SessionStore } from './sessionStore';
 import { isNotDispatchedError, sharedTransport, type ApiOutcome, type Transport } from './apiTransport';
@@ -91,6 +91,25 @@ export function useSessionOperation(): SessionOperation {
 /** The originating operation's fetch (bound; never re-acquires the current session). */
 export function useSessionFetch(): typeof fetch {
   return useSessionOperation().fetch;
+}
+
+/**
+ * AURA-AUTH-SESSION-01-I2: delivery for outcomes that belong to THIS VIEW -- navigation and
+ * view-only effects. Runs only while the originating session is live AND the calling component
+ * is still mounted, so a write that completes after Back (or any unmount) never navigates or
+ * opens anything. Collection reconciliation (data changed) stays on `operation.deliver`.
+ * StrictMode-safe: the mounted flag is set in the effect body and cleared in its cleanup.
+ */
+export function useViewDelivery(): (effect: () => void) => boolean {
+  const operation = useSessionOperation();
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return useCallback((effect: () => void) => (mounted.current ? operation.deliver(effect) : false), [operation]);
 }
 
 /** `useState` whose setter applies only while the originating session generation is live. */

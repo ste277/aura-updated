@@ -1051,6 +1051,11 @@ jobs:
       # (real PeopleView; account replacement and same-account re-login), with a negative control.
       - name: Run operation-bound collection reconciliation test (AUTH-SESSION-01-I2)
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2ReconciliationJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- Groups / Moments lifecycle on the real PeopleView: no navigation after Back,
+      # StrictMode replay never applies an abandoned load, malformed collections are load failures, and no
+      # unhandled rejection or render error anywhere.
+      - name: Run Groups and Moments lifecycle test (AUTH-SESSION-01-I2)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2LifecycleJsdom.test.ts
       # AURA-AUTH-SESSION-01-I1 R1 (39233) -- controlled-clock tests of the single
       # absolute caller deadline / outcome classification / revoke retry, and the
       # compile-time provisional-vs-committed result contract. No database.

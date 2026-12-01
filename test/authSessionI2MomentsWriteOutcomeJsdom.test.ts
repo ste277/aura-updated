@@ -204,6 +204,10 @@ const VARIANTS: Variant[] = [
       (r) => ({ ...r, description: 'Bring snacks', activityId: 'cricket', createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:00:00.000Z',
         participants: [...r.participants, { id: 'mpx', personId: null, name: 'Old friend', removed: true }], groups: [{ id: 'mg1', groupId: null, name: 'Old club', removed: true }] }),
       (r) => ({ ...r, createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:00:00.000Z' })) },
+  { name: 'success: NFC text (precomposed), null description', expect: always('success'),
+    respond: familyBody((r) => ({ ...r, title: 'Caf\u00e9', description: null }), (r) => ({ ...r, name: 'Caf\u00e9 club' })) },
+  { name: 'success: NFC description, composed Hangul', expect: always('success'),
+    respond: familyBody((r) => ({ ...r, title: '\uac00\uc871', description: 'Caf\u00e9 night' }), (r) => ({ ...r, name: '\uac00\uc871' })) },
   { name: 'success: empty collections', expect: always('success'),
     respond: familyBody((r) => ({ ...r, groups: [] }), (r) => ({ ...r, memberCount: 0, members: [] })) },
   { name: 'success: bodyless 204 (DELETE) / record otherwise', expect: always('success'),
@@ -252,6 +256,9 @@ const VARIANTS: Variant[] = [
     ['duplicate participant / untrimmed name', (r: any) => ({ ...r, participants: [PART, PART] }), (r: any) => ({ ...r, name: ' Family ' })],
     ['same person twice / empty name', (r: any) => ({ ...r, participants: [PART, { ...PART, id: 'mp9' }] }), (r: any) => ({ ...r, name: '' })],
     ['no participants / name over 60', (r: any) => ({ ...r, participants: [] }), (r: any) => ({ ...r, name: 'x'.repeat(61) })],
+    // NFC (0059 group name; 0060 title, description): decomposed text is rejected, never normalized.
+    ['title decomposed (not NFC) / name decomposed (not NFC)', (r: any) => ({ ...r, title: 'Cafe\u0301' }), (r: any) => ({ ...r, name: 'Cafe\u0301' })],
+    ['description decomposed / name decomposed Hangul jamo', (r: any) => ({ ...r, description: 'Cafe\u0301 night' }), (r: any) => ({ ...r, name: '\u1100\u1161' })],
     ['title over 80 / kind null', (r: any) => ({ ...r, title: 'x'.repeat(81) }), (r: any) => ({ ...r, kind: null })],
   ] as Array<[string, (r: any) => unknown, (r: any) => unknown]>).map(([label, m, g]): Variant => ({ name: `malformed record: ${label}`, respond: familyBody(m, g), expect: recordOrDelete })),
 ];
@@ -384,6 +391,8 @@ const BAD_DETAIL: Record<Family, unknown[]> = {
     { ...MOMENT, participants: [{ ...PART, removed: true }] },
     { ...MOMENT, groups: [{ id: 'mg1', groupId: null, name: 'Club', removed: false }] },
     { ...MOMENT, groups: [{ id: 'mg1', groupId: 'g1', name: 'Club', removed: true }] },
+    { ...MOMENT, title: 'Cafe\u0301' },
+    { ...MOMENT, description: 'Cafe\u0301 night' },
   ],
   group: [
     { ...GROUP, members: [null] },
@@ -391,6 +400,8 @@ const BAD_DETAIL: Record<Family, unknown[]> = {
     { ...GROUP, memberCount: 3 },
     { ...GROUP, members: [MEMBER, MEMBER] },
     { ...GROUP, name: ' Family ' },
+    { ...GROUP, name: 'Cafe\u0301' },
+    { ...GROUP, name: '\u1100\u1161' },
   ],
 };
 

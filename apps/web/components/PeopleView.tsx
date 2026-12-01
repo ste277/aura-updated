@@ -2,7 +2,7 @@
 import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CITY_OPTIONS } from '../lib/cities';
 import type { CityOption } from '../lib/cities';
 import * as theme from './theme';
@@ -13,6 +13,7 @@ import { MomentDetail, MomentForm, MyMomentsList } from './MyMoments';
 import { momentRequestErrorMessage, type MomentDetailView, type MomentListView } from '../lib/myMomentsUi';
 import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
 import { groupRequestErrorMessage, type GroupDetail, type GroupListItem } from '../lib/myGroupsUi';
+import { isGroupList, isMomentList } from '../lib/writeOutcomeContract';
 import { KeepInTouchSection } from './MyPeopleRhythms';
 import { BirthplaceField, BIRTHPLACE_CHOSEN_VALUE, type BirthplacePlace } from './BirthplaceField';
 import { ComingUpList, SpecialDaysSection, KIND_ICON, birthdayFromChartDate, formatSavedDay, occasionTitle, type OccasionRow, type UpcomingRow } from './MyPeopleOccasions';
@@ -144,64 +145,106 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const [moments, setMoments] = useSessionState<MomentListView[] | null>(null);
   const [momentsError, setMomentsError] = useSessionState('');
 
+  // AURA-AUTH-SESSION-01-I2: each collection load applies only while it is the LATEST of its kind and
+  // the view has not been torn down (StrictMode replay, unmount, overlapping refreshes): an abandoned
+  // or overtaken load never writes state. Collections are validated (lib/writeOutcomeContract.ts):
+  // a malformed one is a load failure, never a render. No load ever rejects (callers do not await).
+  const loads = useRef({ people: 0, groups: 0, moments: 0 });
   const loadMoments = async () => {
+    const n = ++loads.current.moments;
+    const current = () => n === loads.current.moments;
     setMomentsError('');
     try {
       const res = await apiFetch('/api/moments');
+      if (!current()) return;
       if (res.status === 404) { setMoments(null); return; }
       if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return; }
-      setMoments(await res.json());
+      let list: unknown;
+      try {
+        list = await res.json();
+      } catch {
+        list = undefined;
+      }
+      if (!current()) return;
+      // A malformed or unreadable collection is a load failure (not "offline"), never a render.
+      if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return; }
+      setMoments(list as MomentListView[]);
     } catch {
-      setMomentsError(momentRequestErrorMessage(null, null, 'load'));
+      if (current()) setMomentsError(momentRequestErrorMessage(null, null, 'load'));
     }
   };
 
   const loadGroups = async () => {
+    const n = ++loads.current.groups;
+    const current = () => n === loads.current.groups;
     setGroupsError('');
-    let res: Response;
     try {
-      res = await apiFetch('/api/groups');
+      let res: Response;
+      try {
+        res = await apiFetch('/api/groups');
+      } catch {
+        if (current()) setGroupsError(groupRequestErrorMessage(null, null, 'load'));
+        return;
+      }
+      if (!current()) return;
+      // 404 = switched off on the server: hide Groups entirely.
+      if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return; }
+      // Any other failure came from the ENABLED path (a disabled server answers
+      // 404 before anything else), so keep Groups visible with a retry.
+      if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return; }
+      const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
+      setGroupsEffective(effective);
+      if (!effective) { setListTab('PEOPLE'); return; }
+      const list = await res.json();
+      if (!current()) return;
+      if (!isGroupList(list)) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); return; }
+      setGroups(list);
+      await loadMoments();
     } catch {
-      setGroupsError(groupRequestErrorMessage(null, null, 'load'));
-      return;
+      // An unreadable or fenced body: a load failure, never an unhandled rejection.
+      if (current()) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); }
     }
-    // 404 = switched off on the server: hide Groups entirely.
-    if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return; }
-    // Any other failure came from the ENABLED path (a disabled server answers
-    // 404 before anything else), so keep Groups visible with a retry.
-    if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return; }
-    const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
-    setGroupsEffective(effective);
-    if (!effective) { setListTab('PEOPLE'); return; }
-    setGroups(await res.json());
-    await loadMoments();
   };
 
   const loadPeople = async () => {
+    const n = ++loads.current.people;
+    const current = () => n === loads.current.people;
     setError('');
     try {
       const res = await apiFetch('/api/people');
+      if (!current()) return;
       if (!res.ok) throw new Error('Unable to load people.');
       const effective = effectiveFromResponse(res);
       setMyPeopleEffective(effective);
       setServerEnabled(res.headers?.get(MY_PEOPLE_CAPABILITY_HEADER) === 'enabled');
-      setPeople(await res.json());
+      const rows = await res.json();
+      if (!current()) return;
+      setPeople(rows);
       if (effective) {
         const up = await apiFetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
-        setUpcoming(up && up.ok ? await up.json() : []);
+        const upcomingRows = up && up.ok ? await up.json().catch(() => []) : [];
+        if (!current()) return;
+        setUpcoming(upcomingRows);
         if (isMyGroupsPresentationEnabled()) await loadGroups();
       } else {
         setUpcoming([]);
         setGroupsEffective(false);
       }
     } catch (err) {
+      if (!current()) return;
       setError(err instanceof Error ? err.message : 'Unable to load people.');
       setPeople([]);
     }
   };
 
   useEffect(() => {
-    loadPeople();
+    void loadPeople();
+    // Torn down (unmount, or StrictMode's replay): every load started so far is abandoned.
+    return () => {
+      loads.current.people++;
+      loads.current.groups++;
+      loads.current.moments++;
+    };
   }, []);
 
   const toGroupsList = () => { setListTab('GROUPS'); setMode({ kind: 'LIST' }); };
@@ -281,7 +324,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           people={momentPeople}
           groups={groupOptions}
           initialGroupId={mode.fromGroupId}
-          onSaved={(m) => { loadMoments(); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id }); }}
+          onSaved={(m) => setMode({ kind: 'MOMENT_DETAIL', momentId: m.id })}
+          onPersisted={loadMoments}
           onCancel={() => (mode.fromGroupId ? setMode({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId }) : toMomentsList())}
         />
       )}
@@ -292,7 +336,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           moment={mode.moment}
           people={momentPeople}
           groups={groupOptions}
-          onSaved={(m) => { loadMoments(); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id }); }}
+          onSaved={(m) => setMode({ kind: 'MOMENT_DETAIL', momentId: m.id })}
+          onPersisted={loadMoments}
           onCancel={() => setMode({ kind: 'MOMENT_DETAIL', momentId: mode.moment.id })}
         />
       )}
@@ -313,7 +358,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       {mode.kind === 'GROUP_ADD' && (
         <GroupForm
           mode="ADD"
-          onSaved={(g) => { loadGroups(); setMode({ kind: 'GROUP_DETAIL', groupId: g.id }); }}
+          onSaved={(g) => setMode({ kind: 'GROUP_DETAIL', groupId: g.id })}
+          onPersisted={loadGroups}
           onCancel={toGroupsList}
         />
       )}
@@ -322,7 +368,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <GroupForm
           mode="EDIT"
           group={mode.group}
-          onSaved={(g) => { loadGroups(); setMode({ kind: 'GROUP_DETAIL', groupId: g.id }); }}
+          onSaved={(g) => setMode({ kind: 'GROUP_DETAIL', groupId: g.id })}
+          onPersisted={loadGroups}
           onCancel={() => setMode({ kind: 'GROUP_DETAIL', groupId: mode.group.id })}
         />
       )}
