@@ -14,3 +14,4 @@ export * from './cycles';
 export * from './loShu';
 export * from './practical';
 export * from './sepharial';
+export * from './profile';

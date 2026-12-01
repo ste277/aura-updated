@@ -6,6 +6,17 @@ Each result carries `methodId`, `methodVersion`, `tradition`, the original `inpu
 
 Tests: `npx ts-node test/num02NumerologyCore.test.ts`
 
+## Personal profile (NUM-03-I1)
+
+`buildNumerologyProfile({ birthDate, names, today, nameMethod? })` in `src/profile.ts` assembles existing results into one JSON profile. It does no arithmetic of its own and adds no interpretation. The profile is designed so that a later Ask Aura, Life Decisions or MCP consumer can use the same object.
+
+- **Groups.** Results are grouped by tradition: Indian/Chaldean first (G1), then Pythagorean, then personal cycles (including a nine-year view), then Lo Shu.
+- **Sections.** Each section is `OK`, `INVALID` (with a typed error) or `NOT_PROVIDED`. An invalid name never hides the date-based numbers.
+- **Names.** Up to two names can be compared (G2). The Chaldean name number shows DIRECT by default and keeps COMPONENT for the trace (G3). Pythagorean master numbers are reported, never interpreted (G4).
+- **Today.** `calendarDateInTimeZone(now, timeZone)` resolves "today" in the user's time zone for personal cycles.
+- **Descriptions.** `METHOD_DESCRIPTIONS` holds neutral "how it is calculated" text for every method id.
+- **Launch gate.** `src/review-status.json` (`PENDING`) is read by `apps/web/components/NumerologyView.tsx` (`isNumerologyAvailable`). Production builds hide the Explore card and refuse the tab until it is `APPROVED`.
+
 ## Method identifiers (all `1.0.0`)
 
 | Tradition | Method id | Formula |
