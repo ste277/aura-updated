@@ -163,9 +163,11 @@ function expectR(o: any, p: Path): boolean {
   const boundReload = o.reloads.every((r: any) => r.account === A);
   switch (o.sc as Scenario) {
     case 'confirmed': case 'confirmed-204': case 'confirmed-nullable':
-      if (p.method === 'DELETE') return o.writes === 1 && o.deleted === 1 && o.changed === 1 && o.alert === '';
+      // 40717 (R25): a confirmed write reaches the HOST through scope.persisted (refresh if active, else stale); the
+      // detail's onChanged is only the unconfirmed-delete reconciliation -- standalone, nothing refreshes.
+      if (p.method === 'DELETE') return o.writes === 1 && o.deleted === 1 && o.changed === 0 && o.alert === '';
       if (form) return o.writes === 1 && o.saved.length === 1 && isRec(o.saved[0], p.name) && o.alert === '';
-      return o.writes === 1 && o.changed === 1 && noNull && o.alert === '';
+      return o.writes === 1 && o.changed === 0 && noNull && o.alert === '';
     case 'invalid-2xx': case 'unreadable-2xx': case 'lost-response': case 'unreadable-502': case 'gateway-json-502': case 'gateway-json-504': case 'json-500': case 'json-503-other': case 'nested-null': case 'nested-field': case 'rejected-unattested': case 'attested-500': case 'attested-403':
       if (p.method === 'DELETE' && ['invalid-2xx', 'unreadable-2xx', 'nested-null', 'nested-field'].includes(o.sc)) return o.writes === 1 && o.deleted === 1 && o.alert === ''; // any 2xx confirms a delete
       return o.writes === 1 && o.saved.length === 0 && o.deleted === 0 && noNull && o.alert === UNCONFIRMED_WRITE_MESSAGE && !/Nothing was changed/.test(o.alert)

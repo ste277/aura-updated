@@ -15,6 +15,9 @@
  *   L7  40717 (AUTH L11): another screen opened while the write is pending: nothing reopens, no refresh while the list
  *       is not shown; exactly one fresh load on returning to it
  *       (AUTH L1 / L2 / L5 = L2's create and participants paths; AUTH L10 = L1)
+ *   L8  39299 / 40718 F1: a Groups refresh loads ONLY /api/groups -- after a confirmed Groups write onto the active
+ *       Groups list and on returning to a stale Groups list -- never the (inactive) Moments list; a Moments refresh
+ *       never loads Groups; the initial load reads both exactly once
  *   L3  React StrictMode: Groups and Moments detail load normally (in PeopleView, after a save, directly, and after an
  *       unmount / remount); an originating binding that is STALE (another account, a same-account re-login) reads
  *       nothing -- it never falls back to the current account, also not on the effect replay
@@ -252,7 +255,7 @@ async function l6(impl: Impl, kind: 'groups' | 'moments') {
   const j = log.length;
   await tab(root, own);
   const onReturn = reads(log.slice(j)).filter((r) => r.path === list).length;
-  const out = { kind, shownAfter, expected: other === 'Groups' ? 'groups-list' : 'moments-list', whileInactive, onReturn, unhandled: [...unhandled] };
+  const out = { kind, shownAfter, expected: other === 'Groups' ? 'groups-list' : 'moments-list', whileInactive, onReturn, returnReads: reads(log.slice(j)).map((r) => `${r.path} as ${r.account}`), releaseReads: reads(log.slice(i, j)).map((r) => `${r.path} as ${r.account}`), unhandled: [...unhandled] };
   await h.unmount().catch(() => undefined);
   return out;
 }
@@ -278,6 +281,14 @@ async function l7(impl: Impl) {
   const out = { shownAfter, whileAway, onReturn, unhandled: [...unhandled] };
   await h.unmount().catch(() => undefined);
   return out;
+}
+
+async function l8Initial(impl: Impl) {
+  await fresh();
+  const { h } = await openPeople(impl);
+  const counts = { groups: log.filter((r) => r.method === 'GET' && r.path === '/api/groups').length, moments: log.filter((r) => r.method === 'GET' && r.path === '/api/moments').length };
+  await h.unmount().catch(() => undefined);
+  return counts;
 }
 
 // ---------------------------------------------------------------- L3 StrictMode
@@ -377,6 +388,7 @@ async function main() {
     for (const wp of WRITE_PATHS) r.l2.push(await l2(I, wp));
     for (const k of ['groups', 'moments'] as const) r.l6.push(await l6(I, k));
     r.l7.push(await l7(I));
+    r.l8 = await l8Initial(I);
     for (const k of ['groups', 'moments'] as const) r.l3p.push(await l3InPeople(I, k));
     for (const k of ['groups', 'moments'] as const) for (const o of ['none', 'current', 'stale-to-b', 'stale-relogin'] as const) r.l3d.push(await l3Direct(I, k, o));
     for (const k of ['groups', 'moments'] as const) r.l3d.push(await l3Direct(I, k, 'none', true));
@@ -402,6 +414,13 @@ async function main() {
   check('L2 reproduces on e9d65bda across the write paths: after Back the late answer still navigates or dispatches reads', OLD.l2.filter((o: any) => o.afterRelease.length > 0 || o.after !== o.wentTo).length >= 6, OLD.l2.map((o: any) => [o.path, o.wentTo, o.after, o.afterRelease.length]));
   check('L2 closed on ALL EIGHT paths (40717; participants path = AUTH L5): after Back a late answer never navigates, reopens or shows a message (no late "Saved."); it refreshes the affected list once -- bound to the originating account, no detail read -- exactly when Back landed on that list, and reads nothing otherwise; the write completed once', CUR.l2.every((o: any) => o.after === o.wentTo && o.alerts.length === 0 && o.completed === 1 && o.unhandled.length === 0 && (landedOnAffected(o) ? o.afterRelease.filter((x: string) => x.startsWith(affected(o) + ' ')).length === 1 && o.afterRelease.every((x: string) => / as acct-a$/.test(x) && !/^\/api\/(groups|moments)\/[^ ]/.test(x)) : o.afterRelease.length === 0)), CUR.l2.map((o: any) => [o.path, o.wentTo, o.after, o.afterRelease, o.alerts]));
   check('L2 covers both kinds of landing: Back reached the affected list on six paths (creates, PUTs, DELETEs) and the detail on the two edit forms (PATCH)', CUR.l2.filter(landedOnAffected).length === 6 && CUR.l2.filter((o: any) => / PATCH$/.test(o.path)).every((o: any) => /detail$/.test(o.wentTo)), CUR.l2.map((o: any) => [o.path, o.wentTo]));
+
+  // L8 (39299 / 40718 F1)
+  const gPaths = (rows: any[]) => rows.filter((o) => /^Groups/.test(o.path));
+  check('L8 reproduces on e9d65bda: a Groups refresh cascades into the Moments list (GET /api/moments after every Groups write)', gPaths(OLD.l1).every((o: any) => o.afterRelease.includes('/api/moments as acct-a')), gPaths(OLD.l1).map((o: any) => [o.path, o.afterRelease]));
+  check('L8 closed: a confirmed Groups write onto the active Groups list reads exactly GET /api/groups (bound to the originating account) -- no GET /api/moments; a Moments refresh reads exactly GET /api/moments', CUR.l2.filter(landedOnAffected).every((o: any) => JSON.stringify(o.afterRelease) === JSON.stringify([`${affected(o)} as acct-a`])), CUR.l2.filter(landedOnAffected).map((o: any) => [o.path, o.afterRelease]));
+  check('L8 closed: returning to a stale list reads exactly that list (Groups: only GET /api/groups; Moments: only GET /api/moments), and the inactive list is not read on release', CUR.l6.every((o: any) => JSON.stringify(o.returnReads) === JSON.stringify([`${o.kind === 'groups' ? '/api/groups' : '/api/moments'} as acct-a`]) && o.releaseReads.length === 0), CUR.l6);
+  check('L8: the initial PeopleView load reads Groups and Moments exactly once each', CUR.l8.groups === 1 && CUR.l8.moments === 1, CUR.l8);
 
   // L6 / L7 (40717)
   check('L6 closed (= AUTH L3 / L4; Groups and Moments delete): Back, then the other tab -- the late confirmed write does not refresh the inactive list and the chosen tab stays; exactly one fresh load when the user returns to it', CUR.l6.every((o: any) => o.shownAfter === o.expected && o.whileInactive === 0 && o.onReturn === 1 && o.unhandled.length === 0), CUR.l6);

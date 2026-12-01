@@ -17,7 +17,7 @@ import { ComingUpList, SpecialDaysSection, KIND_ICON, birthdayFromChartDate, for
 import { COMING_UP_DAYS, LIST_NEXT_OCCASION_DAYS, personNextOccasionLine, planHandoffForPerson, type PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
 import { isMyPeopleClientEffective, isMyPeoplePresentationEnabled, MY_PEOPLE_CAPABILITY_HEADER } from '../lib/myPeopleGate';
 import { boundFetch, StaleAccountCompletionError } from '../lib/accountBoundFetch';
-import { AccountUnavailableError } from '../lib/accountSession';
+import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
 import { isGroupList, isMomentList } from '../lib/writeOutcomeContract';
 import { OperationHostContext, scopeFromBinding, useLiveness, useOperationHostFor, type AffectedList, type CollectionRefresh, type OperationScope } from '../lib/operationScope';
 import type { AccountBinding } from '../lib/accountBoundFetch';
@@ -167,6 +167,9 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // server's x-aura-my-groups: enabled (the server also requires My People).
   // With the public flag off, nothing here runs: no request, no UI.
   const [groupsEffective, setGroupsEffective] = useState(false);
+  /** Current synchronously (40717 active-list check; the initial Moments load). */
+  const groupsEffectiveRef = useRef(groupsEffective);
+  groupsEffectiveRef.current = groupsEffective;
   const [groups, setGroups] = useState<GroupListItem[] | null>(null);
   const [groupsError, setGroupsError] = useState('');
   const [listTab, setListTabState] = useState<ListTab>('PEOPLE');
@@ -211,11 +214,12 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       const res = await readFor('/api/groups', scope);
       if (res === null || stale()) return 'suppressed'; // R24: the originating operation is no longer valid
       // 404 = switched off on the server: hide Groups entirely.
-      if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return 'ok'; }
+      if (res.status === 404) { groupsEffectiveRef.current = false; setGroupsEffective(false); setListTab('PEOPLE'); return 'ok'; }
       // Any other failure came from the ENABLED path (a disabled server answers
       // 404 before anything else), so keep Groups visible with a retry.
       if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return 'failed'; }
       const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
+      groupsEffectiveRef.current = effective;
       setGroupsEffective(effective);
       if (!effective) { setListTab('PEOPLE'); return 'ok'; }
       let list: unknown;
@@ -229,7 +233,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       setGroupsError(groupRequestErrorMessage(null, null, 'load'));
       return 'failed';
     }
-    return loadMoments(scope);
+    // 39299 / 40718: a Groups load loads ONLY Groups -- it never cascades into the (possibly inactive) Moments list.
+    return 'ok';
   };
 
   const loadPeople = async () => {
@@ -244,7 +249,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       if (effective) {
         const up = await fetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
         setUpcoming(up && up.ok ? await up.json() : []);
-        if (isMyGroupsPresentationEnabled()) await loadGroups();
+        // The initial load reads Moments too -- explicitly, and only while My Groups is effective (Moments share it).
+        if (isMyGroupsPresentationEnabled()) { await loadGroups(); if (groupsEffectiveRef.current) await loadMoments(); }
       } else {
         setUpcoming([]);
         setGroupsEffective(false);
@@ -261,24 +267,27 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
    * immediately only while it is the ACTIVE view -- mode LIST with its tab shown -- bound to the originating session;
    * otherwise it is marked stale and loads fresh once when the user returns to it. Never navigates, reopens an editor
    * or changes the chosen tab; never retries a write. (Unconfirmed writes keep their own reconciliation.)
+   * The stale mark keeps the originating write's binding: the load on return is that write's reconciliation, so it is
+   * bound to that session like the immediate one (R24 F1), and dropped -- nothing is read -- once that session ended.
    */
-  const groupsEffectiveRef = useRef(groupsEffective);
-  groupsEffectiveRef.current = groupsEffective;
   const activeListNow = (): ListTab | null => (modeRef.current.kind === 'LIST' ? (groupsEffectiveRef.current ? listTabRef.current : 'PEOPLE') : null);
   const activeList: ListTab | null = mode.kind === 'LIST' ? (groupsEffective ? listTab : 'PEOPLE') : null;
-  const [staleLists, setStaleLists] = useState<Record<AffectedList, boolean>>({ GROUPS: false, MOMENTS: false });
+  const [staleLists, setStaleLists] = useState<Record<AffectedList, AccountBinding | null>>({ GROUPS: null, MOMENTS: null });
+  const boundRefresh = (binding: AccountBinding, list: AffectedList) => {
+    const scope = scopeFromBinding(binding).with(hostAlive); // read-only, bound to the originating session
+    void (list === 'MOMENTS' ? loadMoments(scope) : loadGroups(scope));
+  };
   const refreshAfterWrite = (binding: AccountBinding, list: AffectedList) => {
     if (!hostAlive()) return; // PeopleView left: nothing now; the next visit loads fresh
-    if (activeListNow() === list) {
-      const scope = scopeFromBinding(binding).with(hostAlive); // read-only, bound to the originating session
-      void (list === 'MOMENTS' ? loadMoments(scope) : loadGroups(scope));
-    } else setStaleLists((st) => (st[list] ? st : { ...st, [list]: true }));
+    if (activeListNow() === list) boundRefresh(binding, list);
+    else setStaleLists((st) => (st[list] === binding ? st : { ...st, [list]: binding })); // the latest write's binding
   };
   useEffect(() => {
     if (activeList !== 'GROUPS' && activeList !== 'MOMENTS') return;
-    if (!staleLists[activeList]) return;
-    setStaleLists((st) => ({ ...st, [activeList]: false }));
-    void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
+    const binding = staleLists[activeList];
+    if (!binding) return;
+    setStaleLists((st) => ({ ...st, [activeList]: null }));
+    if (isBindingCurrent(binding)) boundRefresh(binding, activeList); // else: the originating session ended -- nothing
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeList, staleLists]);
 
