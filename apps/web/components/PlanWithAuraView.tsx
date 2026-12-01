@@ -20,7 +20,7 @@ import { formatMuhurtaReason } from '../../../packages/muhurta/src/muhurtaReason
 import { localDateTimeToUTC, getDatePartsInTimezone, getMinuteOfDayInTimezone } from '../lib/timezone';
 import { useCurrentMinuteOfDay } from '../lib/useCurrentMinuteOfDay';
 import { triggerHaptic } from '../lib/haptics';
-import { DEFAULT_FIND_TIME_PREFERENCE, describeTodayOnlySearch, findATimeClock, resolveAutomaticTimePreference, searchIsTodayOnly } from '../lib/findATimeDefaults';
+import { DEFAULT_FIND_TIME_PREFERENCE, activityDefaultTimePreference, describeTodayOnlySearch, findATimeClock, resolveAutomaticTimePreference, searchIsTodayOnly, type TodayOnlySearchDescription } from '../lib/findATimeDefaults';
 import { trackEvent } from '../lib/trackEvent';
 import { isKnownSchedulingEligibilityCode, presentSchedulingEligibilityError, type SchedulingEligibilityPresentation, isPlanOverlapResponse, parsePlanOverlapConflict, presentProposedPlanOverlap, presentFindATimeEmptyReason, type FindATimeEmptyContext, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
@@ -655,12 +655,20 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // (lib/findATimeDefaults.ts). A fresh handoff or reschedule starts over.
   const timePreferenceChosenRef = useRef(false);
   const suggestedTimePreferenceRef = useRef<TimePreference>(DEFAULT_FIND_TIME_PREFERENCE);
-  const [lastFindTimeOfDay, setLastFindTimeOfDay] = useState<{ noTimeLeftToday: boolean; preferenceWindowPassedToday: boolean }>({ noTimeLeftToday: false, preferenceWindowPassedToday: false });
+  const [lastFindTimeOfDay, setLastFindTimeOfDay] = useState<TodayOnlySearchDescription>({ noTimeLeftToday: false, preferenceWindowPassedToday: false });
+  // The resolved catalog activity's own time of day: the engine applies it to
+  // any request that says ANY, so the automatic tile shows it (same
+  // resolution as resolveCurrentActivitySelection below).
+  const activityTimeOfDay = useMemo(
+    () => activityDefaultTimePreference(getActivityDefinition((prefillActivityId ? { activityId: prefillActivityId } : resolveActivitySelection(taskTitle)).activityId ?? '')),
+    [taskTitle, prefillActivityId]
+  );
   const clockTimezone = timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const resolveTimePreference = (suggestion: TimePreference, overrides?: { horizon?: PlanningHorizon; durationMinutes?: number }): TimePreference => {
     const clock = findATimeClock(new Date(), clockTimezone);
     return resolveAutomaticTimePreference({
       suggestion,
+      activityDefault: activityTimeOfDay,
       todayOnly: searchIsTodayOnly(overrides?.horizon ?? horizon, clock.today, customStartDate, customEndDate),
       minuteOfDay: clock.minuteOfDay,
       durationMinutes: overrides?.durationMinutes ?? durationMinutes,
@@ -671,12 +679,13 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     suggestedTimePreferenceRef.current = recommendedPreference(title);
     if (!timePreferenceChosenRef.current) setTimePreference(resolveTimePreference(suggestedTimePreferenceRef.current, options));
   };
-  // Re-apply the automatic preference when the searched dates or duration
-  // change (e.g. Today at 10 PM -> Tomorrow restores a Morning suggestion).
+  // Re-apply the automatic preference when the searched dates, duration or
+  // resolved activity change (e.g. Today at 10 PM -> Tomorrow restores a
+  // Morning suggestion; picking a catalog activity shows its own window).
   useEffect(() => {
     if (!timePreferenceChosenRef.current) setTimePreference(resolveTimePreference(suggestedTimePreferenceRef.current));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [horizon, customStartDate, customEndDate, durationMinutes, clockTimezone]);
+  }, [horizon, customStartDate, customEndDate, durationMinutes, clockTimezone, activityTimeOfDay]);
 
   useEffect(() => {
     // initialHorizon (e.g. Tomorrow Preview's TOMORROW handoff) must apply
@@ -1412,7 +1421,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     const searchTimePreference = timePreferenceChosenRef.current ? timePreference : resolveTimePreference(suggestedTimePreferenceRef.current);
     if (searchTimePreference !== timePreference) setTimePreference(searchTimePreference);
     const searchClock = findATimeClock(new Date(), clockTimezone);
-    setLastFindTimeOfDay(describeTodayOnlySearch({ preference: searchTimePreference, todayOnly: searchIsTodayOnly(horizon, searchClock.today, customStartDate, customEndDate), minuteOfDay: searchClock.minuteOfDay, durationMinutes }));
+    setLastFindTimeOfDay(describeTodayOnlySearch({ preference: searchTimePreference, activityDefault: activityTimeOfDay, todayOnly: searchIsTodayOnly(horizon, searchClock.today, customStartDate, customEndDate), minuteOfDay: searchClock.minuteOfDay, durationMinutes }));
     try {
       const selection = resolveCurrentActivitySelection();
       // Product Structure V2 (brief section 12): a person is selected AND

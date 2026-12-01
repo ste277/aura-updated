@@ -26,6 +26,8 @@ const mono = IBM_Plex_Mono({
   subsets: ['latin', 'latin-ext'],
   weight: ['400', '500', '600', '700'],
   display: 'swap',
+  // Small uppercase labels only -- not worth four preloaded files on first paint.
+  preload: false,
   variable: '--as-font-mono-face',
 });
 

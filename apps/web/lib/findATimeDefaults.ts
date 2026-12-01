@@ -14,6 +14,12 @@
  *   for a today-only search whose window has no start time left today; then
  *   the remaining day (ANYTIME) is used instead. The requested date itself
  *   is never changed.
+ * - A catalog activity with its own time of day (activityDefinitions.ts
+ *   `timeOfDayPreference`, e.g. family-dinner -> EVENING) is shown as that
+ *   window: the engine applies it whenever the request says ANY, so showing
+ *   Anytime would misstate what Aura searches. If that window has passed
+ *   today, the empty result says so (describeTodayOnlySearch) instead of
+ *   falling back silently.
  *
  * Pure and clock-injected so every time of day is directly testable.
  */
@@ -60,27 +66,51 @@ export function preferenceHasTimeLeftToday(preference: TimePreference, minuteOfD
  */
 export function resolveAutomaticTimePreference(input: {
   suggestion: TimePreference;
+  /** The resolved catalog activity's own time of day, if it has one. */
+  activityDefault?: TimePreference;
   todayOnly: boolean;
   minuteOfDay: number;
   durationMinutes: number;
 }): TimePreference {
-  const { suggestion, todayOnly, minuteOfDay, durationMinutes } = input;
+  const { suggestion, activityDefault, todayOnly, minuteOfDay, durationMinutes } = input;
+  if (activityDefault) return activityDefault;
   if (!todayOnly || suggestion === 'ANYTIME') return suggestion;
   return preferenceHasTimeLeftToday(suggestion, minuteOfDay, durationMinutes) ? suggestion : 'ANYTIME';
 }
 
 /** What a finished today-only search can say about the clock, for the empty-result message. */
+export interface TodayOnlySearchDescription {
+  noTimeLeftToday: boolean;
+  preferenceWindowPassedToday: boolean;
+  /** Set when the passed window is the activity's own time of day (the
+   * engine applies it even for an Anytime request). */
+  activityWindowPassed?: Exclude<TimePreference, 'ANYTIME' | 'WORK_HOURS'>;
+}
+
 export function describeTodayOnlySearch(input: {
   preference: TimePreference;
+  /** The resolved catalog activity's own time of day, if it has one. */
+  activityDefault?: TimePreference;
   todayOnly: boolean;
   minuteOfDay: number;
   durationMinutes: number;
-}): { noTimeLeftToday: boolean; preferenceWindowPassedToday: boolean } {
-  const { preference, todayOnly, minuteOfDay, durationMinutes } = input;
+}): TodayOnlySearchDescription {
+  const { preference, activityDefault, todayOnly, minuteOfDay, durationMinutes } = input;
   if (!todayOnly) return { noTimeLeftToday: false, preferenceWindowPassedToday: false };
   const noTimeLeftToday = !preferenceHasTimeLeftToday('ANYTIME', minuteOfDay, durationMinutes);
+  // Mirrors timingSearch.ts runFind: an ANY request takes the activity's own window.
+  const setByActivity = preference === 'ANYTIME' && Boolean(activityDefault);
+  const effective = setByActivity ? (activityDefault as TimePreference) : preference;
+  const passed = !noTimeLeftToday && effective !== 'ANYTIME' && !preferenceHasTimeLeftToday(effective, minuteOfDay, durationMinutes);
   return {
     noTimeLeftToday,
-    preferenceWindowPassedToday: !noTimeLeftToday && preference !== 'ANYTIME' && !preferenceHasTimeLeftToday(preference, minuteOfDay, durationMinutes),
+    preferenceWindowPassedToday: passed,
+    ...(passed && setByActivity && effective !== 'WORK_HOURS' ? { activityWindowPassed: effective as Exclude<TimePreference, 'ANYTIME' | 'WORK_HOURS'> } : {}),
   };
+}
+
+/** The catalog activity's own time of day (what the engine applies to an ANY request). */
+export function activityDefaultTimePreference(definition: { experience?: { timeOfDayPreference?: string } } | undefined): TimePreference | undefined {
+  const value = definition?.experience?.timeOfDayPreference;
+  return value === 'MORNING' || value === 'AFTERNOON' || value === 'EVENING' || value === 'NIGHT' ? value : undefined;
 }

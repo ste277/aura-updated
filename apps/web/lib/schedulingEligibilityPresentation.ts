@@ -220,6 +220,8 @@ export interface FindATimeEmptyContext {
   constraints?: { availability?: 'CONFIGURED' | 'UNCONFIGURED'; blockedPlanCount?: number };
   noTimeLeftToday?: boolean;
   preferenceWindowPassedToday?: boolean;
+  /** The passed window was the activity's own time of day, not the user's pick. */
+  activityWindowPassed?: 'MORNING' | 'AFTERNOON' | 'EVENING' | 'NIGHT';
 }
 
 const FIND_A_TIME_TRY_AGAIN = 'Try a shorter duration, a wider date range, or a different preferred time.';
@@ -241,6 +243,10 @@ export function presentFindATimeEmptyReason(reason: unknown, context?: FindATime
   if (context?.noTimeLeftToday) {
     return 'There isn’t enough time left today for this. Try Tomorrow, or a shorter duration.';
   }
+  if (context?.activityWindowPassed) {
+    const part = context.activityWindowPassed.toLowerCase();
+    return `Aura plans this activity for the ${part}, and today’s ${part} has already passed. Try Tomorrow.`;
+  }
   if (context?.preferenceWindowPassedToday) {
     return 'That part of the day has already passed today. Choose Anytime, or try Tomorrow.';
   }
@@ -248,12 +254,12 @@ export function presentFindATimeEmptyReason(reason: unknown, context?: FindATime
   const hasBlockingPlans = (context?.constraints?.blockedPlanCount ?? 0) > 0;
   if (availability === 'CONFIGURED') {
     return hasBlockingPlans
-      ? `No free time found inside your saved availability that avoids your existing plans. ${FIND_A_TIME_TRY_AGAIN}`
+      ? `No suitable time found inside your saved availability that avoids your existing plans. ${FIND_A_TIME_TRY_AGAIN}`
       : `No free time found inside your saved availability. ${FIND_A_TIME_TRY_AGAIN}`;
   }
   if (availability === 'UNCONFIGURED') {
     return hasBlockingPlans
-      ? `No free time found around your existing plans. You haven’t set availability, so it isn’t limiting this search. ${FIND_A_TIME_TRY_AGAIN}`
+      ? `Aura couldn’t find a suitable time that avoids your existing plans. You haven’t set availability, so it isn’t limiting this search. ${FIND_A_TIME_TRY_AGAIN}`
       : `Aura couldn’t find a suitable time for this request. You haven’t set availability, so it isn’t limiting this search. ${FIND_A_TIME_TRY_AGAIN}`;
   }
   // No summary (older response shape): describe the rules without asserting

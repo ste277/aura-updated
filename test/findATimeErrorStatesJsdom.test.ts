@@ -190,6 +190,58 @@ const OLD_MISLEADING = 'Aura could not find a time for this request';
   check('10. a failure from an abandoned request is not shown after the inputs changed', !errBox());
   await h.unmount();
 
+  // ===================== AURA-UX-P0 time-of-day wiring =====================
+  {
+    const pressedTile = (r: HTMLElement) => (Array.from(r.querySelectorAll('button[aria-pressed="true"]')) as HTMLElement[]).map((b) => (b.textContent ?? '').replace(/[^A-Za-z]/g, ''))[0];
+    const tile = (r: HTMLElement, label: string) => (Array.from(r.querySelectorAll('button[aria-pressed]')) as HTMLElement[]).find((b) => (b.textContent ?? '').replace(/[^A-Za-z]/g, '') === label)!;
+    const chip = (r: HTMLElement, label: string) => byTextIncludes(r, 'button', label).find((b) => !b.hasAttribute('aria-pressed'))!;
+    const horizonSelect = (r: HTMLElement) => (Array.from(r.querySelectorAll('select')) as HTMLSelectElement[]).find((sel) => Array.from(sel.options).some((o) => o.textContent === 'Tomorrow'))!;
+    const chooseHorizon = async (r: HTMLElement, label: string) => {
+      const sel = horizonSelect(r);
+      const option = Array.from(sel.options).find((o) => o.textContent === label)!;
+      await act(async () => { sel.value = option.value; sel.dispatchEvent(new Event('change', { bubbles: true })); });
+      await settle();
+    };
+    const findAndCapture = async (r: HTMLElement) => {
+      const before = calls.length;
+      await click(byTextIncludes(r, 'button', 'Find My Best Time')[0]);
+      await settle();
+      const call = calls[before];
+      if (call) { call.resolve(realResult(call.request)); await settle(); }
+      return call?.request;
+    };
+
+    const w = await mount(React.createElement(PlanWithAuraView, { onTimingSearch, timezone: TZ }));
+    await settle();
+    check('W1. default tile is Anytime (not Afternoon), exposed via aria-pressed', pressedTile(w.container) === 'Anytime' && w.container.querySelectorAll('button[aria-pressed]').length === 5);
+    await click(chip(w.container, 'Dinner Date')); await settle();
+    check('W2. a catalog activity with its own window shows it (Dinner Date -> Evening)', pressedTile(w.container) === 'Evening');
+    const reqDinner = await findAndCapture(w.container);
+    check('W3. the request carries the shown window', reqDinner?.timePreference === 'EVENING');
+    await w.unmount();
+
+    const w2 = await mount(React.createElement(PlanWithAuraView, { onTimingSearch, timezone: TZ }));
+    await settle();
+    await click(tile(w2.container, 'Night')); await settle();
+    await click(chip(w2.container, 'Dinner Date')); await settle();
+    check('W4. an explicit tile pick survives a later activity chip (even one with its own window)', pressedTile(w2.container) === 'Night');
+    await chooseHorizon(w2.container, 'Tomorrow');
+    check('W5. an explicit tile pick survives a date-range change', pressedTile(w2.container) === 'Night');
+    const reqNight = await findAndCapture(w2.container);
+    check('W6. the request carries the explicit pick and the chosen range unchanged', reqNight?.timePreference === 'NIGHT' && reqNight?.horizon === 'TOMORROW');
+    await w2.unmount();
+
+    const w3 = await mount(React.createElement(PlanWithAuraView, { onTimingSearch, timezone: TZ }));
+    await settle();
+    await chooseHorizon(w3.container, 'Tomorrow');
+    await typeInto(w3.container.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement, 'Coffee / Tea');
+    await settle();
+    check('W7. a future search with no activity window stays Anytime (no arbitrary restriction)', pressedTile(w3.container) === 'Anytime');
+    const reqCoffee = await findAndCapture(w3.container);
+    check('W8. the request sends ANY for Anytime, range unchanged', reqCoffee?.timePreference === 'ANY' && reqCoffee?.horizon === 'TOMORROW');
+    await w3.unmount();
+  }
+
   // ===================== structural guards =====================
   const strip = (s: string) => s.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
   const view = strip(fs.readFileSync(path.join(__dirname, '..', 'apps/web/components/PlanWithAuraView.tsx'), 'utf8'));

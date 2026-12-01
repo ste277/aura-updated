@@ -25,7 +25,8 @@ import {
   presentFindATimeEmptyReason,
 } from '../apps/web/lib/schedulingEligibilityPresentation';
 import { runTimingSearch, type TimingSearchRequest, type TimingCandidate } from '../packages/recommendation/src/timingSearch';
-import { DEFAULT_FIND_TIME_PREFERENCE, describeTodayOnlySearch, findATimeClock, preferenceHasTimeLeftToday, resolveAutomaticTimePreference, searchIsTodayOnly } from '../apps/web/lib/findATimeDefaults';
+import { DEFAULT_FIND_TIME_PREFERENCE, activityDefaultTimePreference, describeTodayOnlySearch, findATimeClock, preferenceHasTimeLeftToday, resolveAutomaticTimePreference, searchIsTodayOnly } from '../apps/web/lib/findATimeDefaults';
+import { getActivityDefinition } from '../packages/recommendation/src/activityDefinitions';
 import { runTimingSearchWithDailyRhythm } from '../apps/web/lib/timingSearchDailyRhythm';
 import type { DailyAssistantContext } from '../packages/recommendation/src/dailyAssistant';
 import type { AvailabilityConfiguration } from '../apps/web/lib/availabilityContext';
@@ -386,6 +387,25 @@ check('overlapPolicy unknown/garbage -> null (400)', parseOverlapPolicy('reject'
   check('UX-P0 explicit Morning at 19:00 today -> preferenceWindowPassedToday', !passed.noTimeLeftToday && passed.preferenceWindowPassedToday);
   const future = describeTodayOnlySearch({ preference: 'MORNING', todayOnly: false, minuteOfDay: NEAR_MIDNIGHT, durationMinutes: 30 });
   check('UX-P0 future search never reports clock limits', !future.noTimeLeftToday && !future.preferenceWindowPassedToday);
+
+  // Catalog activities with their own time of day (engine applies it to ANY).
+  const dinnerDefault = activityDefaultTimePreference(getActivityDefinition('family-dinner'));
+  check('UX-P0 family-dinner carries EVENING; walk-together has none', dinnerDefault === 'EVENING' && activityDefaultTimePreference(getActivityDefinition('walk-together')) === undefined && activityDefaultTimePreference(undefined) === undefined);
+  check('UX-P0 activity default is shown as-is today and future (never hidden behind Anytime)', resolveAutomaticTimePreference({ suggestion: 'ANYTIME', activityDefault: 'EVENING', todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 }) === 'EVENING' && resolveAutomaticTimePreference({ suggestion: 'ANYTIME', activityDefault: 'EVENING', todayOnly: false, minuteOfDay: at(22, 0), durationMinutes: 60 }) === 'EVENING');
+  const dinnerLate = describeTodayOnlySearch({ preference: 'ANYTIME', activityDefault: 'EVENING', todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 Anytime + activity Evening at 22:00 -> activity window passed', dinnerLate.preferenceWindowPassedToday && dinnerLate.activityWindowPassed === 'EVENING' && !dinnerLate.noTimeLeftToday);
+  const dinnerExplicitNight = describeTodayOnlySearch({ preference: 'NIGHT', activityDefault: 'EVENING', todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 explicit Night wins over the activity default (engine rule)', !dinnerExplicitNight.preferenceWindowPassedToday && dinnerExplicitNight.activityWindowPassed === undefined);
+  const dinnerCopy = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 0 }, ...dinnerLate }) ?? '';
+  check('UX-P0 copy: activity window passed names it and suggests Tomorrow', /plans this activity for the evening/.test(dinnerCopy) && /Tomorrow/.test(dinnerCopy) && !/availability/.test(dinnerCopy));
+  {
+    // Engine-level: the reviewer's case. 22:00 IST, TODAY, family-dinner, 'ANY'.
+    const now22 = localDateTimeToUTC('2026-11-18', '22:00', IST);
+    const base = { mode: 'FIND' as const, activityId: 'family-dinner', durationMinutes: 60, timePreference: 'ANY' as const, limit: 3 };
+    const today = runTimingSearch({ ...base, horizon: 'TODAY', context: ctx(now22) } as TimingSearchRequest);
+    const tomorrow = runTimingSearch({ ...base, horizon: 'TOMORROW', context: ctx(now22) } as TimingSearchRequest);
+    check('UX-P0 engine: family-dinner ANY at 22:00 today -> 0 (evening passed); tomorrow -> evening results', today.candidates.length === 0 && tomorrow.candidates.length > 0 && tomorrow.candidates.every((c) => { const h = Number(localHHMM(c.start).slice(11, 13)); return h >= 17 && h < 21; }));
+  }
 
   // Clock in the user's timezone (not the runtime's).
   const clock = findATimeClock(new Date('2026-12-01T18:15:00.000Z'), 'Asia/Kolkata');
