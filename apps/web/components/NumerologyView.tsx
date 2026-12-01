@@ -74,6 +74,9 @@ function isIndicCodePoint(cp: number): boolean {
 function isCombiningMark(cp: number): boolean {
   return (cp >= 0x0300 && cp <= 0x036f) || (cp >= 0x1ab0 && cp <= 0x1aff) || (cp >= 0x1dc0 && cp <= 0x1dff) || (cp >= 0x20d0 && cp <= 0x20ff) || (cp >= 0xfe20 && cp <= 0xfe2f);
 }
+function isInvisibleOrControl(cp: number): boolean {
+  return /\p{Cc}|\p{Cf}/u.test(String.fromCodePoint(cp));
+}
 function isSpaceLike(cp: number): boolean {
   return /\s/.test(String.fromCodePoint(cp)) || cp === 0x200b || cp === 0x200c || cp === 0x200d || cp === 0x2060 || cp === 0xfeff;
 }
@@ -100,6 +103,7 @@ export function numerologyErrorMessage(error: SectionError, field: 'birthDate' |
       if (cp === undefined) what = 'This name has a character that can’t be used.';
       else if (isCombiningMark(cp)) what = 'This name has an accent mark that can’t be used.';
       else if (isSpaceLike(cp)) what = 'This name has a special space character that can’t be used. Use ordinary spaces.';
+      else if (isInvisibleOrControl(cp)) what = `This name has an invisible character (U+${cp.toString(16).toUpperCase().padStart(4, '0')}) that can’t be used.`;
       else what = `“${String.fromCodePoint(cp)}” can't be used.`;
       return `${what} Use English letters A–Z (for example, write José as Jose). Spaces, hyphens and apostrophes are fine.`;
     }
@@ -125,6 +129,10 @@ export function numerologyNoteText(w: ValidationWarning): string | null {
       return 'This name has no A, E, I, O or U, so the vowel total is 0. (Y counts as a consonant in this method.)';
     case 'NO_CONSONANTS':
       return 'This name has only vowels, so the consonant total is 0.';
+    case 'YEAR_BEFORE_BIRTH':
+      return 'Some years shown are before the birth year. The same arithmetic is still applied.';
+    case 'DATE_BEFORE_BIRTH':
+      return 'This date is before the birth date. The same arithmetic is still applied.';
     default:
       return w.message;
   }
@@ -173,6 +181,7 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
   const [profile, setProfile] = useState<NumerologyProfile | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   /** F2: any change to a calculation input removes the old results. */
   function invalidate() {
@@ -184,6 +193,7 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
   }
 
   function fail(message: string) {
+    setAttempt((a) => a + 1);
     setFormError(message);
     setProfile(null);
     setStatus('');
@@ -211,9 +221,9 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
     setProfile(next);
     const shown = countShownNumbers(next);
     const problems = (next.birthDate.status === 'INVALID' ? 1 : 0) + next.names.filter((n) => n.indianName.status === 'INVALID').length;
-    setStatus(
-      `${shown} ${shown === 1 ? 'number' : 'numbers'} calculated.` + (problems ? ` ${problems} ${problems === 1 ? 'entry needs' : 'entries need'} attention.` : '')
-    );
+    const message = `${shown} ${shown === 1 ? 'number' : 'numbers'} calculated.` + (problems ? ` ${problems} ${problems === 1 ? 'entry needs' : 'entries need'} attention.` : '');
+    // Identical text is not re-announced by screen readers, so a repeat calculation says so.
+    setStatus((prev) => (prev === message ? `Calculated again. ${message}` : message));
   }
 
   function updateName(index: number, patch: Partial<NameField>) {
@@ -270,7 +280,7 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
             <fieldset key={i} style={fieldsetStyle}>
               <legend style={legendStyle}>{nameLegend(i)}</legend>
               <label style={labelStyle}>
-                Which name
+                Which name{names.length > 1 && <span style={visuallyHidden}>{` (name ${i + 1})`}</span>}
                 <select id={`num-name-${i + 1}-type`} value={n.label} onChange={(e) => updateName(i, { label: e.target.value as ProfileNameLabel })} style={inputStyle}>
                   {(Object.keys(NAME_LABELS) as ProfileNameLabel[]).map((l) => (
                     <option key={l} value={l}>{NAME_LABELS[l]}</option>
@@ -278,7 +288,7 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
                 </select>
               </label>
               <label style={labelStyle}>
-                {NAME_LABELS[n.label]}
+                {NAME_LABELS[n.label]}{names.length > 1 && <span style={visuallyHidden}>{` (name ${i + 1})`}</span>}
                 <input id={`num-name-${i + 1}`} autoComplete="off" spellCheck={false} autoCorrect="off" autoCapitalize="words" value={n.value} onChange={(e) => updateName(i, { value: e.target.value })} style={inputStyle} />
               </label>
             </fieldset>
@@ -294,7 +304,7 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
           )}
 
           {formError && (
-            <p role="alert" style={{ ...typography.body, color: theme.colors.danger }}>{formError}</p>
+            <p key={attempt} role="alert" style={{ ...typography.body, color: theme.colors.danger }}>{formError}</p>
           )}
           <PrimaryButton type="submit">Show my numbers</PrimaryButton>
           {/* F5: one always-mounted, short status region so results are announced on every calculation. */}
@@ -421,8 +431,8 @@ function NumberCard({ title, subtitle, section, alternative }: { title: string; 
   return (
     <SurfaceCard>
       <div role="group" aria-label={`${title}: ${r.reducedValue}`} data-method-id={r.methodId} data-value={r.reducedValue} style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-        <p style={typography.cardTitle}>{title}</p>
-        {subtitle && <p style={typography.caption}>{subtitle}</p>}
+        <p style={{ ...typography.cardTitle, overflowWrap: 'anywhere' }}>{title}</p>
+        {subtitle && <p style={{ ...typography.caption, overflowWrap: 'anywhere' }}>{subtitle}</p>}
         <p style={{ margin: 0, fontSize: 36, fontWeight: 900, lineHeight: 1 }}>{r.reducedValue}</p>
         {r.reductionChain.length > 1 && <p style={typography.meta}>{r.reductionChain.join(' → ')}</p>}
         <p style={typography.meta}>{METHOD_DESCRIPTIONS[r.methodId]}</p>
@@ -460,13 +470,13 @@ function StepList({ steps }: { steps: CalculationStep[] }) {
 }
 
 function Trace({ methodId, warnings = [], children }: { methodId: MethodId; warnings?: ValidationWarning[]; children: React.ReactNode }) {
-  const notes = warnings.map(numerologyNoteText).filter((t): t is string => Boolean(t));
+  const notes = Array.from(new Set(warnings.map(numerologyNoteText).filter((t): t is string => Boolean(t))));
   return (
     <details>
       <summary style={{ ...typography.meta, cursor: 'pointer', color: theme.colors.info }}>How this was calculated</summary>
       {children}
       {notes.map((t) => (
-        <p key={t} style={{ ...typography.caption, marginTop: 6 }}>Note: {t}</p>
+        <p key={t} style={{ ...typography.caption, marginTop: 6, overflowWrap: 'anywhere' }}>Note: {t}</p>
       ))}
       <p style={{ ...typography.caption, marginTop: 6, fontFamily: 'var(--as-font-mono)', overflowWrap: 'anywhere' }}>Method: {methodId}</p>
     </details>
@@ -498,7 +508,7 @@ function NineYearCard({ profile }: { profile: NumerologyProfile }) {
           })}
         </ol>
         {/* F7: each year's own engine trace -- no arithmetic here. */}
-        <Trace methodId={years[0].methodId}>
+        <Trace methodId={years[0].methodId} warnings={years.flatMap((y) => y.warnings)}>
           <ol style={{ margin: '8px 0 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
             {years.map((y) => (
               <li key={y.intermediate.year} style={{ ...typography.caption, overflowWrap: 'anywhere' }}>

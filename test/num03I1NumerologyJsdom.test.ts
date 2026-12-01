@@ -407,6 +407,68 @@ async function run() {
     await m.unmount();
   }
 
+  // ============================================================
+  // R1 verification residuals N1-N5
+  // ============================================================
+  {
+    const r = await attempt('24', '5', '1988', 'Wolfeschlegelsteinhausenbergerdorffvoralternwaren');
+    check('R1-N1. long unbroken name renders', r.hasResults);
+    const m = await mountView();
+    await typeInto(byId(m.container, 'num-name-1'), 'Wolfeschlegelsteinhausenbergerdorffvoralternwaren');
+    await submit(m.container);
+    const sub = Array.from(m.container.querySelectorAll('p')).find((p) => p.textContent === 'WOLFESCHLEGELSTEINHAUSENBERGERDORFFVORALTERNWAREN') as HTMLElement | undefined;
+    check('R1-N1. normalized-name subtitle can wrap (overflow-wrap: anywhere)', !!sub && sub.style.overflowWrap === 'anywhere');
+    await m.unmount();
+  }
+  for (const [label, ch] of [['soft hyphen', '­'], ['bidi override', '‮'], ['control char', '\u0007'], ['LRM', '‎']] as const) {
+    const r = await attempt('24', '5', '1988', `Asha${ch}K`);
+    check(`R1-N2. ${label} described as an invisible character with its code`, /invisible character \(U\+[0-9A-F]{4}\)/.test(r.alerts) && !r.alerts.includes(ch));
+  }
+  {
+    const m = await mountView();
+    await fill(m.container, '24', '5', '1988');
+    await submit(m.container);
+    const first = m.container.querySelector('[role="status"]')?.textContent;
+    await submit(m.container);
+    const second = m.container.querySelector('[role="status"]')?.textContent;
+    await submit(m.container);
+    const third = m.container.querySelector('[role="status"]')?.textContent;
+    check('R1-N3. identical recalculation changes the status text so it is re-announced', first === '6 numbers calculated.' && second === 'Calculated again. 6 numbers calculated.' && third === first);
+    await m.unmount();
+  }
+  {
+    const m = await mountView();
+    await typeInto(byId(m.container, 'num-birth-day'), '1e1');
+    await submit(m.container);
+    const a1 = m.container.querySelector('[role="alert"]');
+    await submit(m.container);
+    const a2 = m.container.querySelector('[role="alert"]');
+    check('R1-N3. a repeated identical error re-mounts the alert (re-announced)', !!a1 && !!a2 && a1 !== a2 && a1.textContent === a2.textContent);
+    await m.unmount();
+  }
+  {
+    const m = await mountView();
+    const add = Array.from(m.container.querySelectorAll('button')).find((b) => /Compare another name/.test(b.textContent ?? ''))!;
+    await click(add);
+    await selectValue(byId(m.container, 'num-name-2-type'), 'BIRTH_NAME');
+    const name = (id: string) => (byId(m.container, id).closest('label')?.textContent ?? '').trim();
+    const names = ['num-name-1-type', 'num-name-1', 'num-name-2-type', 'num-name-2'].map(name);
+    check('R1-N4. two-name controls have distinct accessible names that start with the visible label', new Set(names).size === 4 && names[0].startsWith('Which name') && names[1].startsWith('Birth name') && names[3].startsWith('Birth name') && /\(name 2\)/.test(names[3]));
+    await m.unmount();
+    const one = await mountView();
+    check('R1-N4. single name: no extra hidden text', (byId(one.container, 'num-name-1').closest('label')?.textContent ?? '').trim() === 'Birth name');
+    await one.unmount();
+  }
+  {
+    // Born 15 Jun 2025, today 14 Sep 2026 (Kolkata): PY 2026 = 15+6+2026 = 2047 -> 13 -> 4, cycle starts 2023 (before birth).
+    const m = await mountView();
+    await fill(m.container, '15', '6', '2025');
+    await submit(m.container);
+    const nine = m.container.querySelector('ol[aria-label="Nine-year cycle"]')?.closest('[data-method-id]')?.querySelector('details')?.textContent ?? '';
+    check('R1-N5. nine-year trace shows a plain-language before-birth note once', /Some years shown are before the birth year/.test(nine) && (nine.match(/before the birth year/g) ?? []).length === 1 && !/arithmetic is still applied$/.test(nine.replace(/\s+$/, '')) && !/selected year precedes/.test(nine));
+    await m.unmount();
+  }
+
   check('Z. privacy spies still clean after all interactions', fetchCalls.length === 0 && xhrOpens.length === 0 && storageWrites.length === 0 && consoleCalls.length === 0);
 
   realLog(`\n${passed} passed, ${failed} failed`);
