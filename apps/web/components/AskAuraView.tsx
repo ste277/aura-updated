@@ -9,6 +9,8 @@ import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
 import { RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import type { TimingCandidateLabel, TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
 import { shouldConsumeAskAuraHandoff, isResponseCurrent, type AskAuraHandoffRequest } from '../lib/homeAskAuraHandoff';
+import { StyleGuidanceBlocks } from './StyleGuidanceBlocks';
+import type { StyleGuidance } from '../../../packages/numerology/src';
 
 /**
  * Ask Aura Orchestration V1 -- this view no longer parses intent or streams
@@ -24,7 +26,7 @@ import { shouldConsumeAskAuraHandoff, isResponseCurrent, type AskAuraHandoffRequ
 // duplicated (not imported) because that module pulls in server-only code
 // (db.ts) that must never end up in a client bundle.
 interface AskAuraCard {
-  type: 'ACTIVITY_OPTIONS' | 'TIMING_RESULT' | 'PANCHANG_SUMMARY' | 'MUHURTHAM_RESULTS' | 'CLARIFICATION' | 'FORWARD_PLAN_RESULT';
+  type: 'ACTIVITY_OPTIONS' | 'TIMING_RESULT' | 'PANCHANG_SUMMARY' | 'MUHURTHAM_RESULTS' | 'CLARIFICATION' | 'FORWARD_PLAN_RESULT' | 'STYLE_GUIDANCE';
   [key: string]: unknown;
 }
 interface AskAuraAction {
@@ -610,6 +612,17 @@ function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickRep
             <strong style={{ color: colors.textPrimary }}>{d.date}</strong> · {d.startLabel}–{d.endLabel} · {d.rating}
           </div>
         ))}
+      </div>
+    );
+  }
+
+  // Personal Style Guidance -- three labelled layers; never a timing window or Plan action.
+  if (card.type === 'STYLE_GUIDANCE') {
+    const guidance = card.guidance as StyleGuidance | undefined;
+    if (!guidance) return null;
+    return (
+      <div style={{ marginTop: 9 }}>
+        <StyleGuidanceBlocks guidance={guidance} />
       </div>
     );
   }

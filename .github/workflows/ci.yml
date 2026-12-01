@@ -157,6 +157,8 @@ jobs:
         run: npx ts-node test/askAuraMarriageRouting.test.ts
       - name: Run UX-01 F1 Ask Aura non-timing intent test
         run: npx ts-node test/askAuraF1NonTimingIntent.test.ts
+      - name: Run Personal Style Guidance test
+        run: npx ts-node test/num03StyleGuidance.test.ts
       - name: Run Personal Muhurtham test
         run: npx ts-node test/personalMuhurtham.test.ts
       - name: Run SavedPerson request validation test
@@ -289,6 +291,8 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/palm01I1ExploreJsdom.test.ts
       - name: Run NUM-03-I1 numerology view component test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/num03I1NumerologyJsdom.test.ts
+      - name: Run Personal Style Guidance component test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/num03StyleGuidanceJsdom.test.ts
       # AURA-PALM-01-P4 -- runs the real apps/web/scripts/vercel-build.sh (what
       # Vercel executes for Preview and Production) in an isolated temp tree
       # with fake next/npx, proving the Palmistry bundle scanner runs after

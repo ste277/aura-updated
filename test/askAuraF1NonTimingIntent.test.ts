@@ -76,8 +76,16 @@ async function main() {
     check(`"${q}" -> STYLE_QUESTION`, p.intent === 'STYLE_QUESTION');
   }
   {
+    // Style content gate CLOSED (production + PENDING): the fixed F1 reply.
+    const env = process.env as Record<string, string | undefined>;
+    const prevEnv = env.NODE_ENV;
+    env.NODE_ENV = 'production';
     const r = await orchestrateAskAura(parse('What should I wear to my interview on Thursday?'), deps);
-    check('style reply: no clothing advice, offers timing help, no timing window', r.intent === 'STYLE_QUESTION' && r.message === NON_TIMING_MESSAGES.STYLE_QUESTION && !r.actions);
+    env.NODE_ENV = prevEnv;
+    check('style reply (gate closed): no clothing advice, offers timing help, no timing window', r.intent === 'STYLE_QUESTION' && r.message === NON_TIMING_MESSAGES.STYLE_QUESTION && !r.actions);
+    // Gate OPEN (non-production): the three-layer style card, still no timing window or Plan action.
+    const open = await orchestrateAskAura(parse('What should I wear to my interview on Thursday?'), deps);
+    check('style reply (gate open): STYLE_GUIDANCE card, no timing window / Plan action', open.intent === 'STYLE_QUESTION' && (open.cards ?? []).length === 1 && open.cards![0].type === 'STYLE_GUIDANCE' && !open.actions);
   }
 
   // ------------------------------------------------------------
