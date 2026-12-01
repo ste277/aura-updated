@@ -80,15 +80,16 @@ async function submit(container: HTMLElement) {
 }
 const q = (c: HTMLElement, label: string) => c.querySelector(`[aria-label="${label}"]`) as HTMLInputElement & HTMLSelectElement;
 const text = (c: HTMLElement) => c.textContent ?? '';
+const byId = (c: HTMLElement, id: string) => c.querySelector(`#${id}`) as HTMLInputElement & HTMLSelectElement;
 
 // 2026-09-13T20:00Z: 14 Sep in Asia/Kolkata, 13 Sep in UTC.
 const NOW = () => new Date(Date.UTC(2026, 8, 13, 20, 0));
 
 async function fill(c: HTMLElement, day: string, month: string, year: string, name?: string) {
-  await typeInto(q(c, 'Birth day'), day);
-  await selectValue(q(c, 'Birth month'), month);
-  await typeInto(q(c, 'Birth year'), year);
-  if (name !== undefined) await typeInto(q(c, 'Name 1'), name);
+  await typeInto(byId(c, 'num-birth-day'), day);
+  await selectValue(byId(c, 'num-birth-month'), month);
+  await typeInto(byId(c, 'num-birth-year'), year);
+  if (name !== undefined) await typeInto(byId(c, 'num-name-1'), name);
 }
 
 const BANNED = /\b(lucky|unlucky|fortunate|misfortune|guarantee[sd]?|predict(s|ion|ed)?|will (be|bring|happen|face|find|achieve)|compatib\w*|score|percent|remed(y|ies)|auspicious|inauspicious|personality|you are (a|an|the)|destined|fate|karma|blessed|cursed|danger(ous)?)\b/i;
@@ -105,14 +106,14 @@ async function run() {
   await submit(h.container);
   captureLog = false;
   const c = h.container;
-  const valueOf = (title: string) => q(c, `${title}: ` + (c.querySelector(`[aria-label^="${title}: "]`)?.getAttribute('aria-label')?.split(': ')[1] ?? ''))?.textContent;
+  const valueOf = (title: string) => c.querySelector(`[aria-label^="${title}: "]`)?.getAttribute('aria-label')?.slice(title.length + 2);
   check('A1. Birth number 6', valueOf('Birth number') === '6');
   check('A2. Destiny number 1 with chain 37 → 10 → 1', valueOf('Destiny number') === '1' && /37 → 10 → 1/.test(text(c)));
   check('A3. Chaldean name number 8 (35 direct shown)', valueOf('Name number · Birth name') === '8' && /35 → 8/.test(text(c)));
   check('A4. Pythagorean life path 1 and expression 8 (44)', valueOf('Life path number') === '1' && valueOf('Expression · Birth name') === '8' && /44 → 8/.test(text(c)));
   check('A5. Personal year 3, month 3, day 8', valueOf('Personal year') === '3' && valueOf('Personal month') === '3' && valueOf('Personal day') === '8');
   check('A6. today shown in the user time zone (14 September 2026, Asia/Kolkata)', /Today is 14 September 2026 \(Asia\/Kolkata\)/.test(text(c)));
-  const loShuCells = Array.from(c.querySelectorAll('[aria-label="Lo Shu grid"] [role="cell"]')).map((e) => e.getAttribute('aria-label'));
+  const loShuCells = Array.from(c.querySelectorAll('[aria-label="Lo Shu grid"] td, [aria-label="Lo Shu grid"] [role="cell"]')).map((e) => e.getAttribute('aria-label'));
   check('A7. Lo Shu cells follow 4-9-2 / 3-5-7 / 8-1-6 with counts', loShuCells.join('|') === '4: appears 1 time|9: appears 1 time|2: appears 1 time|3: not in birth date|5: appears 1 time|7: not in birth date|8: appears 2 times|1: appears 1 time|6: not in birth date');
   check('A8. Lo Shu complete lines', /Complete lines: Row 4-9-2, Column 9-5-1, Diagonal 2-5-8/.test(text(c)));
   const indian = c.querySelector('section[aria-labelledby="num-indian"]')!;
@@ -141,7 +142,7 @@ async function run() {
   check('B2. no XMLHttpRequest', xhrOpens.length === 0);
   check('B3. no localStorage / sessionStorage writes', storageWrites.length === 0);
   check('B4. no console output from the component', consoleCalls.length === 0);
-  const nameInput = q(c, 'Name 1');
+  const nameInput = byId(c, 'num-name-1');
   check('B5. name field: spellcheck and autocomplete off', nameInput.getAttribute('spellcheck') === 'false' && nameInput.getAttribute('autocomplete') === 'off');
 
   // ============================================================
@@ -191,10 +192,10 @@ async function run() {
   // ============================================================
   {
     const m = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW }));
-    await typeInto(q(m.container, 'Name 1'), 'Dileep');
+    await typeInto(byId(m.container, 'num-name-1'), 'Dileep');
     const add = Array.from(m.container.querySelectorAll('button')).find((b) => /Compare another name/.test(b.textContent ?? ''))!;
     await click(add);
-    await typeInto(q(m.container, 'Name 2'), 'Dileepp');
+    await typeInto(byId(m.container, 'num-name-2'), 'Dileepp');
     await submit(m.container);
     check('E1. two names compared side by side (26 -> 8, 34 -> 7)', !!m.container.querySelector('[aria-label="Name number · Birth name: 8"]') && !!m.container.querySelector('[aria-label="Name number · Everyday name: 7"]'));
     check('E2. neutral comparison note, no ranking', /Neither name is treated as more correct/.test(text(m.container)) && !/better|stronger|recommended|preferred/i.test(text(m.container)));
@@ -243,6 +244,168 @@ async function run() {
     await m.unmount();
     return back === 1;
   })());
+
+  // ============================================================
+  // R1. Independent-review findings F1-F8 and copy fixes
+  // ============================================================
+  async function mountView(timezone = 'Asia/Kolkata') {
+    return mount(React.createElement(NumerologyView, { onBack: () => {}, timezone, now: NOW }));
+  }
+  async function attempt(day: string, month: string, year: string, name?: string, timezone?: string) {
+    const m = await mountView(timezone);
+    await fill(m.container, day, month, year, name);
+    await submit(m.container);
+    const alerts = Array.from(m.container.querySelectorAll('[role="alert"]')).map((e) => e.textContent ?? '').join(' | ');
+    const hasResults = !!m.container.querySelector('section[aria-labelledby="num-indian"]');
+    const t = text(m.container);
+    await m.unmount();
+    return { alerts, hasResults, t };
+  }
+  // F1: strict numeric input, no coercion or truncation.
+  for (const [d, y, re] of [
+    ['1e1', '1988', /day as a number from 1 to 31/],
+    ['1.', '1988', /day as a number from 1 to 31/],
+    ['+5', '1988', /day as a number from 1 to 31/],
+    ['24', '2e3', /year as four digits/],
+    ['24', '9e3', /year as four digits/],
+    ['24', '19880', /year as four digits/],
+    ['24', 'abcd', /year as four digits/],
+    ['24', '-198', /year as four digits/],
+  ] as const) {
+    const r = await attempt(d, '5', y);
+    check(`R1-F1. day "${d}" / year "${y}" rejected with a specific message and no results`, re.test(r.alerts) && !r.hasResults);
+  }
+  check('R1-F1. no maxLength truncation on date inputs', await (async () => {
+    const m = await mountView();
+    const ok = !byId(m.container, 'num-birth-day').hasAttribute('maxlength') && !byId(m.container, 'num-birth-year').hasAttribute('maxlength');
+    await m.unmount();
+    return ok;
+  })());
+  check('R1-F1. "08" and " 24 " are still accepted exactly', (await attempt('08', '5', '1988')).hasResults && (await attempt(' 24 ', '5', ' 1988 ')).hasResults);
+  // F2: results are removed whenever an input changes.
+  {
+    const m = await mountView();
+    await fill(m.container, '24', '5', '1988', 'John Smith');
+    await submit(m.container);
+    const before = !!m.container.querySelector('section[aria-labelledby="num-indian"]');
+    await typeInto(byId(m.container, 'num-birth-day'), '25');
+    const afterDay = !m.container.querySelector('section[aria-labelledby="num-indian"]');
+    const statusText = m.container.querySelector('[role="status"]')?.textContent ?? '';
+    check('R1-F2. editing the day removes the old results and says why', before && afterDay && /details changed/.test(statusText));
+    await submit(m.container);
+    await typeInto(byId(m.container, 'num-name-1'), 'Jane Smith');
+    check('R1-F2. editing the name removes the old results', !m.container.querySelector('section[aria-labelledby="num-indian"]'));
+    await submit(m.container);
+    await selectValue(byId(m.container, 'num-birth-month'), '6');
+    check('R1-F2. changing the month removes the old results', !m.container.querySelector('section[aria-labelledby="num-indian"]'));
+    await submit(m.container);
+    const add = Array.from(m.container.querySelectorAll('button')).find((b) => /Compare another name/.test(b.textContent ?? ''))!;
+    await click(add);
+    check('R1-F2. adding a name removes the old results', !m.container.querySelector('section[aria-labelledby="num-indian"]'));
+    await typeInto(byId(m.container, 'num-name-2'), 'Jay Smith');
+    await submit(m.container);
+    const remove = Array.from(m.container.querySelectorAll('button')).find((b) => /Remove the second name/.test(b.textContent ?? ''))!;
+    await click(remove);
+    check('R1-F2. removing the second name removes the old results (no stale "Jay Smith")', !m.container.querySelector('section[aria-labelledby="num-indian"]') && !/JAY SMITH/.test(text(m.container)));
+    await m.unmount();
+  }
+  // F3: future birth dates rejected against the user's local date.
+  {
+    const r = await attempt('24', '5', '2030');
+    check('R1-F3. 24 May 2030 (today 14 Sep 2026) is rejected as after today', /after today \(14 September 2026\)/.test(r.alerts) && !r.hasResults);
+    check('R1-F3. a birth date equal to today is accepted', (await attempt('14', '9', '2026')).hasResults);
+    // At 2026-09-13T20:00Z it is the 14th in Kolkata but the 13th in UTC.
+    check('R1-F3. 14 Sep 2026 accepted in Asia/Kolkata (already the 14th)', (await attempt('14', '9', '2026', undefined, 'Asia/Kolkata')).hasResults);
+    check('R1-F3. 14 Sep 2026 rejected in UTC (still the 13th)', /after today \(13 September 2026\)/.test((await attempt('14', '9', '2026', undefined, 'UTC')).alerts));
+    check('R1-F3. an impossible future date still gets the calendar message', /doesn't exist on the calendar/.test((await attempt('31', '2', '2030')).alerts));
+  }
+  // F4: visible labels are the accessible names (no overriding aria-label on form controls).
+  {
+    const m = await mountView();
+    const add = Array.from(m.container.querySelectorAll('button')).find((b) => /Compare another name/.test(b.textContent ?? ''))!;
+    await click(add);
+    const controls = Array.from(m.container.querySelectorAll('form input, form select')) as HTMLElement[];
+    const noOverride = controls.every((el) => !el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby'));
+    const labelText = (id: string) => (byId(m.container, id).closest('label')?.firstChild?.textContent ?? '').trim();
+    check('R1-F4. no form control overrides its visible label with aria-label', controls.length === 7 && noOverride);
+    check('R1-F4. accessible names match visible labels', labelText('num-birth-day') === 'Day' && labelText('num-birth-month') === 'Month' && labelText('num-birth-year') === 'Year' && labelText('num-name-1-type') === 'Which name' && labelText('num-name-1') === 'Birth name' && labelText('num-name-2') === 'Everyday name');
+    const legends = Array.from(m.container.querySelectorAll('fieldset > legend')).map((l) => l.textContent);
+    check('R1-F4. each name group has its own legend (Name 1 / Name 2)', legends.join('|') === 'Birth date|Name 1|Name 2');
+    await m.unmount();
+  }
+  // F5: one always-mounted status region; results container is not itself a live region.
+  {
+    const m = await mountView();
+    const status = m.container.querySelector('[role="status"]');
+    const mountedEarly = !!status && status.getAttribute('role') === 'status' && status.getAttribute('aria-live') === 'polite' && (status.textContent ?? '') === '';
+    await fill(m.container, '24', '5', '1988', 'John Smith');
+    await submit(m.container);
+    check('R1-F5. status region is mounted before results and announces the count', mountedEarly && m.container.querySelector('[role="status"]')?.textContent === '10 numbers calculated.');
+    check('R1-F5. results are not wrapped in a mount-time aria-live region', !m.container.querySelector('section[aria-labelledby="num-indian"]')?.closest('[aria-live]'));
+    check('R1-F5. number cards are named groups (no aria-label on <p>)', !m.container.querySelector('p[aria-label]') && !!m.container.querySelector('[role="group"][aria-label="Birth number: 6"]'));
+    await m.unmount();
+  }
+  // F6: responsive date row (layout verified in a real browser at 320/350/375px; here the CSS contract).
+  {
+    const m = await mountView();
+    const row = m.container.querySelector('form fieldset div[style*="grid"]') as HTMLElement | null;
+    const tracks = row?.style.gridTemplateColumns ?? '';
+    const inputs = Array.from(row?.querySelectorAll('input, select') ?? []) as HTMLElement[];
+    check('R1-F6. every date-row track can shrink (minmax(0, …)) and controls allow min-width 0', /^(minmax\(0(px)?, [\d.]+fr\)\s*){3}$/.test(tracks.trim()) && inputs.length === 3 && inputs.every((i) => i.style.minWidth === '0px' || i.style.minWidth === '0'));
+    await m.unmount();
+  }
+  // F7: nine-year and Lo Shu traces come from engine steps.
+  {
+    const m = await mountView();
+    await fill(m.container, '24', '5', '1988');
+    await submit(m.container);
+    const nine = m.container.querySelector('ol[aria-label="Nine-year cycle"]')?.closest('[data-method-id]')?.querySelector('details');
+    const nineText = nine?.textContent ?? '';
+    // 2024: 24 + 5 + 2024 = 2053; 2 + 0 + 5 + 3 = 10; 1 + 0 = 1.
+    check('R1-F7. nine-year cycle has a trace with each year\'s engine steps and method id', /2024: 24 \+ 5 \+ 2024 = 2053; 2 \+ 0 \+ 5 \+ 3 = 10; 1 \+ 0 = 1/.test(nineText) && /Method: NUM_MODERN_PERSONAL_YEAR_V1/.test(nineText) && (nineText.match(/\d{4}: /g) ?? []).length === 9);
+    const lo = m.container.querySelector('[data-method-id="NUM_LOSHU_BIRTH_DATE_GRID_V1"] details');
+    const loText = lo?.textContent ?? '';
+    check('R1-F7. Lo Shu grid has a trace with the engine steps and method id', /Birth-date digits: 19880524/.test(loText) && /Zeros excluded: 1 zero digit/.test(loText) && /Method: NUM_LOSHU_BIRTH_DATE_GRID_V1/.test(loText));
+    const traced = Array.from(m.container.querySelectorAll('[data-method-id]'));
+    check('R1-F7. every displayed calculation (cards, nine-year, Lo Shu) has a trace', traced.length > 0 && traced.every((e) => !!e.querySelector('details')));
+    await m.unmount();
+  }
+  // F8: Aura typography (sans-serif root like Explore/Palmistry/Panchang).
+  {
+    const m = await mountView();
+    check('R1-F8. view root uses the shared sans-serif family', ((m.container.firstElementChild as HTMLElement).style.fontFamily || '').includes('sans-serif'));
+    await m.unmount();
+  }
+  // Copy fixes.
+  check('R1-copy. decomposed "José" (e + U+0301) -> "accent mark", no bare combining mark', await (async () => {
+    const r = await attempt('24', '5', '1988', 'José');
+    return /accent mark/.test(r.alerts) && !/“́”/.test(r.alerts);
+  })());
+  check('R1-copy. non-breaking space -> "special space character"', /special space character/.test((await attempt('24', '5', '1988', 'John Smith')).alerts));
+  {
+    const m = await mountView();
+    await typeInto(byId(m.container, 'num-name-1'), 'Lynn');
+    await submit(m.container);
+    const t = text(m.container);
+    check('R1-copy. engine notes shown in plain language (no "V1" / "U+" jargon)', /no A, E, I, O or U, so the vowel total is 0/.test(t) && !/\bV1\b|U\+[0-9A-F]{4}/.test(t.replace(/Method: [A-Z0-9_]+/g, '')));
+    await m.unmount();
+  }
+  {
+    const r = await attempt('24', '5', '1988', 'John Smith');
+    check('R1-copy. component note no longer claims the totals always differ', /the total before reducing may differ/.test(r.t) && !/only the total before reducing differs/.test(r.t));
+    check('R1-copy. footer makes no promise of interpretations', /They do not describe what any number means/.test(r.t) && !/being prepared/.test(r.t));
+  }
+  {
+    const m = await mountView();
+    const add = Array.from(m.container.querySelectorAll('button')).find((b) => /Compare another name/.test(b.textContent ?? ''))!;
+    await click(add);
+    await selectValue(byId(m.container, 'num-name-2-type'), 'BIRTH_NAME');
+    await typeInto(byId(m.container, 'num-name-1'), 'Dileep');
+    await typeInto(byId(m.container, 'num-name-2'), 'Dilip');
+    await submit(m.container);
+    check('R1-copy. duplicate name labels get distinct card titles', !!m.container.querySelector('[aria-label^="Name number · Birth name 1: "]') && !!m.container.querySelector('[aria-label^="Name number · Birth name 2: "]'));
+    await m.unmount();
+  }
 
   check('Z. privacy spies still clean after all interactions', fetchCalls.length === 0 && xhrOpens.length === 0 && storageWrites.length === 0 && consoleCalls.length === 0);
 

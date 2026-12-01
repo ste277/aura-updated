@@ -14,6 +14,13 @@
  * - No interpretation text: only neutral "how this was calculated" copy.
  * - Launch gate: hidden in production until the numerology content review
  *   status is APPROVED (packages/numerology/src/review-status.json).
+ *
+ * R1 (independent review): strict numeric input (no coercion or truncation),
+ * results cleared whenever an input changes, future birth dates rejected
+ * against the user's local date, visible labels are the accessible names,
+ * one always-mounted status region, responsive date row down to 320px,
+ * traces for the nine-year cycle and Lo Shu grid, Aura's sans-serif
+ * typography, and plain-language notes instead of raw engine messages.
  */
 import React, { useState } from 'react';
 import reviewStatus from '../../../packages/numerology/src/review-status.json';
@@ -64,6 +71,12 @@ const NAME_LABELS: Record<ProfileNameLabel, string> = {
 function isIndicCodePoint(cp: number): boolean {
   return cp >= 0x0900 && cp <= 0x0dff;
 }
+function isCombiningMark(cp: number): boolean {
+  return (cp >= 0x0300 && cp <= 0x036f) || (cp >= 0x1ab0 && cp <= 0x1aff) || (cp >= 0x1dc0 && cp <= 0x1dff) || (cp >= 0x20d0 && cp <= 0x20ff) || (cp >= 0xfe20 && cp <= 0xfe2f);
+}
+function isSpaceLike(cp: number): boolean {
+  return /\s/.test(String.fromCodePoint(cp)) || cp === 0x200b || cp === 0x200c || cp === 0x200d || cp === 0x2060 || cp === 0xfeff;
+}
 
 /** Maps NUM-02 error codes to plain user copy. Nothing is silently dropped. */
 export function numerologyErrorMessage(error: SectionError, field: 'birthDate' | 'name'): string {
@@ -83,12 +96,60 @@ export function numerologyErrorMessage(error: SectionError, field: 'birthDate' |
       if (cp !== undefined && isIndicCodePoint(cp)) {
         return 'Names in Malayalam, Tamil, Hindi or other scripts need to be typed in English (Roman) letters, the way you usually spell them.';
       }
-      const shown = cp !== undefined && cp > 0x20 ? `“${String.fromCodePoint(cp)}” can't be used. ` : 'This name has a character that can’t be used. ';
-      return `${shown}Use English letters A–Z (for example, write José as Jose). Spaces, hyphens and apostrophes are fine.`;
+      let what: string;
+      if (cp === undefined) what = 'This name has a character that can’t be used.';
+      else if (isCombiningMark(cp)) what = 'This name has an accent mark that can’t be used.';
+      else if (isSpaceLike(cp)) what = 'This name has a special space character that can’t be used. Use ordinary spaces.';
+      else what = `“${String.fromCodePoint(cp)}” can't be used.`;
+      return `${what} Use English letters A–Z (for example, write José as Jose). Spaces, hyphens and apostrophes are fine.`;
     }
     default:
       return field === 'name' ? 'This name can’t be used.' : 'This date can’t be used.';
   }
+}
+
+/** Plain-language versions of the engine's validation notes (the engine's own message is kept as a fallback). */
+export function numerologyNoteText(w: ValidationWarning): string | null {
+  switch (w.code) {
+    case 'WHITESPACE_TRIMMED':
+    case 'WHITESPACE_COLLAPSED':
+    case 'SEPARATORS_SKIPPED':
+      return null; // Spacing is visible in the normalized name shown on the card.
+    case 'TYPOGRAPHIC_APOSTROPHE_NORMALIZED':
+      return 'A curly apostrophe (’) was read as a straight one.';
+    case 'HYPHEN_SKIPPED':
+      return 'Hyphens join parts of a name and are not counted as letters.';
+    case 'APOSTROPHE_SKIPPED':
+      return 'Apostrophes are not counted as letters.';
+    case 'NO_VOWELS':
+      return 'This name has no A, E, I, O or U, so the vowel total is 0. (Y counts as a consonant in this method.)';
+    case 'NO_CONSONANTS':
+      return 'This name has only vowels, so the consonant total is 0.';
+    default:
+      return w.message;
+  }
+}
+
+/** F1: strict, whole-field numeric checks. Surrounding spaces are ignored; nothing else is coerced. */
+export function validateDateFields(day: string, month: string, year: string): { ok: true; date: GregorianDate } | { ok: false; message: string } | { ok: 'empty' } {
+  const d = day.trim();
+  const m = month.trim();
+  const y = year.trim();
+  const filled = [d, m, y].filter((v) => v !== '').length;
+  if (filled === 0) return { ok: 'empty' };
+  if (filled < 3) return { ok: false, message: 'Enter the day, month and year of your birth date.' };
+  if (!/^\d{1,2}$/.test(d)) return { ok: false, message: 'Enter the day as a number from 1 to 31, using digits only.' };
+  if (!/^\d{4}$/.test(y)) return { ok: false, message: 'Enter the year as four digits, for example 1988.' };
+  if (!/^(?:[1-9]|1[0-2])$/.test(m)) return { ok: false, message: 'Choose a month.' };
+  return { ok: true, date: { year: Number(y), month: Number(m), day: Number(d) } };
+}
+
+function compareDates(a: GregorianDate, b: GregorianDate): number {
+  return (a.year - b.year) * 10000 + (a.month - b.month) * 100 + (a.day - b.day);
+}
+
+function formatDate(d: GregorianDate): string {
+  return `${d.day} ${MONTHS[d.month - 1]} ${d.year}`;
 }
 
 interface NameField {
@@ -111,39 +172,59 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
   const [names, setNames] = useState<NameField[]>([{ label: 'BIRTH_NAME', value: '' }]);
   const [profile, setProfile] = useState<NumerologyProfile | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [status, setStatus] = useState('');
+
+  /** F2: any change to a calculation input removes the old results. */
+  function invalidate() {
+    if (profile || formError) {
+      setProfile(null);
+      setFormError(null);
+      setStatus('Your details changed. Select “Show my numbers” to calculate again.');
+    }
+  }
+
+  function fail(message: string) {
+    setFormError(message);
+    setProfile(null);
+    setStatus('');
+  }
 
   function calculate(e?: React.FormEvent) {
     e?.preventDefault();
-    const filled = [day, month, year].filter((v) => v.trim() !== '').length;
-    if (filled > 0 && filled < 3) {
-      setFormError('Enter the day, month and year of your birth date.');
-      setProfile(null);
-      return;
-    }
+    const dateCheck = validateDateFields(day, month, year);
+    if (dateCheck.ok === false) return fail(dateCheck.message);
     let today: GregorianDate;
     try {
       today = calendarDateInTimeZone(now(), timezone);
     } catch {
-      setFormError('Your time zone setting could not be read, so today’s date is unknown.');
-      setProfile(null);
-      return;
+      return fail('Your time zone setting could not be read, so today’s date is unknown.');
     }
-    const birthDate = filled === 3 ? { year: Number(year), month: Number(month), day: Number(day) } : undefined;
-    if (!birthDate && names.every((n) => n.value.trim() === '')) {
-      setFormError('Enter a birth date, a name, or both.');
-      setProfile(null);
-      return;
+    const birthDate = dateCheck.ok === true ? dateCheck.date : undefined;
+    if (!birthDate && names.every((n) => n.value.trim() === '')) return fail('Enter a birth date, a name, or both.');
+    const next = buildNumerologyProfile({ birthDate, names: names.map((n) => ({ label: n.label, name: n.value })), today });
+    // F3: a real calendar date that is after today (in the user's own time zone) is rejected.
+    // Impossible dates are left to the engine's own INVALID_DATE message.
+    if (next.birthDate.status === 'OK' && compareDates(next.birthDate.result, today) > 0) {
+      return fail(`That birth date is after today (${formatDate(today)}). Check the day, month and year.`);
     }
     setFormError(null);
-    setProfile(buildNumerologyProfile({ birthDate, names: names.map((n) => ({ label: n.label, name: n.value })), today }));
+    setProfile(next);
+    const shown = countShownNumbers(next);
+    const problems = (next.birthDate.status === 'INVALID' ? 1 : 0) + next.names.filter((n) => n.indianName.status === 'INVALID').length;
+    setStatus(
+      `${shown} ${shown === 1 ? 'number' : 'numbers'} calculated.` + (problems ? ` ${problems} ${problems === 1 ? 'entry needs' : 'entries need'} attention.` : '')
+    );
   }
 
   function updateName(index: number, patch: Partial<NameField>) {
+    invalidate();
     setNames((prev) => prev.map((n, i) => (i === index ? { ...n, ...patch } : n)));
   }
 
+  const nameLegend = (i: number) => (names.length > 1 ? `Name ${i + 1}` : 'Name');
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl, color: theme.colors.textPrimary, maxWidth: 720, width: '100%', margin: '0 auto' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl, fontFamily: 'sans-serif', color: theme.colors.textPrimary, maxWidth: 720, width: '100%', margin: '0 auto', minWidth: 0 }}>
       <div>
         <button type="button" onClick={onBack} aria-label="Back to Explore" style={theme.backButtonStyle}>
           <span style={{ fontSize: 16, lineHeight: 1 }} aria-hidden="true">←</span>
@@ -153,70 +234,71 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
       <PageHeader title="Numerology" subtitle="Your numbers, calculated from your birth date and name." />
 
       <SurfaceCard>
-        <form onSubmit={calculate} noValidate aria-label="Numerology details" style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
+        <form onSubmit={calculate} noValidate aria-label="Numerology details" style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg, minWidth: 0 }}>
           <p style={typography.meta}>
             Calculated on this device. What you enter here is not saved or sent anywhere.
           </p>
 
           <fieldset style={fieldsetStyle}>
             <legend style={legendStyle}>Birth date</legend>
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(64px, 1fr) minmax(120px, 2fr) minmax(84px, 1.3fr)', gap: spacing.sm }}>
+            <div data-testid="num-date-row" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.8fr) minmax(0, 1.3fr)', gap: spacing.sm }}>
               <label style={labelStyle}>
                 Day
-                <input aria-label="Birth day" inputMode="numeric" autoComplete="off" maxLength={2} value={day} onChange={(e) => setDay(e.target.value)} style={inputStyle} />
+                <input id="num-birth-day" inputMode="numeric" autoComplete="off" value={day} onChange={(e) => { invalidate(); setDay(e.target.value); }} style={inputStyle} />
               </label>
               <label style={labelStyle}>
                 Month
-                <select aria-label="Birth month" value={month} onChange={(e) => setMonth(e.target.value)} style={inputStyle}>
-                  <option value="">Month</option>
+                <select id="num-birth-month" value={month} onChange={(e) => { invalidate(); setMonth(e.target.value); }} style={inputStyle}>
+                  <option value="">Choose</option>
+                  {/* Three-letter names so the closed select is never clipped on 320px screens. */}
                   {MONTHS.map((m, i) => (
-                    <option key={m} value={String(i + 1)}>{m}</option>
+                    <option key={m} value={String(i + 1)}>{m.slice(0, 3)}</option>
                   ))}
                 </select>
               </label>
               <label style={labelStyle}>
                 Year
-                <input aria-label="Birth year" inputMode="numeric" autoComplete="off" maxLength={4} value={year} onChange={(e) => setYear(e.target.value)} style={inputStyle} />
+                <input id="num-birth-year" inputMode="numeric" autoComplete="off" value={year} onChange={(e) => { invalidate(); setYear(e.target.value); }} style={inputStyle} />
               </label>
             </div>
           </fieldset>
 
-          <fieldset style={fieldsetStyle}>
-            <legend style={legendStyle}>Name</legend>
-            <p style={typography.meta}>
-              Type the name in English (Roman) letters, the way you usually spell it. Different spellings give different numbers.
-            </p>
-            {names.map((n, i) => (
-              <div key={i} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: spacing.sm }}>
-                <label style={labelStyle}>
-                  Which name
-                  <select aria-label={`Name ${i + 1} type`} value={n.label} onChange={(e) => updateName(i, { label: e.target.value as ProfileNameLabel })} style={inputStyle}>
-                    {(Object.keys(NAME_LABELS) as ProfileNameLabel[]).map((l) => (
-                      <option key={l} value={l}>{NAME_LABELS[l]}</option>
-                    ))}
-                  </select>
-                </label>
-                <label style={labelStyle}>
-                  {NAME_LABELS[n.label]}
-                  <input aria-label={`Name ${i + 1}`} autoComplete="off" spellCheck={false} autoCorrect="off" autoCapitalize="words" value={n.value} onChange={(e) => updateName(i, { value: e.target.value })} style={inputStyle} />
-                </label>
-              </div>
-            ))}
-            {names.length === 1 ? (
-              <button type="button" onClick={() => setNames((p) => [...p, { label: p[0].label === 'BIRTH_NAME' ? 'EVERYDAY_NAME' : 'BIRTH_NAME', value: '' }])} style={theme.linkButtonStyle}>
-                + Compare another name
-              </button>
-            ) : (
-              <button type="button" onClick={() => setNames((p) => p.slice(0, 1))} style={theme.linkButtonStyle}>
-                Remove the second name
-              </button>
-            )}
-          </fieldset>
+          <p style={typography.meta}>
+            Type names in English (Roman) letters, the way you usually spell them. Different spellings give different numbers.
+          </p>
+          {names.map((n, i) => (
+            <fieldset key={i} style={fieldsetStyle}>
+              <legend style={legendStyle}>{nameLegend(i)}</legend>
+              <label style={labelStyle}>
+                Which name
+                <select id={`num-name-${i + 1}-type`} value={n.label} onChange={(e) => updateName(i, { label: e.target.value as ProfileNameLabel })} style={inputStyle}>
+                  {(Object.keys(NAME_LABELS) as ProfileNameLabel[]).map((l) => (
+                    <option key={l} value={l}>{NAME_LABELS[l]}</option>
+                  ))}
+                </select>
+              </label>
+              <label style={labelStyle}>
+                {NAME_LABELS[n.label]}
+                <input id={`num-name-${i + 1}`} autoComplete="off" spellCheck={false} autoCorrect="off" autoCapitalize="words" value={n.value} onChange={(e) => updateName(i, { value: e.target.value })} style={inputStyle} />
+              </label>
+            </fieldset>
+          ))}
+          {names.length === 1 ? (
+            <button type="button" onClick={() => { invalidate(); setNames((p) => [...p, { label: p[0].label === 'BIRTH_NAME' ? 'EVERYDAY_NAME' : 'BIRTH_NAME', value: '' }]); }} style={theme.linkButtonStyle}>
+              + Compare another name
+            </button>
+          ) : (
+            <button type="button" onClick={() => { invalidate(); setNames((p) => p.slice(0, 1)); }} style={theme.linkButtonStyle}>
+              Remove the second name
+            </button>
+          )}
 
           {formError && (
             <p role="alert" style={{ ...typography.body, color: theme.colors.danger }}>{formError}</p>
           )}
           <PrimaryButton type="submit">Show my numbers</PrimaryButton>
+          {/* F5: one always-mounted, short status region so results are announced on every calculation. */}
+          <p role="status" aria-live="polite" data-testid="num-status" style={visuallyHidden}>{status}</p>
         </form>
       </SurfaceCard>
 
@@ -225,21 +307,30 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
   );
 }
 
+function countShownNumbers(p: NumerologyProfile): number {
+  const ok = (s: ProfileSection<unknown>) => (s.status === 'OK' ? 1 : 0);
+  let n = ok(p.indian.psychic) + ok(p.indian.destiny) + ok(p.pythagorean.lifePath) + ok(p.cycles.personalYear) + ok(p.cycles.personalMonth) + ok(p.cycles.personalDay);
+  for (const nm of p.names) n += ok(nm.indianName) + ok(nm.pythagoreanExpression) + ok(nm.pythagoreanVowel) + ok(nm.pythagoreanConsonant);
+  return n;
+}
+
 function ProfileResults({ profile, timezone }: { profile: NumerologyProfile; timezone: string }) {
   const birthError = profile.birthDate.status === 'INVALID' ? profile.birthDate.error : null;
   const hasBirth = profile.birthDate.status === 'OK';
-  const todayLabel = `${profile.today.day} ${MONTHS[profile.today.month - 1]} ${profile.today.year}`;
+  const todayLabel = formatDate(profile.today);
+  // Card titles stay distinct even if both names use the same label.
+  const nameTitle = (i: number) => {
+    const label = NAME_LABELS[profile.names[i].label];
+    const dup = profile.names.filter((n) => n.label === profile.names[i].label).length > 1;
+    return dup ? `${label} ${i + 1}` : label;
+  };
   return (
-    <div aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl }}>
+    <div data-testid="num-results" style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, minWidth: 0 }}>
       {birthError && (
         <p role="alert" style={{ ...typography.body, color: theme.colors.danger }}>{numerologyErrorMessage(birthError, 'birthDate')}</p>
       )}
 
-      <ResultGroup
-        id="num-indian"
-        title="Indian · Chaldean"
-        note="Aura's main method. Birth date numbers and the Chaldean name number."
-      >
+      <ResultGroup id="num-indian" title="Indian · Chaldean" note="Aura's main method. Birth date numbers and the Chaldean name number.">
         {hasBirth && (
           <>
             <NumberCard title="Birth number" section={profile.indian.psychic} />
@@ -248,11 +339,11 @@ function ProfileResults({ profile, timezone }: { profile: NumerologyProfile; tim
         )}
         {profile.names.map((n, i) =>
           n.indianName.status === 'NOT_PROVIDED' ? null : n.indianName.status === 'INVALID' ? (
-            <NameError key={`in-${i}`} label={NAME_LABELS[n.label]} error={n.indianName.error} />
+            <NameError key={`in-${i}`} label={nameTitle(i)} error={n.indianName.error} />
           ) : (
             <NumberCard
               key={`in-${i}`}
-              title={`Name number · ${NAME_LABELS[n.label]}`}
+              title={`Name number · ${nameTitle(i)}`}
               subtitle={n.indianName.result.selected.normalizedInput}
               section={{ status: 'OK', result: n.indianName.result.selected }}
               alternative={n.indianName.result.alternative}
@@ -270,9 +361,9 @@ function ProfileResults({ profile, timezone }: { profile: NumerologyProfile; tim
         {profile.names.map((n, i) =>
           n.pythagoreanExpression.status === 'OK' ? (
             <React.Fragment key={`py-${i}`}>
-              <NumberCard title={`Expression · ${NAME_LABELS[n.label]}`} subtitle={n.pythagoreanExpression.result.normalizedInput} section={n.pythagoreanExpression} />
-              <NumberCard title={`Vowel number · ${NAME_LABELS[n.label]}`} section={n.pythagoreanVowel} />
-              <NumberCard title={`Consonant number · ${NAME_LABELS[n.label]}`} section={n.pythagoreanConsonant} />
+              <NumberCard title={`Expression · ${nameTitle(i)}`} subtitle={n.pythagoreanExpression.result.normalizedInput} section={n.pythagoreanExpression} />
+              <NumberCard title={`Vowel number · ${nameTitle(i)}`} section={n.pythagoreanVowel} />
+              <NumberCard title={`Consonant number · ${nameTitle(i)}`} section={n.pythagoreanConsonant} />
             </React.Fragment>
           ) : null
         )}
@@ -283,23 +374,17 @@ function ProfileResults({ profile, timezone }: { profile: NumerologyProfile; tim
       )}
 
       {hasBirth && (
-        <ResultGroup
-          id="num-cycles"
-          title="Personal cycles"
-          note={`Modern calendar-year method. Today is ${todayLabel} (${timezone}).`}
-        >
+        <ResultGroup id="num-cycles" title="Personal cycles" note={`Modern calendar-year method. Today is ${todayLabel} (${timezone}).`}>
           <NumberCard title="Personal year" section={profile.cycles.personalYear} />
           <NumberCard title="Personal month" section={profile.cycles.personalMonth} />
           <NumberCard title="Personal day" section={profile.cycles.personalDay} />
-          <NineYearRow profile={profile} />
+          <NineYearCard profile={profile} />
         </ResultGroup>
       )}
 
       {hasBirth && profile.loShu.status === 'OK' && <LoShuCard grid={profile.loShu.result} />}
 
-      <p style={typography.caption}>
-        These are calculations only. Explanations of what each number traditionally represents are being prepared and reviewed.
-      </p>
+      <p style={typography.caption}>These are calculations only. They do not describe what any number means.</p>
     </div>
   );
 }
@@ -308,7 +393,7 @@ function ResultGroup({ id, title, note, children }: { id: string; title: string;
   const items = React.Children.toArray(children).filter(Boolean);
   if (items.length === 0) return null;
   return (
-    <section aria-labelledby={id} style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
+    <section aria-labelledby={id} style={{ display: 'flex', flexDirection: 'column', gap: spacing.md, minWidth: 0 }}>
       <div>
         <h2 id={id} style={typography.sectionTitle}>{title}</h2>
         <p style={{ ...typography.meta, marginTop: 4 }}>{note}</p>
@@ -332,81 +417,97 @@ type AnyReduced = ReducedNumerologyResult<unknown, string, unknown>;
 function NumberCard({ title, subtitle, section, alternative }: { title: string; subtitle?: string; section: ProfileSection<AnyReduced>; alternative?: AnyReduced }) {
   if (section.status !== 'OK') return null;
   const r = section.result;
-  const masters = ((r.intermediate as { masterNumbersEncountered?: number[] } | undefined)?.masterNumbersEncountered ?? []);
+  const masters = (r.intermediate as { masterNumbersEncountered?: number[] } | undefined)?.masterNumbersEncountered ?? [];
   return (
     <SurfaceCard>
-      <div data-method-id={r.methodId} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div role="group" aria-label={`${title}: ${r.reducedValue}`} data-method-id={r.methodId} data-value={r.reducedValue} style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
         <p style={typography.cardTitle}>{title}</p>
         {subtitle && <p style={typography.caption}>{subtitle}</p>}
-        <p style={{ margin: 0, fontSize: 36, fontWeight: 900, lineHeight: 1 }} aria-label={`${title}: ${r.reducedValue}`}>{r.reducedValue}</p>
+        <p style={{ margin: 0, fontSize: 36, fontWeight: 900, lineHeight: 1 }}>{r.reducedValue}</p>
         {r.reductionChain.length > 1 && <p style={typography.meta}>{r.reductionChain.join(' → ')}</p>}
         <p style={typography.meta}>{METHOD_DESCRIPTIONS[r.methodId]}</p>
-        <Trace steps={r.steps} warnings={r.warnings} methodId={r.methodId} masters={masters} alternative={alternative} />
+        <Trace methodId={r.methodId} warnings={r.warnings}>
+          <StepList steps={r.steps} />
+          {masters.length > 0 && (
+            <p style={{ ...typography.caption, marginTop: 6 }}>
+              {masters.join(', ')} appeared during the reduction. This method still reduces it to one digit.
+            </p>
+          )}
+          {alternative && (
+            <div style={{ marginTop: 8 }}>
+              <p style={typography.caption}>
+                Part-by-part (component) calculation: {alternative.reductionChain.join(' → ')}. It reaches the same final digit; the total before reducing may differ.
+              </p>
+              <StepList steps={alternative.steps} />
+            </div>
+          )}
+        </Trace>
       </div>
     </SurfaceCard>
   );
 }
 
-function Trace({ steps, warnings, methodId, masters, alternative }: { steps: CalculationStep[]; warnings: ValidationWarning[]; methodId: MethodId; masters: number[]; alternative?: AnyReduced }) {
+function StepList({ steps }: { steps: CalculationStep[] }) {
+  return (
+    <ol style={{ margin: '8px 0 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
+      {steps.map((s, i) => (
+        <li key={i} style={{ ...typography.caption, overflowWrap: 'anywhere' }}>
+          {s.label}: <span style={{ fontFamily: 'var(--as-font-mono)' }}>{s.expression}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Trace({ methodId, warnings = [], children }: { methodId: MethodId; warnings?: ValidationWarning[]; children: React.ReactNode }) {
+  const notes = warnings.map(numerologyNoteText).filter((t): t is string => Boolean(t));
   return (
     <details>
       <summary style={{ ...typography.meta, cursor: 'pointer', color: theme.colors.info }}>How this was calculated</summary>
-      <ol style={{ margin: '8px 0 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
-        {steps.map((s, i) => (
-          <li key={i} style={typography.caption}>
-            {s.label}: <span style={{ fontFamily: 'var(--as-font-mono)' }}>{s.expression}</span>
-          </li>
-        ))}
-      </ol>
-      {masters.length > 0 && (
-        <p style={{ ...typography.caption, marginTop: 6 }}>
-          {masters.join(', ')} appeared during the reduction. This method still reduces it to one digit.
-        </p>
-      )}
-      {warnings.map((w) => (
-        <p key={w.code} style={{ ...typography.caption, marginTop: 6 }}>Note: {w.message}.</p>
+      {children}
+      {notes.map((t) => (
+        <p key={t} style={{ ...typography.caption, marginTop: 6 }}>Note: {t}</p>
       ))}
-      {alternative && (
-        <div style={{ marginTop: 8 }}>
-          <p style={typography.caption}>
-            Part-by-part (component) calculation: {alternative.reductionChain.join(' → ')}. It reaches the same final digit; only the total before reducing differs.
-          </p>
-          <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-            {alternative.steps.map((s, i) => (
-              <li key={i} style={typography.caption}>
-                {s.label}: <span style={{ fontFamily: 'var(--as-font-mono)' }}>{s.expression}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
-      <p style={{ ...typography.caption, marginTop: 6, fontFamily: 'var(--as-font-mono)' }}>Method: {methodId}</p>
+      <p style={{ ...typography.caption, marginTop: 6, fontFamily: 'var(--as-font-mono)', overflowWrap: 'anywhere' }}>Method: {methodId}</p>
     </details>
   );
 }
 
-function NineYearRow({ profile }: { profile: NumerologyProfile }) {
+function NineYearCard({ profile }: { profile: NumerologyProfile }) {
   const cycle = profile.cycles.nineYearCycle;
   if (cycle.status !== 'OK') return null;
+  const years = cycle.result.years;
   return (
     <SurfaceCard>
-      <p style={typography.cardTitle}>Nine-year cycle</p>
-      <p style={{ ...typography.caption, marginTop: 4 }}>Personal year for each calendar year, starting from the most recent personal year 1.</p>
-      <ol aria-label="Nine-year cycle" style={{ listStyle: 'none', margin: '10px 0 0', padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(64px, 1fr))', gap: 6 }}>
-        {cycle.result.years.map((y) => {
-          const current = y.intermediate.year === profile.today.year;
-          return (
-            <li
-              key={y.intermediate.year}
-              aria-current={current ? 'true' : undefined}
-              style={{ border: `1px solid ${current ? theme.colors.accentBorder : theme.colors.borderSubtle}`, background: current ? theme.colors.accentDim : 'transparent', borderRadius: 10, padding: '6px 4px', textAlign: 'center' }}
-            >
-              <div style={typography.caption}>{y.intermediate.year}</div>
-              <div style={{ fontWeight: 900, fontSize: 18 }}>{y.reducedValue}</div>
-            </li>
-          );
-        })}
-      </ol>
+      <div data-method-id={years[0].methodId} style={{ minWidth: 0 }}>
+        <p style={typography.cardTitle}>Nine-year cycle</p>
+        <p style={{ ...typography.caption, marginTop: 4 }}>Personal year for each calendar year, starting from the most recent personal year 1.</p>
+        <ol aria-label="Nine-year cycle" style={{ listStyle: 'none', margin: '10px 0 0', padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(56px, 1fr))', gap: 6 }}>
+          {years.map((y) => {
+            const current = y.intermediate.year === profile.today.year;
+            return (
+              <li
+                key={y.intermediate.year}
+                aria-current={current ? 'true' : undefined}
+                style={{ border: `1px solid ${current ? theme.colors.accentBorder : theme.colors.borderSubtle}`, background: current ? theme.colors.accentDim : 'transparent', borderRadius: 10, padding: '6px 4px', textAlign: 'center' }}
+              >
+                <div style={typography.caption}>{y.intermediate.year}</div>
+                <div style={{ fontWeight: 900, fontSize: 18 }}>{y.reducedValue}</div>
+              </li>
+            );
+          })}
+        </ol>
+        {/* F7: each year's own engine trace -- no arithmetic here. */}
+        <Trace methodId={years[0].methodId}>
+          <ol style={{ margin: '8px 0 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {years.map((y) => (
+              <li key={y.intermediate.year} style={{ ...typography.caption, overflowWrap: 'anywhere' }}>
+                {y.intermediate.year}: <span style={{ fontFamily: 'var(--as-font-mono)' }}>{y.steps.map((s) => s.expression).join('; ')}</span>
+              </li>
+            ))}
+          </ol>
+        </Trace>
+      </div>
     </SurfaceCard>
   );
 }
@@ -415,7 +516,7 @@ function LoShuCard({ grid }: { grid: Extract<NumerologyProfile['loShu'], { statu
   const g = grid.intermediate;
   const lineName = (type: string) => (type === 'ROW' ? 'Row' : type === 'COLUMN' ? 'Column' : 'Diagonal');
   return (
-    <section aria-labelledby="num-loshu" style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
+    <section aria-labelledby="num-loshu" style={{ display: 'flex', flexDirection: 'column', gap: spacing.md, minWidth: 0 }}>
       <div>
         <h2 id="num-loshu" style={typography.sectionTitle}>Lo Shu grid</h2>
         <p style={{ ...typography.meta, marginTop: 4 }}>
@@ -423,41 +524,41 @@ function LoShuCard({ grid }: { grid: Extract<NumerologyProfile['loShu'], { statu
         </p>
       </div>
       <SurfaceCard>
-        <div role="table" aria-label="Lo Shu grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 72px))', gap: 6, justifyContent: 'center' }}>
-          {LO_SHU_LAYOUT.map((row, ri) => (
-            <div role="row" key={ri} style={{ display: 'contents' }}>
-              {row.map((d) => {
-                const count = g.counts[d];
-                return (
-                  <div
-                    role="cell"
-                    key={d}
-                    aria-label={count > 0 ? `${d}: appears ${count} ${count === 1 ? 'time' : 'times'}` : `${d}: not in birth date`}
-                    style={{ aspectRatio: '1 / 1', borderRadius: 10, border: `1px solid ${theme.colors.borderDefault}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: 18, color: count > 0 ? theme.colors.textPrimary : theme.colors.textMuted }}
-                  >
-                    {count > 0 ? String(d).repeat(count) : ''}
-                  </div>
-                );
-              })}
-            </div>
-          ))}
+        <div data-method-id={grid.methodId} style={{ minWidth: 0 }}>
+          <table aria-label="Lo Shu grid" style={{ borderCollapse: 'separate', borderSpacing: 6, margin: '0 auto' }}>
+            <tbody>
+              {LO_SHU_LAYOUT.map((row, ri) => (
+                <tr key={ri}>
+                  {row.map((d) => {
+                    const count = g.counts[d];
+                    return (
+                      <td
+                        key={d}
+                        aria-label={count > 0 ? `${d}: appears ${count} ${count === 1 ? 'time' : 'times'}` : `${d}: not in birth date`}
+                        style={{ width: 64, height: 64, borderRadius: 10, border: `1px solid ${theme.colors.borderDefault}`, textAlign: 'center', verticalAlign: 'middle', fontWeight: 900, fontSize: 18, color: count > 0 ? theme.colors.textPrimary : theme.colors.textMuted }}
+                      >
+                        {count > 0 ? String(d).repeat(count) : ''}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p style={{ ...typography.meta, marginTop: 10 }}>
+            Complete lines: {g.completeLines.length ? g.completeLines.map((l) => `${lineName(l.type)} ${l.digits.join('-')}`).join(', ') : 'none'}
+          </p>
+          {g.repeated.length > 0 && (
+            <p style={{ ...typography.meta, marginTop: 4 }}>Repeated: {g.repeated.map((r) => `${r.digit} × ${r.count}`).join(', ')}</p>
+          )}
+          {/* F7: the engine's own steps for the grid. */}
+          <Trace methodId={grid.methodId} warnings={grid.warnings}>
+            <StepList steps={grid.steps} />
+          </Trace>
         </div>
-        <p style={{ ...typography.meta, marginTop: 10 }}>
-          Complete lines: {g.completeLines.length ? g.completeLines.map((l) => `${lineName(l.type)} ${l.digits.join('-')}`).join(', ') : 'none'}
-        </p>
-        {g.repeated.length > 0 && (
-          <p style={{ ...typography.meta, marginTop: 4 }}>Repeated: {g.repeated.map((r) => `${r.digit} × ${r.count}`).join(', ')}</p>
-        )}
-        <p style={{ ...typography.caption, marginTop: 4 }}>
-          From {formatDigits(g.digitSource)} ({g.zerosExcluded} zero{g.zerosExcluded === 1 ? '' : 's'} left out). Method: {grid.methodId}
-        </p>
       </SurfaceCard>
     </section>
   );
-}
-
-function formatDigits(s: string): string {
-  return `${s.slice(6, 8)}-${s.slice(4, 6)}-${s.slice(0, 4)}`;
 }
 
 const fieldsetStyle: React.CSSProperties = { border: 0, margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: spacing.sm, minWidth: 0 };
@@ -469,8 +570,20 @@ const inputStyle: React.CSSProperties = {
   border: `1px solid ${theme.colors.borderDefault}`,
   background: 'rgba(15, 23, 42, 0.75)',
   color: theme.colors.textPrimary,
-  padding: '0 12px',
+  padding: '0 10px',
   fontSize: 16,
   width: '100%',
+  minWidth: 0,
   boxSizing: 'border-box',
+};
+const visuallyHidden: React.CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: 'hidden',
+  clip: 'rect(0, 0, 0, 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
 };
