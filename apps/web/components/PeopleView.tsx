@@ -249,8 +249,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       if (effective) {
         const up = await fetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
         setUpcoming(up && up.ok ? await up.json() : []);
-        // The initial load reads Moments too -- explicitly, and only while My Groups is effective (Moments share it).
-        if (isMyGroupsPresentationEnabled()) { await loadGroups(); if (groupsEffectiveRef.current) await loadMoments(); }
+        if (isMyGroupsPresentationEnabled()) { await loadGroups(); if (groupsEffectiveRef.current) await loadMoments(); } // 39299: Moments explicitly, only while My Groups is effective
       } else {
         setUpcoming([]);
         setGroupsEffective(false);
