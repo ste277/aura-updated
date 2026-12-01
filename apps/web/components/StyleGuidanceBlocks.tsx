@@ -30,8 +30,8 @@ export function StyleGuidanceBlocks({ guidance, compact = false }: { guidance: S
           {guidance.civilMidnightNote && !compact && <p style={{ ...typography.caption, marginTop: 4 }}>{guidance.civilMidnightNote}</p>}
         </section>
       )}
-      <section aria-label="Based on" style={blockStyle}>
-        <p style={headingStyle}>Based on</p>
+      <section aria-label="What was used" style={blockStyle}>
+        <p style={headingStyle}>What was used</p>
         <p style={{ ...typography.body, marginTop: 2 }}>{guidance.basedOn}</p>
         <p style={{ ...typography.caption, marginTop: 2 }}>{guidance.notUsed}</p>
       </section>

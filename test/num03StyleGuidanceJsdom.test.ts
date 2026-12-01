@@ -158,7 +158,7 @@ async function run() {
     const g = buildStyleGuidance({ birthDate: { year: 1988, month: 5, day: 24 }, today: { year: 2026, month: 12, day: 1 }, varaName: 'Guruvara', targetLabel: 'Thursday 3 December', occasion: 'INTERVIEW' });
     const m = await mount(React.createElement(StyleGuidanceBlocks, { guidance: g }));
     const order = Array.from(m.container.querySelectorAll('section')).map((s) => s.getAttribute('aria-label'));
-    check('C1. blocks always in order: traditions, based on, practical', JSON.stringify(order) === JSON.stringify(['What traditions associate', 'Based on', 'Practical dress notes']));
+    check('C1. blocks always in order: traditions, based on, practical', JSON.stringify(order) === JSON.stringify(['What traditions associate', 'What was used', 'Practical dress notes']));
     check('C2. practical heading says general practice, not tradition; closing line present', /Practical dress notes — general practice, not tradition/.test(text(m.container)) && /Your own comfort, culture and the event’s expectations come first\./.test(text(m.container)));
     check('C3. occasion note and civil-midnight note', /No tradition here links colour to how the interview goes\./.test(text(m.container)) && /midnight to midnight/.test(text(m.container)));
     check('C4. no banned language', !BANNED.test(text(m.container)));
