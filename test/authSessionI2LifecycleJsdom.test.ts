@@ -13,6 +13,9 @@
  *   L11    user opened another screen: no refresh now; fresh load when the list is revisited
  *   L6     StrictMode effect replay: the abandoned first load never cascades or applies
  *   L7     StrictMode replay with the abandoned load answering LAST: its result is never applied
+ *   40719  each list loads ONLY itself: a Groups refresh never requests the (inactive) Moments list and
+ *          vice versa -- after a write onto the active list, on return to a stale list, and on Try again;
+ *          the initial load still loads both once. Moments previews: exactly min(3, participantCount).
  *   L8     malformed collection refresh (Moments / Groups lists, incl. non-NFC text): a load failure,
  *          never a render crash
  *   L9     unreadable / session-fenced collection bodies: handled, never an unhandled rejection
@@ -151,6 +154,7 @@ async function main() {
     check(onScreen(c) === 'list' && tabSelected(c, 'Moments'), 'L1: still on the Moments list (no late navigation)', onScreen(c));
     check(!after.some((l) => l === 'GET /api/moments/m2'), 'L1: the new Moment is not opened', after);
     check(after.includes('GET /api/moments'), 'L1: the Moments collection is reconciled', after);
+    check(after.filter((l) => l.startsWith('GET ')).join(',') === 'GET /api/moments', '40719 L1: only the active Moments list is requested (no Groups request)', after);
   });
 
   await scenario('L2 Group create completes after Back', { hold: /^POST \/api\/groups$/ }, async ({ c, log, release }) => {
@@ -167,6 +171,7 @@ async function main() {
     check(onScreen(c) === 'list' && tabSelected(c, 'Groups'), 'L2: still on the Groups list (no late navigation)', onScreen(c));
     check(!after.includes('GET /api/groups/g2'), 'L2: the new group is not opened', after);
     check(after.includes('GET /api/groups'), 'L2: the Groups collection is reconciled', after);
+    check(after.filter((l) => l.startsWith('GET ')).join(',') === 'GET /api/groups', '40719 L2: only the active Groups list is requested (no Moments request)', after);
   });
 
   await scenario('L3 Moment delete completes after Back + another tab', { hold: /^DELETE / }, async ({ c, log, release }) => {
@@ -184,6 +189,7 @@ async function main() {
     const back = log.length;
     await press(c, /^Moments$/);
     check(since(log, back).filter((l) => l === 'GET /api/moments').length === 1, 'L3: one fresh load when the Moments list is revisited', since(log, back));
+    check(since(log, back).join(',') === 'GET /api/moments', '40719 L3: returning to the stale Moments list requests only Moments', since(log, back));
   });
 
   await scenario('L4 Group delete completes after Back + another tab', { hold: /^DELETE / }, async ({ c, log, release }) => {
@@ -201,6 +207,7 @@ async function main() {
     const back = log.length;
     await press(c, /^Groups$/);
     check(since(log, back).filter((l) => l === 'GET /api/groups').length === 1, 'L4: one fresh load when the Groups list is revisited', since(log, back));
+    check(since(log, back).join(',') === 'GET /api/groups', '40719 L4: returning to the stale Groups list requests only Groups (no Moments cascade)', since(log, back));
   });
 
   await scenario('L5 participants write completes after Back', { hold: /^PUT / }, async ({ c, log, release }) => {
@@ -279,6 +286,13 @@ async function main() {
     ['title not NFC', [{ ...MOMENT_ITEM, title: 'Café' }]],
     ['names not an array', [{ ...MOMENT_ITEM, participantNames: null }]],
     ['more than 3 names', [{ ...MOMENT_ITEM, participantCount: 4, participantNames: ['A', 'B', 'C', 'D'] }]],
+    ['count 1, no preview', [{ ...MOMENT_ITEM, participantCount: 1, participantNames: [] }]],
+    ['count 2, one preview', [{ ...MOMENT_ITEM, participantCount: 2, participantNames: ['A'] }]],
+    ['count 3, two previews', [{ ...MOMENT_ITEM, participantCount: 3, participantNames: ['A', 'B'] }]],
+    ['count 5, two previews', [{ ...MOMENT_ITEM, participantCount: 5, participantNames: ['A', 'B'] }]],
+    ['count 0, one preview', [{ ...MOMENT_ITEM, participantCount: 0, participantNames: ['A'] }]],
+    ['count 1, two previews', [{ ...MOMENT_ITEM, participantCount: 1, participantNames: ['A', 'B'] }]],
+    ['negative count', [{ ...MOMENT_ITEM, participantCount: -1, participantNames: [] }]],
     ['duplicate ids', [MOMENT_ITEM, MOMENT_ITEM]],
   ];
   for (const [label, list] of momentsCases) {
@@ -299,6 +313,30 @@ async function main() {
       check(/Could not load your groups/.test(c.textContent ?? ''), `L8 Groups (${label}): load failure shown`, (c.textContent ?? '').slice(0, 200));
     });
   }
+  await scenario('40719 valid preview counts 0, 1, 2, 3 and >3 render', {
+    momentsList: () => reply(200, [
+      { ...MOMENT_ITEM, id: 'c0', title: 'Zero', participantCount: 0, participantNames: [] },
+      { ...MOMENT_ITEM, id: 'c1', title: 'One', participantCount: 1, participantNames: ['A'] },
+      { ...MOMENT_ITEM, id: 'c2', title: 'Two', participantCount: 2, participantNames: ['A', 'B'] },
+      { ...MOMENT_ITEM, id: 'c3', title: 'Three', participantCount: 3, participantNames: ['A', 'B', 'C'] },
+      { ...MOMENT_ITEM, id: 'c7', title: 'Seven', participantCount: 7, participantNames: ['A', 'B', 'C'] },
+    ]),
+  }, async ({ c }) => {
+    await press(c, /^Moments$/);
+    const t = c.textContent ?? '';
+    check(['Zero', 'One', 'Two', 'Three', 'Seven'].every((x) => t.includes(x)) && !/Could not load/.test(t), '40719: counts 0/1/2/3/7 with exactly min(3, count) previews render', t.slice(0, 200));
+  });
+
+  await scenario('40719 Groups Try again reloads only Groups', {
+    groupsList: (() => { let n = 0; return () => (++n === 1 ? reply(500, { error: 'x' }) : reply(200, [GROUP_ITEM], { 'x-aura-my-groups': 'enabled' })); })(),
+  }, async ({ c, log }) => {
+    await press(c, /^Groups$/);
+    const mark = log.length;
+    await press(c, /Try again/);
+    check(since(log, mark).join(',') === 'GET /api/groups', '40719: Groups Try again requests only Groups', since(log, mark));
+    check(/Family/.test(c.textContent ?? ''), '40719: Groups list shown after retry');
+  });
+
   await scenario('L8 valid NFC collections render', {
     momentsList: () => reply(200, [{ ...MOMENT_ITEM, title: 'Café' }]),
     groupsList: () => reply(200, [{ ...GROUP_ITEM, name: 'Café club' }], { 'x-aura-my-groups': 'enabled' }),

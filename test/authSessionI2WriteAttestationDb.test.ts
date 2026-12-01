@@ -123,6 +123,16 @@ async function main() {
   const nfcMoment = await call(momentsRoute.POST(req(token, { title: `${decomposed} night`, description: `${decomposed} with friends`, personIds: [p1] })));
   check('B decomposed title/description are stored and returned as NFC; record passes',
     nfcMoment.status === 201 && nfcMoment.body.title === 'Caf\u00e9 night' && nfcMoment.body.description === 'Caf\u00e9 with friends' && isMomentRecord(nfcMoment.body), nfcMoment.body);
+  // 40719: real previews are exactly min(3, participantCount) for 1, 2, 3 and >3 participants.
+  const p3 = await addPerson(token, 'Chitra');
+  const p4 = await addPerson(token, 'Dev');
+  const sizes: Array<[string, string[]]> = [['Count one', [p1]], ['Count two', [p1, p2]], ['Count three', [p1, p2, p3]], ['Count four', [p1, p2, p3, p4]]];
+  for (const [title, ids] of sizes) await call(momentsRoute.POST(req(token, { title, personIds: ids })));
+  const counted = (await call(momentsRoute.GET(req(token)))).body as Array<{ title: string; participantCount: number; participantNames: string[] }>;
+  for (const [title, ids] of sizes) {
+    const item = counted.find((m) => m.title === title);
+    check(`B real list item with ${ids.length} participant(s): previews = min(3, count)`, !!item && item.participantCount === ids.length && item.participantNames.length === Math.min(3, ids.length), item);
+  }
   const momentList = await call(momentsRoute.GET(req(token)));
   check('B real Moments collection passes isMomentList', momentList.status === 200 && isMomentList(momentList.body) && momentList.body.length > 0, momentList.body);
   const groupList = await call(groupsRoute.GET(req(token)));

@@ -174,7 +174,12 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     }
   };
 
-  const loadGroups = async () => {
+  /**
+   * Loads the Groups collection ONLY (40719: no cascade into Moments). Group writes never change the
+   * Moments list (its counts and group names are the Moment's own rows and frozen snapshots), so a
+   * Groups refresh never requests Moments. Resolves true when Groups is effective and loaded.
+   */
+  const loadGroups = async (): Promise<boolean> => {
     const n = ++loads.current.groups;
     const current = () => n === loads.current.groups;
     setGroupsError('');
@@ -184,25 +189,26 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         res = await apiFetch('/api/groups');
       } catch {
         if (current()) setGroupsError(groupRequestErrorMessage(null, null, 'load'));
-        return;
+        return false;
       }
-      if (!current()) return;
+      if (!current()) return false;
       // 404 = switched off on the server: hide Groups entirely.
-      if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return; }
+      if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return false; }
       // Any other failure came from the ENABLED path (a disabled server answers
       // 404 before anything else), so keep Groups visible with a retry.
-      if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return; }
+      if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return false; }
       const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
       setGroupsEffective(effective);
-      if (!effective) { setListTab('PEOPLE'); return; }
+      if (!effective) { setListTab('PEOPLE'); return false; }
       const list = await res.json();
-      if (!current()) return;
-      if (!isGroupList(list)) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); return; }
+      if (!current()) return false;
+      if (!isGroupList(list)) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); return false; }
       setGroups(list);
-      await loadMoments();
+      return true;
     } catch {
       // An unreadable or fenced body: a load failure, never an unhandled rejection.
       if (current()) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); }
+      return false;
     }
   };
 
@@ -225,7 +231,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         const upcomingRows = up && up.ok ? await up.json().catch(() => []) : [];
         if (!current()) return;
         setUpcoming(upcomingRows);
-        if (isMyGroupsPresentationEnabled()) await loadGroups();
+        if (isMyGroupsPresentationEnabled() && (await loadGroups()) && current()) await loadMoments(); // initial load only: Moments once Groups is effective
       } else {
         setUpcoming([]);
         setGroupsEffective(false);

@@ -121,10 +121,11 @@ function isMomentListItem(v: unknown): boolean {
     isNfcText(v.title, 80) &&
     (v.activityId === null || isText(v.activityId, 64)) &&
     Number.isInteger(v.participantCount) &&
-    (v.participantCount as number) >= 1 &&
+    (v.participantCount as number) >= 0 &&
     isNameList(v.participantNames) &&
-    // listPlannedMoments returns at most 3 names (LIMIT 3), never more than the count.
-    v.participantNames.length <= Math.min(3, v.participantCount as number) &&
+    // listPlannedMoments previews exactly min(3, participantCount) names (LIMIT 3 over the same rows
+    // the count covers): fewer or more is not a record the route produced.
+    v.participantNames.length === Math.min(3, v.participantCount as number) &&
     isNameList(v.groupNames) &&
     optionalTimestamp(v.createdAt) &&
     optionalTimestamp(v.updatedAt)
