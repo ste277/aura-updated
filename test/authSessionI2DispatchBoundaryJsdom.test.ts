@@ -17,6 +17,9 @@
  *   C   reconciliation: the detail reload after an unconfirmed write and the post-write list refresh, waiting
  *       while the view / destination ends -> never sent; the refused refresh only marks the list out of date
  *       and it loads once when revisited
+ *   C3  a refused load of a list that had FAILED (its error cleared when the load began) is never left on
+ *       "Loading..." without a request: the next visit loads it once (independent verification of 8d384ec3)
+ *   E   My People edit form: its preload reads waiting when the form is left are never sent
  *   D   already-dispatched requests are unaffected (sent once; outcome classified as before); a confirmed
  *       write's refresh onto the still-active destination list is sent (40717)
  *   P   P2-2 (detail reads under a replacement session) and P3 (disabled-collection 404) stay protected
@@ -332,6 +335,54 @@ async function main() {
       check(w.log.slice(before).filter((l) => l === listReq).length === 1, `C ${label} / ${s}: still out of date -> loads exactly once on the next visit`, w.log.slice(before));
       await a.unmount();
     }
+  }
+
+  // C3: a refused load of a FAILED list (independent verification finding on 8d384ec3)
+  for (const s of ['signout', 'revalidate'] as Suspension[]) {
+    let momentsGets = 0;
+    const w = world(s, (m, p) => (m === 'GET' && p === '/api/moments' && ++momentsGets === 1 ? reply(500, { error: 'boom' }) : null));
+    const { a, c } = await openPeople(w);
+    await tab(c, 'Moments');
+    check(/Try again/.test(c.textContent ?? ''), `C3 / ${s}: Moments failed -> error + Try again`);
+    await tab(c, 'Groups');
+    await clickEl(c.querySelector('[data-testid=group-row]') as HTMLElement, 'group row');
+    await settle();
+    await clickEl(byText(c, /Plan a Moment with Family/), 'Plan a Moment');
+    await settle();
+    await typeInto(c.querySelector('#moment-title') as HTMLInputElement, 'Picnic');
+    await submit(c); // confirmed while Moments is inactive -> Moments out of date
+    await settle();
+    await w.suspend();
+    await clickEl(byText(c, /^Back$/), 'Back'); // Moments list active: its load waits
+    await settle();
+    const before = count(w.log, 'GET /api/moments');
+    await tab(c, 'Groups'); // leave before it can be sent
+    await w.recover();
+    check(count(w.log, 'GET /api/moments') === before, `C3 / ${s}: the waiting load is refused once Moments is inactive`, w.log.slice(-6));
+    await tab(c, 'Moments');
+    const t = c.textContent ?? '';
+    check(count(w.log, 'GET /api/moments') === before + 1 && !/Loading…/.test(t) && /Dinner/.test(t), `C3 / ${s}: the next visit loads once -- never stuck on "Loading..."`, { t: t.slice(0, 160), log: w.log.slice(-4) });
+    await a.unmount();
+  }
+
+  // E: My People edit form preload reads (view-scoped): the form is left while they wait -> never sent
+  for (const s of ['signout', 'revalidate'] as Suspension[]) {
+    const w = world(s);
+    const { a, c } = await openPeople(w);
+    await clickEl(byText(c, /^View$/), 'View person');
+    await settle();
+    await w.suspend();
+    await clickEl(byText(c, /^Edit$/), 'Edit person');
+    await settle();
+    const mark = w.log.length;
+    await clickEl(byText(c, /^Back$/), 'Back to the person');
+    await settle();
+    await clickEl(byText(c, /^Back$/), 'Back to the list');
+    await settle();
+    await w.recover();
+    const after = w.log.slice(mark);
+    check(!after.includes('GET /api/cities/custom') && !after.includes('GET /api/people/p1'), `E My People edit preloads / ${s}: never sent after the form (and the detail) were left`, after);
+    await a.unmount();
   }
 
   // D: already-dispatched requests are unaffected; a confirmed write's refresh onto the active list is sent

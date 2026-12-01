@@ -163,10 +163,19 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     listStatusRef.current = { ...listStatusRef.current, [list]: status };
     setListStatus(listStatusRef.current);
   };
-  /** 40725: a load refused at dispatch (its view / destination ended): restore the prior state, mark it out of date. */
+  /**
+   * 40725: a load refused at dispatch (its view / destination ended) is not a result. A list that had
+   * loaded keeps its data and is marked out of date; any other list (never loaded, loading, or failed --
+   * its error was cleared when this load began) becomes 'unloaded'. Either way its next visit loads it
+   * once: never a "Loading..." without a live request, never an error without Try again.
+   */
   const settleRefused = (list: 'GROUPS' | 'MOMENTS', previous: ListLoadStatus) => {
-    setStatus(list, previous === 'loading' ? 'unloaded' : previous);
-    if (previous === 'loaded') setStaleLists((s) => (s[list] ? s : { ...s, [list]: true }));
+    if (previous === 'loaded') {
+      setStatus(list, 'loaded');
+      setStaleLists((s) => (s[list] ? s : { ...s, [list]: true }));
+    } else {
+      setStatus(list, 'unloaded');
+    }
   };
   /** `whileActive` (a refresh after a write): the Moments list must still be the active view at dispatch. */
   const loadMoments = async (whileActive = false) => {
@@ -989,6 +998,8 @@ function timezoneOptions(extra: Array<string | null | undefined>): string[] {
 export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffective: listEffective = false, serverEnabled: listServerEnabled = false }: { mode: 'ADD' | 'EDIT'; personId?: string; onSaved: (createdId?: string) => void; onCancel: () => void; myPeopleEffective?: boolean; serverEnabled?: boolean }) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
   const apiFetch = useSessionFetch();
+  // 40725: the edit form's preload reads are scoped to this view at the dispatch point.
+  const viewFetch = useViewFetch();
   const [customCities, setCustomCities] = useSessionState<CityOption[]>([]);
   const [name, setName] = useSessionState('');
   // AURA-MP-2: optional My People fields (presented only while effective).
@@ -1024,7 +1035,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
   const chartRequired = mode === 'ADD' ? !listServerEnabled : hadChart;
 
   useEffect(() => {
-    apiFetch('/api/cities/custom')
+    viewFetch.fetch('/api/cities/custom')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: CityOption[]) => setCustomCities(data))
       .catch(() => {});
@@ -1032,7 +1043,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
 
   useEffect(() => {
     if (mode !== 'EDIT' || !personId) return;
-    apiFetch(`/api/people/${personId}`)
+    viewFetch.fetch(`/api/people/${personId}`)
       .then(async (res) => {
         if (!res.ok) throw new Error('Unable to load this person.');
         setDetailEffective(effectiveFromResponse(res));
