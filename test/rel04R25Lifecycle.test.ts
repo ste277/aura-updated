@@ -7,16 +7,25 @@
  *       reconciliation read, no callback, no navigation, no state update; the write itself was neither aborted nor
  *       reversed (the server completed it)
  *   L2  Back while a write is in flight (all eight paths; both creates): a late answer never reopens a detail page,
- *       navigates or dispatches a reconciliation read; the screen the user went to stays
+ *       navigates or shows anything; the screen the user went to stays. 40717 (39298, = AUTH #407 39f74afb): when Back
+ *       landed on the affected list (the active view), a CONFIRMED late write refreshes it once, read-only and bound to
+ *       the originating account; when Back landed elsewhere (an edit form returns to the detail), nothing is read
+ *   L6  40717 (AUTH L3 / L4): Back, then the OTHER tab: no refresh of the inactive list, the chosen tab stays; exactly
+ *       one fresh load when the user returns to it
+ *   L7  40717 (AUTH L11): another screen opened while the write is pending: nothing reopens, no refresh while the list
+ *       is not shown; exactly one fresh load on returning to it
+ *       (AUTH L1 / L2 / L5 = L2's create and participants paths; AUTH L10 = L1)
  *   L3  React StrictMode: Groups and Moments detail load normally (in PeopleView, after a save, directly, and after an
  *       unmount / remount); an originating binding that is STALE (another account, a same-account re-login) reads
  *       nothing -- it never falls back to the current account, also not on the effect replay
  *   L5  NFC (0059 / 0060 CHECKs, AUTH #407 contract 3edf90a4): a write answer whose group name / Moment title /
  *       description is not NFC is UNCONFIRMED on all six record-returning paths (Groups and Moments POST, PATCH, PUT):
  *       no save, no navigation, nothing rendered from it; a non-NFC collection is a failed refresh
- *   L4  a failed (500), malformed (unreadable 200) or unreachable collection refresh after a write: the write's message
- *       (UNCONFIRMED for an unconfirmed delete; "Saved." for a confirmed change) stays, the separate couldn't-refresh
- *       warning is shown, the detail stays, one write (no retry), and NO unhandled promise rejection
+ *   L4  a failed (500), malformed (unreadable 200), non-NFC or unreachable collection refresh after an UNCONFIRMED
+ *       delete: the UNCONFIRMED message stays, the separate couldn't-refresh warning is shown, the detail stays, one
+ *       write (no retry), and NO unhandled promise rejection. A CONFIRMED change on the detail (40717: the list is not
+ *       the active view) reads no collection at all and shows "Saved."; the stale list loads once on return, and a
+ *       failure there is a contained load error -- never an unhandled rejection
  *
  * Every probe runs on the CURRENT code and on the e9d65bda code (vendored, checked against git): each defect
  * reproduces on e9d65bda and is closed now. The accepted R24 behaviour (F1-F3, picker state, account switch and
@@ -199,7 +208,7 @@ async function l1(impl: Impl, wp: WritePath) {
   const i = log.length;
   release();
   await settle();
-  return { path: wp.name, sent, completed: completedWrites.map((w) => `${w.method} ${w.path}${w.aborted ? ' ABORTED' : ''}`), afterRelease: reads(log.slice(i)).map((r) => `${r.path} as ${r.account}`), unhandled: [...unhandled] };
+  return { path: wp.name, sent, completed: completedWrites.map((w) => `${w.method} ${w.path}${w.aborted ? ' ABORTED' : ''}`), afterRelease: reads(log.slice(i)).map((r) => `${r.path} as ${r.account}`), anyRequest: log.slice(i).map((r) => `${r.method} ${r.path}`), unhandled: [...unhandled] };
 }
 
 // ---------------------------------------------------------------- L2 Back while a write is in flight
@@ -218,6 +227,55 @@ async function l2(impl: Impl, wp: WritePath) {
   release();
   await settle();
   const out = { path: wp.name, wentTo, after: screen(root), afterRelease: reads(log.slice(i)).map((r) => `${r.path} as ${r.account}`), alerts: alerts(root), completed: completedWrites.length, unhandled: [...unhandled] };
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+
+// ---------------------------------------------------------------- L6 / L7 (40717): inactive list, other screen
+async function l6(impl: Impl, kind: 'groups' | 'moments') {
+  await fresh();
+  const { h, root } = await openPeople(impl);
+  if (kind === 'groups') await openGroup(root); else await openMoment(root);
+  let release: () => void = () => {};
+  holdWrite = new Promise<void>((r) => { release = r; });
+  await click(btn(root, kind === 'groups' ? /^Delete group/ : /^Delete Moment/)!);
+  await click(btn(root, kind === 'groups' ? /^Yes, delete group$/ : /^Yes, delete Moment$/)!);
+  await settle(2);
+  await click(btn(root, /^Back$/)!); await settle(2);
+  const other = kind === 'groups' ? 'Moments' : 'Groups', own = kind === 'groups' ? 'Groups' : 'Moments';
+  await tab(root, other);
+  const i = log.length;
+  release();
+  await settle();
+  const list = kind === 'groups' ? '/api/groups' : '/api/moments';
+  const shownAfter = screen(root), whileInactive = reads(log.slice(i)).filter((r) => r.path === list).length;
+  const j = log.length;
+  await tab(root, own);
+  const onReturn = reads(log.slice(j)).filter((r) => r.path === list).length;
+  const out = { kind, shownAfter, expected: other === 'Groups' ? 'groups-list' : 'moments-list', whileInactive, onReturn, unhandled: [...unhandled] };
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+async function l7(impl: Impl) {
+  await fresh();
+  const { h, root } = await openPeople(impl);
+  await openMoment(root);
+  let release: () => void = () => {};
+  holdWrite = new Promise<void>((r) => { release = r; });
+  await click(btn(root, /^Delete Moment/)!);
+  await click(btn(root, /^Yes, delete Moment$/)!);
+  await settle(2);
+  await click(btn(root, /^Back$/)!); await settle(2);
+  await tab(root, 'Groups');
+  await click(root.querySelector('[data-testid="group-row"]') as HTMLElement); await settle();
+  const i = log.length;
+  release();
+  await settle();
+  const shownAfter = screen(root), whileAway = reads(log.slice(i)).filter((r) => r.path === '/api/moments').length;
+  await click(btn(root, /^Back$/)!); await settle(2);
+  await tab(root, 'Moments');
+  const onReturn = reads(log.slice(i)).filter((r) => r.path === '/api/moments').length;
+  const out = { shownAfter, whileAway, onReturn, unhandled: [...unhandled] };
   await h.unmount().catch(() => undefined);
   return out;
 }
@@ -295,7 +353,17 @@ async function l4(impl: Impl, kind: 'groups' | 'moments', op: 'unconfirmed-delet
   await settle();
   await new Promise((r) => setTimeout(r, 30)); // let any unhandled rejection surface
   const a = alerts(root), status = Array.from(root.querySelectorAll('[role="status"]')).map((x) => (x.textContent ?? '').trim());
-  const out = { kind, op, mode, view: screen(root), alerts: a, status, writes: log.slice(i).filter((r) => r.method !== 'GET').length, unhandled: [...unhandled] };
+  const listPath = kind === 'groups' ? '/api/groups' : '/api/moments';
+  const onDetailListReads = reads(log.slice(i)).filter((r) => r.path === listPath).length;
+  const view = screen(root);
+  let revisitListReads = -1;
+  if (op === 'confirmed-change') { // 40717: the stale list loads once when the user returns to it
+    const j = log.length;
+    await click(btn(root, /^Back$/)!); await settle();
+    await new Promise((r) => setTimeout(r, 30));
+    revisitListReads = reads(log.slice(j)).filter((r) => r.path === listPath).length;
+  }
+  const out = { kind, op, mode, view, alerts: a, status, onDetailListReads, revisitListReads, writes: log.slice(i).filter((r) => r.method !== 'GET').length, unhandled: [...unhandled] };
   await h.unmount().catch(() => undefined);
   return out;
 }
@@ -304,9 +372,11 @@ async function main() {
   const res: Record<string, any> = {};
   for (const name of ['OLD', 'CUR'] as const) {
     const I = IMPL[name];
-    const r: any = { l1: [], l2: [], l3p: [], l3d: [], l4: [], l5: [] };
+    const r: any = { l1: [], l2: [], l3p: [], l3d: [], l4: [], l5: [], l6: [], l7: [] };
     for (const wp of WRITE_PATHS) r.l1.push(await l1(I, wp));
     for (const wp of WRITE_PATHS) r.l2.push(await l2(I, wp));
+    for (const k of ['groups', 'moments'] as const) r.l6.push(await l6(I, k));
+    r.l7.push(await l7(I));
     for (const k of ['groups', 'moments'] as const) r.l3p.push(await l3InPeople(I, k));
     for (const k of ['groups', 'moments'] as const) for (const o of ['none', 'current', 'stale-to-b', 'stale-relogin'] as const) r.l3d.push(await l3Direct(I, k, o));
     for (const k of ['groups', 'moments'] as const) r.l3d.push(await l3Direct(I, k, 'none', true));
@@ -320,15 +390,22 @@ async function main() {
 
   // L1
   check('L1 reproduces on e9d65bda: after the screen unmounted, a held write\'s completion still dispatches reconciliation reads on every one of the eight paths', OLD.l1.every((o: any) => o.afterRelease.length > 0), OLD.l1.map((o: any) => [o.path, o.afterRelease]));
-  check('L1 closed on ALL EIGHT paths: a write that completes after the screen unmounted dispatches NO reconciliation read (and no callback / navigation / state update follows)', CUR.l1.every((o: any) => o.afterRelease.length === 0), CUR.l1.filter((o: any) => o.afterRelease.length));
+  check('L1 closed on ALL EIGHT paths (= AUTH L10): a write that completes after PeopleView unmounted is followed by NO request of any kind (and no callback / navigation / state update)', CUR.l1.every((o: any) => o.afterRelease.length === 0 && o.anyRequest.length === 0), CUR.l1.filter((o: any) => o.anyRequest.length));
   check('L1: the unmount neither aborted nor reversed the dispatched write -- each was sent once and completed at the server (the client only stops following it)', CUR.l1.every((o: any) => o.sent === 1 && o.completed.length === 1 && !/ABORTED/.test(o.completed[0])), CUR.l1.map((o: any) => [o.path, o.sent, o.completed]));
   check('L1: no unhandled promise rejection', CUR.l1.every((o: any) => o.unhandled.length === 0), CUR.l1.filter((o: any) => o.unhandled.length));
 
   // L2
   check('L2 reproduces on e9d65bda: Back during either create, then the late answer REOPENS the new detail page', createPaths(OLD.l2).every((o: any) => o.after !== o.wentTo && /detail/.test(o.after)), createPaths(OLD.l2));
-  check('L2 closed for both creates (Groups POST, Moments POST): after Back the list stays; the late answer opens nothing and reads nothing', createPaths(CUR.l2).every((o: any) => /-list$/.test(o.wentTo) && o.after === o.wentTo && o.afterRelease.length === 0), createPaths(CUR.l2));
-  check('L2 reproduces on e9d65bda across the write paths: after Back the late answer still dispatches reconciliation reads (or navigates)', OLD.l2.filter((o: any) => o.afterRelease.length > 0 || o.after !== o.wentTo).length >= 6, OLD.l2.map((o: any) => [o.path, o.wentTo, o.after, o.afterRelease.length]));
-  check('L2 closed on ALL EIGHT paths: after Back, a late answer neither navigates, shows a message nor dispatches a reconciliation read; the write still completed once', CUR.l2.every((o: any) => o.after === o.wentTo && o.afterRelease.length === 0 && o.alerts.length === 0 && o.completed === 1 && o.unhandled.length === 0), CUR.l2.filter((o: any) => o.after !== o.wentTo || o.afterRelease.length || o.alerts.length || o.completed !== 1 || o.unhandled.length));
+  const affected = (o: any) => (/^Groups/.test(o.path) ? '/api/groups' : '/api/moments');
+  const landedOnAffected = (o: any) => o.wentTo === (/^Groups/.test(o.path) ? 'groups-list' : 'moments-list');
+  check('L2 closed for both creates (= AUTH L1 / L2): after Back the list stays and the new record is NOT opened; the active list is refreshed once, read-only, bound to the originating account', createPaths(CUR.l2).every((o: any) => landedOnAffected(o) && o.after === o.wentTo && o.afterRelease.filter((x: string) => x.startsWith(affected(o) + ' ')).length === 1 && o.afterRelease.every((x: string) => / as acct-a$/.test(x) && !/^\/api\/(groups|moments)\/[^ ]/.test(x)) && o.alerts.length === 0), createPaths(CUR.l2));
+  check('L2 reproduces on e9d65bda across the write paths: after Back the late answer still navigates or dispatches reads', OLD.l2.filter((o: any) => o.afterRelease.length > 0 || o.after !== o.wentTo).length >= 6, OLD.l2.map((o: any) => [o.path, o.wentTo, o.after, o.afterRelease.length]));
+  check('L2 closed on ALL EIGHT paths (40717; participants path = AUTH L5): after Back a late answer never navigates, reopens or shows a message (no late "Saved."); it refreshes the affected list once -- bound to the originating account, no detail read -- exactly when Back landed on that list, and reads nothing otherwise; the write completed once', CUR.l2.every((o: any) => o.after === o.wentTo && o.alerts.length === 0 && o.completed === 1 && o.unhandled.length === 0 && (landedOnAffected(o) ? o.afterRelease.filter((x: string) => x.startsWith(affected(o) + ' ')).length === 1 && o.afterRelease.every((x: string) => / as acct-a$/.test(x) && !/^\/api\/(groups|moments)\/[^ ]/.test(x)) : o.afterRelease.length === 0)), CUR.l2.map((o: any) => [o.path, o.wentTo, o.after, o.afterRelease, o.alerts]));
+  check('L2 covers both kinds of landing: Back reached the affected list on six paths (creates, PUTs, DELETEs) and the detail on the two edit forms (PATCH)', CUR.l2.filter(landedOnAffected).length === 6 && CUR.l2.filter((o: any) => / PATCH$/.test(o.path)).every((o: any) => /detail$/.test(o.wentTo)), CUR.l2.map((o: any) => [o.path, o.wentTo]));
+
+  // L6 / L7 (40717)
+  check('L6 closed (= AUTH L3 / L4; Groups and Moments delete): Back, then the other tab -- the late confirmed write does not refresh the inactive list and the chosen tab stays; exactly one fresh load when the user returns to it', CUR.l6.every((o: any) => o.shownAfter === o.expected && o.whileInactive === 0 && o.onReturn === 1 && o.unhandled.length === 0), CUR.l6);
+  check('L7 closed (= AUTH L11): another screen opened while the delete was pending -- it stays open, no Moments refresh while the list is not shown; exactly one fresh load on returning to the Moments list', CUR.l7.every((o: any) => o.shownAfter === 'group-detail' && o.whileAway === 0 && o.onReturn === 1 && o.unhandled.length === 0), CUR.l7);
 
   // L3
   check('L3 reproduces on e9d65bda: under StrictMode a successful detail GET never resolves loading (Groups and Moments)', OLD.l3d.filter((o: any) => o.origin === 'none' && !o.remount).every((o: any) => o.loading && !o.loaded), OLD.l3d);
@@ -340,12 +417,12 @@ async function main() {
   const failing = (rows: any[]) => rows.filter((o) => o.mode !== 'ok' && o.mode !== 'non-nfc');
   check('L4 reproduces on e9d65bda: a failed / malformed / unreachable collection refresh after a write shows NO couldn\'t-refresh warning, and a malformed Groups collection is an UNHANDLED promise rejection (loadGroups parsed it outside its try; loadMoments did not)', failing(OLD.l4).every((o: any) => !o.alerts.includes(REFRESH_FAILED)) && failing(OLD.l4).filter((o: any) => o.mode === 'malformed').every((o: any) => (o.unhandled.length > 0) === (o.kind === 'groups')), failing(OLD.l4).map((o: any) => [o.kind, o.op, o.mode, o.alerts, o.unhandled]));
   check('L4 closed (unconfirmed delete; Groups and Moments; 500 / malformed / unreachable): the UNCONFIRMED message stays, the separate couldn\'t-refresh warning is shown, the detail stays, one write, no unhandled rejection', failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0), failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete'));
-  check('L4 closed (confirmed change; Groups and Moments; 500 / malformed / unreachable): the "Saved." result stays, the couldn\'t-refresh warning is shown, the detail stays, one write, no unhandled rejection', failing(CUR.l4).filter((o: any) => o.op === 'confirmed-change').every((o: any) => o.status.some((x: string) => /Saved\./.test(x)) && o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0), failing(CUR.l4).filter((o: any) => o.op === 'confirmed-change'));
+  check('L4 (40717, confirmed change on the detail; Groups and Moments; every collection mode): no collection read while the detail is the active view, "Saved." shown, no warning, one write; the stale list loads exactly once on return, and its failure (500 / malformed / non-NFC / unreachable) is contained -- no unhandled rejection', CUR.l4.filter((o: any) => o.op === 'confirmed-change').every((o: any) => o.onDetailListReads === 0 && o.status.some((x: string) => /Saved\./.test(x)) && !o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.revisitListReads === 1 && o.unhandled.length === 0), CUR.l4.filter((o: any) => o.op === 'confirmed-change'));
   check('L4: a successful collection refresh shows no warning (unconfirmed delete keeps only UNCONFIRMED; a confirmed change shows only "Saved.")', CUR.l4.filter((o: any) => o.mode === 'ok').every((o: any) => !o.alerts.includes(REFRESH_FAILED) && o.unhandled.length === 0 && (o.op === 'unconfirmed-delete' ? o.alerts.includes(UNCONFIRMED) : o.alerts.length === 0)), CUR.l4.filter((o: any) => o.mode === 'ok'));
 
   const nonNfc = (rows: any[]) => rows.filter((o) => o.mode === 'non-nfc');
   check('L4 NFC reproduces on e9d65bda: a non-NFC collection refresh is accepted (no warning)', nonNfc(OLD.l4).every((o: any) => !o.alerts.includes(REFRESH_FAILED)), nonNfc(OLD.l4));
-  check('L4 NFC closed: a non-NFC collection refresh is a failed refresh (AUTH isGroupList / isMomentList): the couldn\'t-refresh warning is shown, the write\'s message and the detail stay, no unhandled rejection', nonNfc(CUR.l4).every((o: any) => o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.unhandled.length === 0 && (o.op === 'unconfirmed-delete' ? o.alerts.includes(UNCONFIRMED) : o.status.some((x: string) => /Saved\./.test(x)))), nonNfc(CUR.l4));
+  check('L4 NFC closed (unconfirmed delete): a non-NFC collection refresh is a failed refresh (AUTH isGroupList / isMomentList): the couldn\'t-refresh warning is shown, UNCONFIRMED and the detail stay, no unhandled rejection', nonNfc(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(REFRESH_FAILED) && o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.unhandled.length === 0), nonNfc(CUR.l4));
 
   // L5
   check('L5 reproduces on e9d65bda: on all six record-returning paths a non-NFC answer is CONFIRMED (no UNCONFIRMED message; the text is saved / rendered)', OLD.l5.length === 6 && OLD.l5.every((o: any) => !o.alerts.includes(UNCONFIRMED)), OLD.l5);

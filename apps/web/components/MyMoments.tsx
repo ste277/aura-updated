@@ -45,7 +45,7 @@ import {
   type PreviewRow,
 } from '../lib/myMomentsUi';
 import { boundFetch, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
-import { AccountUnavailableError } from '../lib/accountSession';
+import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
 import { reconcileCollection, scopeFromBinding, useLiveness, useOperationHost, type OperationScope } from '../lib/operationScope';
 import { NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } from '../lib/writeOutcomeMessages';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
@@ -64,6 +64,8 @@ type Action = 'create' | 'update' | 'participants' | 'delete' | 'load';
  *                screen or originating view unmounted, or the user navigated away -- refused before dispatch, aborted,
  *                or completed after that -> NO UI effect at all (callers return before any state change). A write that
  *                was already dispatched is NOT cancelled or reversed by this: the server may have applied it.
+ *                40717: a CONFIRMED write whose view ended (account and session still valid) is still reported to
+ *                the host (scope.persisted), which refreshes or marks stale the affected list -- nothing else.
  * CONFIRMED is the normal return: 2xx and the contract holds (a record for POST / PATCH / PUT; any 2xx, with or
  * without a body, for DELETE). Writes are never retried.
  */
@@ -94,23 +96,29 @@ async function momentsRequest<T>(method: string, url: string, action: Action, bo
   }
   let data: any = null, readable = true;
   try { data = await res.json(); } catch { readable = false; }
-  if (scope && !scope.isLive()) throw outcome('stale'); // the operation ended while the answer was read
+  if (scope && !isBindingCurrent(scope.binding)) throw outcome('stale'); // the account / session changed: nothing at all
+  /** The operation's view ended (unmounted, navigated away) while the answer was on its way: no view effect. */
+  const ended = () => !!scope && !scope.isLive();
+  const fail = (e: Error): never => { throw ended() ? outcome('stale') : e; };
   if (!res.ok) {
     // REJECTED only when the route ATTESTS the mutation did not occur (X-Aura-Write-Outcome: not-applied + a
     // documented status; lib/writeOutcomeContract.ts, owned by AUTH #407). Any other non-2xx -- gateway / proxy
     // answers even as JSON, any 5xx, an unattested 4xx -- is UNCONFIRMED.
-    if (write && !isAttestedRejection(res)) throw outcome('unconfirmed');
+    if (write && !isAttestedRejection(res)) fail(outcome('unconfirmed'));
     const m = momentRequestErrorMessage(res.status, readable ? data?.error : null, action);
-    throw write ? outcome('rejected', m) : new Error(m);
+    fail(write ? outcome('rejected', m) : new Error(m));
   }
   // CONFIRMED needs the COMPLETE record (nested entries included) for every write and detail read that returns one;
   // a successful DELETE / collection read needs none (a bodyless 204 is fine).
   const validate = recordValidatorFor(method, url);
   if (validate && (!readable || !validate(data))) {
-    if (write) throw outcome('unconfirmed');
-    throw new Error(momentRequestErrorMessage(res.status, null, action)); // an invalid detail record is a load error (the per-action text), never a render
+    if (write) fail(outcome('unconfirmed'));
+    fail(new Error(momentRequestErrorMessage(res.status, null, action))); // an invalid detail record is a load error (the per-action text), never a render
   }
-  if (!validate && method === 'GET' && (!readable || data === null || typeof data !== 'object')) throw new Error(momentRequestErrorMessage(res.status, null, action));
+  if (!validate && method === 'GET' && (!readable || data === null || typeof data !== 'object')) fail(new Error(momentRequestErrorMessage(res.status, null, action)));
+  // CONFIRMED. 40717: the host learns of it even if this view ended (it refreshes or marks stale the list).
+  if (write) scope!.persisted('MOMENTS');
+  if (ended()) throw outcome('stale');
   return data as T;
 }
 
@@ -376,7 +384,8 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   onEdit: (m: MomentDetailView) => void;
   /** R25: `scope` is the deleting operation's root scope (its own navigation back to the list follows it). */
   onDeleted: (scope?: OperationScope) => void;
-  /** The host refreshes its collection under the ORIGINATING operation's scope; a returned 'failed' (or a rejection)
+  /** After an UNCONFIRMED delete (it may be gone): the host refreshes its collection under the ORIGINATING operation's
+   * scope (confirmed writes go through scope.persisted, 40717); a returned 'failed' (or a rejection)
    * is shown here as the couldn't-refresh warning while this view is live. */
   onChanged: (scope?: OperationScope) => unknown;
   /** R25: the scope of the write that opened this view (after a save): its first read is bound to it. */
@@ -447,7 +456,8 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
       setMoment(updated);
       setEditingPeople(false);
       setNotice('Saved.');
-      refreshList(scope);
+      // 40717: the funnel reported the confirmed write (scope.persisted): the host marks the list stale (this detail
+      // is the active view) and it loads when the user returns to it.
     } catch (err) {
       if (isStaleOutcome(err)) return; // the operation ended: no result (and no reload) for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'participants'));
@@ -463,7 +473,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
     if (!scope) { setError(NOT_SENT_MESSAGE); return; }
     try {
       await momentsRequest('DELETE', `/api/moments/${moment.id}`, 'delete', undefined, scope);
-      refreshList(scope);
+      // 40717: the funnel marked the list stale (scope.persisted); this write's own navigation shows it, so it loads once.
       onDeleted(scope.root);
     } catch (err) {
       if (isStaleOutcome(err)) return; // the operation ended: no result for this screen

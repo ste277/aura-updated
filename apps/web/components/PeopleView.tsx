@@ -19,7 +19,8 @@ import { isMyPeopleClientEffective, isMyPeoplePresentationEnabled, MY_PEOPLE_CAP
 import { boundFetch, StaleAccountCompletionError } from '../lib/accountBoundFetch';
 import { AccountUnavailableError } from '../lib/accountSession';
 import { isGroupList, isMomentList } from '../lib/writeOutcomeContract';
-import { OperationHostContext, useLiveness, useOperationHostFor, type CollectionRefresh, type OperationScope } from '../lib/operationScope';
+import { OperationHostContext, scopeFromBinding, useLiveness, useOperationHostFor, type AffectedList, type CollectionRefresh, type OperationScope } from '../lib/operationScope';
+import type { AccountBinding } from '../lib/accountBoundFetch';
 
 /**
  * AURA-ANDROID-REL-04 R24 (F1) / R25: a collection read that RECONCILES an earlier write is bound to that write's
@@ -149,7 +150,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
    * along, while a user's navigation (Back, another tab, opening something else) ends it. */
   const modeRef = useRef<ViewMode>(mode);
   const hostAlive = useLiveness();
-  const host = useOperationHostFor(hostAlive, () => modeRef.current);
+  const host = useOperationHostFor(hostAlive, () => modeRef.current, (binding, list) => refreshAfterWrite(binding, list));
   const navigate = (m: ViewMode) => { modeRef.current = m; setMode(m); };
   const navigateFor = (scope: OperationScope | undefined, m: ViewMode) => { if (scope) host.followNavigation(scope, m); navigate(m); };
   const [people, setPeople] = useState<SavedPersonRow[] | null>(null);
@@ -168,7 +169,10 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const [groupsEffective, setGroupsEffective] = useState(false);
   const [groups, setGroups] = useState<GroupListItem[] | null>(null);
   const [groupsError, setGroupsError] = useState('');
-  const [listTab, setListTab] = useState<ListTab>('PEOPLE');
+  const [listTab, setListTabState] = useState<ListTab>('PEOPLE');
+  /** R25 / 40717: the shown tab, current synchronously (like modeRef) so a confirmed write sees the active list. */
+  const listTabRef = useRef<ListTab>('PEOPLE');
+  const setListTab = (t: ListTab) => { listTabRef.current = t; setListTabState(t); };
   // AURA-MG-03: Moments (loaded only once My Groups is effective).
   const [moments, setMoments] = useState<MomentListView[] | null>(null);
   const [momentsError, setMomentsError] = useState('');
@@ -251,6 +255,33 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     }
   };
 
+  /**
+   * AURA-ANDROID-REL-04 R25 / 40717 (39298; same rule as AUTH #407 39f74afb): a CONFIRMED write reports its affected
+   * list (scope.persisted, only while its account and session are valid and this view is mounted). The list refreshes
+   * immediately only while it is the ACTIVE view -- mode LIST with its tab shown -- bound to the originating session;
+   * otherwise it is marked stale and loads fresh once when the user returns to it. Never navigates, reopens an editor
+   * or changes the chosen tab; never retries a write. (Unconfirmed writes keep their own reconciliation.)
+   */
+  const groupsEffectiveRef = useRef(groupsEffective);
+  groupsEffectiveRef.current = groupsEffective;
+  const activeListNow = (): ListTab | null => (modeRef.current.kind === 'LIST' ? (groupsEffectiveRef.current ? listTabRef.current : 'PEOPLE') : null);
+  const activeList: ListTab | null = mode.kind === 'LIST' ? (groupsEffective ? listTab : 'PEOPLE') : null;
+  const [staleLists, setStaleLists] = useState<Record<AffectedList, boolean>>({ GROUPS: false, MOMENTS: false });
+  const refreshAfterWrite = (binding: AccountBinding, list: AffectedList) => {
+    if (!hostAlive()) return; // PeopleView left: nothing now; the next visit loads fresh
+    if (activeListNow() === list) {
+      const scope = scopeFromBinding(binding).with(hostAlive); // read-only, bound to the originating session
+      void (list === 'MOMENTS' ? loadMoments(scope) : loadGroups(scope));
+    } else setStaleLists((st) => (st[list] ? st : { ...st, [list]: true }));
+  };
+  useEffect(() => {
+    if (activeList !== 'GROUPS' && activeList !== 'MOMENTS') return;
+    if (!staleLists[activeList]) return;
+    setStaleLists((st) => ({ ...st, [activeList]: false }));
+    void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeList, staleLists]);
+
   useEffect(() => {
     loadPeople();
   }, []);
@@ -302,7 +333,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           ariaLabel="My People sections"
           options={[{ value: 'PEOPLE', label: 'People' }, { value: 'GROUPS', label: 'Groups' }, { value: 'MOMENTS', label: 'Moments' }]}
           value={listTab}
-          onChange={setListTab}
+          onChange={(t) => setListTab(t)}
         />
       )}
 
@@ -333,7 +364,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           people={momentPeople}
           groups={groupOptions}
           initialGroupId={mode.fromGroupId}
-          onSaved={(m, s) => { navigateFor(s, { kind: 'MOMENT_DETAIL', momentId: m.id, origin: s }); void loadMoments(s); }}
+          onSaved={(m, s) => { navigateFor(s, { kind: 'MOMENT_DETAIL', momentId: m.id, origin: s }); }}
           onCancel={() => (mode.fromGroupId ? navigate({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId }) : toMomentsList())}
         />
       )}
@@ -344,7 +375,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           moment={mode.moment}
           people={momentPeople}
           groups={groupOptions}
-          onSaved={(m, s) => { navigateFor(s, { kind: 'MOMENT_DETAIL', momentId: m.id, origin: s }); void loadMoments(s); }}
+          onSaved={(m, s) => { navigateFor(s, { kind: 'MOMENT_DETAIL', momentId: m.id, origin: s }); }}
           onCancel={() => navigate({ kind: 'MOMENT_DETAIL', momentId: mode.moment.id })}
         />
       )}
@@ -366,7 +397,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       {mode.kind === 'GROUP_ADD' && (
         <GroupForm
           mode="ADD"
-          onSaved={(g, s) => { navigateFor(s, { kind: 'GROUP_DETAIL', groupId: g.id, origin: s }); void loadGroups(s); }}
+          onSaved={(g, s) => { navigateFor(s, { kind: 'GROUP_DETAIL', groupId: g.id, origin: s }); }}
           onCancel={() => toGroupsList()}
         />
       )}
@@ -375,7 +406,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <GroupForm
           mode="EDIT"
           group={mode.group}
-          onSaved={(g, s) => { navigateFor(s, { kind: 'GROUP_DETAIL', groupId: g.id, origin: s }); void loadGroups(s); }}
+          onSaved={(g, s) => { navigateFor(s, { kind: 'GROUP_DETAIL', groupId: g.id, origin: s }); }}
           onCancel={() => navigate({ kind: 'GROUP_DETAIL', groupId: mode.group.id })}
         />
       )}

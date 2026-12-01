@@ -19,6 +19,12 @@
  * (`followNavigation`); a user's navigation does not. `root` is the scope without any view's liveness, handed to the
  * next view or to the host's collection refresh.
  *
+ * 40717 (39298; matches AUTH #407 39f74afb): a CONFIRMED write is reported to the host (`persisted`) while its
+ * account and session are still valid -- even when its view is gone. The host refreshes the affected list right away
+ * only while it is mounted and that list is the active view (bound to the originating session); otherwise it marks
+ * the list stale and loads it once when the user returns to it; when the host is unmounted, nothing. This never
+ * navigates, reopens an editor or changes the chosen tab, and never retries a write.
+ *
  * This composes the existing account binding; it is not a second session authority.
  */
 import { createContext, useCallback, useContext, useEffect, useRef } from 'react';
@@ -29,8 +35,13 @@ export type Liveness = () => boolean;
 /** The host's navigation position an operation belongs to (opaque); the write's own navigation updates it. */
 export interface NavigationToken { at: unknown }
 
+/** The collection a confirmed write changed. */
+export type AffectedList = 'GROUPS' | 'MOMENTS';
+
 export interface OperationScope {
   readonly binding: AccountBinding;
+  /** 40717: reports a CONFIRMED write to the host (the write funnels call it; a no-op outside a host). */
+  persisted(list: AffectedList): void;
   /** The scope without any view's liveness (binding + host + navigation). */
   readonly root: OperationScope;
   /** The navigation token shared by this scope and its root (absent outside a host). */
@@ -40,13 +51,16 @@ export interface OperationScope {
   with(...checks: Liveness[]): OperationScope;
 }
 
-function make(binding: AccountBinding, checks: Liveness[], nav: NavigationToken | undefined, root?: OperationScope): OperationScope {
+type PersistedHook = (scope: OperationScope, list: AffectedList) => void;
+
+function make(binding: AccountBinding, checks: Liveness[], nav: NavigationToken | undefined, onPersisted?: PersistedHook, root?: OperationScope): OperationScope {
   const scope: OperationScope = {
     binding,
     nav,
     get root() { return root ?? scope; },
+    persisted: (list) => { if (isBindingCurrent(binding)) onPersisted?.(scope, list); },
     isLive: () => isBindingCurrent(binding) && checks.every((c) => c()),
-    with: (...more: Liveness[]) => make(binding, [...checks, ...more], nav, root ?? scope),
+    with: (...more: Liveness[]) => make(binding, [...checks, ...more], nav, onPersisted, root ?? scope),
   };
   return scope;
 }
@@ -64,6 +78,9 @@ export interface OperationHost {
   /** The write's own navigation: moves the scope to `at` (the new navigation position). */
   followNavigation(scope: OperationScope, at: unknown): void;
 }
+
+/** The host's side of 40717: what to do with a confirmed write's affected list (see the module comment). */
+export type PersistedHandler = (binding: AccountBinding, list: AffectedList) => void;
 
 const standalone: OperationHost = {
   begin: (...viewChecks) => {
@@ -96,7 +113,9 @@ export function useLiveness(): Liveness {
  * Operations begin at the current position and stay live only while the host is mounted and the position is the one
  * they started at -- or the one their own navigation moved them to.
  */
-export function useOperationHostFor(hostAlive: Liveness, position: () => unknown): OperationHost {
+export function useOperationHostFor(hostAlive: Liveness, position: () => unknown, onPersisted: PersistedHandler): OperationHost {
+  const persistedRef = useRef(onPersisted);
+  persistedRef.current = onPersisted;
   const ref = useRef<OperationHost | null>(null);
   if (!ref.current) {
     ref.current = {
@@ -104,7 +123,9 @@ export function useOperationHostFor(hostAlive: Liveness, position: () => unknown
         let binding: AccountBinding;
         try { binding = captureAccountBinding(); } catch { return null; }
         const nav: NavigationToken = { at: position() };
-        return make(binding, [hostAlive, () => position() === nav.at], nav).with(...viewChecks);
+        // A confirmed write reaches the host only while the host is mounted (40717: unmounted -> nothing).
+        const hook: PersistedHook = (_s, list) => { if (hostAlive()) persistedRef.current(binding, list); };
+        return make(binding, [hostAlive, () => position() === nav.at], nav, hook).with(...viewChecks);
       },
       followNavigation: (scope, at) => { if (scope.nav) scope.nav.at = at; },
     };
