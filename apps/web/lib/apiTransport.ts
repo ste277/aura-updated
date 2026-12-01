@@ -32,14 +32,20 @@ import { sessionStore, type SessionStore } from './sessionStore';
 import { fetchSessionBootstrap } from './sessionClient';
 
 export type ApiOutcome =
-  | { readonly kind: 'not_dispatched'; readonly generation: number; readonly reason: 'session_ended' | 'unverified' }
+  | { readonly kind: 'not_dispatched'; readonly generation: number; readonly reason: NotDispatchedReason }
   | { readonly kind: 'unconfirmed'; readonly generation: number; readonly reason: 'session_ended' | 'aborted' | 'network'; readonly error?: unknown }
   | { readonly kind: 'response'; readonly generation: number; readonly response: Response };
 
-/** The request was never sent: its session ended (or was never verified) first. */
+/**
+ * Why a request was never sent. AURA-AUTH-SESSION-01-I2 (40725): `view_ended` -- the view or interaction
+ * that issued it ended (unmount, Back, an abandoned effect) before it could be dispatched.
+ */
+export type NotDispatchedReason = 'session_ended' | 'unverified' | 'view_ended';
+
+/** The request was never sent: its session ended (or was never verified), or its view ended, first. */
 export class SessionNotDispatchedError extends Error {
-  constructor() {
-    super('Not sent: the session ended or could not be verified first.');
+  constructor(readonly reason: NotDispatchedReason = 'session_ended') {
+    super(reason === 'view_ended' ? 'Not sent: the view that issued it ended first.' : 'Not sent: the session ended or could not be verified first.');
     this.name = 'SessionNotDispatchedError';
   }
 }
@@ -57,6 +63,10 @@ export function isSessionFencedError(err: unknown): boolean {
 }
 export function isNotDispatchedError(err: unknown): boolean {
   return !!err && typeof err === 'object' && (err as { name?: unknown }).name === 'SessionNotDispatchedError';
+}
+/** Never sent because the issuing view or interaction ended first (40725). */
+export function isViewEndedError(err: unknown): boolean {
+  return isNotDispatchedError(err) && (err as { reason?: unknown }).reason === 'view_ended';
 }
 export function isUnconfirmedError(err: unknown): boolean {
   return !!err && typeof err === 'object' && (err as { name?: unknown }).name === 'SessionOutcomeUnconfirmedError';
@@ -91,16 +101,20 @@ export interface Transport {
    * Callback form: `onOutcome` is invoked synchronously in the turn the outcome is decided.
    * I2-R9: `generation` is the ORIGINATING operation's generation; omitted, the current one (ambient).
    */
-  dispatch(input: RequestInfo | URL, init: RequestInit | undefined, onOutcome: (o: ApiOutcome) => void, generation?: number): void;
+  dispatch(input: RequestInfo | URL, init: RequestInit | undefined, onOutcome: (o: ApiOutcome) => void, generation?: number, eligible?: () => boolean): void;
   request(input: RequestInfo | URL, init?: RequestInit): Promise<ApiOutcome>;
   /** fetch-shaped: a Response for a definitive answer; SessionNotDispatchedError / SessionOutcomeUnconfirmedError; the original network error while still current. */
   fetch: typeof fetch;
-  /** I2-R9: request and fetch bound to `generation` -- later requests never acquire a newer session. */
-  forGeneration(generation: number): { request(input: RequestInfo | URL, init?: RequestInit): Promise<ApiOutcome>; fetch: typeof fetch };
+  /**
+   * I2-R9: request and fetch bound to `generation` -- later requests never acquire a newer session.
+   * 40725: `eligible` (the issuing view / interaction is still current) is re-evaluated at the actual
+   * dispatch point, after any wait; false -> never sent (`view_ended`).
+   */
+  forGeneration(generation: number, eligible?: () => boolean): { request(input: RequestInfo | URL, init?: RequestInit): Promise<ApiOutcome>; fetch: typeof fetch };
 }
 
 export function createTransport(store: SessionStore, fetchImpl: FetchImpl): Transport {
-  const dispatch: Transport['dispatch'] = (input, init, onOutcome, originGeneration) => {
+  const dispatch: Transport['dispatch'] = (input, init, onOutcome, originGeneration, eligible) => {
     const generation = originGeneration ?? store.generation;
     let done = false;
     const finish = (o: ApiOutcome) => {
@@ -125,6 +139,12 @@ export function createTransport(store: SessionStore, fetchImpl: FetchImpl): Tran
     whenSettled(store, () => {
       if (store.hasEnded(generation)) {
         finish({ kind: 'not_dispatched', generation, reason: 'session_ended' });
+        return true;
+      }
+      // 40725: the issuing view / interaction must still be current at the dispatch point itself --
+      // checked on the first attempt and again whenever a session wait ends, before fetch is called.
+      if (eligible && !eligible()) {
+        finish({ kind: 'not_dispatched', generation, reason: 'view_ended' });
         return true;
       }
       if (!store.isUsableIn(generation)) {
@@ -152,8 +172,8 @@ export function createTransport(store: SessionStore, fetchImpl: FetchImpl): Tran
       return true;
     });
   };
-  const requestIn = (generation: number | undefined) => (input: RequestInfo | URL, init?: RequestInit) => new Promise<ApiOutcome>((resolve) => dispatch(input, init, resolve, generation));
-  const fetchIn = (generation: number | undefined) =>
+  const requestIn = (generation: number | undefined, eligible?: () => boolean) => (input: RequestInfo | URL, init?: RequestInit) => new Promise<ApiOutcome>((resolve) => dispatch(input, init, resolve, generation, eligible));
+  const fetchIn = (generation: number | undefined, eligible?: () => boolean) =>
     ((input: RequestInfo | URL, init?: RequestInit) =>
       new Promise<Response>((resolve, reject) =>
         dispatch(
@@ -161,14 +181,15 @@ export function createTransport(store: SessionStore, fetchImpl: FetchImpl): Tran
           init,
           (o) => {
             if (o.kind === 'response') resolve(o.response);
-            else if (o.kind === 'not_dispatched') reject(new SessionNotDispatchedError());
+            else if (o.kind === 'not_dispatched') reject(new SessionNotDispatchedError(o.reason));
             else if (o.reason === 'session_ended') reject(new SessionOutcomeUnconfirmedError());
             else reject(o.error ?? new TypeError('Network request failed'));
           },
-          generation
+          generation,
+          eligible
         )
       )) as typeof fetch;
-  return { dispatch, request: requestIn(undefined), fetch: fetchIn(undefined), forGeneration: (g) => ({ request: requestIn(g), fetch: fetchIn(g) }) };
+  return { dispatch, request: requestIn(undefined), fetch: fetchIn(undefined), forGeneration: (g, eligible) => ({ request: requestIn(g, eligible), fetch: fetchIn(g, eligible) }) };
 }
 
 /** Every body read is delivered under the same synchronous rule as the response itself. */

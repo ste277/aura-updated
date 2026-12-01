@@ -83,7 +83,7 @@ async function run(scenario: Scenario, control = false) {
   const bound = createSessionOperation(store, transport);
   // Negative control: the defect class -- outcomes delivered regardless of the originating session and
   // requests sent with no session binding (resolved against whichever account is current).
-  const operation = control ? { ...bound, isLive: () => true, deliver: (e: () => void) => (e(), true), fetch: fetchDouble } : bound;
+  const operation = control ? { ...bound, isLive: () => true, deliver: (e: () => void) => (e(), true), fetch: fetchDouble, fetchWhile: () => fetchDouble } : bound;
   const a = await mount(h(SessionOperationProvider, { operation }, h(PeopleView, { onBack: () => {}, onPlanWithPerson: () => {} })));
   await settle();
   const c = a.container as HTMLElement;

@@ -1056,6 +1056,11 @@ jobs:
       # unhandled rejection or render error anywhere.
       - name: Run Groups and Moments lifecycle test (AUTH-SESSION-01-I2)
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2LifecycleJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2 (40725) -- the dispatch boundary: a request is sent only if its originating session
+      # AND its originating view / interaction are still current at the actual dispatch point (after any session
+      # wait); all eight writes, detail / reconciliation reads, Back, unmount, StrictMode, switch and re-login.
+      - name: Run dispatch-boundary test (AUTH-SESSION-01-I2)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2DispatchBoundaryJsdom.test.ts
       # AURA-AUTH-SESSION-01-I1 R1 (39233) -- controlled-clock tests of the single
       # absolute caller deadline / outcome classification / revoke retry, and the
       # compile-time provisional-vs-committed result contract. No database.

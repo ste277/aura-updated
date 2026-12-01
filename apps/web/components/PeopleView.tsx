@@ -1,5 +1,6 @@
 'use client';
-import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+import { useSessionFetch, useSessionState, useViewFetch } from '../lib/sessionOperation';
+import { isViewEndedError } from '../lib/apiTransport';
 
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -124,6 +125,8 @@ type ListLoadStatus = 'unloaded' | 'loading' | 'loaded' | 'failed';
 export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
   const apiFetch = useSessionFetch();
+  // 40725: collection loads are scoped to this view (and to being the latest load) at the dispatch point.
+  const viewFetch = useViewFetch();
   const [mode, setMode] = useSessionState<ViewMode>({ kind: 'LIST' });
   const [people, setPeople] = useSessionState<SavedPersonRow[] | null>(null);
   const [error, setError] = useSessionState('');
@@ -160,14 +163,22 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     listStatusRef.current = { ...listStatusRef.current, [list]: status };
     setListStatus(listStatusRef.current);
   };
-  const loadMoments = async () => {
+  /** 40725: a load refused at dispatch (its view / destination ended): restore the prior state, mark it out of date. */
+  const settleRefused = (list: 'GROUPS' | 'MOMENTS', previous: ListLoadStatus) => {
+    setStatus(list, previous === 'loading' ? 'unloaded' : previous);
+    if (previous === 'loaded') setStaleLists((s) => (s[list] ? s : { ...s, [list]: true }));
+  };
+  /** `whileActive` (a refresh after a write): the Moments list must still be the active view at dispatch. */
+  const loadMoments = async (whileActive = false) => {
     const n = ++loads.current.moments;
     const current = () => n === loads.current.moments;
+    const previous = listStatusRef.current.MOMENTS;
     setStatus('MOMENTS', 'loading');
     setMomentsError('');
+    let refused = false;
     const ok = await (async (): Promise<boolean> => {
       try {
-        const res = await apiFetch('/api/moments');
+        const res = await viewFetch.scoped(() => current() && (!whileActive || activeListRef.current === 'MOMENTS'))('/api/moments');
         if (!current()) return false;
         // Switched off on the server: a load failure, never an endless "Loading…".
         if (res.status === 404) { setMoments(null); setMomentsError(momentRequestErrorMessage(500, null, 'load')); return false; }
@@ -183,12 +194,16 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return false; }
         setMoments(list as MomentListView[]);
         return true;
-      } catch {
+      } catch (err) {
+        // 40725: never sent because this view / load / destination ended first -- not a failure.
+        if (isViewEndedError(err)) { refused = true; return false; }
         if (current()) setMomentsError(momentRequestErrorMessage(null, null, 'load'));
         return false;
       }
     })();
-    if (current()) setStatus('MOMENTS', ok ? 'loaded' : 'failed');
+    if (!current()) return;
+    if (refused) { settleRefused('MOMENTS', previous); return; }
+    setStatus('MOMENTS', ok ? 'loaded' : 'failed');
   };
 
   /**
@@ -196,42 +211,47 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
    * Moments list (its counts and group names are the Moment's own rows and frozen snapshots), so a
    * Groups refresh never requests Moments. Resolves true when Groups is effective and loaded.
    */
-  const loadGroups = async (): Promise<boolean> => {
+  const loadGroups = async (whileActive = false): Promise<boolean> => {
     const n = ++loads.current.groups;
     const current = () => n === loads.current.groups;
+    const previous = listStatusRef.current.GROUPS;
     setStatus('GROUPS', 'loading');
-    const ok = await fetchGroups(current);
-    if (current()) setStatus('GROUPS', ok ? 'loaded' : 'failed');
-    return ok && current();
+    const outcome = await fetchGroups(current, whileActive);
+    if (!current()) return false;
+    if (outcome === 'refused') { settleRefused('GROUPS', previous); return false; }
+    setStatus('GROUPS', outcome === 'ok' ? 'loaded' : 'failed');
+    return outcome === 'ok';
   };
-  const fetchGroups = async (current: () => boolean): Promise<boolean> => {
+  const fetchGroups = async (current: () => boolean, whileActive: boolean): Promise<'ok' | 'failed' | 'refused'> => {
     setGroupsError('');
     try {
       let res: Response;
       try {
-        res = await apiFetch('/api/groups');
-      } catch {
+        res = await viewFetch.scoped(() => current() && (!whileActive || activeListRef.current === 'GROUPS'))('/api/groups');
+      } catch (err) {
+        // 40725: never sent because this view / load / destination ended first -- not a failure.
+        if (isViewEndedError(err)) return 'refused';
         if (current()) setGroupsError(groupRequestErrorMessage(null, null, 'load'));
-        return false;
+        return 'failed';
       }
-      if (!current()) return false;
+      if (!current()) return 'failed';
       // 404 = switched off on the server: hide Groups entirely.
-      if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return false; }
+      if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return 'failed'; }
       // Any other failure came from the ENABLED path (a disabled server answers
       // 404 before anything else), so keep Groups visible with a retry.
-      if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return false; }
+      if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return 'failed'; }
       const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
       setGroupsEffective(effective);
-      if (!effective) { setListTab('PEOPLE'); return false; }
+      if (!effective) { setListTab('PEOPLE'); return 'failed'; }
       const list = await res.json();
-      if (!current()) return false;
-      if (!isGroupList(list)) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); return false; }
+      if (!current()) return 'failed';
+      if (!isGroupList(list)) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); return 'failed'; }
       setGroups(list);
-      return true;
+      return 'ok';
     } catch {
       // An unreadable or fenced body: a load failure, never an unhandled rejection.
       if (current()) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); }
-      return false;
+      return 'failed';
     }
   };
 
@@ -240,7 +260,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     const current = () => n === loads.current.people;
     setError('');
     try {
-      const res = await apiFetch('/api/people');
+      const res = await viewFetch.scoped(current)('/api/people');
       if (!current()) return;
       if (!res.ok) throw new Error('Unable to load people.');
       const effective = effectiveFromResponse(res);
@@ -250,7 +270,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       if (!current()) return;
       setPeople(rows);
       if (effective) {
-        const up = await apiFetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
+        const up = await viewFetch.scoped(current)(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
         const upcomingRows = up && up.ok ? await up.json().catch(() => []) : [];
         if (!current()) return;
         setUpcoming(upcomingRows);
@@ -260,7 +280,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         setGroupsEffective(false);
       }
     } catch (err) {
-      if (!current()) return;
+      if (!current() || isViewEndedError(err)) return;
       setError(err instanceof Error ? err.message : 'Unable to load people.');
       setPeople([]);
     }
@@ -295,7 +315,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const [staleLists, setStaleLists] = useSessionState<{ GROUPS: boolean; MOMENTS: boolean }>({ GROUPS: false, MOMENTS: false });
   const refreshAfterWrite = (list: 'GROUPS' | 'MOMENTS') => {
     if (!viewMounted.current) return; // PeopleView left: nothing now; the next visit loads fresh
-    if (activeListRef.current === list) void (list === 'MOMENTS' ? loadMoments() : loadGroups());
+    if (activeListRef.current === list) void (list === 'MOMENTS' ? loadMoments(true) : loadGroups(true));
     else setStaleLists((s) => (s[list] ? s : { ...s, [list]: true }));
   };
   // Activation (40717 + 40721): a list that becomes active loads ONLY itself, at most once:
@@ -305,12 +325,13 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     if (activeList !== 'GROUPS' && activeList !== 'MOMENTS') return;
     const status = listStatusRef.current[activeList];
     if (status === 'loading') return;
+    // 40725: an activation load is for the list being shown -- refused at dispatch if it is no longer active.
     if (staleLists[activeList]) {
       setStaleLists((s) => ({ ...s, [activeList]: false }));
-      void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
+      void (activeList === 'MOMENTS' ? loadMoments(true) : loadGroups(true));
       return;
     }
-    if (status === 'unloaded') void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
+    if (status === 'unloaded') void (activeList === 'MOMENTS' ? loadMoments(true) : loadGroups(true));
   }, [activeList, staleLists, listStatus]);
   /** Initial path only: load Moments unless it is already loading / loaded (e.g. the user opened it first). */
   const ensureMoments = async () => {
@@ -375,7 +396,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           error={groupsError}
           onNewGroup={() => setMode({ kind: 'GROUP_ADD' })}
           onOpenGroup={(id) => setMode({ kind: 'GROUP_DETAIL', groupId: id })}
-          onRetry={loadGroups}
+          onRetry={() => void loadGroups()}
         />
       )}
 
@@ -386,7 +407,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           canCreate={(people?.length ?? 0) > 0}
           onNew={() => setMode({ kind: 'MOMENT_ADD' })}
           onOpen={(id) => setMode({ kind: 'MOMENT_DETAIL', momentId: id })}
-          onRetry={loadMoments}
+          onRetry={() => void loadMoments()}
         />
       )}
 
@@ -601,6 +622,8 @@ function MyPeopleList({ people, upcoming, onAddPerson, onViewPerson }: { people:
 function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson, onOpenGroup }: { personId: string; onEdit: () => void; onDeleted: () => void; onPlanWithPerson?: (handoff: PersonPlanHandoff) => void; onOpenGroup?: (groupId: string) => void }) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
   const apiFetch = useSessionFetch();
+  // 40725: the detail read is scoped to this view and its effect run at the dispatch point.
+  const viewFetch = useViewFetch();
   const [person, setPerson] = useSessionState<SavedPersonDetail | null>(null);
   const [error, setError] = useSessionState('');
   const [confirmingDelete, setConfirmingDelete] = useSessionState(false);
@@ -613,7 +636,7 @@ function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson, onOpenGro
 
   useEffect(() => {
     let cancelled = false;
-    apiFetch(`/api/people/${personId}`)
+    viewFetch.scoped(() => !cancelled)(`/api/people/${personId}`)
       .then(async (res) => {
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Unable to load this person.');
         if (!cancelled) {

@@ -15,7 +15,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
-import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState, useViewDelivery } from '../lib/sessionOperation';
+import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState, useViewDelivery, useViewFetch } from '../lib/sessionOperation';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptyState, FieldLabel, FieldHint, TextInput, TextAreaInput, ActivityChip } from './ui';
@@ -166,7 +166,9 @@ export function MyMomentsList({ moments, error, onNew, onOpen, onRetry, canCreat
 function useGroupMembers(groupIds: string[]) {
   // I2-R9: group-member reads bound to the originating session operation (a stale read is withheld).
   const sessionOp = useSessionOperation();
-  const apiFetch = sessionOp.fetch;
+  // 40725: requests scoped to this view -- never dispatched after it ends, even after a session wait.
+  const viewFetch = useViewFetch();
+  const apiFetch = viewFetch.fetch;
   const [members, setMembers] = useSessionState<Map<string, MomentPersonRef[]>>(new Map());
   const [error, setError] = useSessionState('');
   const key = [...groupIds].sort().join(',');
@@ -174,7 +176,7 @@ function useGroupMembers(groupIds: string[]) {
     let cancelled = false;
     const missing = groupIds.filter((id) => !members.has(id));
     if (missing.length === 0) return;
-    Promise.all(missing.map((id) => momentsRequest<{ members: MomentPersonRef[] }>(apiFetch, 'GET', `/api/groups/${id}`, 'load').then((g) => [id, g.members.map((m) => ({ id: m.id, name: m.name }))] as const)))
+    Promise.all(missing.map((id) => momentsRequest<{ members: MomentPersonRef[] }>(viewFetch.scoped(() => !cancelled), 'GET', `/api/groups/${id}`, 'load').then((g) => [id, g.members.map((m) => ({ id: m.id, name: m.name }))] as const)))
       .then((pairs) => { if (!cancelled) setMembers((prev) => new Map([...prev, ...pairs])); })
       .catch(() => { if (!cancelled) setError('Could not load the people in a selected group. Please try again.'); });
     return () => { cancelled = true; };
@@ -273,7 +275,9 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
 }) {
   // I2-R9: requests bound to this component's originating session operation.
   const sessionOp = useSessionOperation();
-  const apiFetch = sessionOp.fetch;
+  // 40725: requests scoped to this view -- never dispatched after it ends, even after a session wait.
+  const viewFetch = useViewFetch();
+  const apiFetch = viewFetch.fetch;
   const viewDeliver = useViewDelivery();
   const [title, setTitle] = useSessionState(moment?.title ?? '');
   const [description, setDescription] = useSessionState(moment?.description ?? '');
@@ -368,7 +372,9 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
 }) {
   // I2-R9: requests bound to this component's originating session operation.
   const sessionOp = useSessionOperation();
-  const apiFetch = sessionOp.fetch;
+  // 40725: requests scoped to this view -- never dispatched after it ends, even after a session wait.
+  const viewFetch = useViewFetch();
+  const apiFetch = viewFetch.fetch;
   const viewDeliver = useViewDelivery();
   const [moment, setMoment] = useSessionState<MomentDetailView | null>(null);
   const [loadError, setLoadError] = useSessionState('');
@@ -389,7 +395,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   useEffect(() => {
     let cancelled = false;
     setLoadError('');
-    momentsRequest<MomentDetailView>(apiFetch, 'GET', `/api/moments/${momentId}`, 'load')
+    momentsRequest<MomentDetailView>(viewFetch.scoped(() => !cancelled), 'GET', `/api/moments/${momentId}`, 'load')
       .then((m) => { if (cancelled) return; loadedId.current = momentId; setRefreshNote(''); setMoment(m); })
       .catch((err: Error) => {
         if (cancelled) return;

@@ -14,7 +14,7 @@
  */
 import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
-import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState, useViewDelivery } from '../lib/sessionOperation';
+import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState, useViewDelivery, useViewFetch } from '../lib/sessionOperation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
@@ -171,7 +171,9 @@ export function GroupForm({ mode, group, onSaved, onPersisted, onCancel }: {
 }) {
   // I2-R9: requests bound to this component's originating session operation.
   const sessionOp = useSessionOperation();
-  const apiFetch = sessionOp.fetch;
+  // 40725: requests scoped to this view -- never dispatched after it ends, even after a session wait.
+  const viewFetch = useViewFetch();
+  const apiFetch = viewFetch.fetch;
   const viewDeliver = useViewDelivery();
   const [name, setName] = useSessionState(group?.name ?? '');
   const [kind, setKind] = useSessionState<PeopleGroupKind>(group?.kind ?? 'OTHER');
@@ -253,7 +255,9 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
 }) {
   // I2-R9: requests bound to this component's originating session operation.
   const sessionOp = useSessionOperation();
-  const apiFetch = sessionOp.fetch;
+  // 40725: requests scoped to this view -- never dispatched after it ends, even after a session wait.
+  const viewFetch = useViewFetch();
+  const apiFetch = viewFetch.fetch;
   const viewDeliver = useViewDelivery();
   const [group, setGroup] = useSessionState<GroupDetail | null>(null);
   const [loadError, setLoadError] = useSessionState('');
@@ -271,7 +275,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   useEffect(() => {
     let cancelled = false;
     setLoadError('');
-    groupsRequest<GroupDetail>(apiFetch, 'GET', `/api/groups/${groupId}`, 'load')
+    groupsRequest<GroupDetail>(viewFetch.scoped(() => !cancelled), 'GET', `/api/groups/${groupId}`, 'load')
       .then((g) => { if (cancelled) return; loadedId.current = groupId; setRefreshNote(''); setGroup(g); })
       .catch((err: Error) => {
         if (cancelled) return;

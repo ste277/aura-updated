@@ -24,7 +24,7 @@
  * resumes after a logout is refused where it acts -- not by an earlier check
  * before the Promise resolved.
  */
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { sessionStore, type SessionStore } from './sessionStore';
 import { isNotDispatchedError, sharedTransport, type ApiOutcome, type Transport } from './apiTransport';
@@ -41,6 +41,11 @@ export interface SessionOperation {
   readonly fetch: typeof fetch;
   /** Classified request bound to the originating generation. */
   request(input: RequestInfo | URL, init?: RequestInit): Promise<ApiOutcome>;
+  /**
+   * 40725: fetch bound to the originating generation AND to `eligible` (the issuing view / interaction is
+   * still current), both re-checked at the actual dispatch point after any session wait.
+   */
+  fetchWhile(eligible: () => boolean): typeof fetch;
   /** Storage / queue mutation and other effects outside React: runs only while current. */
   run(effect: () => void): boolean;
   /** User-facing outcome delivery: runs only while live. */
@@ -61,6 +66,7 @@ export function createSessionOperation(store: SessionStore = sessionStore, trans
     isCurrent,
     fetch: bound.fetch,
     request: bound.request,
+    fetchWhile: (eligible) => transport.forGeneration(generation, eligible).fetch,
     run: (effect) => (isCurrent() ? (effect(), true) : false),
     deliver: (effect) => (isLive() ? (effect(), true) : false),
     navigate: (url) => (isCurrent() ? ((window.location.href = url), true) : false),
@@ -110,6 +116,33 @@ export function useViewDelivery(): (effect: () => void) => boolean {
     };
   }, []);
   return useCallback((effect: () => void) => (mounted.current ? operation.deliver(effect) : false), [operation]);
+}
+
+/**
+ * AURA-AUTH-SESSION-01-I2 (40725): requests scoped to THIS VIEW. `fetch` dispatches only while the
+ * originating session is active AND the calling component is still mounted; `scoped(eligible)` also
+ * requires `eligible()` (e.g. an effect run that has not been cleaned up). Both are re-checked at the
+ * actual dispatch point, after any session wait (sign-out in flight, re-verification): a request whose
+ * view or interaction has ended is never sent (SessionNotDispatchedError, reason 'view_ended'). A request
+ * already sent is unaffected (its outcome is classified as before). StrictMode-safe (set in the effect
+ * body, cleared in its cleanup); call it before the effects that issue requests.
+ */
+export function useViewFetch(): { fetch: typeof fetch; scoped: (eligible: () => boolean) => typeof fetch } {
+  const operation = useSessionOperation();
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return useMemo(
+    () => ({
+      fetch: operation.fetchWhile(() => mounted.current),
+      scoped: (eligible: () => boolean) => operation.fetchWhile(() => mounted.current && eligible()),
+    }),
+    [operation]
+  );
 }
 
 /** `useState` whose setter applies only while the originating session generation is live. */
