@@ -1160,6 +1160,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R25Lifecycle.test.ts
+      - name: Run REL-04 R25 account-switch dashboard test (jsdom; REAL app/page.tsx at ?tab=people over the isolation harness -- held initial / recovery GETs across a switch, same-account re-login, a switch inside the wrapper dispatch, rapid transitions, StrictMode; no stale screen state, no request across the session boundary)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R25AccountSwitchDashboard.test.ts
       - name: Run REL-04 R3-head (b323d2a) reproduction test
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'

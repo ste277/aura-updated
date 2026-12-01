@@ -17,7 +17,7 @@ import { ComingUpList, SpecialDaysSection, KIND_ICON, birthdayFromChartDate, for
 import { COMING_UP_DAYS, LIST_NEXT_OCCASION_DAYS, personNextOccasionLine, planHandoffForPerson, type PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
 import { isMyPeopleClientEffective, isMyPeoplePresentationEnabled, MY_PEOPLE_CAPABILITY_HEADER } from '../lib/myPeopleGate';
 import { boundFetch, StaleAccountCompletionError } from '../lib/accountBoundFetch';
-import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
+import { AccountUnavailableError, captureAccountBinding, ensureVerifiedAccount, getAccountEpoch, isBindingCurrent } from '../lib/accountSession';
 import { isGroupList, isMomentList } from '../lib/writeOutcomeContract';
 import { OperationHostContext, scopeFromBinding, useLiveness, useOperationHostFor, type AffectedList, type CollectionRefresh, type OperationScope } from '../lib/operationScope';
 import type { AccountBinding } from '../lib/accountBoundFetch';
@@ -28,10 +28,29 @@ import type { AccountBinding } from '../lib/accountBoundFetch';
  * navigation position). It is not dispatched once the operation is no longer live (another account, a re-login to
  * the same account, a sign-out in progress, this screen unmounted, the user navigated away), it is sent with
  * boundFetch (never resolved to a new account through the global wrapper), and its answer is dropped if the operation
- * ended while it was in flight. null = suppressed. Ordinary reads (no originating write) use the global wrapper.
+ * ended while it was in flight. null = suppressed.
+ *
+ * 39301: an ORDINARY read (no originating write) is bound the same way, to the session this view belongs to -- the
+ * binding current when it starts, or, before this view's first verification, the first account verified in the same
+ * account epoch (the dashboard is keyed on that epoch). Without it, a read waiting inside the global wrapper while the
+ * account changed could still be SENT under the next session (its answer then reached only the unmounted view).
  */
 async function readFor(url: string, scope?: OperationScope): Promise<Response | null> {
-  if (!scope) return fetch(url);
+  if (!scope) {
+    const epoch = getAccountEpoch();
+    let binding: AccountBinding | null = null;
+    try { binding = captureAccountBinding(); } catch (e) {
+      if (e instanceof AccountUnavailableError && e.reason === 'unverified') {
+        await ensureVerifiedAccount();
+        if (getAccountEpoch() !== epoch) return null; // the account epoch moved on while verifying: this view is gone
+        try { binding = captureAccountBinding(); } catch { binding = null; }
+      }
+    }
+    // No verifiable account (signed out, a transition, the check failing): the read is sent exactly as before through
+    // the global wrapper, which itself refuses it while no account can be verified.
+    if (!binding) return fetch(url);
+    scope = scopeFromBinding(binding);
+  }
   if (!scope.isLive()) return null;
   try {
     const res = await boundFetch(scope.binding, url);
@@ -271,8 +290,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     const gone = () => gen !== loadGen.current.people; // abandoned (a newer load, or the mount effect cleaned up)
     setError('');
     try {
-      const res = await fetch('/api/people');
-      if (gone()) return;
+      const res = await readFor('/api/people'); // 39301: bound to this view's session
+      if (res === null || gone()) return;
       if (!res.ok) throw new Error('Unable to load people.');
       const effective = effectiveFromResponse(res);
       setMyPeopleEffective(effective);
@@ -281,7 +300,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       if (gone()) return;
       setPeople(list);
       if (effective) {
-        const up = await fetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
+        const up = await readFor(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
         const upcomingRows = up && up.ok ? await up.json() : [];
         if (gone()) return;
         setUpcoming(upcomingRows);
