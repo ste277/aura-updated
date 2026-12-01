@@ -183,8 +183,12 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   /** R25: a collection load never rejects. With a scope (a reconciliation after a write) it reports 'failed' for a
    * failed, malformed or unreachable answer -- the detail view shows the couldn't-refresh warning -- and 'suppressed'
    * once the operation ended (nothing is applied). Nothing is retried. */
+  /** R25 (= AUTH #407 3edf90a4 / 39f74afb): a load applies only while it is the LATEST of its kind; the mount effect's
+   * cleanup abandons in-flight loads, so a StrictMode replay's first (abandoned) load never applies or cascades. */
+  const loadGen = useRef({ people: 0, groups: 0, moments: 0 });
   const loadMoments = async (scope?: OperationScope): Promise<CollectionRefresh> => {
-    const stale = () => !!scope && !scope.isLive();
+    const gen = ++loadGen.current.moments;
+    const stale = () => (!!scope && !scope.isLive()) || gen !== loadGen.current.moments;
     if (stale()) return 'suppressed';
     setMomentsError('');
     try {
@@ -207,7 +211,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   };
 
   const loadGroups = async (scope?: OperationScope): Promise<CollectionRefresh> => {
-    const stale = () => !!scope && !scope.isLive();
+    const gen = ++loadGen.current.groups;
+    const stale = () => (!!scope && !scope.isLive()) || gen !== loadGen.current.groups;
     if (stale()) return 'suppressed';
     setGroupsError('');
     try {
@@ -238,23 +243,31 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   };
 
   const loadPeople = async () => {
+    const gen = ++loadGen.current.people;
+    const gone = () => gen !== loadGen.current.people; // abandoned (a newer load, or the mount effect cleaned up)
     setError('');
     try {
       const res = await fetch('/api/people');
+      if (gone()) return;
       if (!res.ok) throw new Error('Unable to load people.');
       const effective = effectiveFromResponse(res);
       setMyPeopleEffective(effective);
       setServerEnabled(res.headers?.get(MY_PEOPLE_CAPABILITY_HEADER) === 'enabled');
-      setPeople(await res.json());
+      const list = await res.json();
+      if (gone()) return;
+      setPeople(list);
       if (effective) {
         const up = await fetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
-        setUpcoming(up && up.ok ? await up.json() : []);
-        if (isMyGroupsPresentationEnabled()) { await loadGroups(); if (groupsEffectiveRef.current) await loadMoments(); } // 39299: Moments explicitly, only while My Groups is effective
+        const upcomingRows = up && up.ok ? await up.json() : [];
+        if (gone()) return;
+        setUpcoming(upcomingRows);
+        if (isMyGroupsPresentationEnabled()) { await loadGroups(); if (!gone() && groupsEffectiveRef.current) await loadMoments(); } // 39299: Moments explicitly, only while My Groups is effective
       } else {
         setUpcoming([]);
         setGroupsEffective(false);
       }
     } catch (err) {
+      if (gone()) return;
       setError(err instanceof Error ? err.message : 'Unable to load people.');
       setPeople([]);
     }
@@ -292,6 +305,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
 
   useEffect(() => {
     loadPeople();
+    // Abandon whatever this mount started (StrictMode replays the effect; an unmount ends it).
+    return () => { const g = loadGen.current; g.people++; g.groups++; g.moments++; };
   }, []);
 
   const toGroupsList = (scope?: OperationScope) => { setListTab('GROUPS'); navigateFor(scope, { kind: 'LIST' }); };

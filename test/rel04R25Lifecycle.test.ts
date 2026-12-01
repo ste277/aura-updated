@@ -18,6 +18,8 @@
  *   L8  39299 / 40718 F1: a Groups refresh loads ONLY /api/groups -- after a confirmed Groups write onto the active
  *       Groups list and on returning to a stale Groups list -- never the (inactive) Moments list; a Moments refresh
  *       never loads Groups; the initial load reads both exactly once
+ *   L9  StrictMode PeopleView mount (= AUTH L6 / L7): the replay abandons the first initial load -- it never cascades
+ *       (one dependent load each) and, answering LAST, is never applied
  *   L3  React StrictMode: Groups and Moments detail load normally (in PeopleView, after a save, directly, and after an
  *       unmount / remount); an originating binding that is STALE (another account, a same-account re-login) reads
  *       nothing -- it never falls back to the current account, also not on the effect replay
@@ -99,6 +101,7 @@ let nfcWrites = false;
 const DECOMPOSED = 'Cafe\u0301 night'; // "Café night", not NFC
 let holdWrite: Promise<void> | null = null;
 let wroteOnce = false;
+let holdFirstPeople: { gate: Promise<void>; name: string } | null = null; let peopleCalls = 0;
 const stub = async (input: any, init: any = {}) => {
   const url = typeof input === 'string' ? input : input.url;
   const p = new URL(url, 'http://localhost/').pathname;
@@ -115,7 +118,11 @@ const stub = async (input: any, init: any = {}) => {
       if (collectionMode === 'non-nfc') return json(p === '/api/groups' ? groupList(a).map((g) => ({ ...g, name: DECOMPOSED })) : momentList(a).map((m) => ({ ...m, title: DECOMPOSED })));
       return new Response('<html>gateway</html>', { status: 200, headers: H }); // malformed: an unreadable 200
     }
-    if (p === '/api/people') return json(people(a));
+    if (p === '/api/people') {
+      const n = ++peopleCalls;
+      if (n === 1 && holdFirstPeople) { const hp = holdFirstPeople; await hp.gate; return json([{ ...people(a)[0], id: 'pOld', name: hp.name }]); }
+      return json(people(a));
+    }
     if (p.startsWith('/api/people/occasions')) return json([]);
     if (p === '/api/cities/custom') return json([]);
     if (p === '/api/groups') return json(groupList(a));
@@ -154,7 +161,7 @@ const strict = (el: unknown) => React.createElement(React.StrictMode, null, el a
 
 async function fresh() {
   acct.__resetAccountSessionForTests('tab-' + Math.random().toString(36).slice(2));
-  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; writeMode = 'confirmed'; collectionMode = 'ok'; nfcWrites = false; unhandled.length = 0;
+  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; holdFirstPeople = null; peopleCalls = 0; writeMode = 'confirmed'; collectionMode = 'ok'; nfcWrites = false; unhandled.length = 0;
   (window as any).fetch = stub; (globalThis as any).fetch = stub;
   WRAP.__resetAccountBoundFetchForTests();
   WRAP.installAccountBoundFetch();
@@ -291,6 +298,21 @@ async function l8Initial(impl: Impl) {
   return counts;
 }
 
+async function l9(impl: Impl, abandonedLast: boolean) {
+  await fresh();
+  let release: () => void = () => {};
+  if (abandonedLast) holdFirstPeople = { gate: new Promise<void>((r) => { release = r; }), name: 'Abandoned Answer' };
+  const { h, root } = await openPeople(impl, true);
+  const count = (path: string) => log.filter((r) => r.method === 'GET' && r.path.split('?')[0] === path).length;
+  const counts = { upcoming: count('/api/people/occasions/upcoming'), groups: count('/api/groups'), moments: count('/api/moments') };
+  const liveShown = /Alice A/.test(root.textContent ?? '');
+  release();
+  await settle();
+  const out = { abandonedLast, counts, liveShown, abandonedShown: /Abandoned Answer/.test(root.textContent ?? ''), stillLive: /Alice A/.test(root.textContent ?? '') };
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+
 // ---------------------------------------------------------------- L3 StrictMode
 async function l3InPeople(impl: Impl, kind: 'groups' | 'moments') {
   await fresh();
@@ -389,6 +411,7 @@ async function main() {
     for (const k of ['groups', 'moments'] as const) r.l6.push(await l6(I, k));
     r.l7.push(await l7(I));
     r.l8 = await l8Initial(I);
+    r.l9 = [await l9(I, false), await l9(I, true)];
     for (const k of ['groups', 'moments'] as const) r.l3p.push(await l3InPeople(I, k));
     for (const k of ['groups', 'moments'] as const) for (const o of ['none', 'current', 'stale-to-b', 'stale-relogin'] as const) r.l3d.push(await l3Direct(I, k, o));
     for (const k of ['groups', 'moments'] as const) r.l3d.push(await l3Direct(I, k, 'none', true));
@@ -421,6 +444,10 @@ async function main() {
   check('L8 closed: a confirmed Groups write onto the active Groups list reads exactly GET /api/groups (bound to the originating account) -- no GET /api/moments; a Moments refresh reads exactly GET /api/moments', CUR.l2.filter(landedOnAffected).every((o: any) => JSON.stringify(o.afterRelease) === JSON.stringify([`${affected(o)} as acct-a`])), CUR.l2.filter(landedOnAffected).map((o: any) => [o.path, o.afterRelease]));
   check('L8 closed: returning to a stale list reads exactly that list (Groups: only GET /api/groups; Moments: only GET /api/moments), and the inactive list is not read on release', CUR.l6.every((o: any) => JSON.stringify(o.returnReads) === JSON.stringify([`${o.kind === 'groups' ? '/api/groups' : '/api/moments'} as acct-a`]) && o.releaseReads.length === 0), CUR.l6);
   check('L8: the initial PeopleView load reads Groups and Moments exactly once each', CUR.l8.groups === 1 && CUR.l8.moments === 1, CUR.l8);
+
+  // L9 (StrictMode initial load)
+  check('L9 reproduces on e9d65bda: under StrictMode the replayed initial load cascades twice, and an abandoned first answer arriving LAST is applied', OLD.l9[0].counts.groups === 2 && OLD.l9[1].abandonedShown, OLD.l9);
+  check('L9 closed (= AUTH L6 / L7): under StrictMode the abandoned first initial load never cascades (upcoming, Groups and Moments loaded once each) and, answering LAST, is never applied', CUR.l9[0].counts.upcoming === 1 && CUR.l9[0].counts.groups === 1 && CUR.l9[0].counts.moments === 1 && CUR.l9[1].liveShown && !CUR.l9[1].abandonedShown && CUR.l9[1].stillLive, CUR.l9);
 
   // L6 / L7 (40717)
   check('L6 closed (= AUTH L3 / L4; Groups and Moments delete): Back, then the other tab -- the late confirmed write does not refresh the inactive list and the chosen tab stays; exactly one fresh load when the user returns to it', CUR.l6.every((o: any) => o.shownAfter === o.expected && o.whileInactive === 0 && o.onReturn === 1 && o.unhandled.length === 0), CUR.l6);
