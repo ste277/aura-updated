@@ -277,7 +277,7 @@ async function main() {
   const routes = ['groups/route.ts', 'groups/[groupId]/route.ts', 'groups/[groupId]/members/route.ts', 'moments/route.ts', 'moments/[momentId]/route.ts', 'moments/[momentId]/participants/route.ts'].map((f) => fs.readFileSync(path.join(WEB, 'app', 'api', f), 'utf8'));
   check('the six /api/groups* and /api/moments* route files are not modified by #392 (AUTH owns them): none attests yet, so route rejections stay UNCONFIRMED until convergence', routes.every((x) => !/writeOutcomeContract|markNotApplied/.test(x)));
   const g = fs.readFileSync(path.join(WEB, 'components', 'MyGroups.tsx'), 'utf8'), m = fs.readFileSync(path.join(WEB, 'components', 'MyMoments.tsx'), 'utf8');
-  check('source: no write funnel turns an unreadable body into a result (no `.json().catch(() => null)`), no automatic retry loop, one boundFetch per funnel', [g, m].every((s) => !/\.json\(\)\.catch\(\(\) => null\)/.test(s) && (s.match(/boundFetch\(binding/g) ?? []).length === 1 && !/retry\s*\(|for \(let attempt/.test(s)));
+  check('source: no write funnel turns an unreadable body into a result (no `.json().catch(() => null)`), no automatic retry loop, one boundFetch per funnel', [g, m].every((s) => !/\.json\(\)\.catch\(\(\) => null\)/.test(s) && (s.match(/boundFetch\(scope\.binding/g) ?? []).length === 1 && !/retry\s*\(|for \(let attempt/.test(s)));
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

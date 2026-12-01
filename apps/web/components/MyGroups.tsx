@@ -37,8 +37,9 @@ import {
   type PeopleGroupKind,
   type PickablePerson,
 } from '../lib/myGroupsUi';
-import { boundFetch, captureAccountBinding, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
-import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
+import { boundFetch, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
+import { AccountUnavailableError } from '../lib/accountSession';
+import { reconcileCollection, scopeFromBinding, useLiveness, useOperationHost, type OperationScope } from '../lib/operationScope';
 import { NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } from '../lib/writeOutcomeMessages';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
 
@@ -52,8 +53,10 @@ type Action = 'create' | 'update' | 'members' | 'delete' | 'load';
  *   unconfirmed  dispatched without a valid answer: a failure after dispatch, a 2xx whose body is unreadable or
  *                fails the COMPLETE record contract (recordValidatorFor, nested entries included), or any other
  *                non-2xx (unattested: 5xx, gateway / proxy answers even as JSON) -> UNCONFIRMED_WRITE_MESSAGE
- *   stale        the operation's account is no longer current (refused, aborted or completed after the change)
- *                -> NO UI effect at all (callers return before any state change)
+ *   stale        the operation is no longer live (R25, lib/operationScope.ts): its account / session changed, or the
+ *                screen or originating view unmounted, or the user navigated away -- refused before dispatch, aborted,
+ *                or completed after that -> NO UI effect at all (callers return before any state change). A write that
+ *                was already dispatched is NOT cancelled or reversed by this: the server may have applied it.
  * CONFIRMED is the normal return: 2xx and the contract holds (a record for POST / PATCH / PUT; any 2xx, with or
  * without a body, for DELETE). Writes are never retried.
  */
@@ -64,30 +67,27 @@ class GroupsWriteOutcomeError extends Error {
 const isStaleOutcome = (e: unknown) => e instanceof GroupsWriteOutcomeError && e.outcome === 'stale';
 const isUnconfirmedOutcome = (e: unknown) => e instanceof GroupsWriteOutcomeError && e.outcome === 'unconfirmed';
 const outcome = (o: WriteOutcome, message = o === 'unconfirmed' ? UNCONFIRMED_WRITE_MESSAGE : o === 'not-sent' ? NOT_SENT_MESSAGE : '') => new GroupsWriteOutcomeError(o, message);
-/** The binding for a write, captured when the user acts, before any await (null: nothing is sent). */
-function bindWrite(): AccountBinding | null {
-  try { return captureAccountBinding(); } catch { return null; }
-}
 
-/** The one place Groups requests are sent. Writes need the binding captured at operation initiation and are sent with
- * boundFetch; a GET with a binding is a reload bound to the operation's account (same classification for staleness).
- * Unbound GETs use the global account-bound wrapper. */
-async function groupsRequest<T>(method: string, url: string, action: Action, body?: unknown, binding?: AccountBinding): Promise<T> {
+/** The one place Groups requests are sent. Writes need the OperationScope captured at operation initiation (R25) and are
+ * sent with boundFetch under its account binding; a GET with a scope is a reconciliation read bound to that operation
+ * (same classification for staleness). Unbound GETs use the global account-bound wrapper. */
+async function groupsRequest<T>(method: string, url: string, action: Action, body?: unknown, scope?: OperationScope): Promise<T> {
   const write = method !== 'GET';
-  if (write && !binding) throw outcome('not-sent'); // never an unbound write
+  if (write && !scope) throw outcome('not-sent'); // never an unbound write
+  if (scope && !scope.isLive()) throw outcome('stale'); // the operation ended before dispatch: nothing is sent
   let res: Response;
   const init: RequestInit = { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined };
   try {
-    res = binding ? await boundFetch(binding, url, init) : await fetch(url, init);
+    res = scope ? await boundFetch(scope.binding, url, init) : await fetch(url, init);
   } catch (e) {
-    if (binding && (e instanceof StaleAccountCompletionError || !isBindingCurrent(binding))) throw outcome('stale');
-    if (binding && e instanceof AccountUnavailableError) throw outcome('not-sent'); // refused before dispatch, account still current
+    if (scope && (e instanceof StaleAccountCompletionError || !scope.isLive())) throw outcome('stale');
+    if (scope && e instanceof AccountUnavailableError) throw outcome('not-sent'); // refused before dispatch, account still current
     if (write) throw outcome('unconfirmed'); // the request may have reached the server
     throw new Error(groupRequestErrorMessage(null, null, action));
   }
   let data: any = null, readable = true;
   try { data = await res.json(); } catch { readable = false; }
-  if (binding && !isBindingCurrent(binding)) throw outcome('stale'); // the account changed while the body was read
+  if (scope && !scope.isLive()) throw outcome('stale'); // the operation ended while the answer was read
   if (!res.ok) {
     // REJECTED only when the route ATTESTS the mutation did not occur (X-Aura-Write-Outcome: not-applied + a
     // documented status; lib/writeOutcomeContract.ts, owned by AUTH #407). Any other non-2xx -- gateway / proxy
@@ -186,9 +186,12 @@ export function MyGroupsList({ groups, error, onNewGroup, onOpenGroup, onRetry }
 export function GroupForm({ mode, group, onSaved, onCancel }: {
   mode: 'ADD' | 'EDIT';
   group?: GroupDetail;
-  onSaved: (group: GroupDetail, binding?: AccountBinding) => void;
+  /** R25: `scope` is the saving operation's root scope (the host navigates with it and reconciles under it). */
+  onSaved: (group: GroupDetail, scope?: OperationScope) => void;
   onCancel: () => void;
 }) {
+  const host = useOperationHost();
+  const alive = useLiveness();
   const [name, setName] = useState(group?.name ?? '');
   const [kind, setKind] = useState<PeopleGroupKind>(group?.kind ?? 'OTHER');
   const [error, setError] = useState('');
@@ -198,22 +201,22 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
     e.preventDefault();
     void run(async () => {
       setError('');
-      const binding = bindWrite();
-      if (!binding) { setError(NOT_SENT_MESSAGE); return; }
+      const scope = host.begin(alive); // captured at initiation, before any await
+      if (!scope) { setError(NOT_SENT_MESSAGE); return; }
       try {
         if (mode === 'ADD') {
           const b = buildGroupCreateBody(name, kind);
           if (!b.ok) { setError(b.error); return; }
-          onSaved(await groupsRequest<GroupDetail>('POST', '/api/groups', 'create', b.body, binding), binding);
+          onSaved(await groupsRequest<GroupDetail>('POST', '/api/groups', 'create', b.body, scope), scope.root);
         } else {
           if (!group) return;
           const b = buildGroupPatchBody(group, name, kind);
           if (!b.ok) { setError(b.error); return; }
           // Nothing changed: nothing is sent.
-          onSaved(b.body ? await groupsRequest<GroupDetail>('PATCH', `/api/groups/${group.id}`, 'update', b.body, binding) : group, binding);
+          onSaved(b.body ? await groupsRequest<GroupDetail>('PATCH', `/api/groups/${group.id}`, 'update', b.body, scope) : group, scope.root);
         }
       } catch (err) {
-        if (isStaleOutcome(err)) return; // the account changed: no result for this screen
+        if (isStaleOutcome(err)) return; // the operation ended (account, unmount, Back): no result for this screen
         setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, mode === 'ADD' ? 'create' : 'update'));
       }
     });
@@ -248,22 +251,28 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
 
 // ---------------------------------------------------------------- S2 detail
 
-export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPerson, onChanged, onAddPeopleInMyPeople, onPlanMoment, originBinding }: {
+export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPerson, onChanged, onAddPeopleInMyPeople, onPlanMoment, origin, originBinding }: {
   groupId: string;
   /** Everyone in My People (for the picker); null while loading. */
   people: PickablePerson[] | null;
   onEdit: (group: GroupDetail) => void;
-  onDeleted: () => void;
+  /** R25: `scope` is the deleting operation's root scope (its own navigation back to the list follows it). */
+  onDeleted: (scope?: OperationScope) => void;
   onOpenPerson: (personId: string) => void;
-  /** Membership or details changed: the list's counts should refresh -- under the ORIGINATING operation's binding. */
-  onChanged: (binding?: AccountBinding) => void;
-  /** R24: the binding of the write that opened this view (after a save): its first read is bound to it. */
+  /** Membership or details changed: the host refreshes its collection under the ORIGINATING operation's scope; a
+   * returned 'failed' (or a rejection) is shown here as the couldn't-refresh warning while this view is live. */
+  onChanged: (scope?: OperationScope) => unknown;
+  /** R25: the scope of the write that opened this view (after a save): its first read is bound to it. */
+  origin?: OperationScope;
+  /** R24 compatibility: a bare binding of the write that opened this view (wrapped as a scope). */
   originBinding?: AccountBinding;
   /** No one in My People yet: go and add someone. */
   onAddPeopleInMyPeople: () => void;
   /** AURA-MG-03: start a new Moment with this group selected. */
   onPlanMoment?: (groupId: string) => void;
 }) {
+  const host = useOperationHost();
+  const alive = useLiveness();
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
@@ -271,34 +280,37 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   const [picking, setPicking] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  /** R24 (F1): the binding a read must use -- the originating write's (reload after a write, or the first read after a
-   * save) -- consumed by the next read. */
-  const reloadBinding = useRef<AccountBinding | null>(originBinding ?? null);
-  const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
-  /** R24 (F2): a failed RECONCILIATION read (after a write, while the record is shown) never replaces the view: the
-   * open picker, its unsaved selection and the write's outcome message stay; the failure is shown alongside. */
-  const [reconcileError, setReconcileError] = useState('');
+  /** R25: the scope every read of this view goes through -- the originating write's for the first read after a save,
+   * the latest write's for a reconciliation. It is NEVER consumed by an effect run, so a StrictMode replay (or any
+   * re-run) reads under the same operation, and a stale operation reads nothing: it never falls back to the current
+   * account. */
+  const readScope = useRef<OperationScope | null>(origin ?? (originBinding ? scopeFromBinding(originBinding) : null));
+  /** R24 (F2) / R25: a failed RECONCILIATION -- this record's read after a write, or the host's collection refresh --
+   * never replaces the view: the open picker, its unsaved selection and the write's outcome message stay; the
+   * couldn't-refresh warning is shown alongside. */
+  const [detailRefreshFailed, setDetailRefreshFailed] = useState(false);
+  const [listRefreshFailed, setListRefreshFailed] = useState(false);
+  const reconcileError = detailRefreshFailed || listRefreshFailed ? REFRESH_FAILED_MESSAGE : '';
   const hasRecord = useRef(false);
-  /** Show what the server has now (never a guess), read under the operation's own account; a stale binding or an
-   * unmounted view reloads nothing. */
-  const reloadVia = (b: AccountBinding) => { if (!mounted.current || !isBindingCurrent(b)) return; reloadBinding.current = b; setReloadKey((k) => k + 1); };
+  /** Show what the server has now (never a guess), read under the operation's own scope; nothing once it ended. */
+  const reloadVia = (scope: OperationScope) => { if (!scope.isLive()) return; readScope.current = scope; setReloadKey((k) => k + 1); };
+  const refreshList = (scope: OperationScope) => reconcileCollection(onChanged, scope, () => setListRefreshFailed(true));
   const { running, run } = useSingleFlight();
 
   useEffect(() => {
     let cancelled = false;
-    // A read that follows a write (or a save) goes through the ORIGINATING operation's binding: it is not dispatched,
-    // and its answer is not applied, once that operation is no longer valid (another account, a re-login, unmounted).
-    const b = reloadBinding.current;
-    reloadBinding.current = null;
-    if (b && !isBindingCurrent(b)) return () => { cancelled = true; };
+    // A read that follows a write (or a save) goes through the ORIGINATING operation's scope: it is not dispatched,
+    // and its answer is not applied, once that operation is no longer live (another account, a re-login, unmounted,
+    // navigated away).
+    const scope = readScope.current;
+    if (scope && !scope.isLive()) return () => { cancelled = true; };
     const reconciling = hasRecord.current; // the record is on screen: this is a reconciliation, not the first load
     if (!reconciling) setLoadError('');
-    groupsRequest<GroupDetail>('GET', `/api/groups/${groupId}`, 'load', undefined, b ?? undefined)
-      .then((x) => { if (cancelled || !mounted.current || (b && !isBindingCurrent(b))) return; hasRecord.current = true; setReconcileError(''); setGroup(x); })
+    groupsRequest<GroupDetail>('GET', `/api/groups/${groupId}`, 'load', undefined, scope ?? undefined)
+      .then((x) => { if (cancelled || (scope && !scope.isLive())) return; hasRecord.current = true; setDetailRefreshFailed(false); setGroup(x); })
       .catch((err: Error) => {
-        if (cancelled || !mounted.current || isStaleOutcome(err) || (b && !isBindingCurrent(b))) return;
-        if (reconciling) setReconcileError(REFRESH_FAILED_MESSAGE); else setLoadError(err.message); // AUTH #407's wording
+        if (cancelled || isStaleOutcome(err) || (scope && !scope.isLive())) return;
+        if (reconciling) setDetailRefreshFailed(true); else setLoadError(err.message); // AUTH #407's wording
       });
     return () => { cancelled = true; };
   }, [groupId, reloadKey]);
@@ -307,36 +319,38 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     if (!group) return;
     setError('');
     setNotice('');
-    const binding = bindWrite();
-    if (!binding) { setError(NOT_SENT_MESSAGE); return; }
+    setListRefreshFailed(false);
+    const scope = host.begin(alive); // captured at initiation, before any await
+    if (!scope) { setError(NOT_SENT_MESSAGE); return; }
     try {
-      const updated = await groupsRequest<GroupDetail>('PUT', `/api/groups/${group.id}/members`, 'members', { memberIds: uniqueSorted(ids) }, binding);
+      const updated = await groupsRequest<GroupDetail>('PUT', `/api/groups/${group.id}/members`, 'members', { memberIds: uniqueSorted(ids) }, scope);
       setGroup(updated);
       setPicking(false);
       if (done) setNotice(done);
-      onChanged(binding);
+      refreshList(scope);
     } catch (err) {
-      if (isStaleOutcome(err)) return; // the account changed: no result (and no reload) for this screen
+      if (isStaleOutcome(err)) return; // the operation ended: no result (and no reload) for this screen
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'members'));
       // Show what the server has now, never a guess.
-      reloadVia(binding);
+      reloadVia(scope);
     }
   });
 
   const remove = () => run(async () => {
     if (!group) return;
     setError('');
-    const binding = bindWrite();
-    if (!binding) { setError(NOT_SENT_MESSAGE); return; }
+    setListRefreshFailed(false);
+    const scope = host.begin(alive); // captured at initiation, before any await
+    if (!scope) { setError(NOT_SENT_MESSAGE); return; }
     try {
-      await groupsRequest('DELETE', `/api/groups/${group.id}`, 'delete', undefined, binding);
-      onChanged(binding);
-      onDeleted();
+      await groupsRequest('DELETE', `/api/groups/${group.id}`, 'delete', undefined, scope);
+      refreshList(scope);
+      onDeleted(scope.root);
     } catch (err) {
-      if (isStaleOutcome(err)) return; // the account changed: no result for this screen
+      if (isStaleOutcome(err)) return; // the operation ended: no result for this screen
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'delete'));
-      // Unconfirmed: it may be gone -- show the server's state (through this operation's binding) and refresh the list.
-      if (isUnconfirmedOutcome(err)) { reloadVia(binding); onChanged(binding); }
+      // Unconfirmed: it may be gone -- show the server's state (through this operation's scope) and refresh the list.
+      if (isUnconfirmedOutcome(err)) { reloadVia(scope); refreshList(scope); }
     }
   });
 

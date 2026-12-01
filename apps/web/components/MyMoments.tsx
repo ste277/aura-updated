@@ -44,8 +44,9 @@ import {
   type ParticipantSelection,
   type PreviewRow,
 } from '../lib/myMomentsUi';
-import { boundFetch, captureAccountBinding, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
-import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
+import { boundFetch, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
+import { AccountUnavailableError } from '../lib/accountSession';
+import { reconcileCollection, scopeFromBinding, useLiveness, useOperationHost, type OperationScope } from '../lib/operationScope';
 import { NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } from '../lib/writeOutcomeMessages';
 import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
 
@@ -59,8 +60,10 @@ type Action = 'create' | 'update' | 'participants' | 'delete' | 'load';
  *   unconfirmed  dispatched without a valid answer: a failure after dispatch, a 2xx whose body is unreadable or
  *                fails the COMPLETE record contract (recordValidatorFor, nested entries included), or any other
  *                non-2xx (unattested: 5xx, gateway / proxy answers even as JSON) -> UNCONFIRMED_WRITE_MESSAGE
- *   stale        the operation's account is no longer current (refused, aborted or completed after the change)
- *                -> NO UI effect at all (callers return before any state change)
+ *   stale        the operation is no longer live (R25, lib/operationScope.ts): its account / session changed, or the
+ *                screen or originating view unmounted, or the user navigated away -- refused before dispatch, aborted,
+ *                or completed after that -> NO UI effect at all (callers return before any state change). A write that
+ *                was already dispatched is NOT cancelled or reversed by this: the server may have applied it.
  * CONFIRMED is the normal return: 2xx and the contract holds (a record for POST / PATCH / PUT; any 2xx, with or
  * without a body, for DELETE). Writes are never retried.
  */
@@ -71,30 +74,27 @@ class MomentsWriteOutcomeError extends Error {
 const isStaleOutcome = (e: unknown) => e instanceof MomentsWriteOutcomeError && e.outcome === 'stale';
 const isUnconfirmedOutcome = (e: unknown) => e instanceof MomentsWriteOutcomeError && e.outcome === 'unconfirmed';
 const outcome = (o: WriteOutcome, message = o === 'unconfirmed' ? UNCONFIRMED_WRITE_MESSAGE : o === 'not-sent' ? NOT_SENT_MESSAGE : '') => new MomentsWriteOutcomeError(o, message);
-/** The binding for a write, captured when the user acts, before any await (null: nothing is sent). */
-function bindWrite(): AccountBinding | null {
-  try { return captureAccountBinding(); } catch { return null; }
-}
 
-/** The one place Moments requests are sent. Writes need the binding captured at operation initiation and are sent with
- * boundFetch; a GET with a binding is a reload bound to the operation's account (same classification for staleness).
- * Unbound GETs use the global account-bound wrapper. */
-async function momentsRequest<T>(method: string, url: string, action: Action, body?: unknown, binding?: AccountBinding): Promise<T> {
+/** The one place Moments requests are sent. Writes need the OperationScope captured at operation initiation (R25) and are
+ * sent with boundFetch under its account binding; a GET with a scope is a reconciliation read bound to that operation
+ * (same classification for staleness). Unbound GETs use the global account-bound wrapper. */
+async function momentsRequest<T>(method: string, url: string, action: Action, body?: unknown, scope?: OperationScope): Promise<T> {
   const write = method !== 'GET';
-  if (write && !binding) throw outcome('not-sent'); // never an unbound write
+  if (write && !scope) throw outcome('not-sent'); // never an unbound write
+  if (scope && !scope.isLive()) throw outcome('stale'); // the operation ended before dispatch: nothing is sent
   let res: Response;
   const init: RequestInit = { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined };
   try {
-    res = binding ? await boundFetch(binding, url, init) : await fetch(url, init);
+    res = scope ? await boundFetch(scope.binding, url, init) : await fetch(url, init);
   } catch (e) {
-    if (binding && (e instanceof StaleAccountCompletionError || !isBindingCurrent(binding))) throw outcome('stale');
-    if (binding && e instanceof AccountUnavailableError) throw outcome('not-sent'); // refused before dispatch, account still current
+    if (scope && (e instanceof StaleAccountCompletionError || !scope.isLive())) throw outcome('stale');
+    if (scope && e instanceof AccountUnavailableError) throw outcome('not-sent'); // refused before dispatch, account still current
     if (write) throw outcome('unconfirmed'); // the request may have reached the server
     throw new Error(momentRequestErrorMessage(null, null, action));
   }
   let data: any = null, readable = true;
   try { data = await res.json(); } catch { readable = false; }
-  if (binding && !isBindingCurrent(binding)) throw outcome('stale'); // the account changed while the body was read
+  if (scope && !scope.isLive()) throw outcome('stale'); // the operation ended while the answer was read
   if (!res.ok) {
     // REJECTED only when the route ATTESTS the mutation did not occur (X-Aura-Write-Outcome: not-applied + a
     // documented status; lib/writeOutcomeContract.ts, owned by AUTH #407). Any other non-2xx -- gateway / proxy
@@ -286,9 +286,12 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
   groups: GroupOption[];
   /** "Plan a moment" from a group page starts with that group selected. */
   initialGroupId?: string;
-  onSaved: (m: MomentDetailView, binding?: AccountBinding) => void;
+  /** R25: `scope` is the saving operation's root scope (the host navigates with it and reconciles under it). */
+  onSaved: (m: MomentDetailView, scope?: OperationScope) => void;
   onCancel: () => void;
 }) {
+  const host = useOperationHost();
+  const alive = useLiveness();
   const [title, setTitle] = useState(moment?.title ?? '');
   const [description, setDescription] = useState(moment?.description ?? '');
   const [activityId, setActivityId] = useState<string | null>(moment?.activityId ?? null);
@@ -306,21 +309,21 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
     e.preventDefault();
     void run(async () => {
       setError('');
-      const binding = bindWrite(); // captured at initiation, before any await
-      if (!binding) { setError(NOT_SENT_MESSAGE); return; }
+      const scope = host.begin(alive); // captured at initiation, before any await
+      if (!scope) { setError(NOT_SENT_MESSAGE); return; }
       try {
         if (mode === 'ADD') {
           if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
           const b = buildMomentCreateBody({ title, description, activityId }, preview, sel);
           if (!b.ok) { setError(b.error); return; }
-          onSaved(await momentsRequest<MomentDetailView>('POST', '/api/moments', 'create', b.body, binding), binding);
+          onSaved(await momentsRequest<MomentDetailView>('POST', '/api/moments', 'create', b.body, scope), scope.root);
         } else if (moment) {
           const b = buildMomentPatchBody(moment, { title, description, activityId });
           if (!b.ok) { setError(b.error); return; }
-          onSaved(b.body ? await momentsRequest<MomentDetailView>('PATCH', `/api/moments/${moment.id}`, 'update', b.body, binding) : moment, binding);
+          onSaved(b.body ? await momentsRequest<MomentDetailView>('PATCH', `/api/moments/${moment.id}`, 'update', b.body, scope) : moment, scope.root);
         }
       } catch (err) {
-        if (isStaleOutcome(err)) return; // the account changed: no result for this screen
+        if (isStaleOutcome(err)) return; // the operation ended (account, unmount, Back): no result for this screen
         setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, mode === 'ADD' ? 'create' : 'update'));
       }
     });
@@ -366,17 +369,24 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
 
 // ---------------------------------------------------------------- Moment page
 
-export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onChanged, onOpenPerson, originBinding }: {
+export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onChanged, onOpenPerson, origin, originBinding }: {
   momentId: string;
   people: MomentPersonRef[];
   groups: GroupOption[];
   onEdit: (m: MomentDetailView) => void;
-  onDeleted: () => void;
-  onChanged: (binding?: AccountBinding) => void;
-  /** R24: the binding of the write that opened this view (after a save): its first read is bound to it. */
+  /** R25: `scope` is the deleting operation's root scope (its own navigation back to the list follows it). */
+  onDeleted: (scope?: OperationScope) => void;
+  /** The host refreshes its collection under the ORIGINATING operation's scope; a returned 'failed' (or a rejection)
+   * is shown here as the couldn't-refresh warning while this view is live. */
+  onChanged: (scope?: OperationScope) => unknown;
+  /** R25: the scope of the write that opened this view (after a save): its first read is bound to it. */
+  origin?: OperationScope;
+  /** R24 compatibility: a bare binding of the write that opened this view (wrapped as a scope). */
   originBinding?: AccountBinding;
   onOpenPerson: (personId: string) => void;
 }) {
+  const host = useOperationHost();
+  const alive = useLiveness();
   const [moment, setMoment] = useState<MomentDetailView | null>(null);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
@@ -384,18 +394,21 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   const [editingPeople, setEditingPeople] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  /** R24 (F1): the binding a read must use -- the originating write's (reload after a write, or the first read after a
-   * save) -- consumed by the next read. */
-  const reloadBinding = useRef<AccountBinding | null>(originBinding ?? null);
-  const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
-  /** R24 (F2): a failed RECONCILIATION read (after a write, while the record is shown) never replaces the view: the
-   * open picker, its unsaved selection and the write's outcome message stay; the failure is shown alongside. */
-  const [reconcileError, setReconcileError] = useState('');
+  /** R25: the scope every read of this view goes through -- the originating write's for the first read after a save,
+   * the latest write's for a reconciliation. It is NEVER consumed by an effect run, so a StrictMode replay (or any
+   * re-run) reads under the same operation, and a stale operation reads nothing: it never falls back to the current
+   * account. */
+  const readScope = useRef<OperationScope | null>(origin ?? (originBinding ? scopeFromBinding(originBinding) : null));
+  /** R24 (F2) / R25: a failed RECONCILIATION -- this record's read after a write, or the host's collection refresh --
+   * never replaces the view: the open picker, its unsaved selection and the write's outcome message stay; the
+   * couldn't-refresh warning is shown alongside. */
+  const [detailRefreshFailed, setDetailRefreshFailed] = useState(false);
+  const [listRefreshFailed, setListRefreshFailed] = useState(false);
+  const reconcileError = detailRefreshFailed || listRefreshFailed ? REFRESH_FAILED_MESSAGE : '';
   const hasRecord = useRef(false);
-  /** Show what the server has now (never a guess), read under the operation's own account; a stale binding or an
-   * unmounted view reloads nothing. */
-  const reloadVia = (b: AccountBinding) => { if (!mounted.current || !isBindingCurrent(b)) return; reloadBinding.current = b; setReloadKey((k) => k + 1); };
+  /** Show what the server has now (never a guess), read under the operation's own scope; nothing once it ended. */
+  const reloadVia = (scope: OperationScope) => { if (!scope.isLive()) return; readScope.current = scope; setReloadKey((k) => k + 1); };
+  const refreshList = (scope: OperationScope) => reconcileCollection(onChanged, scope, () => setListRefreshFailed(true));
   const { running, run } = useSingleFlight();
   const [sel, setSel] = useState<ParticipantSelection | null>(null);
   const { members, loading, error: membersError } = useGroupMembers(editingPeople && sel ? sel.groupIds : []);
@@ -403,18 +416,18 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
 
   useEffect(() => {
     let cancelled = false;
-    // A read that follows a write (or a save) goes through the ORIGINATING operation's binding: it is not dispatched,
-    // and its answer is not applied, once that operation is no longer valid (another account, a re-login, unmounted).
-    const b = reloadBinding.current;
-    reloadBinding.current = null;
-    if (b && !isBindingCurrent(b)) return () => { cancelled = true; };
+    // A read that follows a write (or a save) goes through the ORIGINATING operation's scope: it is not dispatched,
+    // and its answer is not applied, once that operation is no longer live (another account, a re-login, unmounted,
+    // navigated away).
+    const scope = readScope.current;
+    if (scope && !scope.isLive()) return () => { cancelled = true; };
     const reconciling = hasRecord.current; // the record is on screen: this is a reconciliation, not the first load
     if (!reconciling) setLoadError('');
-    momentsRequest<MomentDetailView>('GET', `/api/moments/${momentId}`, 'load', undefined, b ?? undefined)
-      .then((x) => { if (cancelled || !mounted.current || (b && !isBindingCurrent(b))) return; hasRecord.current = true; setReconcileError(''); setMoment(x); })
+    momentsRequest<MomentDetailView>('GET', `/api/moments/${momentId}`, 'load', undefined, scope ?? undefined)
+      .then((x) => { if (cancelled || (scope && !scope.isLive())) return; hasRecord.current = true; setDetailRefreshFailed(false); setMoment(x); })
       .catch((err: Error) => {
-        if (cancelled || !mounted.current || isStaleOutcome(err) || (b && !isBindingCurrent(b))) return;
-        if (reconciling) setReconcileError(REFRESH_FAILED_MESSAGE); else setLoadError(err.message); // AUTH #407's wording
+        if (cancelled || isStaleOutcome(err) || (scope && !scope.isLive())) return;
+        if (reconciling) setDetailRefreshFailed(true); else setLoadError(err.message); // AUTH #407's wording
       });
     return () => { cancelled = true; };
   }, [momentId, reloadKey]);
@@ -422,39 +435,41 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   const saveParticipants = () => run(async () => {
     if (!moment || !sel) return;
     setError('');
-    const binding = bindWrite(); // captured at initiation, before any await
-    if (!binding) { setError(NOT_SENT_MESSAGE); return; }
+    setListRefreshFailed(false);
+    const scope = host.begin(alive); // captured at initiation, before any await
+    if (!scope) { setError(NOT_SENT_MESSAGE); return; }
     if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
     const b = buildParticipantsBody(preview, sel);
     if (!b.ok) { setError(b.error); return; }
     if (!participantsChanged(moment, b.body)) { setEditingPeople(false); return; }
     try {
-      const updated = await momentsRequest<MomentDetailView>('PUT', `/api/moments/${moment.id}/participants`, 'participants', b.body, binding);
+      const updated = await momentsRequest<MomentDetailView>('PUT', `/api/moments/${moment.id}/participants`, 'participants', b.body, scope);
       setMoment(updated);
       setEditingPeople(false);
       setNotice('Saved.');
-      onChanged(binding);
+      refreshList(scope);
     } catch (err) {
-      if (isStaleOutcome(err)) return; // the account changed: no result (and no reload) for this screen
+      if (isStaleOutcome(err)) return; // the operation ended: no result (and no reload) for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'participants'));
-      reloadVia(binding);
+      reloadVia(scope);
     }
   });
 
   const remove = () => run(async () => {
     if (!moment) return;
     setError('');
-    const binding = bindWrite(); // captured at initiation, before any await
-    if (!binding) { setError(NOT_SENT_MESSAGE); return; }
+    setListRefreshFailed(false);
+    const scope = host.begin(alive); // captured at initiation, before any await
+    if (!scope) { setError(NOT_SENT_MESSAGE); return; }
     try {
-      await momentsRequest('DELETE', `/api/moments/${moment.id}`, 'delete', undefined, binding);
-      onChanged(binding);
-      onDeleted();
+      await momentsRequest('DELETE', `/api/moments/${moment.id}`, 'delete', undefined, scope);
+      refreshList(scope);
+      onDeleted(scope.root);
     } catch (err) {
-      if (isStaleOutcome(err)) return; // the account changed: no result for this screen
+      if (isStaleOutcome(err)) return; // the operation ended: no result for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'delete'));
-      // Unconfirmed: it may be gone -- show the server's state (through this operation's binding) and refresh the list.
-      if (isUnconfirmedOutcome(err)) { reloadVia(binding); onChanged(binding); }
+      // Unconfirmed: it may be gone -- show the server's state (through this operation's scope) and refresh the list.
+      if (isUnconfirmedOutcome(err)) { reloadVia(scope); refreshList(scope); }
     }
   });
 

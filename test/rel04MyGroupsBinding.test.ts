@@ -110,7 +110,7 @@ async function main() {
     check(`N ${label} negative control (unchanged component): the write is sent WITHOUT the originating account; a stale completion is reported as a result; it dispatches with no verified account`, old.h.sent[0]?.account === null && (old.c.saved > 0 || old.c.alert.trim() !== '') && old.d.sent > 0);
     const src = fs.readFileSync(path.join(WEB, 'components', file), 'utf8');
     const calls = [...src.matchAll(new RegExp(helper + "<?[^(]*\\(\\s*'(POST|PATCH|PUT|DELETE)'[^;]*;", 'g'))].map((m) => m[0]);
-    check(`source ${label}: every write call passes the captured binding (POST, PATCH, PUT, DELETE)`, calls.length === 4 && calls.every((x) => /,\s*binding\)/.test(x)));
+    check(`source ${label}: every write call passes the captured operation (R25: its OperationScope, which carries the binding) (POST, PATCH, PUT, DELETE)`, calls.length === 4 && calls.every((x) => /,\s*scope\)/.test(x)));
   }
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
