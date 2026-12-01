@@ -2,6 +2,9 @@
 064ec291c8d57f55498b707a7eb8d7544d3f96b061d3869211cb4d3ac86a1f2b  ./baseline-e9d65bda/independent-r24-lifecycle.log
 0056645e1b86e74b877f282dc4f6496f8ed33dc1a20ca4609b0419bf1578b4cf  ./baseline-e9d65bda/independent-r24-normalization.log
 9815aa8b0e1ac1f1e3047c4644f021cc6cd499402ab1a52defa4fbc369e2ca04  ./baseline-e9d65bda/rel04R25Lifecycle.on-e9d65bda-code.log
+c1c1c0b3117c6fb9b031b3dd2d90c5c3ec7cdfcc5c1ec8a1e7c2e601b7cd25c9  ./hosted-ci-46684227572/MANIFEST.md
+a7ce8523692c19c77027a01134a7fa3c9212e370879ca2170dbb27de97a90d02  ./hosted-ci-46684227572/offrepo-archive.SHA256SUMS
+dfd84ce05c37c382d5e5a84d820ead91a710777263622e1c9838f9980a5e1318  ./hosted-ci-46684227572/run.json
 55b8c10f220ce135098b14cae431bc0a9d863a9957804a671079178cf7862911  ./local-db-fed580ab/logs/001-test_dayConstructorAcceptancePersistenceDb.test.ts.log
 6411ee0a35a9630265506cb28fdcc2bfb5ae75249fb309f4958f9cfcb774c0ef  ./local-db-fed580ab/logs/002-test_planGoalActivityLinkDb.test.ts.log
 24c33a7173f164b20bf8f07daaa5cb35f38e0aae01d4bacfbaa3c19ed10d0608  ./local-db-fed580ab/logs/003-test_planGoalActivityCompletionIntegrityDb.test.ts.log

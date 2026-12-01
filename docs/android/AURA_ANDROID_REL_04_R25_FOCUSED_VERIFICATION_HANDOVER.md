@@ -252,4 +252,41 @@ All sweeps ran on code head `fed580ab`, with the code tree clean and no edits du
 
 ### 6.2 Hosted CI
 
-_Filled in after the push._
+**PR #392** was fast-forwarded from `e9d65bda`, with no force, to **`2134adac`**: code head `fed580ab` plus the docs commit with this handover's first version. This section is added by a later docs-only commit; that commit's own run is reported in the PR description.
+
+**Run 46684227572**, attempt 1: **SUCCESS**.
+- All 9 jobs pass, with no reruns. All PR checks pass, including Vercel and Preview Comments, and so do the required status checks.
+- Every job checked out integration merge **`6be09a1f`**, which is main **`38d1a377`** + **`2134adac`**. The merge tree `67a34ebc` equals the head tree.
+- **Shared contract:** blob **`576888b0`** in the merge, the PR head, the code head and AUTH's accepted baseline (`35c406f9`, closed under 40723), importing `peopleGroupRequest.ts` `478aefb5`.
+
+| Suite | Result |
+|---|---|
+| `rel04R25Lifecycle` | 37 (+4 provenance checks skipped in the shallow clone) |
+| `rel04R25AccountSwitchDashboard` | **11/11** |
+| `rel04R24Reconciliation` | 15 (+4 skipped) |
+| `rel04WriteOutcomes` | 25 (+6 skipped) |
+| `rel04BoundWritesJsdom` | 22 |
+| `rel04HomeFindTransitionJsdom` | 15 |
+| `rel04MyGroupsBindingChromiumDb` | 8/8 |
+| cross-account | 11/11 |
+| Chromium multi-tab | 30/30 |
+| MG-02 / MG-03 UI DB | pass |
+
+**Evidence**
+- `docs/android/evidence/rel04-r25/hosted-ci-46684227572/`: manifest, run metadata, and the checksums of the off-repo archive.
+- The raw job logs are off-repo in `~/Desktop/Claude/AuraEvidence/REL-04-R25-CI-46684227572/`.
+
+## 7. Independent verification scope
+
+Focus on the R25 delta (§2–§4a). Reviewers can replay:
+- `rel04R25Lifecycle`, with its `e9d65bda` negative controls and baseline;
+- `rel04R25AccountSwitchDashboard` (39301), with its negative control: PeopleView at `a9b26499` fails D5 only;
+- the 39296, 40718 and 40720 reviewer probes. The adapter is in `probes-40718/adapt.py`.
+
+**Mandatory gates still open** (not part of this verification):
+- combined AUTH + Android integration;
+- account isolation;
+- browser verification;
+- 39243.
+
+No merge, deployment, Production migration or activation is authorized.
