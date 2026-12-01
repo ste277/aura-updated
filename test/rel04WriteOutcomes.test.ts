@@ -41,7 +41,7 @@ const Module = require('module');
 let passed = 0, failed = 0;
 function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail).slice(0, 500) : ''}`); }
 /** git blob id of AUTH #407's lib/writeOutcomeContract.ts adopted by #392 (byte-identical; no competing copy). */
-const AUTH_CONTRACT_BLOB = '646bedbe7f97f6614c70fa4ff33aed67a8819644'; // AUTH #407 commit 3edf90a4 (R25: NFC invariants + collection validators; imports PEOPLE_GROUP_KINDS)
+const AUTH_CONTRACT_BLOB = '576888b018709b9cd2d866f5de567cafa9911583'; // AUTH #407 commit e63d23a5 (R25: NFC invariants, collection validators, exact Moments preview count; imports PEOPLE_GROUP_KINDS)
 const PEOPLE_GROUP_REQUEST_BLOB = '478aefb5cd618c977c7a9048f756e335d5e1c758'; // lib/peopleGroupRequest.ts, identical on main / #407
 const fx: Record<string, string> = {};
 for (const rev of ['e71fbd85', 'c5c496c5', 'a76888a1']) for (const [name, file] of [['MyGroups', 'apps/web/components/MyGroups.tsx'], ['MyMoments', 'apps/web/components/MyMoments.tsx']]) {
@@ -276,6 +276,12 @@ async function main() {
   const vNow = { g: contract.isGroupRecord, m: contract.isMomentRecord }, vOld = { g: oldContract.isGroupRecord, m: oldContract.isMomentRecord };
   check('R24 contract: the corrected validators REJECT unsupported kinds, memberCount != members, duplicate ids, removed/linked contradictions, empty participants and blank names; they ACCEPT valid records, empty groups and removed history', Object.values(badGroups).every((v) => !vNow.g(v)) && Object.values(badMoments).every((v) => !vNow.m(v)) && Object.values(goodGroups).every((v) => vNow.g(v)) && Object.values(goodMoments).every((v) => vNow.m(v)));
   check('R24 contract negative control (7581907b): the previous validators ACCEPT the unsupported kind and the removed/linked contradictions', vOld.g(badGroups['unsupported kind']) && vOld.m(badMoments['removed but linked']) && vOld.m(badMoments['unlinked but not removed']));
+  // R25 (39299 / 40718 F2): isMomentList requires participantCount >= 0 and EXACTLY min(3, participantCount) previews
+  const prevContract = compileTsx(fs.readFileSync(path.join(__dirname, 'fixtures', 'rel04-contract-646bedbe', 'writeOutcomeContract.ts.txt'), 'utf8'), path.join(WEB, 'lib', 'writeOutcomeContract.646bedbe.js'));
+  const item = (count: number, names: number) => [{ id: 'm1', title: 'Dinner', activityId: null, participantCount: count, participantNames: ['A', 'B', 'C', 'D', 'E'].slice(0, names), groupNames: [] }];
+  const exact = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 3], [7, 3]], wrong = [[1, 0], [2, 1], [3, 2], [5, 2], [0, 1], [1, 2], [2, 3], [4, 4], [-1, 0], [1.5, 1]];
+  check('R25 contract (e63d23a5): a Moments list item is valid with EXACTLY min(3, participantCount) previews for counts 0, 1, 2, 3 and > 3; insufficient, excessive, negative and fractional counts are rejected', exact.every(([c, n]) => contract.isMomentList(item(c, n))) && wrong.every(([c, n]) => !contract.isMomentList(item(c, n))) && contract.isMomentList([]), { exact: exact.map(([c, n]) => contract.isMomentList(item(c, n))), wrong: wrong.map(([c, n]) => contract.isMomentList(item(c, n))) });
+  check('R25 contract negative control (646bedbe): the previous validator ACCEPTS insufficient previews and REJECTS a zero-participant item', prevContract.isMomentList(item(2, 1)) && prevContract.isMomentList(item(3, 0) .map((x) => ({ ...x, participantCount: 1 }))) && !prevContract.isMomentList(item(0, 0)));
   const routes = ['groups/route.ts', 'groups/[groupId]/route.ts', 'groups/[groupId]/members/route.ts', 'moments/route.ts', 'moments/[momentId]/route.ts', 'moments/[momentId]/participants/route.ts'].map((f) => fs.readFileSync(path.join(WEB, 'app', 'api', f), 'utf8'));
   check('the six /api/groups* and /api/moments* route files are not modified by #392 (AUTH owns them): none attests yet, so route rejections stay UNCONFIRMED until convergence', routes.every((x) => !/writeOutcomeContract|markNotApplied/.test(x)));
   const g = fs.readFileSync(path.join(WEB, 'components', 'MyGroups.tsx'), 'utf8'), m = fs.readFileSync(path.join(WEB, 'components', 'MyMoments.tsx'), 'utf8');
