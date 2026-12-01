@@ -726,11 +726,25 @@ export interface AskAuraParseContext {
 
 export type NonTimingTopic = 'CLOTHING' | 'COLOUR_FOR_ME' | 'COLOUR_OF_OBJECT' | 'PURCHASE_CHOICE' | 'LUCKY';
 
+// "when" counts only when it asks for a time: at the start, before an
+// auxiliary ("when should/can/is ..."), or as "and when" / a trailing
+// "when?". A subordinate clause ("what should I wear when I meet my boss")
+// is not a timing question (verification D2).
 const TIMING_SIGNAL_RE =
-  /\bwhen\b|\b(good|best|right|auspicious|favou?rable|suitable)\s+(time|times|day|days|date|dates|moment|hour|window)\b|\bmuhurt\w*\b|\bwhat time\b|\bwhich (day|date|time|month|week)\b|\b(is|would|will) (it|now|today|tomorrow|tonight|this (morning|afternoon|evening|week|weekend|month)|(mon|tues|wednes|thurs|fri|satur|sun)day) (be )?(a )?(good|ok|okay|fine|right|auspicious)\b|\bis (now|this) a good time\b/;
+  /^when\b|\bwhen (should|shall|can|could|is|are|will|would|do|does|to|would be)\b|\band when\b|\bwhen\s*\??\s*$|\b(good|best|right|auspicious|favou?rable|suitable)\s+(time|times|day|days|date|dates|moment|hour|window)\b|\bmuhurt\w*\b|\b(what|which) (time|day|date|week|month|year|hour)s?\b|\b(at|on|in) what (time|hour|day|date|week|month|year)\b|\b(is|would|will) (it|now|today|tomorrow|tonight|this (morning|afternoon|evening|week|weekend|month)|(mon|tues|wednes|thurs|fri|satur|sun)day) (be )?(a )?(good|ok|okay|fine|right|auspicious)\b|\bis (now|this) a good time\b/;
+// Text removed before looking for a timing signal (verification D3/D4):
+// quoted phrases, negated timing cues, and -- only in clothing / colour /
+// choice questions -- an incidental timing noun after a preposition
+// ("wear on the auspicious day", "for my wedding muhurtham").
+// Double quotes only: single quotes are apostrophes ("what's", "sister's") far more often than quotes.
+const QUOTED_RE = /"[^"]*"|“[^”]*”/g;
+const NEGATED_TIMING_RE =
+  /\b(not asking|not looking for|i'?m not asking|don'?t (tell me|want|need)|do not (tell me|want|need)|no need for|without)\s+(a |the |any |about )?(best |good |right )?(when|time|timing|date|day|muhurt\w*)\b/g;
+const INCIDENTAL_TIMING_NOUN_RE =
+  /\b(for|on|at|during|to)\s+(the |a |an |my |our |this |that |your |their )?([a-z]+ ){0,2}(muhurt\w*|(auspicious|good|best|right|favou?rable|suitable) (time|day|date|moment|hour|occasion))\b/g;
 const WEAR_RE = /\bwear(ing)?\b|\bput on\b|\b(outfit|outfits|attire|dress code|dress up|dressed|clothes|clothing)\b/;
 const COLOUR_RE = /\bcolou?rs?\b/;
-const COLOUR_SELECTION_RE = /^(what|which)\b|\b(what|which|best|right|good) colou?rs?\b/;
+const COLOUR_SELECTION_RE = /^(what|which)\b|\b(what|which|best|right|good|favou?rable) colou?rs?\b/;
 const COLOURED_OBJECT_RE = /\b(car|cars|bike|scooter|vehicle|room|rooms|house|home|wall|walls|door|kitchen|office|phone|paint|painting|furniture|sofa|curtains?)\b/;
 const PURCHASE_CHOICE_RE =
   /\b(what|which)\b[^?.!]*\b(should|could|shall) (i|we) (buy|get|choose|pick|purchase|order|gift)\b|\b(what|which)\b[^?.!]*\bto (buy|get|choose|pick|purchase|order|gift)\b|\bwhat (car|phone|brand|model|stock|stocks|shares|gold|jewell?ery|saree|sari) should\b/;
@@ -739,7 +753,14 @@ const LUCKY_RE = /\b(lucky|unlucky|luckiest)\b/;
 /** Returns the non-timing topic of a request, or null when it is (or may be) a timing question. */
 export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION' | 'OUT_OF_SCOPE'; topic: NonTimingTopic } | null {
   const t = text.trim().toLowerCase();
-  if (!t || TIMING_SIGNAL_RE.test(t)) return null;
+  if (!t) return null;
+  const choiceShaped = WEAR_RE.test(t) || COLOUR_RE.test(t) || PURCHASE_CHOICE_RE.test(t) || LUCKY_RE.test(t);
+  // Only choice-shaped requests are ever intercepted, so every other prompt
+  // reaches the timing parser exactly as before (timing parity).
+  if (!choiceShaped) return null;
+  let forTiming = t.replace(QUOTED_RE, ' ').replace(NEGATED_TIMING_RE, ' ');
+  forTiming = forTiming.replace(INCIDENTAL_TIMING_NOUN_RE, ' ').replace(/\s+/g, ' ').trim();
+  if (TIMING_SIGNAL_RE.test(forTiming)) return null;
   if (WEAR_RE.test(t)) return { intent: 'STYLE_QUESTION', topic: 'CLOTHING' };
   if (COLOUR_RE.test(t) && (COLOUR_SELECTION_RE.test(t) || LUCKY_RE.test(t))) {
     return COLOURED_OBJECT_RE.test(t) || PURCHASE_CHOICE_RE.test(t)

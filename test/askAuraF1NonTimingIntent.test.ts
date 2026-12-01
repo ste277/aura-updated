@@ -152,6 +152,63 @@ async function main() {
   check('analytics still rejects unknown intents', !validateProductEvent('ASK_AURA_INTENT_RESOLVED', { intent: 'NOT_AN_INTENT' }).ok);
   check('replies make no prescriptive / lucky claims', Object.values(NON_TIMING_MESSAGES).every((m) => !/\byou should wear\b|\bis lucky\b|\bwill bring\b/i.test(m)));
 
+  // ------------------------------------------------------------
+  // Independent verification R1 (7468c8b0): D1-D4 and nits.
+  // ------------------------------------------------------------
+  console.log('\n== R1-D1: "what/which/on what/at what <time unit>" is a timing question ==');
+  for (const q of ['What month should I buy a car?', 'What day should I buy a car?', 'What date should I buy gold?', 'What week should I buy a phone?', 'What year should I buy a house?', 'On what day should I buy a car?', 'At what hour should I buy gold?', 'Which month should I buy a car?']) {
+    check(`"${q}" is not intercepted (timing)`, classifyNonTimingTopic(q) === null && !['STYLE_QUESTION', 'OUT_OF_SCOPE'].includes(parse(q).intent));
+  }
+  console.log('\n== R1-D2: an incidental "when" clause does not force timing ==');
+  for (const [q, intent] of [
+    ['What should I wear when I meet my boss?', 'STYLE_QUESTION'],
+    ['What colour should I wear when I meet my boss?', 'STYLE_QUESTION'],
+    ['What should I wear when I go to the temple?', 'STYLE_QUESTION'],
+    ['Which phone should I buy when it launches?', 'OUT_OF_SCOPE'],
+    ['What car should I buy when I get my bonus?', 'OUT_OF_SCOPE'],
+  ] as const) {
+    check(`"${q}" -> ${intent}`, parse(q).intent === intent);
+  }
+  {
+    const r = await orchestrateAskAura(parse('What should I wear when I meet my boss?'), deps);
+    check('"…when I meet my boss?" gets no timing window, Plan action or "hold off"', r.intent === 'STYLE_QUESTION' && !r.actions && !/hold off|you can\b/i.test(r.message));
+  }
+  for (const q of ['When should I wear my new saree?', 'What should I buy and when?', 'Which car should I buy, and when?', "When's the best time to wear my mother's saree?"]) {
+    check(`"${q}" keeps its timing route`, classifyNonTimingTopic(q) === null);
+  }
+  console.log('\n== R1-D3: incidental timing nouns after a preposition ==');
+  for (const [q, intent] of [
+    ['Which colour should I wear on the auspicious day?', 'STYLE_QUESTION'],
+    ['What should I wear for a good day?', 'STYLE_QUESTION'],
+    ['What should I wear for my wedding muhurtham?', 'STYLE_QUESTION'],
+    ['Which saree should I buy for the muhurtham?', 'OUT_OF_SCOPE'],
+  ] as const) {
+    check(`"${q}" -> ${intent}`, parse(q).intent === intent);
+  }
+  check('"Best time to wear new clothes?" (timing noun is the subject) keeps timing', classifyNonTimingTopic('Best time to wear new clothes?') === null);
+  check('"Which day should I wear red?" keeps timing', classifyNonTimingTopic('Which day should I wear red?') === null);
+  check('"What\'s the best time to wear my sister\'s dress?" keeps timing (apostrophes are not quotes)', classifyNonTimingTopic("What's the best time to wear my sister's dress?") === null);
+  console.log('\n== R1-D4: negated and quoted timing words ==');
+  for (const [q, intent] of [
+    ['Not asking when — which saree should I buy?', 'OUT_OF_SCOPE'],
+    ["Don't tell me when, what colour car should I buy?", 'OUT_OF_SCOPE'],
+    ['What should I wear? Not looking for the "best time"', 'STYLE_QUESTION'],
+    ['What colour should I wear for "best time" day?', 'STYLE_QUESTION'],
+    ["I don't want a time, just tell me what colour to wear", 'STYLE_QUESTION'],
+  ] as const) {
+    check(`"${q}" -> ${intent}`, parse(q).intent === intent);
+  }
+  console.log('\n== R1 nits ==');
+  check('"Favourable colour for this week" -> STYLE_QUESTION', parse('Favourable colour for this week').intent === 'STYLE_QUESTION');
+  {
+    const prev = parse('What colour car should I buy?');
+    for (const f of ['Why?', 'Plan it', 'Other times']) {
+      const fp = parseAskAuraRequest(f, { now: NOW, timezone: 'Asia/Kolkata', previous: prev });
+      const r = await orchestrateAskAura(fp, deps);
+      check(`follow-up "${f}" after a non-timing reply repeats the non-timing answer (no result wording)`, r.intent === 'OUT_OF_SCOPE' && r.message === NON_TIMING_MESSAGES.OUT_OF_SCOPE_COLOUR && !r.actions);
+    }
+  }
+
   console.log(`\n${count} checks`);
   if (!allPassed) {
     console.log('ASK AURA F1 NON-TIMING: FAILURES');
