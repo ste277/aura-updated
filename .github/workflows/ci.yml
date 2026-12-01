@@ -23,6 +23,8 @@ jobs:
         run: npx ts-node test/num02NumerologyCore.test.ts
       - name: Run NUM-03-I1 numerology profile test
         run: npx ts-node test/num03I1Profile.test.ts
+      - name: Run NUM-05-I1 Sepharial Kabala calculation test
+        run: npx ts-node test/num05I1SepharialKabala.test.ts
       - name: Run PA-3B solar windows timezone fix test
         run: npx ts-node test/pa3bSolarWindowsTimezoneFix.test.ts
       - name: Run PA-3C-C1A typed solar errors test

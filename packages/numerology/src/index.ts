@@ -15,3 +15,4 @@ export * from './loShu';
 export * from './practical';
 export * from './sepharial';
 export * from './profile';
+export * from './sepharialKabala';
