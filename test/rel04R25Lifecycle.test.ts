@@ -11,6 +11,9 @@
  *   L3  React StrictMode: Groups and Moments detail load normally (in PeopleView, after a save, directly, and after an
  *       unmount / remount); an originating binding that is STALE (another account, a same-account re-login) reads
  *       nothing -- it never falls back to the current account, also not on the effect replay
+ *   L5  NFC (0059 / 0060 CHECKs, AUTH #407 contract 3edf90a4): a write answer whose group name / Moment title /
+ *       description is not NFC is UNCONFIRMED on all six record-returning paths (Groups and Moments POST, PATCH, PUT):
+ *       no save, no navigation, nothing rendered from it; a non-NFC collection is a failed refresh
  *   L4  a failed (500), malformed (unreadable 200) or unreachable collection refresh after a write: the write's message
  *       (UNCONFIRMED for an unconfirmed delete; "Saved." for a confirmed change) stays, the separate couldn't-refresh
  *       warning is shown, the detail stays, one write (no retry), and NO unhandled promise rejection
@@ -50,8 +53,12 @@ function compile(source: string, fakeFile: string, overrides: Record<string, unk
 const acct = require(path.join(WEB, 'lib', 'accountSession'));
 const WRAP = require(path.join(WEB, 'lib', 'accountBoundFetch')); // unchanged since e9d65bda
 const comp = (f: string) => path.join(WEB, 'components', f);
-const OLD_MG = compile(fx['MyGroups.tsx'], comp(`MyGroups.${BASE}.js`));
-const OLD_MM = compile(fx['MyMoments.tsx'], comp(`MyMoments.${BASE}.js`));
+// e9d65bda shipped AUTH's contract blob b1d4a45e (before the NFC invariants): the vendored components use it.
+const OLD_CONTRACT_SRC = fs.readFileSync(path.join(__dirname, 'fixtures', 'rel04-contract-b1d4a45e', 'writeOutcomeContract.ts.txt'), 'utf8');
+try { execFileSync('git', ['cat-file', '-e', `${BASE}^{commit}`], { stdio: 'ignore' }); check(`fixture rel04-contract-b1d4a45e == ${BASE} apps/web/lib/writeOutcomeContract.ts`, execFileSync('git', ['show', `${BASE}:apps/web/lib/writeOutcomeContract.ts`], { encoding: 'utf8' }) === OLD_CONTRACT_SRC); } catch { console.log(`SKIP fixture re-check: ${BASE} not in this checkout (shallow clone)`); }
+const OLD_CONTRACT = compile(OLD_CONTRACT_SRC, path.join(WEB, 'lib', 'writeOutcomeContract.b1d4a45e.js'));
+const OLD_MG = compile(fx['MyGroups.tsx'], comp(`MyGroups.${BASE}.js`), { '../lib/writeOutcomeContract': OLD_CONTRACT });
+const OLD_MM = compile(fx['MyMoments.tsx'], comp(`MyMoments.${BASE}.js`), { '../lib/writeOutcomeContract': OLD_CONTRACT });
 const IMPL = {
   CUR: { PV: require(comp('PeopleView')), MG: require(comp('MyGroups')), MM: require(comp('MyMoments')) },
   OLD: { PV: compile(fx['PeopleView.tsx'], comp(`PeopleView.${BASE}.js`), { './MyGroups': OLD_MG, './MyMoments': OLD_MM }), MG: OLD_MG, MM: OLD_MM },
@@ -75,7 +82,9 @@ type Req = { method: string; path: string; account: string | null; epoch: number
 const log: Req[] = [];
 const completedWrites: Array<{ method: string; path: string; aborted: boolean }> = [];
 let writeMode: 'confirmed' | 'lost' = 'confirmed';
-let collectionMode: 'ok' | 'fail-500' | 'malformed' | 'network' = 'ok';
+let collectionMode: 'ok' | 'fail-500' | 'malformed' | 'network' | 'non-nfc' = 'ok';
+let nfcWrites = false;
+const DECOMPOSED = 'Cafe\u0301 night'; // "Café night", not NFC
 let holdWrite: Promise<void> | null = null;
 let wroteOnce = false;
 const stub = async (input: any, init: any = {}) => {
@@ -91,6 +100,7 @@ const stub = async (input: any, init: any = {}) => {
     if (wroteOnce && collectionMode !== 'ok' && (p === '/api/groups' || p === '/api/moments')) {
       if (collectionMode === 'network') throw new TypeError('Failed to fetch');
       if (collectionMode === 'fail-500') return json({ error: 'boom' }, 500);
+      if (collectionMode === 'non-nfc') return json(p === '/api/groups' ? groupList(a).map((g) => ({ ...g, name: DECOMPOSED })) : momentList(a).map((m) => ({ ...m, title: DECOMPOSED })));
       return new Response('<html>gateway</html>', { status: 200, headers: H }); // malformed: an unreadable 200
     }
     if (p === '/api/people') return json(people(a));
@@ -108,10 +118,11 @@ const stub = async (input: any, init: any = {}) => {
   completedWrites.push({ method, path: p, aborted: !!init.signal?.aborted });
   if (writeMode === 'lost') throw new TypeError('Failed to fetch');
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : {};
-  if (p === '/api/groups/ga/members') return json(groupDetail(body.memberIds ?? []));
-  if (p === '/api/moments/ma/participants') return json(momentDetail(body.personIds ?? ['pa1']));
+  const g = (x: any) => (nfcWrites ? { ...x, name: DECOMPOSED } : x), m = (x: any) => (nfcWrites ? { ...x, title: DECOMPOSED, description: DECOMPOSED } : x);
+  if (p === '/api/groups/ga/members') return json(g(groupDetail(body.memberIds ?? [])));
+  if (p === '/api/moments/ma/participants') return json(m(momentDetail(body.personIds ?? ['pa1'])));
   if (method === 'DELETE') return json({ ok: true });
-  return json(p.startsWith('/api/moments') ? momentDetail() : groupDetail());
+  return json(p.startsWith('/api/moments') ? m(momentDetail()) : g(groupDetail()));
 };
 
 const fakeLocks = { request: async (_n: string, a: any, b?: any) => (typeof a === 'function' ? a({ name: _n }) : b({ name: _n })), query: async () => ({ held: [] }) };
@@ -131,7 +142,7 @@ const strict = (el: unknown) => React.createElement(React.StrictMode, null, el a
 
 async function fresh() {
   acct.__resetAccountSessionForTests('tab-' + Math.random().toString(36).slice(2));
-  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; writeMode = 'confirmed'; collectionMode = 'ok'; unhandled.length = 0;
+  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; writeMode = 'confirmed'; collectionMode = 'ok'; nfcWrites = false; unhandled.length = 0;
   (window as any).fetch = stub; (globalThis as any).fetch = stub;
   WRAP.__resetAccountBoundFetchForTests();
   WRAP.installAccountBoundFetch();
@@ -165,6 +176,8 @@ const reads = (rs: Req[]) => rs.filter((r) => r.method === 'GET' && r.path !== '
 function screen(root: HTMLElement): string {
   if (root.querySelector('[data-testid="group-form"]')) return 'group-form';
   if (root.querySelector('[data-testid="moment-form"]')) return 'moment-form';
+  if (root.querySelector('[data-testid="member-picker"]')) return 'group-picker-detail'; // the picker is part of the detail
+  if (root.querySelector('[data-testid="participant-picker"]')) return 'moment-picker-detail';
   if (root.querySelector('[data-testid="group-row"]')) return 'groups-list';
   if (root.querySelector('[data-testid="moment-row"]')) return 'moments-list';
   if (btn(root, /^Delete group/) || btn(root, /^Add or remove people$/) || btn(root, /^Add people$/)) return 'group-detail';
@@ -248,6 +261,21 @@ async function l3Direct(impl: Impl, kind: 'groups' | 'moments', origin: 'none' |
   return { kind, origin, remount, loaded: kind === 'groups' ? /A group/.test(text) : /A moment/.test(text), loading: /Loading…/.test(text), reads: detailReads.map((r) => `as ${r.account} epoch ${r.epoch}`) };
 }
 
+// ---------------------------------------------------------------- L5 NFC on the six record-returning paths
+async function l5(impl: Impl, wp: WritePath) {
+  await fresh();
+  const { h, root } = await openPeople(impl);
+  await wp.open(root);
+  const before = screen(root);
+  nfcWrites = true;
+  const i = log.length;
+  await wp.act(root);
+  await settle();
+  const out = { path: wp.name, before, after: screen(root), alerts: alerts(root), shown: (root.textContent ?? '').includes(DECOMPOSED), writes: log.slice(i).filter((r) => r.method !== 'GET').length, unhandled: [...unhandled] };
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+
 // ---------------------------------------------------------------- L4 collection refresh failure
 async function l4(impl: Impl, kind: 'groups' | 'moments', op: 'unconfirmed-delete' | 'confirmed-change', mode: typeof collectionMode) {
   await fresh();
@@ -276,13 +304,14 @@ async function main() {
   const res: Record<string, any> = {};
   for (const name of ['OLD', 'CUR'] as const) {
     const I = IMPL[name];
-    const r: any = { l1: [], l2: [], l3p: [], l3d: [], l4: [] };
+    const r: any = { l1: [], l2: [], l3p: [], l3d: [], l4: [], l5: [] };
     for (const wp of WRITE_PATHS) r.l1.push(await l1(I, wp));
     for (const wp of WRITE_PATHS) r.l2.push(await l2(I, wp));
     for (const k of ['groups', 'moments'] as const) r.l3p.push(await l3InPeople(I, k));
     for (const k of ['groups', 'moments'] as const) for (const o of ['none', 'current', 'stale-to-b', 'stale-relogin'] as const) r.l3d.push(await l3Direct(I, k, o));
     for (const k of ['groups', 'moments'] as const) r.l3d.push(await l3Direct(I, k, 'none', true));
-    for (const k of ['groups', 'moments'] as const) for (const op of ['unconfirmed-delete', 'confirmed-change'] as const) for (const m of ['fail-500', 'malformed', 'network', 'ok'] as const) r.l4.push(await l4(I, k, op, m));
+    for (const k of ['groups', 'moments'] as const) for (const op of ['unconfirmed-delete', 'confirmed-change'] as const) for (const m of ['fail-500', 'malformed', 'network', 'non-nfc', 'ok'] as const) r.l4.push(await l4(I, k, op, m));
+    for (const wp of WRITE_PATHS.filter((w) => !/DELETE$/.test(w.name))) r.l5.push(await l5(I, wp));
     res[name] = r;
     console.log(`${name} ` + JSON.stringify(r));
   }
@@ -308,11 +337,19 @@ async function main() {
   check('L3 closed: a STALE originating binding (switch to B; same-account re-login) reads NOTHING, also across the StrictMode effect replay -- never the current account', CUR.l3d.filter((o: any) => /^stale/.test(o.origin)).every((o: any) => o.reads.length === 0 && !o.loaded), CUR.l3d.filter((o: any) => /^stale/.test(o.origin)));
 
   // L4
-  const failing = (rows: any[]) => rows.filter((o) => o.mode !== 'ok');
+  const failing = (rows: any[]) => rows.filter((o) => o.mode !== 'ok' && o.mode !== 'non-nfc');
   check('L4 reproduces on e9d65bda: a failed / malformed / unreachable collection refresh after a write shows NO couldn\'t-refresh warning, and a malformed Groups collection is an UNHANDLED promise rejection (loadGroups parsed it outside its try; loadMoments did not)', failing(OLD.l4).every((o: any) => !o.alerts.includes(REFRESH_FAILED)) && failing(OLD.l4).filter((o: any) => o.mode === 'malformed').every((o: any) => (o.unhandled.length > 0) === (o.kind === 'groups')), failing(OLD.l4).map((o: any) => [o.kind, o.op, o.mode, o.alerts, o.unhandled]));
   check('L4 closed (unconfirmed delete; Groups and Moments; 500 / malformed / unreachable): the UNCONFIRMED message stays, the separate couldn\'t-refresh warning is shown, the detail stays, one write, no unhandled rejection', failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0), failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete'));
   check('L4 closed (confirmed change; Groups and Moments; 500 / malformed / unreachable): the "Saved." result stays, the couldn\'t-refresh warning is shown, the detail stays, one write, no unhandled rejection', failing(CUR.l4).filter((o: any) => o.op === 'confirmed-change').every((o: any) => o.status.some((x: string) => /Saved\./.test(x)) && o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0), failing(CUR.l4).filter((o: any) => o.op === 'confirmed-change'));
   check('L4: a successful collection refresh shows no warning (unconfirmed delete keeps only UNCONFIRMED; a confirmed change shows only "Saved.")', CUR.l4.filter((o: any) => o.mode === 'ok').every((o: any) => !o.alerts.includes(REFRESH_FAILED) && o.unhandled.length === 0 && (o.op === 'unconfirmed-delete' ? o.alerts.includes(UNCONFIRMED) : o.alerts.length === 0)), CUR.l4.filter((o: any) => o.mode === 'ok'));
+
+  const nonNfc = (rows: any[]) => rows.filter((o) => o.mode === 'non-nfc');
+  check('L4 NFC reproduces on e9d65bda: a non-NFC collection refresh is accepted (no warning)', nonNfc(OLD.l4).every((o: any) => !o.alerts.includes(REFRESH_FAILED)), nonNfc(OLD.l4));
+  check('L4 NFC closed: a non-NFC collection refresh is a failed refresh (AUTH isGroupList / isMomentList): the couldn\'t-refresh warning is shown, the write\'s message and the detail stay, no unhandled rejection', nonNfc(CUR.l4).every((o: any) => o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.unhandled.length === 0 && (o.op === 'unconfirmed-delete' ? o.alerts.includes(UNCONFIRMED) : o.status.some((x: string) => /Saved\./.test(x)))), nonNfc(CUR.l4));
+
+  // L5
+  check('L5 reproduces on e9d65bda: on all six record-returning paths a non-NFC answer is CONFIRMED (no UNCONFIRMED message; the text is saved / rendered)', OLD.l5.length === 6 && OLD.l5.every((o: any) => !o.alerts.includes(UNCONFIRMED)), OLD.l5);
+  check('L5 closed on all six paths (Groups / Moments POST, PATCH, PUT): a non-NFC group name / Moment title / description makes the write UNCONFIRMED -- the message is shown, nothing navigates, the non-NFC text is never rendered, one write, no retry', CUR.l5.length === 6 && CUR.l5.every((o: any) => o.alerts.includes(UNCONFIRMED) && !o.shown && o.writes === 1 && o.unhandled.length === 0 && (/ PUT$/.test(o.path) ? /detail$/.test(o.after) : /-form$/.test(o.after))), CUR.l5);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

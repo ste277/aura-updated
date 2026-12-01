@@ -41,7 +41,7 @@ const Module = require('module');
 let passed = 0, failed = 0;
 function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail).slice(0, 500) : ''}`); }
 /** git blob id of AUTH #407's lib/writeOutcomeContract.ts adopted by #392 (byte-identical; no competing copy). */
-const AUTH_CONTRACT_BLOB = 'b1d4a45e404ac142b16c86f1b95a0fcfbea2d753'; // AUTH #407 commit ccf92b4b (imports PEOPLE_GROUP_KINDS)
+const AUTH_CONTRACT_BLOB = '646bedbe7f97f6614c70fa4ff33aed67a8819644'; // AUTH #407 commit 3edf90a4 (R25: NFC invariants + collection validators; imports PEOPLE_GROUP_KINDS)
 const PEOPLE_GROUP_REQUEST_BLOB = '478aefb5cd618c977c7a9048f756e335d5e1c758'; // lib/peopleGroupRequest.ts, identical on main / #407
 const fx: Record<string, string> = {};
 for (const rev of ['e71fbd85', 'c5c496c5', 'a76888a1']) for (const [name, file] of [['MyGroups', 'apps/web/components/MyGroups.tsx'], ['MyMoments', 'apps/web/components/MyMoments.tsx']]) {

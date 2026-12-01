@@ -44,6 +44,11 @@ const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const codePoints = (s: string) => Array.from(s).length;
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && codePoints(v) >= 1 && codePoints(v) <= max;
 const isTrimmedText = (v: unknown, max: number): v is string => isText(v, max) && v === v.trim();
+/**
+ * Stored text the database CHECKs as `IS NFC NORMALIZED` (0059 group name; 0060 title, description).
+ * A record carrying another form was not produced by a correct route: it is rejected, never normalized.
+ */
+const isNfcText = (v: unknown, max: number): v is string => isTrimmedText(v, max) && v === v.normalize('NFC');
 /** createdAt / updatedAt: optional (unused by the client); a string when present. */
 const optionalTimestamp = (v: unknown) => v === undefined || typeof v === 'string';
 function unique(values: unknown[]): boolean {
@@ -63,8 +68,8 @@ export function isMomentRecord(v: unknown): boolean {
   const { participants, groups } = v;
   return (
     isId(v.id) &&
-    isTrimmedText(v.title, 80) &&
-    (v.description === null || isTrimmedText(v.description, 500)) &&
+    isNfcText(v.title, 80) &&
+    (v.description === null || isNfcText(v.description, 500)) &&
     (v.activityId === null || isText(v.activityId, 64)) &&
     optionalTimestamp(v.createdAt) &&
     optionalTimestamp(v.updatedAt) &&
@@ -91,7 +96,7 @@ export function isGroupRecord(v: unknown): boolean {
   const { members } = v;
   return (
     isId(v.id) &&
-    isTrimmedText(v.name, 60) &&
+    isNfcText(v.name, 60) &&
     typeof v.kind === 'string' &&
     (PEOPLE_GROUP_KINDS as readonly string[]).includes(v.kind) &&
     optionalTimestamp(v.createdAt) &&
@@ -102,6 +107,51 @@ export function isGroupRecord(v: unknown): boolean {
     // getPeopleGroupForOwner derives memberCount from the members it returns.
     v.memberCount === members.length
   );
+}
+
+// ---- collection validators (GET /api/moments, GET /api/groups: toMomentListItem / toPeopleGroupListItem)
+// A collection refresh delivers nothing unless every item is valid; a malformed one is a load failure.
+
+const isNameList = (v: unknown): v is string[] => Array.isArray(v) && v.every((n) => typeof n === 'string');
+
+function isMomentListItem(v: unknown): boolean {
+  return (
+    isObject(v) &&
+    isId(v.id) &&
+    isNfcText(v.title, 80) &&
+    (v.activityId === null || isText(v.activityId, 64)) &&
+    Number.isInteger(v.participantCount) &&
+    (v.participantCount as number) >= 1 &&
+    isNameList(v.participantNames) &&
+    // listPlannedMoments returns at most 3 names (LIMIT 3), never more than the count.
+    v.participantNames.length <= Math.min(3, v.participantCount as number) &&
+    isNameList(v.groupNames) &&
+    optionalTimestamp(v.createdAt) &&
+    optionalTimestamp(v.updatedAt)
+  );
+}
+
+function isGroupListItem(v: unknown): boolean {
+  return (
+    isObject(v) &&
+    isId(v.id) &&
+    isNfcText(v.name, 60) &&
+    typeof v.kind === 'string' &&
+    (PEOPLE_GROUP_KINDS as readonly string[]).includes(v.kind) &&
+    Number.isInteger(v.memberCount) &&
+    (v.memberCount as number) >= 0 &&
+    optionalTimestamp(v.createdAt) &&
+    optionalTimestamp(v.updatedAt)
+  );
+}
+
+/** GET /api/moments: every item complete, ids unique (an empty list is valid). */
+export function isMomentList(v: unknown): boolean {
+  return Array.isArray(v) && v.every(isMomentListItem) && unique(v.map((m: Json) => m.id));
+}
+/** GET /api/groups: every item complete, ids unique (an empty list is valid). */
+export function isGroupList(v: unknown): boolean {
+  return Array.isArray(v) && v.every(isGroupListItem) && unique(v.map((g: Json) => g.id));
 }
 
 /**

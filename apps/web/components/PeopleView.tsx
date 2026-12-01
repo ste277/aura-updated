@@ -18,6 +18,7 @@ import { COMING_UP_DAYS, LIST_NEXT_OCCASION_DAYS, personNextOccasionLine, planHa
 import { isMyPeopleClientEffective, isMyPeoplePresentationEnabled, MY_PEOPLE_CAPABILITY_HEADER } from '../lib/myPeopleGate';
 import { boundFetch, StaleAccountCompletionError } from '../lib/accountBoundFetch';
 import { AccountUnavailableError } from '../lib/accountSession';
+import { isGroupList, isMomentList } from '../lib/writeOutcomeContract';
 import { OperationHostContext, useLiveness, useOperationHostFor, type CollectionRefresh, type OperationScope } from '../lib/operationScope';
 
 /**
@@ -184,10 +185,12 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       if (res === null || stale()) return 'suppressed'; // R24: the originating operation is no longer valid
       if (res.status === 404) { setMoments(null); return 'ok'; }
       if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return 'failed'; }
-      const list = await res.json();
+      let list: unknown;
+      try { list = await res.json(); } catch { list = undefined; }
       if (stale()) return 'suppressed';
-      if (!Array.isArray(list)) throw new Error('malformed moments collection');
-      setMoments(list);
+      // AUTH #407's collection contract: a malformed / unreadable list is a load failure (generic text, never "offline").
+      if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return 'failed'; }
+      setMoments(list as MomentListView[]);
       return 'ok';
     } catch {
       if (stale()) return 'suppressed';
@@ -211,10 +214,12 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
       setGroupsEffective(effective);
       if (!effective) { setListTab('PEOPLE'); return 'ok'; }
-      const list = await res.json();
+      let list: unknown;
+      try { list = await res.json(); } catch { list = undefined; }
       if (stale()) return 'suppressed';
-      if (!Array.isArray(list)) throw new Error('malformed groups collection');
-      setGroups(list);
+      // AUTH #407's collection contract: a malformed / unreadable list is a load failure (generic text, never "offline").
+      if (!isGroupList(list)) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); return 'failed'; }
+      setGroups(list as GroupListItem[]);
     } catch {
       if (stale()) return 'suppressed';
       setGroupsError(groupRequestErrorMessage(null, null, 'load'));
