@@ -1,0 +1,10 @@
+$ npx ts-node test/mcpOAuthS12Db.test.ts
+# job=db-migration-validation step=Run I2b-S12 redirect integrity and audit cause DB test env={}
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+error: relation "McpOAuthPayload" does not exist
+error: relation "McpOAuthPayload" does not exist
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/node_modules/pg-pool/index.js:45:11
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/mcpOAuthS12Db.test.ts:75:5)
+
+# exit=1 signal=

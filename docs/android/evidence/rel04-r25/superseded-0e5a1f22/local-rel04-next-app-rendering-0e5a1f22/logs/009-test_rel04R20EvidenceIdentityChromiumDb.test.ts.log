@@ -1,0 +1,27 @@
+$ npx ts-node test/rel04R20EvidenceIdentityChromiumDb.test.ts
+# job=rel04-next-app-rendering step=Run REL-04 R20 retired evidence identity test (production build, real Chromium, PostgreSQL; colliding retired entries in every order, identical copies, unrelated Save) env={"REL04_SKIP_BUILD":"1"}
+OK   S0 the production build serves (next start)
+versions {"chromium":"151.0.7922.34","node":"v26.5.0"}
+R20-collisions {"pair":["Review abbswtzruzqn","Review aclewfwjaess"],"pairFp":["700490432c","700490432c"],"triple":["Review bghzxpzfmjhw","Review ciesbbenejqv","Review ciiyzxhhnnpa"],"tripleFp":["1b9b964f2c","1b9b964f2c","1b9b964f2c"]}
+OK   C setup: the pair and the triple are distinct entries sharing one R20 fingerprint each
+FAIL unexpected error PrismaClientKnownRequestError: 
+Invalid `prisma.user.create()` invocation in
+/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R20EvidenceIdentityChromiumDb.test.ts:75:38
+
+  72 
+  73 async function session(tag: string) {
+  74   const email = `r20-${tag}-${Date.now()}@example.invalid`;
+→ 75   const user = await prisma.user.create(
+The table `public.User` does not exist in the current database.
+    at $n.handleRequestError (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:121:7315)
+    at $n.handleAndLogRequestError (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:121:6623)
+    at $n.request (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:121:6307)
+    at async l (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:130:9633)
+    at async session (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R20EvidenceIdentityChromiumDb.test.ts:75:20)
+    at async schedule (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R20EvidenceIdentityChromiumDb.test.ts:170:17)
+    at async run (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R20EvidenceIdentityChromiumDb.test.ts:211:55)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R20EvidenceIdentityChromiumDb.test.ts:216:15)
+
+2 passed, 1 failed
+
+# exit=1 signal=

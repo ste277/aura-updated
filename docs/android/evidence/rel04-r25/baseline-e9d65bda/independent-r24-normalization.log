@@ -1,0 +1,18 @@
+OK   fixture rel04-e71fbd85/MyGroups.tsx.txt == e71fbd85 apps/web/components/MyGroups.tsx
+OK   fixture rel04-e71fbd85/MyMoments.tsx.txt == e71fbd85 apps/web/components/MyMoments.tsx
+OK   fixture rel04-c5c496c5/MyGroups.tsx.txt == c5c496c5 apps/web/components/MyGroups.tsx
+OK   fixture rel04-c5c496c5/MyMoments.tsx.txt == c5c496c5 apps/web/components/MyMoments.tsx
+OK   fixture rel04-a76888a1/MyGroups.tsx.txt == a76888a1 apps/web/components/MyGroups.tsx
+OK   fixture rel04-a76888a1/MyMoments.tsx.txt == a76888a1 apps/web/components/MyMoments.tsx
+NFC positive controls true true
+FAIL migration NFC invariant Group name { accepted: true }
+FAIL migration NFC invariant Moment title { accepted: true }
+FAIL migration NFC invariant Moment description { accepted: true }
+(node:15900) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL mounted write with decomposed text Groups POST {"accepted":true,"saved":[{"id":"g1","name":"Café","kind":"OTHER","memberCount":1,"members":[{"id":"p1","name":"Person One","relationshipType":"FRIEND"}]}],"changed":0,"alert":""}
+FAIL mounted write with decomposed text Groups PATCH {"accepted":true,"saved":[{"id":"g1","name":"Café","kind":"OTHER","memberCount":1,"members":[{"id":"p1","name":"Person One","relationshipType":"FRIEND"}]}],"changed":0,"alert":""}
+FAIL mounted write with decomposed text Groups PUT {"accepted":true,"saved":[],"changed":1,"alert":""}
+FAIL mounted write with decomposed text Moments POST {"accepted":true,"saved":[{"id":"m1","title":"Café","description":null,"activityId":null,"participants":[{"id":"mp1","personId":"p1","name":"Person One","removed":false}],"groups":[]}],"changed":0,"alert":""}
+FAIL mounted write with decomposed text Moments PATCH {"accepted":true,"saved":[{"id":"m1","title":"Café","description":null,"activityId":null,"participants":[{"id":"mp1","personId":"p1","name":"Person One","removed":false}],"groups":[]}],"changed":0,"alert":""}
+FAIL mounted write with decomposed text Moments PUT {"accepted":true,"saved":[],"changed":1,"alert":""}

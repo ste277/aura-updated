@@ -1,0 +1,6 @@
+$ npx ts-node test/mcpOAuthS8Db.test.ts
+# job=db-migration-validation step=Run I2b-S8 security DB test env={}
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+FAIL unexpected error relation "McpOAuthPayload" does not exist
+
+# exit=1 signal=

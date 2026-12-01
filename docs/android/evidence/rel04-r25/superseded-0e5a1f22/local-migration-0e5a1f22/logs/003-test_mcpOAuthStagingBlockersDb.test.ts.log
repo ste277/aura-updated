@@ -1,0 +1,10 @@
+$ npx ts-node test/mcpOAuthStagingBlockersDb.test.ts
+# job=db-migration-validation step=Run I2b-S2 staging-blocker DB test env={}
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+error: relation "McpOAuthPayload" does not exist
+error: relation "McpOAuthPayload" does not exist
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/node_modules/pg-pool/index.js:45:11
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/mcpOAuthStagingBlockersDb.test.ts:65:5)
+
+# exit=1 signal=

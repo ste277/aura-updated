@@ -1,0 +1,94 @@
+$ npx ts-node test/birthDateWritersDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run birth date writers DB test env={}
+Error: Command failed: /opt/homebrew/Cellar/node/26.5.0_1/bin/node /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/node_modules/ts-node/dist/bin.js /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/birthDateWritersDb.test.ts
+error: relation "User" does not exist
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/pg-pool/index.js:45:11
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async upsertUserByEmail (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/lib/db.ts:2540:20)
+    at async child (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/birthDateWritersDb.test.ts:54:14) {
+  length: 103,
+  severity: 'ERROR',
+  code: '42P01',
+  detail: undefined,
+  hint: undefined,
+  position: '15',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'parse_relation.c',
+  line: '1452',
+  routine: 'parserOpenTable'
+}
+
+    at genericNodeError (node:internal/errors:999:15)
+    at wrappedFn (node:internal/errors:544:14)
+    at checkExecSyncError (node:child_process:942:11)
+    at execFileSync (node:child_process:978:15)
+    at runCell (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/birthDateWritersDb.test.ts:105:27)
+    at parent (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/birthDateWritersDb.test.ts:117:61)
+    at Object.<anonymous> (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/birthDateWritersDb.test.ts:182:43)
+    at Module._compile (node:internal/modules/cjs/loader:1934:14)
+    at Module.m._compile (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/node_modules/ts-node/src/index.ts:1618:23)
+    at node:internal/modules/cjs/loader:2074:10 {
+  status: 1,
+  signal: null,
+  output: [
+    null,
+    '',
+    'error: relation "User" does not exist\n' +
+      '    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/pg-pool/index.js:45:11\n' +
+      '    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n' +
+      '    at async upsertUserByEmail (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/lib/db.ts:2540:20)\n' +
+      '    at async child (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/birthDateWritersDb.test.ts:54:14) {\n' +
+      '  length: 103,\n' +
+      "  severity: 'ERROR',\n" +
+      "  code: '42P01',\n" +
+      '  detail: undefined,\n' +
+      '  hint: undefined,\n' +
+      "  position: '15',\n" +
+      '  internalPosition: undefined,\n' +
+      '  internalQuery: undefined,\n' +
+      '  where: undefined,\n' +
+      '  schema: undefined,\n' +
+      '  table: undefined,\n' +
+      '  column: undefined,\n' +
+      '  dataType: undefined,\n' +
+      '  constraint: undefined,\n' +
+      "  file: 'parse_relation.c',\n" +
+      "  line: '1452',\n" +
+      "  routine: 'parserOpenTable'\n" +
+      '}\n'
+  ],
+  pid: 88306,
+  stdout: '',
+  stderr: 'error: relation "User" does not exist\n' +
+    '    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/pg-pool/index.js:45:11\n' +
+    '    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n' +
+    '    at async upsertUserByEmail (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/lib/db.ts:2540:20)\n' +
+    '    at async child (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/birthDateWritersDb.test.ts:54:14) {\n' +
+    '  length: 103,\n' +
+    "  severity: 'ERROR',\n" +
+    "  code: '42P01',\n" +
+    '  detail: undefined,\n' +
+    '  hint: undefined,\n' +
+    "  position: '15',\n" +
+    '  internalPosition: undefined,\n' +
+    '  internalQuery: undefined,\n' +
+    '  where: undefined,\n' +
+    '  schema: undefined,\n' +
+    '  table: undefined,\n' +
+    '  column: undefined,\n' +
+    '  dataType: undefined,\n' +
+    '  constraint: undefined,\n' +
+    "  file: 'parse_relation.c',\n" +
+    "  line: '1452',\n" +
+    "  routine: 'parserOpenTable'\n" +
+    '}\n'
+}
+
+# exit=1 signal=
