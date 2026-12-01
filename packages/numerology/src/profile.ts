@@ -226,4 +226,8 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<MethodId, string>> = Object.fr
   [METHOD_IDS.PRACTICAL_ALPHANUMERIC_CHALDEAN]: 'Letters given Chaldean values and digits their face value, added and reduced.',
   [METHOD_IDS.PRACTICAL_ALPHANUMERIC_PYTHAGOREAN]: 'Letters given Pythagorean values and digits their face value, added and reduced.',
   [METHOD_IDS.SEPHARIAL_AGE_YEAR]: 'The selected year plus the age reached in it, with its digits added once.',
+  // NUM-05-I1: descriptions only (exhaustive typing). Not part of the profile or any UI.
+  [METHOD_IDS.SEPHARIAL_AGE_YEAR_TAROT_RANGE]: 'The selected year plus the age reached in it, reduced to 1-22 with a rule reconstructed from Sepharial (1911).',
+  [METHOD_IDS.SEPHARIAL_HEBRAIC_NAME_SUM]: 'Each letter given Sepharial’s unit value (1911, p. 30), added together, then reduced to 1-22.',
+  [METHOD_IDS.SEPHARIAL_HEBRAIC_REVERSE_WEIGHTED]: 'Each letter’s Sepharial value multiplied by its position from the end of its word; each word reduced, then combined.',
 });

@@ -20,6 +20,8 @@ import {
   calculateSepharialHebraicReverseWeighted,
   calculateSepharialAgeYear,
   calculateDigitStringSum,
+  METHOD_DESCRIPTIONS,
+  buildNumerologyProfile,
 } from '../packages/numerology/src';
 
 let allPassed = true;
@@ -251,6 +253,15 @@ check('deterministic and JSON round-trip', all.every((r, i) => JSON.stringify(r)
     if (sum.intermediate.letterTotal !== oracle || !eq(w.intermediate.components.map((c) => c.componentValue), wOracle) || w.reducedValue !== sig) ok = false;
   }
   check('property: 1000 random names match independent table/weighting oracles', ok);
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n== Compatibility with merged NUM-03-I1 ==');
+check('every new method id has a neutral description (exhaustive typing)', ['SEPHARIAL_AGE_YEAR_TAROT_RANGE', 'SEPHARIAL_HEBRAIC_NAME_SUM', 'SEPHARIAL_HEBRAIC_REVERSE_WEIGHTED'].every((k) => typeof METHOD_DESCRIPTIONS[(METHOD_IDS as Record<string, string>)[k] as keyof typeof METHOD_DESCRIPTIONS] === 'string'));
+check('descriptions carry no titles, meanings or fatalistic wording', !TAROT_TITLES.test([METHOD_IDS.SEPHARIAL_AGE_YEAR_TAROT_RANGE, METHOD_IDS.SEPHARIAL_HEBRAIC_NAME_SUM, METHOD_IDS.SEPHARIAL_HEBRAIC_REVERSE_WEIGHTED].map((id) => METHOD_DESCRIPTIONS[id]).join(' ')));
+{
+  const prof = buildNumerologyProfile({ birthDate: '1988-05-24', names: [{ label: 'BIRTH_NAME', name: 'John Smith' }], today: { year: 2026, month: 9, day: 14 } });
+  check('Kabala results are NOT exposed in the Numerology profile', !/SEPHARIAL/.test(JSON.stringify(prof)));
 }
 
 console.log(`\n${count} checks`);
