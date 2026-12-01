@@ -33,6 +33,28 @@ export class StaleAccountCompletionError extends Error {
   }
 }
 
+/**
+ * AURA-ANDROID-REL-04 R26 (39304 F1): the request was CANCELED BEFORE DISPATCH -- the operation it belonged to (its
+ * view, its interaction) ended while the request was still being prepared (Web Locks check, session preparation).
+ * Nothing was sent. Distinct from a dispatched request whose outcome is unknown (never "nothing changed" for those).
+ */
+export class DispatchCanceledError extends Error {
+  constructor() {
+    super('Not sent: the screen it belonged to was closed.');
+    this.name = 'DispatchCanceledError';
+  }
+}
+
+/** R26: options for boundFetch. */
+export interface BoundFetchOptions {
+  /**
+   * The operation's eligibility, checked SYNCHRONOUSLY immediately before the transport is invoked -- after the Web
+   * Locks check and every other asynchronous preparation, with no await in between (the account binding itself is
+   * re-checked at the same point by runActivityOperation). false -> DispatchCanceledError, nothing is sent.
+   */
+  eligible?: () => boolean;
+}
+
 export { captureAccountBinding };
 export type { AccountBinding };
 
@@ -46,11 +68,14 @@ function combine(a: AbortSignal, b?: AbortSignal | null): AbortSignal {
   return c.signal;
 }
 
-/** A write bound to `binding` (captured when the user acted). */
-export async function boundFetch(binding: AccountBinding, input: string, init: RequestInit = {}, fetchImpl: typeof fetch = (i, n) => fetch(i, n)): Promise<Response> {
+/** A request bound to `binding` (captured when the user acted). R26: `options.eligible` is the operation's dispatch guard. */
+export async function boundFetch(binding: AccountBinding, input: string, init: RequestInit = {}, fetchImpl: typeof fetch = (i, n) => fetch(i, n), options: BoundFetchOptions = {}): Promise<Response> {
   return runActivityOperation(async (lease) => {
     const headers = new Headers(init.headers ?? {});
     headers.set(EXPECTED_ACCOUNT_HEADER, lease.account);
+    // R26 (39304 F1): the final check. runActivityOperation re-checked the binding after its last await and invoked
+    // this synchronously; nothing below awaits before the transport call.
+    if (options.eligible && !options.eligible()) throw new DispatchCanceledError();
     const res = await fetchImpl(input, { ...init, headers, credentials: 'same-origin', signal: combine(lease.signal, init.signal) });
     if (!lease.isCurrent()) throw new StaleAccountCompletionError();
     return res;

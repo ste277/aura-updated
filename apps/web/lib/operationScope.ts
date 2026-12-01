@@ -134,17 +134,18 @@ export function useOperationHostFor(hostAlive: Liveness, position: () => unknown
 }
 
 /** A host collection refresh's result (PeopleView's loadGroups / loadMoments): it never rejects. */
-export type CollectionRefresh = 'ok' | 'failed' | 'suppressed';
+/** R26 (39304 F3): 'unavailable' = the server's feature-disabled answer (a refresh that could not complete). */
+export type CollectionRefresh = 'ok' | 'failed' | 'unavailable' | 'suppressed';
 
 /**
  * Asks the host to refresh its collection for an operation (with the operation's root scope) and reports a failed,
- * malformed or unreachable refresh through `onFailed` -- only while `scope` (the originating view's) is still live.
+ * malformed, unavailable (feature-disabled) or unreachable refresh through `onFailed` -- only while `scope` (the originating view's) is still live.
  * Never rejects (a throwing or rejecting callback counts as failed); never retries anything.
  */
 export function reconcileCollection(refresh: ((scope: OperationScope) => unknown) | undefined, scope: OperationScope, onFailed: () => void): void {
   let result: unknown;
   try { result = refresh?.(scope.root); } catch { result = 'failed'; }
   void Promise.resolve(result)
-    .then((r) => r === 'failed', () => true)
+    .then((r) => r === 'failed' || r === 'unavailable', () => true)
     .then((failed) => { if (failed && scope.isLive()) onFailed(); });
 }

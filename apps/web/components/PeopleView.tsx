@@ -9,57 +9,20 @@ import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptySt
 import { GroupDetailView, GroupForm, MyGroupsList, PersonGroupsSection } from './MyGroups';
 import { MomentDetail, MomentForm, MyMomentsList } from './MyMoments';
 import { momentRequestErrorMessage, type MomentDetailView, type MomentListView } from '../lib/myMomentsUi';
-import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
+import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, myGroupsCapabilityHeaderValue, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
 import { groupRequestErrorMessage, type GroupDetail, type GroupListItem } from '../lib/myGroupsUi';
 import { KeepInTouchSection } from './MyPeopleRhythms';
 import { BirthplaceField, BIRTHPLACE_CHOSEN_VALUE, type BirthplacePlace } from './BirthplaceField';
 import { ComingUpList, SpecialDaysSection, KIND_ICON, birthdayFromChartDate, formatSavedDay, occasionTitle, type OccasionRow, type UpcomingRow } from './MyPeopleOccasions';
 import { COMING_UP_DAYS, LIST_NEXT_OCCASION_DAYS, personNextOccasionLine, planHandoffForPerson, type PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
 import { isMyPeopleClientEffective, isMyPeoplePresentationEnabled, MY_PEOPLE_CAPABILITY_HEADER } from '../lib/myPeopleGate';
-import { boundFetch, StaleAccountCompletionError } from '../lib/accountBoundFetch';
-import { AccountUnavailableError, captureAccountBinding, ensureVerifiedAccount, getAccountEpoch, isBindingCurrent } from '../lib/accountSession';
+import { isBindingCurrent } from '../lib/accountSession';
+import { readFor } from '../lib/sessionRead';
 import { isGroupList, isMomentList } from '../lib/writeOutcomeContract';
 import { OperationHostContext, scopeFromBinding, useLiveness, useOperationHostFor, type AffectedList, type CollectionRefresh, type OperationScope } from '../lib/operationScope';
 import type { AccountBinding } from '../lib/accountBoundFetch';
 
-/**
- * AURA-ANDROID-REL-04 R24 (F1) / R25: a collection read that RECONCILES an earlier write is bound to that write's
- * operation (lib/operationScope.ts: the account and session epoch captured when it started, this screen, the
- * navigation position). It is not dispatched once the operation is no longer live (another account, a re-login to
- * the same account, a sign-out in progress, this screen unmounted, the user navigated away), it is sent with
- * boundFetch (never resolved to a new account through the global wrapper), and its answer is dropped if the operation
- * ended while it was in flight. null = suppressed.
- *
- * 39301: an ORDINARY read (no originating write) is bound the same way, to the session this view belongs to -- the
- * binding current when it starts, or, before this view's first verification, the first account verified in the same
- * account epoch (the dashboard is keyed on that epoch). Without it, a read waiting inside the global wrapper while the
- * account changed could still be SENT under the next session (its answer then reached only the unmounted view).
- */
-async function readFor(url: string, scope?: OperationScope): Promise<Response | null> {
-  if (!scope) {
-    const epoch = getAccountEpoch();
-    let binding: AccountBinding | null = null;
-    try { binding = captureAccountBinding(); } catch (e) {
-      if (e instanceof AccountUnavailableError && e.reason === 'unverified') {
-        await ensureVerifiedAccount();
-        if (getAccountEpoch() !== epoch) return null; // the account epoch moved on while verifying: this view is gone
-        try { binding = captureAccountBinding(); } catch { binding = null; }
-      }
-    }
-    // No verifiable account (signed out, a transition, the check failing): the read is sent exactly as before through
-    // the global wrapper, which itself refuses it while no account can be verified.
-    if (!binding) return fetch(url);
-    scope = scopeFromBinding(binding);
-  }
-  if (!scope.isLive()) return null;
-  try {
-    const res = await boundFetch(scope.binding, url);
-    return scope.isLive() ? res : null;
-  } catch (e) {
-    if (e instanceof StaleAccountCompletionError || e instanceof AccountUnavailableError || !scope.isLive()) return null;
-    throw e;
-  }
-}
+// R24 (F1) / R25 (39301) / R26 (39304): every read here is session-bound and dispatch-guarded -- lib/sessionRead.ts.
 
 export type RelationshipType = 'PARTNER' | 'SPOUSE' | 'FAMILY' | 'FRIEND' | 'OTHER' | 'PARENT' | 'CHILD' | 'SIBLING';
 
@@ -198,6 +161,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // AURA-MG-03: Moments (loaded only once My Groups is effective).
   const [moments, setMoments] = useState<MomentListView[] | null>(null);
   const [momentsError, setMomentsError] = useState('');
+  /** R26 (39304 F3): Moments answered the feature-disabled 404 (distinct from failed, empty and loaded). */
+  const [momentsUnavailable, setMomentsUnavailable] = useState(false);
 
   /** R25: a collection load never rejects. With a scope (a reconciliation after a write) it reports 'failed' for a
    * failed, malformed or unreachable answer -- the detail view shows the couldn't-refresh warning -- and 'suppressed'
@@ -211,7 +176,10 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
    * it; an abandoned or suppressed load restores what was there (a stuck `loading` becomes `unloaded`), so nothing shows
    * "Loading..." without a live request. A list that becomes active while `unloaded` starts its own load.
    */
-  type ListStatus = 'unloaded' | 'loading' | 'loaded' | 'failed';
+  type ListStatus = 'unloaded' | 'loading' | 'loaded' | 'failed' | 'unavailable';
+  /** R26 (39304 F3): the server's ACTUAL feature-disabled answer (lib/myGroupsRoutes notFoundWhileDisabled): a 404 that
+   * carries `x-aura-my-groups: disabled`. Any other 404 is a load failure -- never empty or successful data. */
+  const isDisabledAnswer = (res: Response) => res.status === 404 && res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) === myGroupsCapabilityHeaderValue(false);
   const listStatusRef = useRef<Record<AffectedList, ListStatus>>({ GROUPS: 'unloaded', MOMENTS: 'unloaded' });
   const [listStatus, setListStatusState] = useState(listStatusRef.current);
   const setListStatus = (list: AffectedList, st: ListStatus) => {
@@ -223,7 +191,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     const before = listStatusRef.current[list];
     setListStatus(list, 'loading');
     return (r: CollectionRefresh): CollectionRefresh => {
-      if (gen === latest()) setListStatus(list, r === 'ok' ? 'loaded' : r === 'failed' ? 'failed' : before === 'loading' ? 'unloaded' : before);
+      if (gen === latest()) setListStatus(list, r === 'ok' ? 'loaded' : r === 'failed' ? 'failed' : r === 'unavailable' ? 'unavailable' : before === 'loading' ? 'unloaded' : before);
       return r;
     };
   };
@@ -234,9 +202,12 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     if (stale()) return done('suppressed');
     setMomentsError('');
     try {
-      const res = await readFor('/api/moments', scope);
+      // R26: dispatch-guarded -- not sent once this load is no longer the latest or PeopleView unmounted.
+      const res = await readFor('/api/moments', scope, () => gen === loadGen.current.moments, hostAlive);
       if (res === null || stale()) return done('suppressed'); // R24: the originating operation is no longer valid
-      if (res.status === 404) { setMoments(null); return done('ok'); }
+      // R26 (F3): switched off on the server -> UNAVAILABLE (shown as such; never "Loading..." without a request). As a
+      // reconciliation it is a refresh that could not complete (the detail keeps its warning).
+      if (isDisabledAnswer(res)) { setMoments(null); setMomentsUnavailable(true); return done('unavailable'); }
       if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return done('failed'); }
       let list: unknown;
       try { list = await res.json(); } catch { list = undefined; }
@@ -244,6 +215,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       // AUTH #407's collection contract: a malformed / unreadable list is a load failure (generic text, never "offline").
       if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return done('failed'); }
       setMoments(list as MomentListView[]);
+      setMomentsUnavailable(false);
       return done('ok');
     } catch {
       if (stale()) return done('suppressed');
@@ -259,10 +231,12 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     if (stale()) return done('suppressed');
     setGroupsError('');
     try {
-      const res = await readFor('/api/groups', scope);
+      // R26: dispatch-guarded -- not sent once this load is no longer the latest or PeopleView unmounted.
+      const res = await readFor('/api/groups', scope, () => gen === loadGen.current.groups, hostAlive);
       if (res === null || stale()) return done('suppressed'); // R24: the originating operation is no longer valid
-      // 404 = switched off on the server: hide Groups entirely.
-      if (res.status === 404) { groupsEffectiveRef.current = false; setGroupsEffective(false); setListTab('PEOPLE'); return done('ok'); }
+      // The ACTUAL disabled answer = switched off on the server: hide Groups entirely (R26 F3: UNAVAILABLE -- as a
+      // reconciliation, a refresh that could not complete). Any other 404 falls through to a load failure.
+      if (isDisabledAnswer(res)) { groupsEffectiveRef.current = false; setGroupsEffective(false); setListTab('PEOPLE'); return done('unavailable'); }
       // Any other failure came from the ENABLED path (a disabled server answers
       // 404 before anything else), so keep Groups visible with a retry.
       if (!res.ok) { groupsEffectiveRef.current = true; setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return done('failed'); }
@@ -290,7 +264,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     const gone = () => gen !== loadGen.current.people; // abandoned (a newer load, or the mount effect cleaned up)
     setError('');
     try {
-      const res = await readFor('/api/people'); // 39301: bound to this view's session
+      const res = await readFor('/api/people', undefined, () => !gone(), hostAlive); // 39301 / R26: session-bound, dispatch-guarded
       if (res === null || gone()) return;
       if (!res.ok) throw new Error('Unable to load people.');
       const effective = effectiveFromResponse(res);
@@ -300,7 +274,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       if (gone()) return;
       setPeople(list);
       if (effective) {
-        const up = await readFor(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
+        const up = await readFor(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`, undefined, () => !gone(), hostAlive).catch(() => null);
         const upcomingRows = up && up.ok ? await up.json() : [];
         if (gone()) return;
         setUpcoming(upcomingRows);
@@ -425,6 +399,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <MyMomentsList
           moments={moments}
           error={momentsError}
+          unavailable={momentsUnavailable}
           canCreate={(people?.length ?? 0) > 0}
           onNew={() => navigate({ kind: 'MOMENT_ADD' })}
           onOpen={(id) => navigate({ kind: 'MOMENT_DETAIL', momentId: id })}
@@ -652,8 +627,10 @@ function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson, onOpenGro
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/people/${personId}`)
+    // R26 (39304 F2): bound to this view's session and this effect run (lib/sessionRead.ts; dispatch-guarded).
+    readFor(`/api/people/${personId}`, undefined, () => !cancelled)
       .then(async (res) => {
+        if (res === null) return undefined; // not sent / the session changed: nothing to show
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Unable to load this person.');
         if (!cancelled) {
           setEffective(effectiveFromResponse(res));
@@ -661,8 +638,8 @@ function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson, onOpenGro
         }
         return res.json();
       })
-      .then((data: SavedPersonDetail) => {
-        if (!cancelled) setPerson(data);
+      .then((data: SavedPersonDetail | undefined) => {
+        if (!cancelled && data !== undefined) setPerson(data);
       })
       .catch((err: Error) => {
         if (!cancelled) setError(err.message);
@@ -1046,13 +1023,17 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
 
   useEffect(() => {
     if (mode !== 'EDIT' || !personId) return;
-    fetch(`/api/people/${personId}`)
+    let cancelled = false;
+    // R26 (39304 F2): bound to this view's session and this effect run (lib/sessionRead.ts; dispatch-guarded).
+    readFor(`/api/people/${personId}`, undefined, () => !cancelled)
       .then(async (res) => {
+        if (res === null || cancelled) return undefined; // not sent / the session changed / this run ended
         if (!res.ok) throw new Error('Unable to load this person.');
         setDetailEffective(effectiveFromResponse(res));
         return res.json();
       })
-      .then((data: SavedPersonDetail) => {
+      .then((data: SavedPersonDetail | undefined) => {
+        if (cancelled || data === undefined) return;
         const snapshot: OriginalPerson = {
           name: data.name,
           relationshipType: data.relationshipType,
@@ -1078,7 +1059,8 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
         setBirthCity(hasSavedLocation(snapshot) ? SAVED_LOCATION : NO_CITY);
         setLoaded(true);
       })
-      .catch((err: Error) => setError(err.message));
+      .catch((err: Error) => { if (!cancelled) setError(err.message); });
+    return () => { cancelled = true; };
   }, [mode, personId]);
 
   const combinedCities: CityOption[] = useMemo(
