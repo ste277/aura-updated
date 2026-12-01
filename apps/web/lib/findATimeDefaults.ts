@@ -91,15 +91,18 @@ export function describeTodayOnlySearch(input: {
   preference: TimePreference;
   /** The resolved catalog activity's own time of day, if it has one. */
   activityDefault?: TimePreference;
+  /** True when the user picked `preference` on a tile. */
+  explicit?: boolean;
   todayOnly: boolean;
   minuteOfDay: number;
   durationMinutes: number;
 }): TodayOnlySearchDescription {
-  const { preference, activityDefault, todayOnly, minuteOfDay, durationMinutes } = input;
+  const { preference, activityDefault, explicit, todayOnly, minuteOfDay, durationMinutes } = input;
   if (!todayOnly) return { noTimeLeftToday: false, preferenceWindowPassedToday: false };
   const noTimeLeftToday = !preferenceHasTimeLeftToday('ANYTIME', minuteOfDay, durationMinutes);
-  // Mirrors timingSearch.ts runFind: an ANY request takes the activity's own window.
-  const setByActivity = preference === 'ANYTIME' && Boolean(activityDefault);
+  // Mirrors timingSearch.ts runFind: an ANY request takes the activity's own
+  // window, and an automatic (non-explicit) preference IS that window.
+  const setByActivity = Boolean(activityDefault) && (!explicit || preference === 'ANYTIME');
   const effective = setByActivity ? (activityDefault as TimePreference) : preference;
   const passed = !noTimeLeftToday && effective !== 'ANYTIME' && !preferenceHasTimeLeftToday(effective, minuteOfDay, durationMinutes);
   return {

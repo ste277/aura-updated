@@ -1421,7 +1421,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     const searchTimePreference = timePreferenceChosenRef.current ? timePreference : resolveTimePreference(suggestedTimePreferenceRef.current);
     if (searchTimePreference !== timePreference) setTimePreference(searchTimePreference);
     const searchClock = findATimeClock(new Date(), clockTimezone);
-    setLastFindTimeOfDay(describeTodayOnlySearch({ preference: searchTimePreference, activityDefault: activityTimeOfDay, todayOnly: searchIsTodayOnly(horizon, searchClock.today, customStartDate, customEndDate), minuteOfDay: searchClock.minuteOfDay, durationMinutes }));
+    setLastFindTimeOfDay(describeTodayOnlySearch({ preference: searchTimePreference, activityDefault: activityTimeOfDay, explicit: timePreferenceChosenRef.current, todayOnly: searchIsTodayOnly(horizon, searchClock.today, customStartDate, customEndDate), minuteOfDay: searchClock.minuteOfDay, durationMinutes }));
     try {
       const selection = resolveCurrentActivitySelection();
       // Product Structure V2 (brief section 12): a person is selected AND

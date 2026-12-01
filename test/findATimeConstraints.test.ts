@@ -394,7 +394,13 @@ check('overlapPolicy unknown/garbage -> null (400)', parseOverlapPolicy('reject'
   check('UX-P0 activity default is shown as-is today and future (never hidden behind Anytime)', resolveAutomaticTimePreference({ suggestion: 'ANYTIME', activityDefault: 'EVENING', todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 }) === 'EVENING' && resolveAutomaticTimePreference({ suggestion: 'ANYTIME', activityDefault: 'EVENING', todayOnly: false, minuteOfDay: at(22, 0), durationMinutes: 60 }) === 'EVENING');
   const dinnerLate = describeTodayOnlySearch({ preference: 'ANYTIME', activityDefault: 'EVENING', todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
   check('UX-P0 Anytime + activity Evening at 22:00 -> activity window passed', dinnerLate.preferenceWindowPassedToday && dinnerLate.activityWindowPassed === 'EVENING' && !dinnerLate.noTimeLeftToday);
-  const dinnerExplicitNight = describeTodayOnlySearch({ preference: 'NIGHT', activityDefault: 'EVENING', todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  const dinnerAuto = describeTodayOnlySearch({ preference: 'EVENING', activityDefault: 'EVENING', explicit: false, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 automatic Evening from the activity at 22:00 -> activity window passed (not "choose Anytime")', dinnerAuto.activityWindowPassed === 'EVENING');
+  const dinnerExplicitEvening = describeTodayOnlySearch({ preference: 'EVENING', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 explicit Evening at 22:00 -> the user\'s own window passed', dinnerExplicitEvening.preferenceWindowPassedToday && dinnerExplicitEvening.activityWindowPassed === undefined);
+  const dinnerExplicitAnytime = describeTodayOnlySearch({ preference: 'ANYTIME', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 explicit Anytime + activity Evening at 22:00 -> activity window passed (engine applies Evening)', dinnerExplicitAnytime.activityWindowPassed === 'EVENING');
+  const dinnerExplicitNight = describeTodayOnlySearch({ preference: 'NIGHT', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
   check('UX-P0 explicit Night wins over the activity default (engine rule)', !dinnerExplicitNight.preferenceWindowPassedToday && dinnerExplicitNight.activityWindowPassed === undefined);
   const dinnerCopy = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 0 }, ...dinnerLate }) ?? '';
   check('UX-P0 copy: activity window passed names it and suggests Tomorrow', /plans this activity for the evening/.test(dinnerCopy) && /Tomorrow/.test(dinnerCopy) && !/availability/.test(dinnerCopy));
