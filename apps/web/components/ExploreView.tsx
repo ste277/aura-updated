@@ -47,9 +47,14 @@ interface ExploreViewProps {
    * Palmistry content ship none of its text. Card renders only when both
    * this and onOpenPalmistry are present. */
   palmistryCard?: { kicker: string; actionLabel: string; description: string; footer: string } | null;
+  /** AURA-NUM-03-I1 -- opens the calculation-only Numerology profile. Card
+   * renders only when both this and numerologyCard are present; page.tsx
+   * passes undefined while the launch gate is closed (isNumerologyAvailable). */
+  onOpenNumerology?: () => void;
+  numerologyCard?: { kicker: string; actionLabel: string; description: string; footer: string } | null;
 }
 
-export function ExploreView({ timezone, onOpenPanchang, onOpenMuhurtham, onOpenMuhurthamWithActivity, onOpenForwardPlanner, onOpenPalmistry, palmistryCard }: ExploreViewProps) {
+export function ExploreView({ timezone, onOpenPanchang, onOpenMuhurtham, onOpenMuhurthamWithActivity, onOpenForwardPlanner, onOpenPalmistry, palmistryCard, onOpenNumerology, numerologyCard }: ExploreViewProps) {
   const todayLabel = new Date().toLocaleDateString('en-US', { timeZone: timezone, month: 'short', day: 'numeric', year: 'numeric' });
 
   // Reuses the SAME occasion list Muhurtham Finder's own dropdown is built
@@ -109,6 +114,19 @@ export function ExploreView({ timezone, onOpenPanchang, onOpenMuhurtham, onOpenM
           footerIcon="📜"
           footer={palmistryCard.footer}
           onClick={onOpenPalmistry}
+        />
+      )}
+
+      {onOpenNumerology && numerologyCard && (
+        <ExploreFeatureCard
+          kicker={numerologyCard.kicker}
+          actionLabel={numerologyCard.actionLabel}
+          description={numerologyCard.description}
+          icon="🔢"
+          accent={theme.colors.purple}
+          footerIcon="🧮"
+          footer={numerologyCard.footer}
+          onClick={onOpenNumerology}
         />
       )}
 

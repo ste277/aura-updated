@@ -21,6 +21,10 @@ jobs:
         run: npx ts-node test/ephemeris.test.ts
       - name: Run NUM-02 numerology core test
         run: npx ts-node test/num02NumerologyCore.test.ts
+      - name: Run NUM-03-I1 numerology profile test
+        run: npx ts-node test/num03I1Profile.test.ts
+      - name: Run NUM-05-I1 Sepharial Kabala calculation test
+        run: npx ts-node test/num05I1SepharialKabala.test.ts
       - name: Run PA-3B solar windows timezone fix test
         run: npx ts-node test/pa3bSolarWindowsTimezoneFix.test.ts
       - name: Run PA-3C-C1A typed solar errors test
@@ -281,6 +285,8 @@ jobs:
         run: npx ts-node test/palm01I1Content.test.ts
       - name: Run Palmistry Explore + guide component test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/palm01I1ExploreJsdom.test.ts
+      - name: Run NUM-03-I1 numerology view component test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/num03I1NumerologyJsdom.test.ts
       # AURA-PALM-01-P4 -- runs the real apps/web/scripts/vercel-build.sh (what
       # Vercel executes for Preview and Production) in an isolated temp tree
       # with fake next/npx, proving the Palmistry bundle scanner runs after
