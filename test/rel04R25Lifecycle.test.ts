@@ -22,8 +22,13 @@
  *       list, or of its own) loads on its first visit and recovers through Try again; no duplicates while a load is
  *       pending; loaded empty lists are not reloaded; StrictMode; unmount and account switch during recovery.
  *       (Reproduced on the earlier R25 head 7b8dd260 by the 40720 reviewer probe: probes-40720/on-7b8dd260.log.)
+ *   L11 R26 (39304 F3): the ACTUAL feature-disabled answer (404 + x-aura-my-groups: disabled) vs an arbitrary 404:
+ *       Moments disabled -> shown as unavailable (never "Loading..." without a request); an arbitrary 404 -> a load
+ *       failure with Try again (Moments) / Groups kept visible with its error -- never empty or successful data; as a
+ *       reconciliation after an unconfirmed delete, the disabled answer keeps UNCONFIRMED and the couldn't-refresh warning
  *   L9  StrictMode PeopleView mount (= AUTH L6 / L7): the replay abandons the first initial load -- it never cascades
- *       (one dependent load each) and, answering LAST, is never applied
+ *       (one dependent load each) and, answering LAST, is never applied. R26 (39304 F1): stronger -- the abandoned load
+ *       is canceled before dispatch, so exactly one GET /api/people is sent
  *   L3  React StrictMode: Groups and Moments detail load normally (in PeopleView, after a save, directly, and after an
  *       unmount / remount); an originating binding that is STALE (another account, a same-account re-login) reads
  *       nothing -- it never falls back to the current account, also not on the effect replay
@@ -105,7 +110,7 @@ let nfcWrites = false;
 const DECOMPOSED = 'Cafe\u0301 night'; // "Café night", not NFC
 let holdWrite: Promise<void> | null = null;
 let wroteOnce = false;
-let failGets: Record<string, number> = {}; let holdGets: Record<string, Promise<void> | undefined> = {}; let emptyLists = false;
+let failGets: Record<string, number> = {}; let answer404: Record<string, 'disabled' | 'plain' | undefined> = {}; let holdGets: Record<string, Promise<void> | undefined> = {}; let emptyLists = false;
 let holdFirstPeople: { gate: Promise<void>; name: string } | null = null; let peopleCalls = 0;
 const stub = async (input: any, init: any = {}) => {
   const url = typeof input === 'string' ? input : input.url;
@@ -119,6 +124,11 @@ const stub = async (input: any, init: any = {}) => {
     if (holdGets[p]) { const g = holdGets[p]; delete holdGets[p]; await g; }
     if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
     if (failGets[p] > 0) { failGets[p]--; return json({ error: 'boom' }, 500); }
+    if (answer404[p] && (p === '/api/groups' || p === '/api/moments')) { // R26 L11
+      const kind404 = answer404[p];
+      if (kind404 === 'disabled') return new Response(JSON.stringify({ error: 'Not found.' }), { status: 404, headers: { 'content-type': 'application/json', 'x-aura-my-people': 'enabled', 'x-aura-my-groups': 'disabled' } });
+      return new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'content-type': 'application/json' } });
+    }
     if (emptyLists && (p === '/api/groups' || p === '/api/moments')) return json([]);
     if (wroteOnce && collectionMode !== 'ok' && (p === '/api/groups' || p === '/api/moments')) {
       if (collectionMode === 'network') throw new TypeError('Failed to fetch');
@@ -169,7 +179,7 @@ const strict = (el: unknown) => React.createElement(React.StrictMode, null, el a
 
 async function fresh() {
   acct.__resetAccountSessionForTests('tab-' + Math.random().toString(36).slice(2));
-  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; holdFirstPeople = null; peopleCalls = 0; failGets = {}; holdGets = {}; emptyLists = false; writeMode = 'confirmed'; collectionMode = 'ok'; nfcWrites = false; unhandled.length = 0;
+  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; holdFirstPeople = null; peopleCalls = 0; failGets = {}; holdGets = {}; emptyLists = false; answer404 = {}; writeMode = 'confirmed'; collectionMode = 'ok'; nfcWrites = false; unhandled.length = 0;
   (window as any).fetch = stub; (globalThis as any).fetch = stub;
   WRAP.__resetAccountBoundFetchForTests();
   WRAP.installAccountBoundFetch();
@@ -321,7 +331,7 @@ async function l9(impl: Impl, abandonedLast: boolean) {
   const liveShown = /Alice A/.test(root.textContent ?? '');
   release();
   await settle();
-  const out = { abandonedLast, counts, liveShown, abandonedShown: /Abandoned Answer/.test(root.textContent ?? ''), stillLive: /Alice A/.test(root.textContent ?? '') };
+  const out = { abandonedLast, counts, peopleSent: count('/api/people'), peopleCallsAtServer: peopleCalls, liveShown, abandonedShown: /Abandoned Answer/.test(root.textContent ?? ''), stillLive: /Alice A/.test(root.textContent ?? '') };
   await h.unmount().catch(() => undefined);
   return out;
 }
@@ -392,6 +402,33 @@ async function l10(impl: Impl, kind: 'groups-recovers' | 'groups-retries-fail' |
     out.groupsTabShowsA = /A group/.test(root.textContent ?? '');
     out.groupsTabShowsB = /B group/.test(root.textContent ?? '');
     out.stuckLoading = /Loading…/.test(root.textContent ?? '');
+  }
+  out.unhandled = [...unhandled];
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+
+// ---------------------------------------------------------------- L11 (R26 F3): disabled vs arbitrary 404
+async function l11(impl: Impl, list: 'groups' | 'moments', kind404: 'disabled' | 'plain', during: 'initial' | 'reconciliation') {
+  await fresh();
+  const path = list === 'groups' ? '/api/groups' : '/api/moments';
+  if (during === 'initial') answer404[path] = kind404;
+  const { h, root } = await openPeople(impl);
+  let out: any = { list, kind404, during };
+  if (during === 'initial') {
+    const t = Array.from(root.querySelectorAll('[role="tab"]')).find((x) => x.textContent?.trim() === (list === 'groups' ? 'Groups' : 'Moments')) as HTMLElement | undefined;
+    out.tabShown = !!t;
+    if (t) { await click(t); await settle(); }
+    const text = root.textContent ?? '';
+    out.loading = /Loading…/.test(text); out.unavailable = /aren't available right now/.test(text); out.tryAgain = !!btn(root, /^Try again$/); out.error = alerts(root);
+    out.emptyState = /Plan something together|Group the people you spend time with/.test(text);
+  } else {
+    if (list === 'groups') await openGroup(root); else await openMoment(root);
+    answer404[path] = kind404; writeMode = 'lost';
+    await click(btn(root, list === 'groups' ? /^Delete group/ : /^Delete Moment/)!);
+    await click(btn(root, list === 'groups' ? /^Yes, delete group$/ : /^Yes, delete Moment$/)!);
+    await settle();
+    out.alerts = alerts(root); out.view = screen(root);
   }
   out.unhandled = [...unhandled];
   await h.unmount().catch(() => undefined);
@@ -497,6 +534,7 @@ async function main() {
     r.l7.push(await l7(I));
     r.l8 = await l8Initial(I);
     r.l9 = [await l9(I, false), await l9(I, true)];
+    r.l11 = [await l11(I, 'moments', 'disabled', 'initial'), await l11(I, 'moments', 'plain', 'initial'), await l11(I, 'groups', 'disabled', 'initial'), await l11(I, 'groups', 'plain', 'initial'), await l11(I, 'groups', 'disabled', 'reconciliation'), await l11(I, 'moments', 'disabled', 'reconciliation')];
     r.l10 = name === 'CUR' ? [] : null;
     if (name === 'CUR') for (const k of ['groups-recovers', 'groups-retries-fail', 'moments-recovers', 'pending-tabs', 'empty', 'strict', 'unmount', 'switch'] as const) r.l10.push(await l10(I, k));
     for (const k of ['groups', 'moments'] as const) r.l3p.push(await l3InPeople(I, k));
@@ -534,7 +572,16 @@ async function main() {
 
   // L9 (StrictMode initial load)
   check('L9 reproduces on e9d65bda: under StrictMode the replayed initial load cascades twice, and an abandoned first answer arriving LAST is applied', OLD.l9[0].counts.groups === 2 && OLD.l9[1].abandonedShown, OLD.l9);
-  check('L9 closed (= AUTH L6 / L7): under StrictMode the abandoned first initial load never cascades (upcoming, Groups and Moments loaded once each) and, answering LAST, is never applied', CUR.l9[0].counts.upcoming === 1 && CUR.l9[0].counts.groups === 1 && CUR.l9[0].counts.moments === 1 && CUR.l9[1].liveShown && !CUR.l9[1].abandonedShown && CUR.l9[1].stillLive, CUR.l9);
+  check('L9 closed (= AUTH L6 / L7; R26 39304 F1): under StrictMode the abandoned first initial load is CANCELED BEFORE DISPATCH (its effect run ended while it awaited the dispatch checks) -- exactly one GET /api/people is sent, its dependents (upcoming, Groups, Moments) load once each; holding that single (live) request, its answer is the one applied', CUR.l9[0].peopleSent === 1 && CUR.l9[0].counts.upcoming === 1 && CUR.l9[0].counts.groups === 1 && CUR.l9[0].counts.moments === 1 && CUR.l9[1].peopleSent === 1 && CUR.l9[1].abandonedShown, CUR.l9);
+
+  // L11 (R26 F3)
+  const [md, mp, gd, gp, rg, rm] = CUR.l11, [omd, omp, , ogp, org, orm] = OLD.l11;
+  console.log('L11 ' + JSON.stringify({ CUR: CUR.l11, OLD: OLD.l11 }));
+  check('L11 reproduces on e9d65bda: a Moments 404 (disabled or not) leaves the tab on "Loading..." with no request; an arbitrary Groups 404 hides Groups as if switched off; a disabled refresh after an unconfirmed delete shows no couldn\'t-refresh warning', omd.loading && omp.loading && !ogp.tabShown && !org.alerts.includes(REFRESH_FAILED) && !orm.alerts.includes(REFRESH_FAILED), OLD.l11);
+  check('L11 closed: Moments disabled (404 + x-aura-my-groups: disabled) is shown as UNAVAILABLE -- not loading, not empty, not an error', md.tabShown && md.unavailable && !md.loading && !md.emptyState && md.error.length === 0, md);
+  check('L11 closed: an ARBITRARY 404 is a load failure, never empty / successful data -- Moments shows its error and Try again; Groups stays visible with its error and Try again', mp.tabShown && !mp.loading && !mp.unavailable && !mp.emptyState && mp.tryAgain && mp.error.length > 0 && gp.tabShown && gp.tryAgain && gp.error.length > 0 && !gp.emptyState, { mp, gp });
+  check('L11: Groups disabled keeps the switched-off design (Groups and Moments tabs hidden)', !gd.tabShown, gd);
+  check('L11 closed: as a reconciliation after an unconfirmed delete, the disabled answer is a refresh that could not complete -- UNCONFIRMED and the couldn\'t-refresh warning both shown, the detail kept, no unhandled rejection', [rg, rm].every((o: any) => o.alerts.includes(UNCONFIRMED) && o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.unhandled.length === 0), { rg, rm });
 
   // L10 (40721)
   const L10 = (k: string) => CUR.l10.find((o: any) => o.kind === k);

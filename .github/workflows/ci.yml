@@ -1164,6 +1164,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R25AccountSwitchDashboard.test.ts
+      - name: Run REL-04 R26 dispatch guard test (boundFetch re-checks the operation's eligibility synchronously right before the transport call, after the Web Locks wait; canceled-before-dispatch vs dispatched; negative control on 98e2d459)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R26DispatchGuard.test.ts
       - name: Run REL-04 R3-head (b323d2a) reproduction test
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
