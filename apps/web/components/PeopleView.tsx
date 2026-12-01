@@ -119,6 +119,7 @@ type ViewMode =
   | { kind: 'MOMENT_DETAIL'; momentId: string }
   | { kind: 'MOMENT_EDIT'; moment: MomentDetailView };
 type ListTab = 'PEOPLE' | 'GROUPS' | 'MOMENTS';
+type ListLoadStatus = 'unloaded' | 'loading' | 'loaded' | 'failed';
 
 export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
@@ -150,28 +151,44 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // or overtaken load never writes state. Collections are validated (lib/writeOutcomeContract.ts):
   // a malformed one is a load failure, never a render. No load ever rejects (callers do not await).
   const loads = useRef({ people: 0, groups: 0, moments: 0 });
+  // 40721: each collection's load state -- never loaded ('unloaded'), 'loading' (a live, latest request),
+  // 'loaded' (incl. an empty list), 'failed' (error + Try again); "out of date" is staleLists (40717).
+  // The ref decides synchronously (no duplicate requests); the state re-renders and re-runs activation.
+  const listStatusRef = useRef<Record<'GROUPS' | 'MOMENTS', ListLoadStatus>>({ GROUPS: 'unloaded', MOMENTS: 'unloaded' });
+  const [listStatus, setListStatus] = useSessionState(listStatusRef.current);
+  const setStatus = (list: 'GROUPS' | 'MOMENTS', status: ListLoadStatus) => {
+    listStatusRef.current = { ...listStatusRef.current, [list]: status };
+    setListStatus(listStatusRef.current);
+  };
   const loadMoments = async () => {
     const n = ++loads.current.moments;
     const current = () => n === loads.current.moments;
+    setStatus('MOMENTS', 'loading');
     setMomentsError('');
-    try {
-      const res = await apiFetch('/api/moments');
-      if (!current()) return;
-      if (res.status === 404) { setMoments(null); return; }
-      if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return; }
-      let list: unknown;
+    const ok = await (async (): Promise<boolean> => {
       try {
-        list = await res.json();
+        const res = await apiFetch('/api/moments');
+        if (!current()) return false;
+        // Switched off on the server: a load failure, never an endless "Loading…".
+        if (res.status === 404) { setMoments(null); setMomentsError(momentRequestErrorMessage(500, null, 'load')); return false; }
+        if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return false; }
+        let list: unknown;
+        try {
+          list = await res.json();
+        } catch {
+          list = undefined;
+        }
+        if (!current()) return false;
+        // A malformed or unreadable collection is a load failure (not "offline"), never a render.
+        if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return false; }
+        setMoments(list as MomentListView[]);
+        return true;
       } catch {
-        list = undefined;
+        if (current()) setMomentsError(momentRequestErrorMessage(null, null, 'load'));
+        return false;
       }
-      if (!current()) return;
-      // A malformed or unreadable collection is a load failure (not "offline"), never a render.
-      if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return; }
-      setMoments(list as MomentListView[]);
-    } catch {
-      if (current()) setMomentsError(momentRequestErrorMessage(null, null, 'load'));
-    }
+    })();
+    if (current()) setStatus('MOMENTS', ok ? 'loaded' : 'failed');
   };
 
   /**
@@ -182,6 +199,12 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const loadGroups = async (): Promise<boolean> => {
     const n = ++loads.current.groups;
     const current = () => n === loads.current.groups;
+    setStatus('GROUPS', 'loading');
+    const ok = await fetchGroups(current);
+    if (current()) setStatus('GROUPS', ok ? 'loaded' : 'failed');
+    return ok && current();
+  };
+  const fetchGroups = async (current: () => boolean): Promise<boolean> => {
     setGroupsError('');
     try {
       let res: Response;
@@ -231,7 +254,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         const upcomingRows = up && up.ok ? await up.json().catch(() => []) : [];
         if (!current()) return;
         setUpcoming(upcomingRows);
-        if (isMyGroupsPresentationEnabled() && (await loadGroups()) && current()) await loadMoments(); // initial load only: Moments once Groups is effective
+        if (isMyGroupsPresentationEnabled() && (await loadGroups()) && current()) await ensureMoments(); // initial load only: Moments once Groups is effective
       } else {
         setUpcoming([]);
         setGroupsEffective(false);
@@ -250,6 +273,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       loads.current.people++;
       loads.current.groups++;
       loads.current.moments++;
+      // 40721: an abandoned load is no longer in flight -- never a 'loading' without a live request.
+      for (const list of ['GROUPS', 'MOMENTS'] as const) if (listStatusRef.current[list] === 'loading') setStatus(list, 'unloaded');
     };
   }, []);
 
@@ -273,12 +298,24 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     if (activeListRef.current === list) void (list === 'MOMENTS' ? loadMoments() : loadGroups());
     else setStaleLists((s) => (s[list] ? s : { ...s, [list]: true }));
   };
+  // Activation (40717 + 40721): a list that becomes active loads ONLY itself, at most once:
+  //   loading -> nothing (no duplicate on tab changes / replay); out of date -> one fresh load;
+  //   never loaded -> its first visit starts its own load; failed -> error + Try again; loaded -> nothing.
   useEffect(() => {
     if (activeList !== 'GROUPS' && activeList !== 'MOMENTS') return;
-    if (!staleLists[activeList]) return;
-    setStaleLists((s) => ({ ...s, [activeList]: false }));
-    void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
-  }, [activeList, staleLists]);
+    const status = listStatusRef.current[activeList];
+    if (status === 'loading') return;
+    if (staleLists[activeList]) {
+      setStaleLists((s) => ({ ...s, [activeList]: false }));
+      void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
+      return;
+    }
+    if (status === 'unloaded') void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
+  }, [activeList, staleLists, listStatus]);
+  /** Initial path only: load Moments unless it is already loading / loaded (e.g. the user opened it first). */
+  const ensureMoments = async () => {
+    if (listStatusRef.current.MOMENTS === 'unloaded') await loadMoments();
+  };
   const refreshMoments = () => refreshAfterWrite('MOMENTS');
   const refreshGroups = () => refreshAfterWrite('GROUPS');
 

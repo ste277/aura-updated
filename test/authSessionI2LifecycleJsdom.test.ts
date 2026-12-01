@@ -16,6 +16,10 @@
  *   40719  each list loads ONLY itself: a Groups refresh never requests the (inactive) Moments list and
  *          vice versa -- after a write onto the active list, on return to a stale list, and on Try again;
  *          the initial load still loads both once. Moments previews: exactly min(3, participantCount).
+ *   40721  initial-load recovery: per-list never-loaded / loading / loaded / empty / failed / out-of-date;
+ *          a never-loaded list loads itself on first visit; no endless "Loading..." without a live
+ *          request; no duplicates on tab changes or StrictMode; Try again loads only its own list
+ *          (R1-R8, exact request counts and visible states)
  *   L8     malformed collection refresh (Moments / Groups lists, incl. non-NFC text): a load failure,
  *          never a render crash
  *   L9     unreadable / session-fenced collection bodies: handled, never an unhandled rejection
@@ -335,6 +339,126 @@ async function main() {
     await press(c, /Try again/);
     check(since(log, mark).join(',') === 'GET /api/groups', '40719: Groups Try again requests only Groups', since(log, mark));
     check(/Family/.test(c.textContent ?? ''), '40719: Groups list shown after retry');
+  });
+
+  // ---------------- 40721 initial-load recovery ----------------
+  const gets = (log: string[], from: number) => since(log, from).filter((l) => l.startsWith('GET '));
+  const text = (c: HTMLElement) => c.textContent ?? '';
+  const seq = (...answers: Array<() => Response>) => { let i = 0; return () => answers[Math.min(i++, answers.length - 1)](); };
+  const groupsOk = () => reply(200, [GROUP_ITEM], { 'x-aura-my-groups': 'enabled' });
+  const groupsFail = () => reply(500, { error: 'boom' });
+  const momentsOk = () => reply(200, [MOMENT_ITEM]);
+  const momentsFail = () => reply(500, { error: 'boom' });
+
+  await scenario('R1 initial Groups failure -> Groups retry -> first Moments visit', { groupsList: seq(groupsFail, groupsOk) }, async ({ c, log }) => {
+    check(log.filter((l) => l === 'GET /api/moments').length === 0, 'R1: no Moments request while Groups failed');
+    await press(c, /^Groups$/);
+    check(/Could not load your groups/.test(text(c)) && !!btn(c, /Try again/) && !/Loading…/.test(text(c)), 'R1: Groups shows its failure with Try again (not Loading)');
+    let mark = log.length;
+    await press(c, /Try again/);
+    check(gets(log, mark).join(',') === 'GET /api/groups', 'R1: Groups retry requests only Groups', gets(log, mark));
+    check(/Family/.test(text(c)), 'R1: Groups recovered');
+    mark = log.length;
+    await press(c, /^Moments$/);
+    check(gets(log, mark).join(',') === 'GET /api/moments', 'R1: the first Moments visit starts its own (single) load', gets(log, mark));
+    check(/Dinner/.test(text(c)) && !/Loading…/.test(text(c)), 'R1: Moments renders (not stuck on Loading)', text(c).slice(0, 160));
+    mark = log.length;
+    await press(c, /^Groups$/);
+    await press(c, /^Moments$/);
+    check(gets(log, mark).length === 0, 'R1: revisiting loaded lists requests nothing', gets(log, mark));
+  });
+
+  await scenario('R2 repeated Groups retry failures then recovery', { groupsList: seq(groupsFail, groupsFail, groupsFail, groupsOk) }, async ({ c, log }) => {
+    await press(c, /^Groups$/);
+    for (const attempt of [1, 2]) {
+      const mark = log.length;
+      await press(c, /Try again/);
+      check(gets(log, mark).join(',') === 'GET /api/groups', `R2: retry ${attempt} requests only Groups, once`, gets(log, mark));
+      check(/Could not load your groups/.test(text(c)) && !/Loading…/.test(text(c)), `R2: retry ${attempt} failure shown (not Loading)`);
+    }
+    let mark = log.length;
+    await press(c, /Try again/);
+    check(gets(log, mark).join(',') === 'GET /api/groups' && /Family/.test(text(c)), 'R2: third retry recovers Groups with one request');
+    mark = log.length;
+    await press(c, /^Moments$/);
+    check(gets(log, mark).join(',') === 'GET /api/moments' && /Dinner/.test(text(c)), 'R2: then the first Moments visit loads Moments once', gets(log, mark));
+  });
+
+  await scenario('R3 initial Moments failure -> Moments retry', { momentsList: seq(momentsFail, momentsOk) }, async ({ c, log }) => {
+    check(log.filter((l) => l === 'GET /api/moments').length === 1, 'R3: one initial Moments request');
+    let mark = log.length;
+    await press(c, /^Moments$/);
+    check(gets(log, mark).length === 0 && /Could not load your Moments/.test(text(c)) && !!btn(c, /Try again/), 'R3: a failed list shows its error and Try again; activation does not auto-reload', gets(log, mark));
+    mark = log.length;
+    await press(c, /Try again/);
+    check(gets(log, mark).join(',') === 'GET /api/moments' && /Dinner/.test(text(c)), 'R3: Moments retry requests only Moments and recovers', gets(log, mark));
+  });
+
+  await scenario('R4 tab changes while the initial Moments request is pending', { hold: /^GET \/api\/moments$/ }, async ({ c, log, release }) => {
+    const mark = log.length;
+    await press(c, /^Moments$/);
+    check(/Loading…/.test(text(c)), 'R4: Moments shows Loading while its request is live');
+    await press(c, /^Groups$/);
+    await press(c, /^Moments$/);
+    await press(c, /^People$/);
+    await press(c, /^Moments$/);
+    check(gets(log, mark).length === 0, 'R4: no duplicate requests while the initial load is in flight', gets(log, mark));
+    release();
+    await settle();
+    check(/Dinner/.test(text(c)) && !/Loading…/.test(text(c)), 'R4: the in-flight load completes and renders');
+    check(log.filter((l) => l === 'GET /api/moments').length === 1 && log.filter((l) => l === 'GET /api/groups').length === 1, 'R4: exactly one request per list in total', log);
+  });
+
+  await scenario('R5 successfully loaded empty lists', {
+    groupsList: () => reply(200, [], { 'x-aura-my-groups': 'enabled' }),
+    momentsList: () => reply(200, []),
+  }, async ({ c, log }) => {
+    const mark = log.length;
+    await press(c, /^Groups$/);
+    const groupsEmpty = !/Loading…/.test(text(c)) && !/Could not load/.test(text(c));
+    await press(c, /^Moments$/);
+    const momentsEmpty = /Plan something together/.test(text(c));
+    await press(c, /^Groups$/);
+    await press(c, /^Moments$/);
+    check(groupsEmpty && momentsEmpty, 'R5: empty lists show their empty states (not Loading)');
+    check(gets(log, mark).length === 0, 'R5: loaded empty lists are not reloaded on visits', gets(log, mark));
+  });
+
+  await scenario('R6 StrictMode initialization and recovery', { strict: true, groupsList: seq(groupsFail, groupsOk) }, async ({ c, log }) => {
+    check(log.filter((l) => l === 'GET /api/moments').length === 0, 'R6: StrictMode initial Groups failure -> no Moments request');
+    await press(c, /^Groups$/);
+    let mark = log.length;
+    await press(c, /Try again/);
+    check(gets(log, mark).join(',') === 'GET /api/groups' && /Family/.test(text(c)), 'R6: StrictMode Groups retry -> one request, recovered', gets(log, mark));
+    mark = log.length;
+    await press(c, /^Moments$/);
+    check(gets(log, mark).join(',') === 'GET /api/moments' && /Dinner/.test(text(c)), 'R6: StrictMode first Moments visit -> one request, rendered', gets(log, mark));
+  });
+
+  await scenario('R7 account switch during Groups recovery', { groupsList: seq(groupsFail, groupsOk), hold: /^GET \/api\/groups$/ }, async ({ c, log, release, store }) => {
+    release(); // let the initial (failing) Groups answer through
+    await settle();
+    await press(c, /^Groups$/);
+    await press(c, /Try again/);
+    const before = text(c);
+    const mark = log.length;
+    await act(async () => { store.confirmSignedOut(); store.confirmSignedIn(); });
+    release();
+    await settle();
+    check(gets(log, mark).length === 0, 'R7: nothing requested from the old session after the switch', gets(log, mark));
+    check(text(c) === before && !/Family/.test(text(c)), 'R7: the recovery answer is withheld from the replaced session');
+  });
+
+  await scenario('R8 unmount during Groups recovery', { groupsList: seq(groupsFail, groupsOk), hold: /^GET \/api\/groups$/ }, async ({ c, log, release, unmount }) => {
+    release();
+    await settle();
+    await press(c, /^Groups$/);
+    await press(c, /Try again/);
+    await unmount();
+    const mark = log.length;
+    release();
+    await settle();
+    check(since(log, mark).length === 0, 'R8: no request of any kind after unmount during recovery', since(log, mark));
   });
 
   await scenario('L8 valid NFC collections render', {
