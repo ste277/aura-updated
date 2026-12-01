@@ -198,6 +198,34 @@ async function main() {
   ] as const) {
     check(`"${q}" -> ${intent}`, parse(q).intent === intent);
   }
+  // ------------------------------------------------------------
+  // Independent verification R2 (cad387ee): N1-N3 -- genuine timing questions must keep main's route.
+  // ------------------------------------------------------------
+  console.log('\n== R2-N1/N2/N3: timing questions with quotes, "looking for", embedded "when" ==');
+  for (const q of [
+    '“When should I wear red?”',
+    '"Which day should I wear red?"',
+    '"When should I wear my new saree?" please',
+    'Ask Aura: "when should I wear my new saree?"',
+    "I'm looking for the best time to wear my new saree",
+    "I'm looking for the best day to wear my wedding saree",
+    'Can I wear new clothes during the auspicious time today?',
+    'Looking for the right day to buy gold — what should I buy?',
+    'Search for a muhurtham to buy gold jewellery and what should I buy?',
+    'Waiting for a good day to wear my new saree',
+    'Hoping for an auspicious date to wear new clothes this month',
+    'Planning to wear new clothes on a good day next week',
+    'Can you tell me when I should wear my new saree?',
+    'I want to know when I should wear red',
+    'Tell me when I can wear my new saree',
+    'Do you know when I should wear red?',
+    'Wondering when I could wear my new saree',
+    'Wear red when exactly?',
+    'Wear red when then?',
+  ]) {
+    check(`"${q}" is not intercepted (keeps main's route)`, classifyNonTimingTopic(q) === null);
+  }
+
   console.log('\n== R1 nits ==');
   check('"Favourable colour for this week" -> STYLE_QUESTION', parse('Favourable colour for this week').intent === 'STYLE_QUESTION');
   {

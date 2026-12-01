@@ -731,17 +731,31 @@ export type NonTimingTopic = 'CLOTHING' | 'COLOUR_FOR_ME' | 'COLOUR_OF_OBJECT' |
 // "when?". A subordinate clause ("what should I wear when I meet my boss")
 // is not a timing question (verification D2).
 const TIMING_SIGNAL_RE =
-  /^when\b|\bwhen (should|shall|can|could|is|are|will|would|do|does|to|would be)\b|\band when\b|\bwhen\s*\??\s*$|\b(good|best|right|auspicious|favou?rable|suitable)\s+(time|times|day|days|date|dates|moment|hour|window)\b|\bmuhurt\w*\b|\b(what|which) (time|day|date|week|month|year|hour)s?\b|\b(at|on|in) what (time|hour|day|date|week|month|year)\b|\b(is|would|will) (it|now|today|tomorrow|tonight|this (morning|afternoon|evening|week|weekend|month)|(mon|tues|wednes|thurs|fri|satur|sun)day) (be )?(a )?(good|ok|okay|fine|right|auspicious)\b|\bis (now|this) a good time\b/;
+  /^when\b|\bwhen (should|shall|can|could|is|are|will|would|do|does|to|would be)\b|\bwhen (i|we|you) (should|shall|can|could|will|would|need|might|ought)\b|\b(tell me|know|knowing|wondering|wonder|let me know|ask|asking|find out)\s+when\b|\band when\b|\bwhen( exactly| then| please)?\s*\??\s*$|\b(good|best|right|auspicious|favou?rable|suitable)\s+(time|times|day|days|date|dates|moment|hour|window)\b|\bmuhurt\w*\b|\b(what|which) (time|day|date|week|month|year|hour)s?\b|\b(at|on|in) what (time|hour|day|date|week|month|year)\b|\b(is|would|will) (it|now|today|tomorrow|tonight|this (morning|afternoon|evening|week|weekend|month)|(mon|tues|wednes|thurs|fri|satur|sun)day) (be )?(a )?(good|ok|okay|fine|right|auspicious)\b|\bis (now|this) a good time\b/;
 // Text removed before looking for a timing signal (verification D3/D4):
 // quoted phrases, negated timing cues, and -- only in clothing / colour /
 // choice questions -- an incidental timing noun after a preposition
 // ("wear on the auspicious day", "for my wedding muhurtham").
-// Double quotes only: single quotes are apostrophes ("what's", "sister's") far more often than quotes.
-const QUOTED_RE = /"[^"]*"|“[^”]*”/g;
+// Double quotes only (single quotes are usually apostrophes: "what's",
+// "sister's"), and only SHORT fragments with no question mark -- a whole
+// question typed inside quotes is still the request (verification N1).
+const QUOTED_RE = /"[^"?]{1,20}"|“[^”?]{1,20}”/g;
 const NEGATED_TIMING_RE =
   /\b(not asking|not looking for|i'?m not asking|don'?t (tell me|want|need)|do not (tell me|want|need)|no need for|without)\s+(a |the |any |about )?(best |good |right )?(when|time|timing|date|day|muhurt\w*)\b/g;
+// "for/on <...> <auspicious|good|...> <day|...>" or "... muhurtham" -- the
+// occasion the clothing/purchase is for. Stripped only when it comes AFTER
+// the wear/buy/colour word and is not itself the thing being sought (not
+// followed by "to <verb>" or a horizon word) -- verification N2.
 const INCIDENTAL_TIMING_NOUN_RE =
-  /\b(for|on|at|during|to)\s+(the |a |an |my |our |this |that |your |their )?([a-z]+ ){0,2}(muhurt\w*|(auspicious|good|best|right|favou?rable|suitable) (time|day|date|moment|hour|occasion))\b/g;
+  /\b(for|on)\s+(the |a |an |my |our |this |that |your |their )?([a-z]+ ){0,2}(muhurt\w*|(auspicious|good|best|right|favou?rable|suitable) (time|day|date|moment|hour|occasion))\b(?!\s+(to|next|this|tomorrow|today|tonight|in|later|soon)\b)/g;
+const CHOICE_VERB_RE = /\b(wear|wearing|put on|outfit|attire|dressed|clothes|clothing|colou?rs?|buy|get|choose|pick|purchase|order|gift)\b/;
+
+function stripIncidentalTimingNouns(text: string): string {
+  const verb = CHOICE_VERB_RE.exec(text);
+  if (!verb) return text;
+  const cut = verb.index + verb[0].length;
+  return text.slice(0, cut) + text.slice(cut).replace(INCIDENTAL_TIMING_NOUN_RE, ' ');
+}
 const WEAR_RE = /\bwear(ing)?\b|\bput on\b|\b(outfit|outfits|attire|dress code|dress up|dressed|clothes|clothing)\b/;
 const COLOUR_RE = /\bcolou?rs?\b/;
 const COLOUR_SELECTION_RE = /^(what|which)\b|\b(what|which|best|right|good|favou?rable) colou?rs?\b/;
@@ -759,7 +773,7 @@ export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION'
   // reaches the timing parser exactly as before (timing parity).
   if (!choiceShaped) return null;
   let forTiming = t.replace(QUOTED_RE, ' ').replace(NEGATED_TIMING_RE, ' ');
-  forTiming = forTiming.replace(INCIDENTAL_TIMING_NOUN_RE, ' ').replace(/\s+/g, ' ').trim();
+  forTiming = stripIncidentalTimingNouns(forTiming).replace(/\s+/g, ' ').trim();
   if (TIMING_SIGNAL_RE.test(forTiming)) return null;
   if (WEAR_RE.test(t)) return { intent: 'STYLE_QUESTION', topic: 'CLOTHING' };
   if (COLOUR_RE.test(t) && (COLOUR_SELECTION_RE.test(t) || LUCKY_RE.test(t))) {
