@@ -2,9 +2,15 @@
  * AURA-AUTH-SESSION-01-I2 -- Groups / Moments lifecycle (Android R24 findings, checked on AUTH), on the
  * real PeopleView inside a SessionOperationProvider with a scripted fetch double.
  *
- *   L1-L4  a write that completes after Back (the form / detail unmounted, or another tab chosen):
- *          the collection is reconciled, but nothing navigates or reopens a screen
- *   L5     participants write completing after Back: collection reconciled, no view effect
+ *   40717 rule -- after a CONFIRMED late write: an immediate read-only refresh only while PeopleView is
+ *   mounted and the destination list is the ACTIVE view (bound to the originating session); otherwise
+ *   the list is marked stale and loads fresh when the user returns. Never reopens an abandoned editor,
+ *   never overrides the chosen tab or navigation.
+ *   L1, L2 write completes after Back onto its (active) list: refreshed now, nothing reopened
+ *   L3, L4 write completes after Back + another tab chosen: no refresh now, tab kept; fresh load on return
+ *   L5     participants write completes after Back onto the Moments list: refreshed now, no view effect
+ *   L10    PeopleView unmounted while the write is pending: no request at all after it completes
+ *   L11    user opened another screen: no refresh now; fresh load when the list is revisited
  *   L6     StrictMode effect replay: the abandoned first load never cascades or applies
  *   L7     StrictMode replay with the abandoned load answering LAST: its result is never applied
  *   L8     malformed collection refresh (Moments / Groups lists, incl. non-NFC text): a load failure,
@@ -42,7 +48,7 @@ const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}, unreadable = false) =>
   ({ ok: status >= 200 && status < 300, status, headers: new Headers(headers), json: async () => { if (unreadable) throw new SyntaxError('Unexpected token <'); return body; } }) as unknown as Response;
 
-const PEOPLE = [{ id: 'p1', name: 'Asha', relationshipType: 'FRIEND', relationshipLabel: 'Friend' }];
+const PEOPLE = [{ id: 'p1', name: 'Asha', relationshipType: 'FRIEND', relationshipLabel: 'Friend' }, { id: 'p2', name: 'Ben', relationshipType: 'FRIEND', relationshipLabel: 'Friend' }];
 const MOMENT = { id: 'm1', title: 'Dinner', description: null, activityId: null, participants: [{ id: 'mp1', personId: 'p1', name: 'Asha', removed: false }], groups: [] };
 const GROUP = { id: 'g1', name: 'Family', kind: 'FAMILY', memberCount: 1, members: [{ id: 'p1', name: 'Asha', relationshipType: 'FRIEND' }] };
 const MOMENT_ITEM = { id: 'm1', title: 'Dinner', activityId: null, participantCount: 1, participantNames: ['Asha'], groupNames: [] };
@@ -60,6 +66,7 @@ interface Ctl {
   log: string[];
   store: SessionStore;
   release(): void;
+  unmount(): Promise<void>;
 }
 
 async function scenario(name: string, opts: Options, drive: (ctl: Ctl) => Promise<void>) {
@@ -93,15 +100,16 @@ async function scenario(name: string, opts: Options, drive: (ctl: Ctl) => Promis
   const a = await mount(opts.strict ? h(React.StrictMode, null, tree) : tree);
   await settle();
   const before = { u: unhandled.length, r: renderErrors.length };
+  let unmounted = false;
   try {
-    await drive({ c: a.container as HTMLElement, log, store, release: () => { const r = held; held = []; r.forEach((f) => f()); } });
+    await drive({ c: a.container as HTMLElement, log, store, release: () => { const r = held; held = []; r.forEach((f) => f()); }, unmount: async () => { unmounted = true; await a.unmount(); } });
   } catch (err) {
     check(false, `${name}: scenario ran`, (err as Error).message);
   }
   await settle();
   check(unhandled.length === before.u, `${name}: no unhandled promise rejection`, unhandled.slice(before.u).map(String));
   check(renderErrors.length === before.r, `${name}: no render error`, renderErrors.slice(before.r).map(String));
-  await a.unmount();
+  if (!unmounted) await a.unmount();
 }
 
 const btn = (c: HTMLElement, re: RegExp) => Array.from(c.querySelectorAll('button')).find((b) => re.test((b.textContent ?? '').trim()) || re.test(b.getAttribute('aria-label') ?? '')) as HTMLButtonElement | undefined;
@@ -172,7 +180,10 @@ async function main() {
     release();
     await settle();
     check(tabSelected(c, 'Groups') && onScreen(c) === 'list', 'L3: the chosen Groups tab stays (no late navigation)');
-    check(since(log, mark).includes('GET /api/moments'), 'L3: the Moments collection is reconciled', since(log, mark));
+    check(!since(log, mark).includes('GET /api/moments'), 'L3: no immediate refresh of the inactive Moments list', since(log, mark));
+    const back = log.length;
+    await press(c, /^Moments$/);
+    check(since(log, back).filter((l) => l === 'GET /api/moments').length === 1, 'L3: one fresh load when the Moments list is revisited', since(log, back));
   });
 
   await scenario('L4 Group delete completes after Back + another tab', { hold: /^DELETE / }, async ({ c, log, release }) => {
@@ -186,20 +197,60 @@ async function main() {
     release();
     await settle();
     check(tabSelected(c, 'Moments') && onScreen(c) === 'list', 'L4: the chosen Moments tab stays (no late navigation)');
-    check(since(log, mark).includes('GET /api/groups'), 'L4: the Groups collection is reconciled', since(log, mark));
+    check(!since(log, mark).includes('GET /api/groups'), 'L4: no immediate refresh of the inactive Groups list', since(log, mark));
+    const back = log.length;
+    await press(c, /^Groups$/);
+    check(since(log, back).filter((l) => l === 'GET /api/groups').length === 1, 'L4: one fresh load when the Groups list is revisited', since(log, back));
   });
 
   await scenario('L5 participants write completes after Back', { hold: /^PUT / }, async ({ c, log, release }) => {
     await press(c, /^Moments$/);
     await openRow(c, 'moment-row');
     await press(c, /Change people/);
+    const ben = Array.from(c.querySelectorAll('[data-testid=moment-person-option]')).find((l) => (l.textContent ?? '').includes('Ben'))?.querySelector('input') as HTMLInputElement;
+    await act(async () => { ben.click(); });
+    await settle();
     await press(c, /Save people/);
+    check(log.includes('PUT /api/moments/m1/participants'), 'L5: the participants write was sent');
     await press(c, /^Back$/);
     const mark = log.length;
     release();
     await settle();
     check(onScreen(c) === 'list' && tabSelected(c, 'Moments'), 'L5: still on the Moments list', onScreen(c));
     check(!/Saved\./.test(c.textContent ?? ''), 'L5: no late "Saved." notice');
+    check(since(log, mark).includes('GET /api/moments'), 'L5: the active Moments list is refreshed', since(log, mark));
+  });
+
+  await scenario('L10 PeopleView unmounted while a write is pending', { hold: /^POST \/api\/moments$/ }, async ({ c, log, release, unmount }) => {
+    await press(c, /^Moments$/);
+    await press(c, /New Moment/);
+    await typeInto(c.querySelector('#moment-title') as HTMLInputElement, 'New one');
+    await act(async () => { (c.querySelector('[data-testid=moment-person-option] input') as HTMLInputElement).click(); });
+    await submitForm(c);
+    await settle();
+    await unmount();
+    const mark = log.length;
+    release();
+    await settle();
+    check(since(log, mark).length === 0, 'L10: no request of any kind after PeopleView unmounted', since(log, mark));
+  });
+
+  await scenario('L11 another screen opened while a write is pending', { hold: /^DELETE / }, async ({ c, log, release }) => {
+    await press(c, /^Moments$/);
+    await openRow(c, 'moment-row');
+    await press(c, /Delete Moment/);
+    await press(c, /Yes, delete Moment/);
+    await press(c, /^Back$/);
+    await press(c, /^Groups$/);
+    await openRow(c, 'group-row');
+    const mark = log.length;
+    release();
+    await settle();
+    check(onScreen(c) === 'group-detail', 'L11: the opened group stays open (no late navigation)', onScreen(c));
+    check(!since(log, mark).includes('GET /api/moments'), 'L11: no refresh while the Moments list is not shown', since(log, mark));
+    await press(c, /^Back$/);
+    await press(c, /^Moments$/);
+    check(since(log, mark).filter((l) => l === 'GET /api/moments').length === 1, 'L11: one fresh load on returning to the Moments list', since(log, mark));
   });
 
   await scenario('L6 StrictMode initial load', { strict: true }, async ({ c, log }) => {

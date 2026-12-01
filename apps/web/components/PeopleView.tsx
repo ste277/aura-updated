@@ -247,6 +247,35 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     };
   }, []);
 
+  // AURA-AUTH-SESSION-01-I2 (40717) -- refresh after a CONFIRMED write: immediately only while this view is
+  // mounted and the destination list is the ACTIVE view (still bound to the originating session through
+  // apiFetch / deliver). Otherwise the list is only marked stale and loads fresh when the user returns to
+  // it. Never navigates, reopens an editor, or changes the chosen tab.
+  const viewMounted = useRef(false);
+  useEffect(() => {
+    viewMounted.current = true;
+    return () => {
+      viewMounted.current = false;
+    };
+  }, []);
+  const activeList: ListTab | null = mode.kind === 'LIST' ? (groupsEffective ? listTab : 'PEOPLE') : null;
+  const activeListRef = useRef(activeList);
+  activeListRef.current = activeList;
+  const [staleLists, setStaleLists] = useSessionState<{ GROUPS: boolean; MOMENTS: boolean }>({ GROUPS: false, MOMENTS: false });
+  const refreshAfterWrite = (list: 'GROUPS' | 'MOMENTS') => {
+    if (!viewMounted.current) return; // PeopleView left: nothing now; the next visit loads fresh
+    if (activeListRef.current === list) void (list === 'MOMENTS' ? loadMoments() : loadGroups());
+    else setStaleLists((s) => (s[list] ? s : { ...s, [list]: true }));
+  };
+  useEffect(() => {
+    if (activeList !== 'GROUPS' && activeList !== 'MOMENTS') return;
+    if (!staleLists[activeList]) return;
+    setStaleLists((s) => ({ ...s, [activeList]: false }));
+    void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
+  }, [activeList, staleLists]);
+  const refreshMoments = () => refreshAfterWrite('MOMENTS');
+  const refreshGroups = () => refreshAfterWrite('GROUPS');
+
   const toGroupsList = () => { setListTab('GROUPS'); setMode({ kind: 'LIST' }); };
   const toMomentsList = () => { setListTab('MOMENTS'); setMode({ kind: 'LIST' }); };
   // Back: a group screen returns to the Groups list; a person opened from a
@@ -325,7 +354,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           groups={groupOptions}
           initialGroupId={mode.fromGroupId}
           onSaved={(m) => setMode({ kind: 'MOMENT_DETAIL', momentId: m.id })}
-          onPersisted={loadMoments}
+          onPersisted={refreshMoments}
           onCancel={() => (mode.fromGroupId ? setMode({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId }) : toMomentsList())}
         />
       )}
@@ -337,7 +366,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           people={momentPeople}
           groups={groupOptions}
           onSaved={(m) => setMode({ kind: 'MOMENT_DETAIL', momentId: m.id })}
-          onPersisted={loadMoments}
+          onPersisted={refreshMoments}
           onCancel={() => setMode({ kind: 'MOMENT_DETAIL', momentId: mode.moment.id })}
         />
       )}
@@ -350,7 +379,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           groups={groupOptions}
           onEdit={(m) => setMode({ kind: 'MOMENT_EDIT', moment: m })}
           onDeleted={toMomentsList}
-          onChanged={loadMoments}
+          onChanged={refreshMoments}
           onOpenPerson={(personId) => setMode({ kind: 'DETAIL', personId })}
         />
       )}
@@ -359,7 +388,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <GroupForm
           mode="ADD"
           onSaved={(g) => setMode({ kind: 'GROUP_DETAIL', groupId: g.id })}
-          onPersisted={loadGroups}
+          onPersisted={refreshGroups}
           onCancel={toGroupsList}
         />
       )}
@@ -369,7 +398,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           mode="EDIT"
           group={mode.group}
           onSaved={(g) => setMode({ kind: 'GROUP_DETAIL', groupId: g.id })}
-          onPersisted={loadGroups}
+          onPersisted={refreshGroups}
           onCancel={() => setMode({ kind: 'GROUP_DETAIL', groupId: mode.group.id })}
         />
       )}
@@ -382,7 +411,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           onEdit={(g) => setMode({ kind: 'GROUP_EDIT', group: g })}
           onDeleted={toGroupsList}
           onOpenPerson={(personId) => setMode({ kind: 'DETAIL', personId, fromGroupId: mode.groupId })}
-          onChanged={loadGroups}
+          onChanged={refreshGroups}
           onAddPeopleInMyPeople={() => setMode({ kind: 'ADD' })}
           onPlanMoment={(groupId) => setMode({ kind: 'MOMENT_ADD', fromGroupId: groupId })}
         />
