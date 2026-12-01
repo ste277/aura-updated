@@ -528,35 +528,6 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // Synchronous guard: isLoading only updates on the next render, so two taps
   // in the same tick could otherwise both start a search.
   const findInFlightRef = useRef(false);
-  // AURA-UX-P0 -- Find a Time's time-of-day default. An explicit tile pick
-  // (timePreferenceChosenRef) is never overridden by an activity change;
-  // otherwise the activity's suggestion (or ANYTIME) is applied, adjusted
-  // for a today-only search whose window has already passed
-  // (lib/findATimeDefaults.ts). A fresh handoff or reschedule starts over.
-  const timePreferenceChosenRef = useRef(false);
-  const suggestedTimePreferenceRef = useRef<TimePreference>(DEFAULT_FIND_TIME_PREFERENCE);
-  const [lastFindTimeOfDay, setLastFindTimeOfDay] = useState<{ noTimeLeftToday: boolean; preferenceWindowPassedToday: boolean }>({ noTimeLeftToday: false, preferenceWindowPassedToday: false });
-  const clockTimezone = timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const resolveTimePreference = (suggestion: TimePreference, overrides?: { horizon?: PlanningHorizon; durationMinutes?: number }): TimePreference => {
-    const clock = findATimeClock(new Date(), clockTimezone);
-    return resolveAutomaticTimePreference({
-      suggestion,
-      todayOnly: searchIsTodayOnly(overrides?.horizon ?? horizon, clock.today, customStartDate, customEndDate),
-      minuteOfDay: clock.minuteOfDay,
-      durationMinutes: overrides?.durationMinutes ?? durationMinutes,
-    });
-  };
-  const suggestTimePreference = (title: string, options?: { resetExplicitChoice?: boolean; horizon?: PlanningHorizon; durationMinutes?: number }) => {
-    if (options?.resetExplicitChoice) timePreferenceChosenRef.current = false;
-    suggestedTimePreferenceRef.current = recommendedPreference(title);
-    if (!timePreferenceChosenRef.current) setTimePreference(resolveTimePreference(suggestedTimePreferenceRef.current, options));
-  };
-  // Re-apply the automatic preference when the searched dates or duration
-  // change (e.g. Today at 10 PM -> Tomorrow restores a Morning suggestion).
-  useEffect(() => {
-    if (!timePreferenceChosenRef.current) setTimePreference(resolveTimePreference(suggestedTimePreferenceRef.current));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [horizon, customStartDate, customEndDate, durationMinutes, clockTimezone]);
   const [isListening, setIsListening] = useState(false);
 
   // Product Structure V2 -- "Who's this with?" (brief section 10/11).
@@ -677,6 +648,35 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // for data instead of guessing from a stale/empty missedPlans.
   const pendingFocusRef = useRef<{ planId: string | null; isAwaitingConfirmation: boolean } | null>(null);
   const plansLoadedRef = useRef(false);
+  // AURA-UX-P0 -- Find a Time's time-of-day default. An explicit tile pick
+  // (timePreferenceChosenRef) is never overridden by an activity change;
+  // otherwise the activity's suggestion (or ANYTIME) is applied, adjusted
+  // for a today-only search whose window has already passed
+  // (lib/findATimeDefaults.ts). A fresh handoff or reschedule starts over.
+  const timePreferenceChosenRef = useRef(false);
+  const suggestedTimePreferenceRef = useRef<TimePreference>(DEFAULT_FIND_TIME_PREFERENCE);
+  const [lastFindTimeOfDay, setLastFindTimeOfDay] = useState<{ noTimeLeftToday: boolean; preferenceWindowPassedToday: boolean }>({ noTimeLeftToday: false, preferenceWindowPassedToday: false });
+  const clockTimezone = timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const resolveTimePreference = (suggestion: TimePreference, overrides?: { horizon?: PlanningHorizon; durationMinutes?: number }): TimePreference => {
+    const clock = findATimeClock(new Date(), clockTimezone);
+    return resolveAutomaticTimePreference({
+      suggestion,
+      todayOnly: searchIsTodayOnly(overrides?.horizon ?? horizon, clock.today, customStartDate, customEndDate),
+      minuteOfDay: clock.minuteOfDay,
+      durationMinutes: overrides?.durationMinutes ?? durationMinutes,
+    });
+  };
+  const suggestTimePreference = (title: string, options?: { resetExplicitChoice?: boolean; horizon?: PlanningHorizon; durationMinutes?: number }) => {
+    if (options?.resetExplicitChoice) timePreferenceChosenRef.current = false;
+    suggestedTimePreferenceRef.current = recommendedPreference(title);
+    if (!timePreferenceChosenRef.current) setTimePreference(resolveTimePreference(suggestedTimePreferenceRef.current, options));
+  };
+  // Re-apply the automatic preference when the searched dates or duration
+  // change (e.g. Today at 10 PM -> Tomorrow restores a Morning suggestion).
+  useEffect(() => {
+    if (!timePreferenceChosenRef.current) setTimePreference(resolveTimePreference(suggestedTimePreferenceRef.current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [horizon, customStartDate, customEndDate, durationMinutes, clockTimezone]);
 
   useEffect(() => {
     // initialHorizon (e.g. Tomorrow Preview's TOMORROW handoff) must apply
