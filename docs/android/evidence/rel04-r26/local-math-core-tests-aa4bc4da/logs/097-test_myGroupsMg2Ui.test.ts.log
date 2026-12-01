@@ -1,0 +1,33 @@
+$ npx ts-node test/myGroupsMg2Ui.test.ts
+# job=math-core-tests step=Run AURA-MG-02-I1 My Groups UI rules test env={}
+OK   1a. the four server kinds, each labelled with an icon, in Family / Friends / Colleagues / Other order
+OK   1b. an unknown kind still renders as Other
+OK   1c. member counts read naturally
+OK   2a. checkGroupName agrees with normalizePeopleGroupName on accepted and rejected names
+OK   2b. create body: normalized name, kind, no memberIds when none
+OK   2c. create refuses an invisible-only, bidi-override or empty name before any request
+OK   2d. create with members sorts and de-duplicates; more than 50 refused
+OK   2e. patch sends only what changed; an unchanged (or whitespace-only) edit sends nothing
+OK   2f. a case-only rename is a change (the display name is kept as typed)
+OK   3a. membershipChanged ignores order and duplicates
+OK   3b. withoutMember removes exactly one person
+OK   4a. empty query lists everyone in order
+OK   4b. case-insensitive substring on the name and on "what you call them"
+OK   4c. accents are not ignored (Éloïse and Eloise are different), decomposed input matches the composed name
+OK   4d. non-Latin search works
+OK   4e. no match -> empty list
+OK   5a. 409 / 400 show the server message (duplicate name, limits, invalid name)
+OK   5b. 404, 401, offline and 500 get calm, specific lines (never a raw status)
+OK   5c. delete confirmation says the people stay in My People
+OK   6a. PeopleView requests /api/groups only behind the public flag, and only after My People is effective
+OK   6b. Groups UI renders only while groupsEffective (tab, list) and the person section needs the server header too
+OK   6c. MyGroups.tsx talks to the API only through groupsRequest, only on /api/groups* (#392 integration: one plain fetch for reads, one boundFetch for writes and reconciliation reads; R25: under the operation scope)
+OK   6d. every write goes through the single-flight guard
+OK   6e. no Moments, invitations, plans or timing in MG-2 screens
+OK   6f. MG-2 itself added no migration (the newest is MG-3's 0060_planned_moments)
+OK   6g. no new dependency (apps/web dependencies and devDependencies equal the MG-2 base)
+
+26 checks
+ALL MG-02 MY GROUPS UI RULES CHECKS PASSED
+
+# exit=0 signal=

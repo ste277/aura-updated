@@ -1,0 +1,30 @@
+OK   fixture rel04-e9d65bda/MyGroups.tsx.txt == e9d65bda apps/web/components/MyGroups.tsx
+OK   fixture rel04-e9d65bda/MyMoments.tsx.txt == e9d65bda apps/web/components/MyMoments.tsx
+OK   fixture rel04-e9d65bda/PeopleView.tsx.txt == e9d65bda apps/web/components/PeopleView.tsx
+OK   fixture rel04-contract-b1d4a45e == e9d65bda apps/web/lib/writeOutcomeContract.ts
+(node:33899) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS already-dispatched write with late confirmed response {"path":"Groups POST","invalidated":"unmount","after":[],"alerts":[],"completedWrites":[{"method":"POST","path":"/api/groups","aborted":false}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups POST","invalidated":"to-b","after":[],"alerts":[],"completedWrites":[{"method":"POST","path":"/api/groups","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups POST","invalidated":"relogin-a","after":[],"alerts":[],"completedWrites":[{"method":"POST","path":"/api/groups","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups PATCH","invalidated":"unmount","after":[],"alerts":[],"completedWrites":[{"method":"PATCH","path":"/api/groups/ga","aborted":false}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups PATCH","invalidated":"to-b","after":[],"alerts":[],"completedWrites":[{"method":"PATCH","path":"/api/groups/ga","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups PATCH","invalidated":"relogin-a","after":[],"alerts":[],"completedWrites":[{"method":"PATCH","path":"/api/groups/ga","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups PUT","invalidated":"unmount","after":[],"alerts":[],"completedWrites":[{"method":"PUT","path":"/api/groups/ga/members","aborted":false}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups PUT","invalidated":"to-b","after":[],"alerts":[],"completedWrites":[{"method":"PUT","path":"/api/groups/ga/members","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups PUT","invalidated":"relogin-a","after":[],"alerts":[],"completedWrites":[{"method":"PUT","path":"/api/groups/ga/members","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups DELETE","invalidated":"unmount","after":[],"alerts":[],"completedWrites":[{"method":"DELETE","path":"/api/groups/ga","aborted":false}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups DELETE","invalidated":"to-b","after":[],"alerts":[],"completedWrites":[{"method":"DELETE","path":"/api/groups/ga","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Groups DELETE","invalidated":"relogin-a","after":[],"alerts":[],"completedWrites":[{"method":"DELETE","path":"/api/groups/ga","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments POST","invalidated":"unmount","after":[],"alerts":[],"completedWrites":[{"method":"POST","path":"/api/moments","aborted":false}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments POST","invalidated":"to-b","after":[],"alerts":[],"completedWrites":[{"method":"POST","path":"/api/moments","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments POST","invalidated":"relogin-a","after":[],"alerts":[],"completedWrites":[{"method":"POST","path":"/api/moments","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments PATCH","invalidated":"unmount","after":[],"alerts":[],"completedWrites":[{"method":"PATCH","path":"/api/moments/ma","aborted":false}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments PATCH","invalidated":"to-b","after":[],"alerts":[],"completedWrites":[{"method":"PATCH","path":"/api/moments/ma","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments PATCH","invalidated":"relogin-a","after":[],"alerts":[],"completedWrites":[{"method":"PATCH","path":"/api/moments/ma","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments PUT","invalidated":"unmount","after":[],"alerts":[],"completedWrites":[{"method":"PUT","path":"/api/moments/ma/participants","aborted":false}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments PUT","invalidated":"to-b","after":[],"alerts":[],"completedWrites":[{"method":"PUT","path":"/api/moments/ma/participants","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments PUT","invalidated":"relogin-a","after":[],"alerts":[],"completedWrites":[{"method":"PUT","path":"/api/moments/ma/participants","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments DELETE","invalidated":"unmount","after":[],"alerts":[],"completedWrites":[{"method":"DELETE","path":"/api/moments/ma","aborted":false}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments DELETE","invalidated":"to-b","after":[],"alerts":[],"completedWrites":[{"method":"DELETE","path":"/api/moments/ma","aborted":true}],"unhandled":[]}
+PASS already-dispatched write with late confirmed response {"path":"Moments DELETE","invalidated":"relogin-a","after":[],"alerts":[],"completedWrites":[{"method":"DELETE","path":"/api/moments/ma","aborted":true}],"unhandled":[]}
