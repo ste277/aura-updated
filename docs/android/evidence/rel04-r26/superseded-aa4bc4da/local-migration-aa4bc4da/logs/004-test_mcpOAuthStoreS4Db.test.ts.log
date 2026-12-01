@@ -1,0 +1,21 @@
+$ npx ts-node test/mcpOAuthStoreS4Db.test.ts
+# job=db-migration-validation step=Run I2b-S4 OAuth store DB test env={}
+OK   S3-1 control: without a fault the code is delivered, activated and redeemable (200 + token)
+OK   S3-1 control: a delivered code is stored activated (no pending marker left)
+OK   S3-1 fault sweep: 6 runs (each store statement after the code write failed in turn, reject and hang) -- no code disclosed, none redeemable, no token
+     (sweep: reject:DELETE Session, reject:INSERT Session, reject:UPDATE AuthorizationCode, hang:DELETE Session, hang:INSERT Session, hang:UPDATE AuthorizationCode)
+OK   S3-1 fault sweep covered the Session write after the code (the reviewed exploit) and the activation
+OK   S3-2 [server lock_timeout below the deadline (defaults)]: the blocked update fails closed (StoreUnavailableError -> 503) within 1600 ms
+OK   S3-2 [server lock_timeout below the deadline (defaults)]: after the lock is released the old write never overwrites the newer session
+OK   S3-2 [server lock_timeout below the deadline (defaults)]: no store backend still running, waiting or idle in a transaction
+OK   S3-2 [server lock_timeout below the deadline (defaults)]: the pool recovers (next read and write succeed)
+OK   S3-2 [server timeouts LARGER than the deadline (no commit after a reported failure)]: the blocked update fails closed (StoreUnavailableError -> 503) within 1200 ms
+OK   S3-2 [server timeouts LARGER than the deadline (no commit after a reported failure)]: after the lock is released the old write never overwrites the newer session
+OK   S3-2 [server timeouts LARGER than the deadline (no commit after a reported failure)]: no store backend still running, waiting or idle in a transaction
+OK   S3-2 [server timeouts LARGER than the deadline (no commit after a reported failure)]: the pool recovers (next read and write succeed)
+OK   S3-2: a read blocked by a table lock is ended by the server (lock_timeout 1 s), not just abandoned by the client
+
+All 13 AURA-MCP-02-I2b-S4 OAuth store DB checks passed.
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+
+# exit=0 signal=

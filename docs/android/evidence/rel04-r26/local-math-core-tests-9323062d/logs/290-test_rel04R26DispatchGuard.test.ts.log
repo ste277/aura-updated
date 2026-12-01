@@ -1,0 +1,18 @@
+$ npx ts-node --project tsconfig.jsdom-tests.json test/rel04R26DispatchGuard.test.ts
+# job=math-core-tests step=Run REL-04 R26 dispatch guard test (boundFetch re-checks the operation's eligibility synchronously right before the transport call, after the Web Locks wait; canceled-before-dispatch vs dispatched; negative control on 98e2d459) env={"TS_NODE_COMPILER_OPTIONS":"{\"jsx\":\"react-jsx\"}"}
+OK   fixture rel04-98e2d459/accountBoundFetch.ts.txt == 98e2d459 apps/web/lib/accountBoundFetch.ts
+OK   G1 reproduces on R25 (98e2d459): a request whose operation ended while it awaited the Web Locks check is still SENT
+OK   G1 closed: the operation ended during the Web Locks wait -> canceled before dispatch (DispatchCanceledError), the transport is never invoked
+OK   G2: a switch to B / a same-account re-login during the wait is refused before dispatch (binding re-checked at the same point); nothing is sent
+OK   G3: an eligible operation is sent exactly once, stating its account
+OK   G4: eligibility lost AFTER dispatch is not "canceled" -- the request was sent and its response returned to the caller (which classifies it)
+OK   G5: no asynchronous gap -- the final eligibility check and the transport call happen in the same synchronous turn
+OK   G5 (source): in boundFetch the eligibility check is immediately followed by the transport call, with no await between
+OK   the Groups and Moments funnels pass their operation scope as the dispatch guard and classify a pre-dispatch cancel as `canceled` (never sent), distinct from stale / unconfirmed
+OK   session-bound reads (lib/sessionRead.ts) pass their scope as the dispatch guard
+
+10 passed, 0 failed
+(node:20218) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+# exit=0 signal=

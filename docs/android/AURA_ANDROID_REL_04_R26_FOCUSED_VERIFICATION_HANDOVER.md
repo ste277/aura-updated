@@ -21,7 +21,10 @@ Every revision below fast-forwards from `98e2d459`.
 |---|---|
 | `5eeccdcd` | F1, F2 and F3 corrections (runtime). |
 | `aa4bc4da` | Tests: `rel04R26DispatchGuard` (in CI); `rel04R25Lifecycle` L9 updated, L11 added. |
-| `ef28c378` | Merge main `6d9a8e27` (AURA-NUM-03-I1 #423). Clean; it adds only the gated numerology profile (`NumerologyView`, `ExploreView`, `packages/numerology`, its tests and `ci.yml` steps). No R26 file changes. **Final code head.** |
+| `ef28c378` | Merge main `6d9a8e27` (AURA-NUM-03-I1 #423). Clean; it adds only the gated numerology profile (`NumerologyView`, `ExploreView`, `packages/numerology`, its tests and `ci.yml` steps). No R26 file changes. |
+| `c0900ede` | This handover and the first evidence package. Hosted CI 46713511998: 9/9, attempt 1 (superseded). |
+| `34524c76` | Shared dispatch rule with AUTH (40725): a post-write refresh or an activation load is sent only while its list is active (§2.1). `PeopleView.tsx` and `rel04R25Lifecycle` L12. |
+| `9323062d` | Merge main `ade5bece` (AURA-NUM-05-I1 #424). Clean; numerology only (`packages/numerology`, its test, `ci.yml` step). No R26 file changes. **Final code head.** |
 
 **Runtime delta from `98e2d459`:**
 - `lib/accountBoundFetch.ts`: the dispatch guard;
@@ -50,6 +53,14 @@ Every revision below fast-forwards from `98e2d459`.
 - A pre-dispatch cancel is the funnel outcome **`canceled`**: no UI effect, nothing reported to the host (no stale mark, no refresh).
 - That is distinct from a **dispatched** write. A dispatched write keeps its contract outcome (confirmed, unconfirmed, rejected or stale) and is never reported as canceled or as "nothing changed".
 - The confirmed-write destination refresh policy (40717) is unchanged. Nothing is retried.
+
+### 2.1 Shared rule with AUTH (40725): a list refresh is sent only while its list is active
+
+AUTH reported the same invariant for #407. In R26 (`34524c76`):
+- a post-write destination refresh, a stale-list refresh on activation, and the first load on activation pass `whileActive`, so their dispatch guard also requires that the list is still the active one;
+- if the user leaves the list during the Web Locks wait, nothing is sent; this is not a failure. The list keeps its state, is marked stale, and loads exactly once on the next visit.
+
+`rel04R25Lifecycle` L12 covers all three cases. With PeopleView from `aa4bc4da` each case sends the request (`probes-39303/rel04R25Lifecycle.L12.on-aa4bc4da-PeopleView.log`); on R26 it sends none, then one load on the next visit.
 
 ## 3. F2 (P2): ordinary detail reads bound to their session
 
@@ -96,7 +107,7 @@ Every revision below fast-forwards from `98e2d459`.
 
 The reviewer originals are in `evidence/rel04-r26/probes-39303/reviewer-originals/`, replayed unchanged.
 
-| Probe | R25 `98e2d459` (negative control) | R26 `aa4bc4da` |
+| Probe | R25 `98e2d459` (negative control) | R26 `9323062d` |
 |---|---|---|
 | `independent-r25-dispatch` (8 writes × Back/unmount at the lock wait + 404) | 19 FAIL | **0 FAIL** (75 PASS) |
 | `independent-r25-reconcile-dispatch` | 8 FAIL | **0 FAIL** (8 PASS) |
@@ -104,7 +115,7 @@ The reviewer originals are in `evidence/rel04-r26/probes-39303/reviewer-original
 | `independent-r25-collection-404` | 3 FAIL | **0 FAIL** (3 PASS) |
 | `independent-r25-late-confirmed` (already-dispatched writes) | 24 PASS | **24 PASS** (unchanged) |
 
-Logs: `probes-39303/*.on-98e2d459.log` and `probes-aa4bc4da/`.
+Logs: `probes-39303/*.on-98e2d459.log` and `probes-9323062d/` (the earlier `aa4bc4da` run, same results, is in `superseded-aa4bc4da/probes-aa4bc4da/`).
 
 ### 5.2 Tests (CI)
 
@@ -116,13 +127,14 @@ Logs: `probes-39303/*.on-98e2d459.log` and `probes-aa4bc4da/`.
 - G5: no async gap; checked at runtime and in source.
 - The funnels and `sessionRead` use the guard.
 
-**`rel04R25Lifecycle`: 46/46.**
+**`rel04R25Lifecycle`: 47/47.**
 - New L11 (F3): disabled against arbitrary 404, initial and reconciliation, with `e9d65bda` controls.
+- New L12 (§2.1): a refresh or activation load is not sent once the user has left the list during the lock wait.
 - L9 is stronger: under StrictMode the abandoned first initial load is now canceled before dispatch, so exactly **one** GET `/api/people` is sent (`e9d65bda` sent two).
 
 ### 5.3 Regression
 
-All pass on `aa4bc4da`:
+All pass on `9323062d` (logs in `probes-9323062d/`):
 - `rel04R25AccountSwitchDashboard` 11/11;
 - `rel04R24Reconciliation` 19/19;
 - `rel04WriteOutcomes` 31/31;
@@ -133,8 +145,9 @@ All pass on `aa4bc4da`:
 - `rel04HomeFindTransitionJsdom` 15/15;
 - `myGroupsMg2Ui`, `myMomentsRules`;
 - the PeopleView jsdom suites (`myPeopleMp2LeapDayJsdom`, `peopleViewNullChartJsdom`, `location01BirthplaceFieldJsdom`);
+- `rel04Chromium` 30/30, `num05`;
 - the 39296 probes (0 FAIL);
-- on a fresh migrated database, the ten DB suites that mount PeopleView, including `rel04MyGroupsBindingChromiumDb`.
+- on fresh migrated databases, every DB suite in the five job sweeps (§6.1), including the ten that mount PeopleView and `rel04MyGroupsBindingChromiumDb`.
 
 ### 5.4 Reviewer probes made inapplicable by F1
 
@@ -154,28 +167,21 @@ The 40718 and 40720 copies of AUTH's lifecycle test each fail **L7** ("StrictMod
 
 ### 6.1 Local sweeps
 
-All sweeps ran on code head `aa4bc4da`, with the code tree clean and no edits during the runs. Each used a fresh UTF8 database with `prisma migrate deploy` applied (PostgreSQL 16, Node v26.5.0).
+All sweeps ran on code head `9323062d`, with the code tree clean and no edits during the runs. Each used a fresh UTF8 database with `prisma migrate deploy` applied (PostgreSQL 16, Node v26.5.0).
 
 | Job sweep | Result |
 |---|---|
-| math-core | **295/295** |
+| math-core | **298/298** (295 before the merge; +3 NUM-05) |
 | REL-04 Chromium multi-tab | 1/1 |
 | REL-04 Next.js app rendering | **12/12** |
 | Day Constructor acceptance DB | **96/96** |
 | Database migration validation | **12/12** |
 
-Evidence: `docs/android/evidence/rel04-r26/local-*-aa4bc4da/`.
+Evidence: `docs/android/evidence/rel04-r26/local-*-9323062d/`.
 
-**Merged tree `ef28c378` (main `6d9a8e27`).** These pass, with logs in `merged-ef28c378/`:
-- the five 39303 probes (0 FAIL);
-- `rel04R26DispatchGuard`;
-- `rel04R25Lifecycle`;
-- `rel04R25AccountSwitchDashboard`;
-- `rel04Chromium`;
-- NUM-03's `num03I1NumerologyJsdom` and `num03I1Profile`.
-
-The merge changes no R26 file, and hosted CI runs every job on the merged tree.
+**Superseded.** The same sweeps on `aa4bc4da` (295/295, 1/1, 12/12, 96/96, 12/12) and the `ef28c378` merge checks are kept in `superseded-aa4bc4da/`.
 
 ### 6.2 Hosted CI
 
-_Filled in after the push._
+- `c0900ede` (superseded): run 46713511998, 9/9 on attempt 1.
+- Final head: _filled in after the push._
