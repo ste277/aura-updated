@@ -43,6 +43,11 @@ export type AskAuraIntent =
    * orchestrator is what actually decides which engine to call, this
    * parser only tags which one is more appropriate. */
   | 'FORWARD_PLAN'
+  // UX-01 F1 -- questions that are NOT timing questions and must never get a
+  // timing answer: clothing/colour-for-me questions (STYLE_QUESTION) and
+  // product/colour/purchase choices or "lucky" questions (OUT_OF_SCOPE).
+  | 'STYLE_QUESTION'
+  | 'OUT_OF_SCOPE'
   | 'UNKNOWN';
 
 export type AskAuraScope = 'GENERAL' | 'PERSONAL' | 'SHARED';
@@ -76,6 +81,8 @@ export interface ParsedAskAuraRequest {
   /** LOW means "do not act on this" -- the orchestrator returns a
    * CLARIFICATION response instead of guessing (brief section 19). */
   confidence: 'HIGH' | 'LOW';
+  /** UX-01 F1 -- set only for STYLE_QUESTION / OUT_OF_SCOPE. */
+  nonTimingTopic?: NonTimingTopic;
 
   activityId?: string;
   /** Free text, only set when no catalog activity resolved (brief section
@@ -704,6 +711,46 @@ export interface AskAuraParseContext {
   previous?: ParsedAskAuraRequest;
 }
 
+// ---------------------------------------------------------------------------
+// UX-01 F1 -- non-timing topics.
+//
+// The timing parser below treats any "should I ..." as a timing CHECK, so
+// "What colour car should I buy?" used to get "You can." plus a timing
+// window. These questions ask WHAT to choose, not WHEN, so they are
+// classified first. A genuine timing signal ("when", "best time", "which
+// day", "is today good ...", Muhurtham) always wins and leaves the request
+// to the timing parser unchanged, so mixed questions like "When should I
+// buy a car?" or "Best time to wear new clothes?" keep their timing route.
+// Pure and deterministic; no catalog activity is about clothing or colour.
+// ---------------------------------------------------------------------------
+
+export type NonTimingTopic = 'CLOTHING' | 'COLOUR_FOR_ME' | 'COLOUR_OF_OBJECT' | 'PURCHASE_CHOICE' | 'LUCKY';
+
+const TIMING_SIGNAL_RE =
+  /\bwhen\b|\b(good|best|right|auspicious|favou?rable|suitable)\s+(time|times|day|days|date|dates|moment|hour|window)\b|\bmuhurt\w*\b|\bwhat time\b|\bwhich (day|date|time|month|week)\b|\b(is|would|will) (it|now|today|tomorrow|tonight|this (morning|afternoon|evening|week|weekend|month)|(mon|tues|wednes|thurs|fri|satur|sun)day) (be )?(a )?(good|ok|okay|fine|right|auspicious)\b|\bis (now|this) a good time\b/;
+const WEAR_RE = /\bwear(ing)?\b|\bput on\b|\b(outfit|outfits|attire|dress code|dress up|dressed|clothes|clothing)\b/;
+const COLOUR_RE = /\bcolou?rs?\b/;
+const COLOUR_SELECTION_RE = /^(what|which)\b|\b(what|which|best|right|good) colou?rs?\b/;
+const COLOURED_OBJECT_RE = /\b(car|cars|bike|scooter|vehicle|room|rooms|house|home|wall|walls|door|kitchen|office|phone|paint|painting|furniture|sofa|curtains?)\b/;
+const PURCHASE_CHOICE_RE =
+  /\b(what|which)\b[^?.!]*\b(should|could|shall) (i|we) (buy|get|choose|pick|purchase|order|gift)\b|\b(what|which)\b[^?.!]*\bto (buy|get|choose|pick|purchase|order|gift)\b|\bwhat (car|phone|brand|model|stock|stocks|shares|gold|jewell?ery|saree|sari) should\b/;
+const LUCKY_RE = /\b(lucky|unlucky|luckiest)\b/;
+
+/** Returns the non-timing topic of a request, or null when it is (or may be) a timing question. */
+export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION' | 'OUT_OF_SCOPE'; topic: NonTimingTopic } | null {
+  const t = text.trim().toLowerCase();
+  if (!t || TIMING_SIGNAL_RE.test(t)) return null;
+  if (WEAR_RE.test(t)) return { intent: 'STYLE_QUESTION', topic: 'CLOTHING' };
+  if (COLOUR_RE.test(t) && (COLOUR_SELECTION_RE.test(t) || LUCKY_RE.test(t))) {
+    return COLOURED_OBJECT_RE.test(t) || PURCHASE_CHOICE_RE.test(t)
+      ? { intent: 'OUT_OF_SCOPE', topic: 'COLOUR_OF_OBJECT' }
+      : { intent: 'STYLE_QUESTION', topic: 'COLOUR_FOR_ME' };
+  }
+  if (LUCKY_RE.test(t)) return { intent: 'OUT_OF_SCOPE', topic: 'LUCKY' };
+  if (PURCHASE_CHOICE_RE.test(t)) return { intent: 'OUT_OF_SCOPE', topic: 'PURCHASE_CHOICE' };
+  return null;
+}
+
 export function parseAskAuraRequest(rawText: string, context: AskAuraParseContext): ParsedAskAuraRequest {
   const text = rawText.trim().toLowerCase();
   if (!text) return { intent: 'UNKNOWN', confidence: 'LOW' };
@@ -712,6 +759,10 @@ export function parseAskAuraRequest(rawText: string, context: AskAuraParseContex
   if (followUp && context.previous) {
     return applyFollowUp(followUp, text, context.previous);
   }
+
+  // UX-01 F1: non-timing questions never reach the timing steps below.
+  const nonTiming = classifyNonTimingTopic(text);
+  if (nonTiming) return { intent: nonTiming.intent, confidence: 'HIGH', nonTimingTopic: nonTiming.topic };
 
   const { horizonPhrase: relativeHorizonPhrase, customDate: relativeCustomDate } = parseHorizonPhrase(text);
   // Only attempted when no relative phrase (today/tomorrow/next month/ISO
