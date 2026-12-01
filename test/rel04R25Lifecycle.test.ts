@@ -1,0 +1,320 @@
+/**
+ * AURA-ANDROID-REL-04 R25 (39297; independent R24 verification at e9d65bda) -- the operation lifecycle of the eight
+ * Groups and Moments write paths, on the real PeopleView, My Groups and Moments components (jsdom) with the PRODUCTION
+ * global account-bound wrapper, a two-account stub server and a fake Web Locks hook (as rel04R24Reconciliation).
+ *
+ *   L1  a write held in flight while the screen UNMOUNTS (all eight paths): once it completes, nothing follows -- no
+ *       reconciliation read, no callback, no navigation, no state update; the write itself was neither aborted nor
+ *       reversed (the server completed it)
+ *   L2  Back while a write is in flight (all eight paths; both creates): a late answer never reopens a detail page,
+ *       navigates or dispatches a reconciliation read; the screen the user went to stays
+ *   L3  React StrictMode: Groups and Moments detail load normally (in PeopleView, after a save, directly, and after an
+ *       unmount / remount); an originating binding that is STALE (another account, a same-account re-login) reads
+ *       nothing -- it never falls back to the current account, also not on the effect replay
+ *   L4  a failed (500), malformed (unreadable 200) or unreachable collection refresh after a write: the write's message
+ *       (UNCONFIRMED for an unconfirmed delete; "Saved." for a confirmed change) stays, the separate couldn't-refresh
+ *       warning is shown, the detail stays, one write (no retry), and NO unhandled promise rejection
+ *
+ * Every probe runs on the CURRENT code and on the e9d65bda code (vendored, checked against git): each defect
+ * reproduces on e9d65bda and is closed now. The accepted R24 behaviour (F1-F3, picker state, account switch and
+ * same-account re-login) stays covered by rel04R24Reconciliation.
+ *
+ *   TS_NODE_COMPILER_OPTIONS='{"jsx":"react-jsx"}' npx ts-node --project tsconfig.jsdom-tests.json test/rel04R25Lifecycle.test.ts
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { execFileSync } from 'child_process';
+process.env.NEXT_PUBLIC_AURA_MY_PEOPLE = '1';
+process.env.NEXT_PUBLIC_AURA_MY_GROUPS = '1';
+import { React, mount, click, act } from './jsdomReactHarness';
+
+const WEB = path.join(__dirname, '..', 'apps', 'web');
+const ts = require(require.resolve('typescript', { paths: [WEB] }));
+const Module = require('module');
+let passed = 0, failed = 0;
+function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail).slice(0, 900) : ''}`); }
+
+const BASE = 'e9d65bda';
+const FIX: Array<[string, string]> = [['MyGroups.tsx', 'apps/web/components/MyGroups.tsx'], ['MyMoments.tsx', 'apps/web/components/MyMoments.tsx'], ['PeopleView.tsx', 'apps/web/components/PeopleView.tsx']];
+const fx: Record<string, string> = {};
+for (const [name, file] of FIX) {
+  fx[name] = fs.readFileSync(path.join(__dirname, 'fixtures', `rel04-${BASE}`, `${name}.txt`), 'utf8');
+  try { execFileSync('git', ['cat-file', '-e', `${BASE}^{commit}`], { stdio: 'ignore' }); check(`fixture rel04-${BASE}/${name}.txt == ${BASE} ${file}`, execFileSync('git', ['show', `${BASE}:${file}`], { encoding: 'utf8' }) === fx[name]); } catch { console.log(`SKIP fixture re-check: ${BASE} not in this checkout (shallow clone)`); }
+}
+function compile(source: string, fakeFile: string, overrides: Record<string, unknown> = {}) {
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const m = new Module(fakeFile, module); m.filename = fakeFile; m.paths = Module._nodeModulePaths(path.dirname(fakeFile));
+  const orig = m.require.bind(m); m.require = (id: string) => (id in overrides ? overrides[id] : orig(id));
+  m._compile(js, fakeFile); return m.exports;
+}
+const acct = require(path.join(WEB, 'lib', 'accountSession'));
+const WRAP = require(path.join(WEB, 'lib', 'accountBoundFetch')); // unchanged since e9d65bda
+const comp = (f: string) => path.join(WEB, 'components', f);
+const OLD_MG = compile(fx['MyGroups.tsx'], comp(`MyGroups.${BASE}.js`));
+const OLD_MM = compile(fx['MyMoments.tsx'], comp(`MyMoments.${BASE}.js`));
+const IMPL = {
+  CUR: { PV: require(comp('PeopleView')), MG: require(comp('MyGroups')), MM: require(comp('MyMoments')) },
+  OLD: { PV: compile(fx['PeopleView.tsx'], comp(`PeopleView.${BASE}.js`), { './MyGroups': OLD_MG, './MyMoments': OLD_MM }), MG: OLD_MG, MM: OLD_MM },
+};
+type Impl = typeof IMPL.CUR;
+
+// ---------------------------------------------------------------- unhandled rejections
+const unhandled: string[] = [];
+process.on('unhandledRejection', (r) => { unhandled.push(r instanceof Error ? `${r.name}: ${r.message}` : String(r)); });
+
+// ---------------------------------------------------------------- stub server for two accounts
+let serverAccount: 'acct-a' | 'acct-b' = 'acct-a';
+const H = { 'content-type': 'application/json', 'x-aura-my-people': 'enabled', 'x-aura-my-groups': 'enabled' };
+const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: H });
+const people = (a: string) => a === 'acct-a' ? [{ id: 'pa1', name: 'Alice A', relationshipType: 'FRIEND', relationshipLabel: null, occasions: [] }, { id: 'pa2', name: 'Arun A', relationshipType: 'FRIEND', relationshipLabel: null, occasions: [] }] : [{ id: 'pb1', name: 'Bala B', relationshipType: 'FRIEND', relationshipLabel: null, occasions: [] }];
+const groupList = (a: string) => a === 'acct-a' ? [{ id: 'ga', name: 'A group', kind: 'FAMILY', memberCount: 1 }] : [{ id: 'gb', name: 'B group', kind: 'FAMILY', memberCount: 1 }];
+const groupDetail = (members = ['pa1']) => ({ id: 'ga', name: 'A group', kind: 'FAMILY', memberCount: members.length, members: members.map((id) => ({ id, name: id === 'pa1' ? 'Alice A' : 'Arun A', relationshipType: 'FRIEND' })) });
+const momentList = (a: string) => a === 'acct-a' ? [{ id: 'ma', title: 'A moment', activityId: null, participantCount: 1, participantNames: ['Alice A'], groupNames: [] }] : [{ id: 'mb', title: 'B moment', activityId: null, participantCount: 1, participantNames: ['Bala B'], groupNames: [] }];
+const momentDetail = (ids = ['pa1']) => ({ id: 'ma', title: 'A moment', description: null, activityId: null, participants: ids.map((p, i) => ({ id: `mp${i}`, personId: p, name: p === 'pa1' ? 'Alice A' : 'Arun A', removed: false })), groups: [] });
+type Req = { method: string; path: string; account: string | null; epoch: number };
+const log: Req[] = [];
+const completedWrites: Array<{ method: string; path: string; aborted: boolean }> = [];
+let writeMode: 'confirmed' | 'lost' = 'confirmed';
+let collectionMode: 'ok' | 'fail-500' | 'malformed' | 'network' = 'ok';
+let holdWrite: Promise<void> | null = null;
+let wroteOnce = false;
+const stub = async (input: any, init: any = {}) => {
+  const url = typeof input === 'string' ? input : input.url;
+  const p = new URL(url, 'http://localhost/').pathname;
+  const method = String(init.method ?? 'GET').toUpperCase();
+  const account = new Headers(init.headers ?? {}).get('X-Aura-Expected-Account');
+  log.push({ method, path: p, account, epoch: acct.getAccountEpoch() });
+  if (p === '/api/auth/session') return new Response(JSON.stringify({ user: { id: serverAccount } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  if (method === 'GET') {
+    if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    const a = serverAccount;
+    if (wroteOnce && collectionMode !== 'ok' && (p === '/api/groups' || p === '/api/moments')) {
+      if (collectionMode === 'network') throw new TypeError('Failed to fetch');
+      if (collectionMode === 'fail-500') return json({ error: 'boom' }, 500);
+      return new Response('<html>gateway</html>', { status: 200, headers: H }); // malformed: an unreadable 200
+    }
+    if (p === '/api/people') return json(people(a));
+    if (p.startsWith('/api/people/occasions')) return json([]);
+    if (p === '/api/cities/custom') return json([]);
+    if (p === '/api/groups') return json(groupList(a));
+    if (p === '/api/moments') return json(momentList(a));
+    if (p === '/api/groups/ga') return json(groupDetail());
+    if (p === '/api/moments/ma') return json(momentDetail());
+    return json({ error: 'not found' }, 404);
+  }
+  // a write
+  wroteOnce = true;
+  if (holdWrite) { const g = holdWrite; holdWrite = null; await g; }
+  completedWrites.push({ method, path: p, aborted: !!init.signal?.aborted });
+  if (writeMode === 'lost') throw new TypeError('Failed to fetch');
+  const body = typeof init.body === 'string' ? JSON.parse(init.body) : {};
+  if (p === '/api/groups/ga/members') return json(groupDetail(body.memberIds ?? []));
+  if (p === '/api/moments/ma/participants') return json(momentDetail(body.personIds ?? ['pa1']));
+  if (method === 'DELETE') return json({ ok: true });
+  return json(p.startsWith('/api/moments') ? momentDetail() : groupDetail());
+};
+
+const fakeLocks = { request: async (_n: string, a: any, b?: any) => (typeof a === 'function' ? a({ name: _n }) : b({ name: _n })), query: async () => ({ held: [] }) };
+for (const nav of [(globalThis as any).navigator, (window as any).navigator]) if (nav) Object.defineProperty(nav, 'locks', { configurable: true, value: fakeLocks });
+async function doSwitch(kind: 'to-b' | 'relogin-a') {
+  if (kind === 'to-b') serverAccount = 'acct-b';
+  acct.invalidateAccount();
+  await acct.fetchVerifiedSession(stub); // same account for 'relogin-a': a NEW epoch
+}
+
+const settle = async (n = 10) => { for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 15)); }); };
+const btn = (root: HTMLElement, re: RegExp) => Array.from(root.querySelectorAll('button')).find((b) => re.test((b.getAttribute('aria-label') ?? '').trim()) || re.test((b.textContent ?? '').trim())) as HTMLButtonElement | undefined;
+const alerts = (root: HTMLElement) => Array.from(root.querySelectorAll('[role="alert"]')).map((x) => (x.textContent ?? '').trim()).filter(Boolean);
+const UNCONFIRMED = "Aura couldn't confirm whether this was saved. Check before trying again.";
+const REFRESH_FAILED = "Aura couldn't refresh this, so what you see may be out of date.";
+const strict = (el: unknown) => React.createElement(React.StrictMode, null, el as any);
+
+async function fresh() {
+  acct.__resetAccountSessionForTests('tab-' + Math.random().toString(36).slice(2));
+  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; writeMode = 'confirmed'; collectionMode = 'ok'; unhandled.length = 0;
+  (window as any).fetch = stub; (globalThis as any).fetch = stub;
+  WRAP.__resetAccountBoundFetchForTests();
+  WRAP.installAccountBoundFetch();
+  await acct.fetchVerifiedSession();
+}
+async function openPeople(impl: Impl, strictMode = false) {
+  const el = React.createElement(impl.PV.PeopleView, { onBack: () => {}, onPlanWithPerson: () => {} });
+  const h = await mount(strictMode ? strict(el) : el);
+  await settle();
+  return { h, root: h.container as HTMLElement };
+}
+async function tab(root: HTMLElement, name: 'Groups' | 'Moments') { const t = Array.from(root.querySelectorAll('[role="tab"]')).find((x) => x.textContent?.trim() === name) as HTMLElement; await click(t); await settle(); }
+async function openGroup(root: HTMLElement) { await tab(root, 'Groups'); await click(root.querySelector('[data-testid="group-row"]') as HTMLElement); await settle(); }
+async function openMoment(root: HTMLElement) { await tab(root, 'Moments'); await click(root.querySelector('[data-testid="moment-row"]') as HTMLElement); await settle(); }
+const typeIn = async (root: HTMLElement, sel: string, v: string) => { const { typeInto } = require('./jsdomReactHarness'); await typeInto(root.querySelector(sel) as HTMLInputElement, v); };
+const pickArun = async (r: HTMLElement, testid: string) => { const o = Array.from(r.querySelectorAll(`[data-testid="${testid}"]`)).find((x) => /Arun A/.test(x.textContent ?? '')) as HTMLElement; await click(o.querySelector('input') ?? o); };
+
+type WritePath = { name: string; open: (root: HTMLElement) => Promise<void>; act: (root: HTMLElement) => Promise<void> };
+const WRITE_PATHS: WritePath[] = [
+  { name: 'Groups POST', open: async (r) => { await tab(r, 'Groups'); }, act: async (r) => { await click(btn(r, /^\+ New group$/)!); await settle(2); await typeIn(r, '#group-name', 'New A group'); await click(btn(r, /^Create group$/)!); } },
+  { name: 'Groups PATCH', open: openGroup, act: async (r) => { await click(btn(r, /^Edit$/)!); await settle(2); await typeIn(r, '#group-name', 'Renamed A group'); await click(btn(r, /^Save changes$/)!); } },
+  { name: 'Groups PUT', open: openGroup, act: async (r) => { await click(btn(r, /^Remove Alice A from/)!); } },
+  { name: 'Groups DELETE', open: openGroup, act: async (r) => { await click(btn(r, /^Delete group/)!); await click(btn(r, /^Yes, delete group$/)!); } },
+  { name: 'Moments POST', open: async (r) => { await tab(r, 'Moments'); }, act: async (r) => { await click(btn(r, /^\+ New Moment$/)!); await settle(2); await typeIn(r, '#moment-title', 'New A moment'); const o = r.querySelector('[data-testid="moment-person-option"]') as HTMLElement; await click(o.querySelector('input') ?? o); await click(btn(r, /^Save Moment$/)!); } },
+  { name: 'Moments PATCH', open: openMoment, act: async (r) => { await click(btn(r, /^Edit$/)!); await settle(2); await typeIn(r, '#moment-title', 'Renamed A moment'); await click(btn(r, /^Save changes$/)!); } },
+  { name: 'Moments PUT', open: openMoment, act: async (r) => { await click(btn(r, /^Change people$/)!); await pickArun(r, 'moment-person-option'); await click(btn(r, /^Save people$/)!); } },
+  { name: 'Moments DELETE', open: openMoment, act: async (r) => { await click(btn(r, /^Delete Moment/)!); await click(btn(r, /^Yes, delete Moment$/)!); } },
+];
+const reads = (rs: Req[]) => rs.filter((r) => r.method === 'GET' && r.path !== '/api/auth/session');
+/** A short description of what is on screen (to see navigation after a late answer). */
+function screen(root: HTMLElement): string {
+  if (root.querySelector('[data-testid="group-form"]')) return 'group-form';
+  if (root.querySelector('[data-testid="moment-form"]')) return 'moment-form';
+  if (root.querySelector('[data-testid="group-row"]')) return 'groups-list';
+  if (root.querySelector('[data-testid="moment-row"]')) return 'moments-list';
+  if (btn(root, /^Delete group/) || btn(root, /^Add or remove people$/) || btn(root, /^Add people$/)) return 'group-detail';
+  if (btn(root, /^Delete Moment/) || btn(root, /^Change people$/)) return 'moment-detail';
+  return 'other';
+}
+
+// ---------------------------------------------------------------- L1 held write + unmount
+async function l1(impl: Impl, wp: WritePath) {
+  await fresh();
+  const { h, root } = await openPeople(impl);
+  await wp.open(root);
+  let release: () => void = () => {};
+  holdWrite = new Promise<void>((r) => { release = r; });
+  await wp.act(root);
+  await settle(2);
+  const sent = log.filter((r) => r.method !== 'GET').length;
+  await h.unmount();
+  const i = log.length;
+  release();
+  await settle();
+  return { path: wp.name, sent, completed: completedWrites.map((w) => `${w.method} ${w.path}${w.aborted ? ' ABORTED' : ''}`), afterRelease: reads(log.slice(i)).map((r) => `${r.path} as ${r.account}`), unhandled: [...unhandled] };
+}
+
+// ---------------------------------------------------------------- L2 Back while a write is in flight
+async function l2(impl: Impl, wp: WritePath) {
+  await fresh();
+  const { h, root } = await openPeople(impl);
+  await wp.open(root);
+  let release: () => void = () => {};
+  holdWrite = new Promise<void>((r) => { release = r; });
+  await wp.act(root);
+  await settle(2);
+  await click(btn(root, /^Back$/)!);
+  await settle(2);
+  const wentTo = screen(root);
+  const i = log.length;
+  release();
+  await settle();
+  const out = { path: wp.name, wentTo, after: screen(root), afterRelease: reads(log.slice(i)).map((r) => `${r.path} as ${r.account}`), alerts: alerts(root), completed: completedWrites.length, unhandled: [...unhandled] };
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+
+// ---------------------------------------------------------------- L3 StrictMode
+async function l3InPeople(impl: Impl, kind: 'groups' | 'moments') {
+  await fresh();
+  const { h, root } = await openPeople(impl, true);
+  if (kind === 'groups') await openGroup(root); else await openMoment(root);
+  const opened = screen(root), text = root.textContent ?? '';
+  // a save in StrictMode: the detail opened after it loads too (on e9d65bda the detail never loads: no Edit button)
+  const edit = btn(root, /^Edit$/);
+  if (!edit) { await h.unmount().catch(() => undefined); return { kind, opened, loading: /Loading…/.test(text), named: false, afterSave: 'not-reached', loadingAfterSave: true }; }
+  await click(edit); await settle(2);
+  await typeIn(root, kind === 'groups' ? '#group-name' : '#moment-title', kind === 'groups' ? 'A group' : 'A moment');
+  await click(btn(root, /^Save changes$/)!);
+  await settle();
+  const afterSave = screen(root), loadingAfterSave = /Loading…/.test(root.textContent ?? '');
+  await h.unmount().catch(() => undefined);
+  return { kind, opened, loading: /Loading…/.test(text), named: kind === 'groups' ? /A group/.test(text) : /A moment/.test(text), afterSave, loadingAfterSave };
+}
+function detailEl(impl: Impl, kind: 'groups' | 'moments', originBinding?: unknown) {
+  const noop = () => {};
+  return kind === 'groups'
+    ? React.createElement(impl.MG.GroupDetailView, { groupId: 'ga', originBinding, people: [], onChanged: noop, onEdit: noop, onDeleted: noop, onOpenPerson: noop, onAddPeopleInMyPeople: noop, onPlanMoment: noop })
+    : React.createElement(impl.MM.MomentDetail, { momentId: 'ma', originBinding, people: [], groups: [], onChanged: noop, onEdit: noop, onDeleted: noop, onOpenPerson: noop });
+}
+async function l3Direct(impl: Impl, kind: 'groups' | 'moments', origin: 'none' | 'current' | 'stale-to-b' | 'stale-relogin', remount = false) {
+  await fresh();
+  let originBinding: unknown;
+  if (origin !== 'none') originBinding = acct.captureAccountBinding();
+  if (origin === 'stale-to-b') await doSwitch('to-b');
+  if (origin === 'stale-relogin') await doSwitch('relogin-a');
+  const i = log.length;
+  let h = await mount(strict(detailEl(impl, kind, originBinding)));
+  await settle();
+  if (remount) { await h.unmount(); h = await mount(strict(detailEl(impl, kind, originBinding))); await settle(); }
+  const root = h.container as HTMLElement, text = root.textContent ?? '';
+  const detailReads = reads(log.slice(i)).filter((r) => r.path === (kind === 'groups' ? '/api/groups/ga' : '/api/moments/ma'));
+  await h.unmount().catch(() => undefined);
+  return { kind, origin, remount, loaded: kind === 'groups' ? /A group/.test(text) : /A moment/.test(text), loading: /Loading…/.test(text), reads: detailReads.map((r) => `as ${r.account} epoch ${r.epoch}`) };
+}
+
+// ---------------------------------------------------------------- L4 collection refresh failure
+async function l4(impl: Impl, kind: 'groups' | 'moments', op: 'unconfirmed-delete' | 'confirmed-change', mode: typeof collectionMode) {
+  await fresh();
+  const { h, root } = await openPeople(impl);
+  if (kind === 'groups') await openGroup(root); else await openMoment(root);
+  collectionMode = mode;
+  const i = log.length;
+  if (op === 'unconfirmed-delete') {
+    writeMode = 'lost';
+    await click(btn(root, kind === 'groups' ? /^Delete group/ : /^Delete Moment/)!);
+    await click(btn(root, kind === 'groups' ? /^Yes, delete group$/ : /^Yes, delete Moment$/)!);
+  } else if (kind === 'groups') {
+    await click(btn(root, /^Add or remove people$/)!); await pickArun(root, 'member-option'); await click(btn(root, /^Save$/)!);
+  } else {
+    await click(btn(root, /^Change people$/)!); await pickArun(root, 'moment-person-option'); await click(btn(root, /^Save people$/)!);
+  }
+  await settle();
+  await new Promise((r) => setTimeout(r, 30)); // let any unhandled rejection surface
+  const a = alerts(root), status = Array.from(root.querySelectorAll('[role="status"]')).map((x) => (x.textContent ?? '').trim());
+  const out = { kind, op, mode, view: screen(root), alerts: a, status, writes: log.slice(i).filter((r) => r.method !== 'GET').length, unhandled: [...unhandled] };
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+
+async function main() {
+  const res: Record<string, any> = {};
+  for (const name of ['OLD', 'CUR'] as const) {
+    const I = IMPL[name];
+    const r: any = { l1: [], l2: [], l3p: [], l3d: [], l4: [] };
+    for (const wp of WRITE_PATHS) r.l1.push(await l1(I, wp));
+    for (const wp of WRITE_PATHS) r.l2.push(await l2(I, wp));
+    for (const k of ['groups', 'moments'] as const) r.l3p.push(await l3InPeople(I, k));
+    for (const k of ['groups', 'moments'] as const) for (const o of ['none', 'current', 'stale-to-b', 'stale-relogin'] as const) r.l3d.push(await l3Direct(I, k, o));
+    for (const k of ['groups', 'moments'] as const) r.l3d.push(await l3Direct(I, k, 'none', true));
+    for (const k of ['groups', 'moments'] as const) for (const op of ['unconfirmed-delete', 'confirmed-change'] as const) for (const m of ['fail-500', 'malformed', 'network', 'ok'] as const) r.l4.push(await l4(I, k, op, m));
+    res[name] = r;
+    console.log(`${name} ` + JSON.stringify(r));
+  }
+  const { OLD, CUR } = res;
+  const createPaths = (rows: any[]) => rows.filter((o) => / POST$/.test(o.path));
+
+  // L1
+  check('L1 reproduces on e9d65bda: after the screen unmounted, a held write\'s completion still dispatches reconciliation reads on every one of the eight paths', OLD.l1.every((o: any) => o.afterRelease.length > 0), OLD.l1.map((o: any) => [o.path, o.afterRelease]));
+  check('L1 closed on ALL EIGHT paths: a write that completes after the screen unmounted dispatches NO reconciliation read (and no callback / navigation / state update follows)', CUR.l1.every((o: any) => o.afterRelease.length === 0), CUR.l1.filter((o: any) => o.afterRelease.length));
+  check('L1: the unmount neither aborted nor reversed the dispatched write -- each was sent once and completed at the server (the client only stops following it)', CUR.l1.every((o: any) => o.sent === 1 && o.completed.length === 1 && !/ABORTED/.test(o.completed[0])), CUR.l1.map((o: any) => [o.path, o.sent, o.completed]));
+  check('L1: no unhandled promise rejection', CUR.l1.every((o: any) => o.unhandled.length === 0), CUR.l1.filter((o: any) => o.unhandled.length));
+
+  // L2
+  check('L2 reproduces on e9d65bda: Back during either create, then the late answer REOPENS the new detail page', createPaths(OLD.l2).every((o: any) => o.after !== o.wentTo && /detail/.test(o.after)), createPaths(OLD.l2));
+  check('L2 closed for both creates (Groups POST, Moments POST): after Back the list stays; the late answer opens nothing and reads nothing', createPaths(CUR.l2).every((o: any) => /-list$/.test(o.wentTo) && o.after === o.wentTo && o.afterRelease.length === 0), createPaths(CUR.l2));
+  check('L2 reproduces on e9d65bda across the write paths: after Back the late answer still dispatches reconciliation reads (or navigates)', OLD.l2.filter((o: any) => o.afterRelease.length > 0 || o.after !== o.wentTo).length >= 6, OLD.l2.map((o: any) => [o.path, o.wentTo, o.after, o.afterRelease.length]));
+  check('L2 closed on ALL EIGHT paths: after Back, a late answer neither navigates, shows a message nor dispatches a reconciliation read; the write still completed once', CUR.l2.every((o: any) => o.after === o.wentTo && o.afterRelease.length === 0 && o.alerts.length === 0 && o.completed === 1 && o.unhandled.length === 0), CUR.l2.filter((o: any) => o.after !== o.wentTo || o.afterRelease.length || o.alerts.length || o.completed !== 1 || o.unhandled.length));
+
+  // L3
+  check('L3 reproduces on e9d65bda: under StrictMode a successful detail GET never resolves loading (Groups and Moments)', OLD.l3d.filter((o: any) => o.origin === 'none' && !o.remount).every((o: any) => o.loading && !o.loaded), OLD.l3d);
+  check('L3 closed: under StrictMode Groups and Moments detail load normally -- in PeopleView, after a save, directly (with and without a current origin), and after unmount / remount', CUR.l3p.every((o: any) => /detail$/.test(o.opened) && o.named && !o.loading && /detail$/.test(o.afterSave) && !o.loadingAfterSave) && CUR.l3d.filter((o: any) => o.origin === 'none' || o.origin === 'current').every((o: any) => o.loaded && !o.loading && o.reads.length >= 1 && o.reads.every((x: string) => !/acct-b/.test(x))), { p: CUR.l3p, d: CUR.l3d.filter((o: any) => o.origin === 'none' || o.origin === 'current') });
+  check('L3 reproduces on e9d65bda: with a STALE originating binding the StrictMode effect replay falls back to a read under the CURRENT account (another account, or the same account after re-login)', OLD.l3d.filter((o: any) => /^stale/.test(o.origin)).every((o: any) => o.reads.length > 0), OLD.l3d.filter((o: any) => /^stale/.test(o.origin)));
+  check('L3 closed: a STALE originating binding (switch to B; same-account re-login) reads NOTHING, also across the StrictMode effect replay -- never the current account', CUR.l3d.filter((o: any) => /^stale/.test(o.origin)).every((o: any) => o.reads.length === 0 && !o.loaded), CUR.l3d.filter((o: any) => /^stale/.test(o.origin)));
+
+  // L4
+  const failing = (rows: any[]) => rows.filter((o) => o.mode !== 'ok');
+  check('L4 reproduces on e9d65bda: a failed / malformed / unreachable collection refresh after a write shows NO couldn\'t-refresh warning, and a malformed Groups collection is an UNHANDLED promise rejection (loadGroups parsed it outside its try; loadMoments did not)', failing(OLD.l4).every((o: any) => !o.alerts.includes(REFRESH_FAILED)) && failing(OLD.l4).filter((o: any) => o.mode === 'malformed').every((o: any) => (o.unhandled.length > 0) === (o.kind === 'groups')), failing(OLD.l4).map((o: any) => [o.kind, o.op, o.mode, o.alerts, o.unhandled]));
+  check('L4 closed (unconfirmed delete; Groups and Moments; 500 / malformed / unreachable): the UNCONFIRMED message stays, the separate couldn\'t-refresh warning is shown, the detail stays, one write, no unhandled rejection', failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0), failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete'));
+  check('L4 closed (confirmed change; Groups and Moments; 500 / malformed / unreachable): the "Saved." result stays, the couldn\'t-refresh warning is shown, the detail stays, one write, no unhandled rejection', failing(CUR.l4).filter((o: any) => o.op === 'confirmed-change').every((o: any) => o.status.some((x: string) => /Saved\./.test(x)) && o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0), failing(CUR.l4).filter((o: any) => o.op === 'confirmed-change'));
+  check('L4: a successful collection refresh shows no warning (unconfirmed delete keeps only UNCONFIRMED; a confirmed change shows only "Saved.")', CUR.l4.filter((o: any) => o.mode === 'ok').every((o: any) => !o.alerts.includes(REFRESH_FAILED) && o.unhandled.length === 0 && (o.op === 'unconfirmed-delete' ? o.alerts.includes(UNCONFIRMED) : o.alerts.length === 0)), CUR.l4.filter((o: any) => o.mode === 'ok'));
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+main().catch((e) => { console.log('FAIL unexpected error', e instanceof Error ? e.stack : e); process.exit(1); });

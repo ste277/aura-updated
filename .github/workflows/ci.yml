@@ -1156,6 +1156,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R24Reconciliation.test.ts
+      - name: Run REL-04 R25 lifecycle test (jsdom; one operation lifecycle on all eight write paths -- held write + unmount, Back during a write, StrictMode detail loading and stale origins, failed / malformed / unreachable collection refresh, unhandled rejections; negative controls on e9d65bda)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R25Lifecycle.test.ts
       - name: Run REL-04 R3-head (b323d2a) reproduction test
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
