@@ -26,6 +26,9 @@
  *       Moments disabled -> shown as unavailable (never "Loading..." without a request); an arbitrary 404 -> a load
  *       failure with Try again (Moments) / Groups kept visible with its error -- never empty or successful data; as a
  *       reconciliation after an unconfirmed delete, the disabled answer keeps UNCONFIRMED and the couldn't-refresh warning
+ *   L12 R26 (shared dispatch invariant with AUTH #407): a post-write refresh or an activation load whose destination
+ *       list stops being the active view while it waits at the dispatch point (the Web Locks check) is NEVER SENT; not a
+ *       failure -- the list keeps its prior state, is out of date, and loads exactly once on the next visit
  *   L9  StrictMode PeopleView mount (= AUTH L6 / L7): the replay abandons the first initial load -- it never cascades
  *       (one dependent load each) and, answering LAST, is never applied. R26 (39304 F1): stronger -- the abandoned load
  *       is canceled before dispatch, so exactly one GET /api/people is sent
@@ -162,7 +165,9 @@ const stub = async (input: any, init: any = {}) => {
   return json(p.startsWith('/api/moments') ? m(momentDetail()) : g(groupDetail()));
 };
 
-const fakeLocks = { request: async (_n: string, a: any, b?: any) => (typeof a === 'function' ? a({ name: _n }) : b({ name: _n })), query: async () => ({ held: [] }) };
+/** R26 L12: runs (once) inside the next Web Locks query -- the dispatch path's last await. */
+let onLockQuery: null | (() => void | Promise<void>) = null;
+const fakeLocks = { request: async (_n: string, a: any, b?: any) => (typeof a === 'function' ? a({ name: _n }) : b({ name: _n })), query: async () => { const f = onLockQuery; onLockQuery = null; if (f) await f(); return { held: [] }; } };
 for (const nav of [(globalThis as any).navigator, (window as any).navigator]) if (nav) Object.defineProperty(nav, 'locks', { configurable: true, value: fakeLocks });
 async function doSwitch(kind: 'to-b' | 'relogin-a') {
   if (kind === 'to-b') serverAccount = 'acct-b';
@@ -179,7 +184,7 @@ const strict = (el: unknown) => React.createElement(React.StrictMode, null, el a
 
 async function fresh() {
   acct.__resetAccountSessionForTests('tab-' + Math.random().toString(36).slice(2));
-  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; holdFirstPeople = null; peopleCalls = 0; failGets = {}; holdGets = {}; emptyLists = false; answer404 = {}; writeMode = 'confirmed'; collectionMode = 'ok'; nfcWrites = false; unhandled.length = 0;
+  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; holdFirstPeople = null; peopleCalls = 0; failGets = {}; holdGets = {}; emptyLists = false; answer404 = {}; onLockQuery = null; writeMode = 'confirmed'; collectionMode = 'ok'; nfcWrites = false; unhandled.length = 0;
   (window as any).fetch = stub; (globalThis as any).fetch = stub;
   WRAP.__resetAccountBoundFetchForTests();
   WRAP.installAccountBoundFetch();
@@ -435,6 +440,48 @@ async function l11(impl: Impl, list: 'groups' | 'moments', kind404: 'disabled' |
   return out;
 }
 
+// ---------------------------------------------------------------- L12 (R26): destination list left at the dispatch point
+const tabEl = (root: HTMLElement, name: string) => Array.from(root.querySelectorAll('[role="tab"]')).find((x) => x.textContent?.trim() === name) as HTMLElement;
+async function l12(impl: Impl, kind: 'post-write' | 'stale-activation' | 'first-activation') {
+  await fresh();
+  if (kind === 'first-activation') failGets['/api/groups'] = 1; // the initial Groups failure leaves Moments never loaded (40721)
+  const { h, root } = await openPeople(impl);
+  const leave = () => { onLockQuery = () => { tabEl(root, 'Groups').click(); }; }; // the user leaves Moments while it waits
+  let release: () => void = () => {};
+  if (kind === 'post-write') {
+    await openMoment(root);
+    holdWrite = new Promise<void>((r) => { release = r; });
+    await click(btn(root, /^Delete Moment/)!); await click(btn(root, /^Yes, delete Moment$/)!);
+    await settle(2);
+    await click(btn(root, /^Back$/)!); await settle(2); // onto the (active) Moments list
+    leave();
+    const i = log.length; release(); await settle();
+    var sentWhileWaiting = getsOf(log.slice(i), '/api/moments');
+  } else if (kind === 'stale-activation') {
+    await openMoment(root);
+    holdWrite = new Promise<void>((r) => { release = r; });
+    await click(btn(root, /^Delete Moment/)!); await click(btn(root, /^Yes, delete Moment$/)!);
+    await settle(2);
+    await click(btn(root, /^Back$/)!); await settle(2); await tab(root, 'Groups');
+    release(); await settle(); // Moments is now out of date (inactive)
+    leave();
+    const i = log.length; await click(tabEl(root, 'Moments')); await settle();
+    var sentWhileWaiting = getsOf(log.slice(i), '/api/moments');
+  } else {
+    await tab(root, 'Groups'); // the failed initial Groups load; Moments never loaded
+    leave();
+    const i = log.length; await click(tabEl(root, 'Moments')); await settle();
+    var sentWhileWaiting = getsOf(log.slice(i), '/api/moments');
+  }
+  const leftTo = tabEl(root, 'Groups')?.getAttribute('aria-selected') === 'true' ? 'groups-tab' : screen(root); // the chosen tab stays
+  const j = log.length;
+  await tab(root, 'Moments');
+  const out = { kind, sentWhileWaiting, leftTo, onNextVisit: getsOf(log.slice(j), '/api/moments'), shown: /A moment/.test(root.textContent ?? '') && !/Loading…/.test(root.textContent ?? ''), unhandled: [...unhandled] };
+  onLockQuery = null;
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+
 // ---------------------------------------------------------------- L3 StrictMode
 async function l3InPeople(impl: Impl, kind: 'groups' | 'moments') {
   await fresh();
@@ -536,6 +583,7 @@ async function main() {
     r.l9 = [await l9(I, false), await l9(I, true)];
     r.l11 = [await l11(I, 'moments', 'disabled', 'initial'), await l11(I, 'moments', 'plain', 'initial'), await l11(I, 'groups', 'disabled', 'initial'), await l11(I, 'groups', 'plain', 'initial'), await l11(I, 'groups', 'disabled', 'reconciliation'), await l11(I, 'moments', 'disabled', 'reconciliation')];
     r.l10 = name === 'CUR' ? [] : null;
+    r.l12 = name === 'CUR' ? [await l12(I, 'post-write'), await l12(I, 'stale-activation'), await l12(I, 'first-activation')] : null;
     if (name === 'CUR') for (const k of ['groups-recovers', 'groups-retries-fail', 'moments-recovers', 'pending-tabs', 'empty', 'strict', 'unmount', 'switch'] as const) r.l10.push(await l10(I, k));
     for (const k of ['groups', 'moments'] as const) r.l3p.push(await l3InPeople(I, k));
     for (const k of ['groups', 'moments'] as const) for (const o of ['none', 'current', 'stale-to-b', 'stale-relogin'] as const) r.l3d.push(await l3Direct(I, k, o));
@@ -573,6 +621,10 @@ async function main() {
   // L9 (StrictMode initial load)
   check('L9 reproduces on e9d65bda: under StrictMode the replayed initial load cascades twice, and an abandoned first answer arriving LAST is applied', OLD.l9[0].counts.groups === 2 && OLD.l9[1].abandonedShown, OLD.l9);
   check('L9 closed (= AUTH L6 / L7; R26 39304 F1): under StrictMode the abandoned first initial load is CANCELED BEFORE DISPATCH (its effect run ended while it awaited the dispatch checks) -- exactly one GET /api/people is sent, its dependents (upcoming, Groups, Moments) load once each; holding that single (live) request, its answer is the one applied', CUR.l9[0].peopleSent === 1 && CUR.l9[0].counts.upcoming === 1 && CUR.l9[0].counts.groups === 1 && CUR.l9[0].counts.moments === 1 && CUR.l9[1].peopleSent === 1 && CUR.l9[1].abandonedShown, CUR.l9);
+
+  // L12 (R26 dispatch invariant)
+  console.log('L12 ' + JSON.stringify(CUR.l12));
+  check('L12 closed (post-write refresh, stale activation, first activation): the destination list left while the load waited at the dispatch point -> GET /api/moments NEVER SENT, the chosen Groups tab stays; on the next visit exactly one GET /api/moments and the list is shown', CUR.l12.every((o: any) => o.sentWhileWaiting === 0 && o.leftTo === 'groups-tab' && o.onNextVisit === 1 && o.shown && o.unhandled.length === 0), CUR.l12);
 
   // L11 (R26 F3)
   const [md, mp, gd, gp, rg, rm] = CUR.l11, [omd, omp, , ogp, org, orm] = OLD.l11;

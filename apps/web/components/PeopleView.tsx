@@ -195,7 +195,9 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       return r;
     };
   };
-  const loadMoments = async (scope?: OperationScope): Promise<CollectionRefresh> => {
+  /** `whileActive` (R26, the shared dispatch invariant with AUTH #407): a post-write refresh or an activation load is
+   * sent only while its destination list is still the ACTIVE view at the dispatch point (40717). */
+  const loadMoments = async (scope?: OperationScope, whileActive = false): Promise<CollectionRefresh> => {
     const gen = ++loadGen.current.moments;
     const stale = () => (!!scope && !scope.isLive()) || gen !== loadGen.current.moments;
     const done = statusTracker('MOMENTS', gen, () => loadGen.current.moments);
@@ -203,7 +205,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     setMomentsError('');
     try {
       // R26: dispatch-guarded -- not sent once this load is no longer the latest or PeopleView unmounted.
-      const res = await readFor('/api/moments', scope, () => gen === loadGen.current.moments, hostAlive);
+      const res = await readFor('/api/moments', scope, () => gen === loadGen.current.moments, hostAlive, () => !whileActive || activeListNow() === 'MOMENTS');
       if (res === null || stale()) return done('suppressed'); // R24: the originating operation is no longer valid
       // R26 (F3): switched off on the server -> UNAVAILABLE (shown as such; never "Loading..." without a request). As a
       // reconciliation it is a refresh that could not complete (the detail keeps its warning).
@@ -224,7 +226,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     }
   };
 
-  const loadGroups = async (scope?: OperationScope): Promise<CollectionRefresh> => {
+  const loadGroups = async (scope?: OperationScope, whileActive = false): Promise<CollectionRefresh> => {
     const gen = ++loadGen.current.groups;
     const stale = () => (!!scope && !scope.isLive()) || gen !== loadGen.current.groups;
     const done = statusTracker('GROUPS', gen, () => loadGen.current.groups);
@@ -232,7 +234,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     setGroupsError('');
     try {
       // R26: dispatch-guarded -- not sent once this load is no longer the latest or PeopleView unmounted.
-      const res = await readFor('/api/groups', scope, () => gen === loadGen.current.groups, hostAlive);
+      const res = await readFor('/api/groups', scope, () => gen === loadGen.current.groups, hostAlive, () => !whileActive || activeListNow() === 'GROUPS');
       if (res === null || stale()) return done('suppressed'); // R24: the originating operation is no longer valid
       // The ACTUAL disabled answer = switched off on the server: hide Groups entirely (R26 F3: UNAVAILABLE -- as a
       // reconciliation, a refresh that could not complete). Any other 404 falls through to a load failure.
@@ -304,7 +306,11 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const [staleLists, setStaleLists] = useState<Record<AffectedList, AccountBinding | null>>({ GROUPS: null, MOMENTS: null });
   const boundRefresh = (binding: AccountBinding, list: AffectedList) => {
     const scope = scopeFromBinding(binding).with(hostAlive); // read-only, bound to the originating session
-    void (list === 'MOMENTS' ? loadMoments(scope) : loadGroups(scope));
+    void (list === 'MOMENTS' ? loadMoments(scope, true) : loadGroups(scope, true)).then((r) => {
+      // R26: refused at dispatch because the list stopped being the active view -- not a failure: its prior load state is
+      // restored (by the load) and it is marked out of date, so it loads once on the next visit.
+      if (r === 'suppressed' && hostAlive() && isBindingCurrent(binding) && activeListNow() !== list) setStaleLists((st) => (st[list] ? st : { ...st, [list]: binding }));
+    });
   };
   const refreshAfterWrite = (binding: AccountBinding, list: AffectedList) => {
     if (!hostAlive()) return; // PeopleView left: nothing now; the next visit loads fresh
@@ -321,7 +327,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       setStaleLists((st) => ({ ...st, [activeList]: null }));
       if (isBindingCurrent(binding)) { boundRefresh(binding, activeList); return; } // else: the session ended -- nothing for it
     }
-    if (listStatusRef.current[activeList] === 'unloaded') void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
+    // An activation load is sent only while the list is still active (refused -> its state stays `unloaded`: next visit).
+    if (listStatusRef.current[activeList] === 'unloaded') void (activeList === 'MOMENTS' ? loadMoments(undefined, true) : loadGroups(undefined, true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeList, staleLists, listStatus]);
 
