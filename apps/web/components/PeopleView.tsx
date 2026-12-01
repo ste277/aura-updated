@@ -186,60 +186,84 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   /** R25 (= AUTH #407 3edf90a4 / 39f74afb): a load applies only while it is the LATEST of its kind; the mount effect's
    * cleanup abandons in-flight loads, so a StrictMode replay's first (abandoned) load never applies or cascades. */
   const loadGen = useRef({ people: 0, groups: 0, moments: 0 });
+  /**
+   * 40721 (verification 40720; = AUTH #407): each list's load state -- unloaded | loading | loaded | failed (an empty
+   * list is `loaded`). The ref decides synchronously; the state copy re-renders. Only the LATEST load of a kind sets
+   * it; an abandoned or suppressed load restores what was there (a stuck `loading` becomes `unloaded`), so nothing shows
+   * "Loading..." without a live request. A list that becomes active while `unloaded` starts its own load.
+   */
+  type ListStatus = 'unloaded' | 'loading' | 'loaded' | 'failed';
+  const listStatusRef = useRef<Record<AffectedList, ListStatus>>({ GROUPS: 'unloaded', MOMENTS: 'unloaded' });
+  const [listStatus, setListStatusState] = useState(listStatusRef.current);
+  const setListStatus = (list: AffectedList, st: ListStatus) => {
+    if (listStatusRef.current[list] === st) return;
+    listStatusRef.current = { ...listStatusRef.current, [list]: st };
+    setListStatusState(listStatusRef.current);
+  };
+  const statusTracker = (list: AffectedList, gen: number, latest: () => number) => {
+    const before = listStatusRef.current[list];
+    setListStatus(list, 'loading');
+    return (r: CollectionRefresh): CollectionRefresh => {
+      if (gen === latest()) setListStatus(list, r === 'ok' ? 'loaded' : r === 'failed' ? 'failed' : before === 'loading' ? 'unloaded' : before);
+      return r;
+    };
+  };
   const loadMoments = async (scope?: OperationScope): Promise<CollectionRefresh> => {
     const gen = ++loadGen.current.moments;
     const stale = () => (!!scope && !scope.isLive()) || gen !== loadGen.current.moments;
-    if (stale()) return 'suppressed';
+    const done = statusTracker('MOMENTS', gen, () => loadGen.current.moments);
+    if (stale()) return done('suppressed');
     setMomentsError('');
     try {
       const res = await readFor('/api/moments', scope);
-      if (res === null || stale()) return 'suppressed'; // R24: the originating operation is no longer valid
-      if (res.status === 404) { setMoments(null); return 'ok'; }
-      if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return 'failed'; }
+      if (res === null || stale()) return done('suppressed'); // R24: the originating operation is no longer valid
+      if (res.status === 404) { setMoments(null); return done('ok'); }
+      if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return done('failed'); }
       let list: unknown;
       try { list = await res.json(); } catch { list = undefined; }
-      if (stale()) return 'suppressed';
+      if (stale()) return done('suppressed');
       // AUTH #407's collection contract: a malformed / unreadable list is a load failure (generic text, never "offline").
-      if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return 'failed'; }
+      if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return done('failed'); }
       setMoments(list as MomentListView[]);
-      return 'ok';
+      return done('ok');
     } catch {
-      if (stale()) return 'suppressed';
+      if (stale()) return done('suppressed');
       setMomentsError(momentRequestErrorMessage(null, null, 'load'));
-      return 'failed';
+      return done('failed');
     }
   };
 
   const loadGroups = async (scope?: OperationScope): Promise<CollectionRefresh> => {
     const gen = ++loadGen.current.groups;
     const stale = () => (!!scope && !scope.isLive()) || gen !== loadGen.current.groups;
-    if (stale()) return 'suppressed';
+    const done = statusTracker('GROUPS', gen, () => loadGen.current.groups);
+    if (stale()) return done('suppressed');
     setGroupsError('');
     try {
       const res = await readFor('/api/groups', scope);
-      if (res === null || stale()) return 'suppressed'; // R24: the originating operation is no longer valid
+      if (res === null || stale()) return done('suppressed'); // R24: the originating operation is no longer valid
       // 404 = switched off on the server: hide Groups entirely.
-      if (res.status === 404) { groupsEffectiveRef.current = false; setGroupsEffective(false); setListTab('PEOPLE'); return 'ok'; }
+      if (res.status === 404) { groupsEffectiveRef.current = false; setGroupsEffective(false); setListTab('PEOPLE'); return done('ok'); }
       // Any other failure came from the ENABLED path (a disabled server answers
       // 404 before anything else), so keep Groups visible with a retry.
-      if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return 'failed'; }
+      if (!res.ok) { groupsEffectiveRef.current = true; setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return done('failed'); }
       const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
       groupsEffectiveRef.current = effective;
       setGroupsEffective(effective);
-      if (!effective) { setListTab('PEOPLE'); return 'ok'; }
+      if (!effective) { setListTab('PEOPLE'); return done('ok'); }
       let list: unknown;
       try { list = await res.json(); } catch { list = undefined; }
-      if (stale()) return 'suppressed';
+      if (stale()) return done('suppressed');
       // AUTH #407's collection contract: a malformed / unreadable list is a load failure (generic text, never "offline").
-      if (!isGroupList(list)) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); return 'failed'; }
+      if (!isGroupList(list)) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); return done('failed'); }
       setGroups(list as GroupListItem[]);
     } catch {
-      if (stale()) return 'suppressed';
+      if (stale()) return done('suppressed');
       setGroupsError(groupRequestErrorMessage(null, null, 'load'));
-      return 'failed';
+      return done('failed');
     }
     // 39299 / 40718: a Groups load loads ONLY Groups -- it never cascades into the (possibly inactive) Moments list.
-    return 'ok';
+    return done('ok');
   };
 
   const loadPeople = async () => {
@@ -261,7 +285,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         const upcomingRows = up && up.ok ? await up.json() : [];
         if (gone()) return;
         setUpcoming(upcomingRows);
-        if (isMyGroupsPresentationEnabled()) { await loadGroups(); if (!gone() && groupsEffectiveRef.current) await loadMoments(); } // 39299: Moments explicitly, only while My Groups is effective
+        if (isMyGroupsPresentationEnabled()) { const g = await loadGroups(); if (!gone() && g === 'ok' && groupsEffectiveRef.current && listStatusRef.current.MOMENTS === 'unloaded') await loadMoments(); } // 39299 / 40721
       } else {
         setUpcoming([]);
         setGroupsEffective(false);
@@ -294,19 +318,27 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
     if (activeListNow() === list) boundRefresh(binding, list);
     else setStaleLists((st) => (st[list] === binding ? st : { ...st, [list]: binding })); // the latest write's binding
   };
+  // A list becoming active: loading -> nothing (no duplicates); stale -> one load (bound to the write's session; dropped
+  // if it ended); never loaded -> its first load; failed -> keep the error and Try again; loaded (also empty) -> nothing.
   useEffect(() => {
     if (activeList !== 'GROUPS' && activeList !== 'MOMENTS') return;
+    if (listStatusRef.current[activeList] === 'loading') return;
     const binding = staleLists[activeList];
-    if (!binding) return;
-    setStaleLists((st) => ({ ...st, [activeList]: null }));
-    if (isBindingCurrent(binding)) boundRefresh(binding, activeList); // else: the originating session ended -- nothing
+    if (binding) {
+      setStaleLists((st) => ({ ...st, [activeList]: null }));
+      if (isBindingCurrent(binding)) { boundRefresh(binding, activeList); return; } // else: the session ended -- nothing for it
+    }
+    if (listStatusRef.current[activeList] === 'unloaded') void (activeList === 'MOMENTS' ? loadMoments() : loadGroups());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeList, staleLists]);
+  }, [activeList, staleLists, listStatus]);
 
   useEffect(() => {
     loadPeople();
     // Abandon whatever this mount started (StrictMode replays the effect; an unmount ends it).
-    return () => { const g = loadGen.current; g.people++; g.groups++; g.moments++; };
+    return () => {
+      const g = loadGen.current; g.people++; g.groups++; g.moments++;
+      for (const l of ['GROUPS', 'MOMENTS'] as const) if (listStatusRef.current[l] === 'loading') setListStatus(l, 'unloaded'); // no "Loading..." without a live request
+    };
   }, []);
 
   const toGroupsList = (scope?: OperationScope) => { setListTab('GROUPS'); navigateFor(scope, { kind: 'LIST' }); };

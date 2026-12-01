@@ -18,6 +18,10 @@
  *   L8  39299 / 40718 F1: a Groups refresh loads ONLY /api/groups -- after a confirmed Groups write onto the active
  *       Groups list and on returning to a stale Groups list -- never the (inactive) Moments list; a Moments refresh
  *       never loads Groups; the initial load reads both exactly once
+ *   L10 40721 (verification 40720; = AUTH #407): per-list load state. A list never loaded (initial failure of the other
+ *       list, or of its own) loads on its first visit and recovers through Try again; no duplicates while a load is
+ *       pending; loaded empty lists are not reloaded; StrictMode; unmount and account switch during recovery.
+ *       (Reproduced on the earlier R25 head 7b8dd260 by the 40720 reviewer probe: probes-40720/on-7b8dd260.log.)
  *   L9  StrictMode PeopleView mount (= AUTH L6 / L7): the replay abandons the first initial load -- it never cascades
  *       (one dependent load each) and, answering LAST, is never applied
  *   L3  React StrictMode: Groups and Moments detail load normally (in PeopleView, after a save, directly, and after an
@@ -101,6 +105,7 @@ let nfcWrites = false;
 const DECOMPOSED = 'Cafe\u0301 night'; // "Café night", not NFC
 let holdWrite: Promise<void> | null = null;
 let wroteOnce = false;
+let failGets: Record<string, number> = {}; let holdGets: Record<string, Promise<void> | undefined> = {}; let emptyLists = false;
 let holdFirstPeople: { gate: Promise<void>; name: string } | null = null; let peopleCalls = 0;
 const stub = async (input: any, init: any = {}) => {
   const url = typeof input === 'string' ? input : input.url;
@@ -110,8 +115,11 @@ const stub = async (input: any, init: any = {}) => {
   log.push({ method, path: p, account, epoch: acct.getAccountEpoch() });
   if (p === '/api/auth/session') return new Response(JSON.stringify({ user: { id: serverAccount } }), { status: 200, headers: { 'content-type': 'application/json' } });
   if (method === 'GET') {
+    const a = serverAccount; // the account the request was dispatched under (a held answer is that account's)
+    if (holdGets[p]) { const g = holdGets[p]; delete holdGets[p]; await g; }
     if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
-    const a = serverAccount;
+    if (failGets[p] > 0) { failGets[p]--; return json({ error: 'boom' }, 500); }
+    if (emptyLists && (p === '/api/groups' || p === '/api/moments')) return json([]);
     if (wroteOnce && collectionMode !== 'ok' && (p === '/api/groups' || p === '/api/moments')) {
       if (collectionMode === 'network') throw new TypeError('Failed to fetch');
       if (collectionMode === 'fail-500') return json({ error: 'boom' }, 500);
@@ -161,14 +169,19 @@ const strict = (el: unknown) => React.createElement(React.StrictMode, null, el a
 
 async function fresh() {
   acct.__resetAccountSessionForTests('tab-' + Math.random().toString(36).slice(2));
-  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; holdFirstPeople = null; peopleCalls = 0; writeMode = 'confirmed'; collectionMode = 'ok'; nfcWrites = false; unhandled.length = 0;
+  serverAccount = 'acct-a'; log.length = 0; completedWrites.length = 0; holdWrite = null; wroteOnce = false; holdFirstPeople = null; peopleCalls = 0; failGets = {}; holdGets = {}; emptyLists = false; writeMode = 'confirmed'; collectionMode = 'ok'; nfcWrites = false; unhandled.length = 0;
   (window as any).fetch = stub; (globalThis as any).fetch = stub;
   WRAP.__resetAccountBoundFetchForTests();
   WRAP.installAccountBoundFetch();
   await acct.fetchVerifiedSession();
 }
-async function openPeople(impl: Impl, strictMode = false) {
-  const el = React.createElement(impl.PV.PeopleView, { onBack: () => {}, onPlanWithPerson: () => {} });
+/** As the dashboard (apps/web/app/page.tsx DashboardPage): the tree is keyed on the account epoch, so any account change remounts it. */
+function EpochKeyed({ impl }: { impl: Impl }) {
+  const epoch = React.useSyncExternalStore(acct.subscribeAccount, acct.getAccountEpoch, () => 0);
+  return React.createElement(impl.PV.PeopleView, { key: epoch, onBack: () => {}, onPlanWithPerson: () => {} });
+}
+async function openPeople(impl: Impl, strictMode = false, epochKeyed = false) {
+  const el = epochKeyed ? React.createElement(EpochKeyed, { impl }) : React.createElement(impl.PV.PeopleView, { onBack: () => {}, onPlanWithPerson: () => {} });
   const h = await mount(strictMode ? strict(el) : el);
   await settle();
   return { h, root: h.container as HTMLElement };
@@ -313,6 +326,78 @@ async function l9(impl: Impl, abandonedLast: boolean) {
   return out;
 }
 
+// ---------------------------------------------------------------- L10 (40721): per-list load state
+const getsOf = (rs: Req[], path: string) => rs.filter((r) => r.method === 'GET' && r.path === path).length;
+const tryAgain = async (root: HTMLElement) => { await click(btn(root, /^Try again$/)!); await settle(); };
+async function l10(impl: Impl, kind: 'groups-recovers' | 'groups-retries-fail' | 'moments-recovers' | 'pending-tabs' | 'empty' | 'strict' | 'unmount' | 'switch') {
+  await fresh();
+  if (kind === 'groups-recovers' || kind === 'strict' || kind === 'unmount' || kind === 'switch') failGets['/api/groups'] = 1;
+  if (kind === 'groups-retries-fail') failGets['/api/groups'] = 3;
+  if (kind === 'moments-recovers') failGets['/api/moments'] = 1;
+  if (kind === 'empty') emptyLists = true;
+  let release: () => void = () => {};
+  if (kind === 'pending-tabs') holdGets['/api/moments'] = new Promise<void>((r) => { release = r; });
+  const { h, root } = await openPeople(impl, kind === 'strict', kind === 'switch');
+  const out: any = { kind };
+  const initial = log.slice();
+  out.initial = { groups: getsOf(initial, '/api/groups'), moments: getsOf(initial, '/api/moments') };
+  if (kind === 'groups-recovers' || kind === 'groups-retries-fail' || kind === 'strict') {
+    await tab(root, 'Groups');
+    out.groupsError = alerts(root).length > 0;
+    const retries = kind === 'groups-retries-fail' ? 3 : 1;
+    for (let n = 0; n < retries; n++) await tryAgain(root);
+    out.groupsShown = /A group/.test(root.textContent ?? '');
+    const i = log.length;
+    await tab(root, 'Moments');
+    out.onMoments = reads(log.slice(i)).map((r) => r.path);
+    out.momentsShown = /A moment/.test(root.textContent ?? '') && !/Loading…/.test(root.textContent ?? '');
+    const j = log.length; await tab(root, 'Groups'); await tab(root, 'Moments');
+    out.revisit = reads(log.slice(j)).map((r) => r.path);
+  } else if (kind === 'moments-recovers') {
+    const i = log.length;
+    await tab(root, 'Moments');
+    out.onMoments = reads(log.slice(i)).map((r) => r.path); // failed: kept, no automatic reload
+    out.momentsError = alerts(root).length > 0;
+    const j = log.length;
+    await tryAgain(root);
+    out.retry = reads(log.slice(j)).map((r) => r.path);
+    out.momentsShown = /A moment/.test(root.textContent ?? '') && !/Loading…/.test(root.textContent ?? '');
+  } else if (kind === 'pending-tabs') {
+    await tab(root, 'Moments'); await tab(root, 'Groups'); await tab(root, 'Moments');
+    out.whilePending = getsOf(log, '/api/moments');
+    release(); await settle();
+    out.momentsShown = /A moment/.test(root.textContent ?? '') && !/Loading…/.test(root.textContent ?? '');
+    out.total = getsOf(log, '/api/moments');
+  } else if (kind === 'empty') {
+    await tab(root, 'Groups'); await tab(root, 'Moments'); await tab(root, 'Groups'); await tab(root, 'Moments');
+    out.total = { groups: getsOf(log, '/api/groups'), moments: getsOf(log, '/api/moments') };
+    out.loadingShown = /Loading…/.test(root.textContent ?? '');
+  } else if (kind === 'unmount') {
+    await tab(root, 'Groups');
+    holdGets['/api/groups'] = new Promise<void>((r) => { release = r; });
+    await click(btn(root, /^Try again$/)!); await settle(2);
+    await h.unmount();
+    const i = log.length; release(); await settle();
+    out.afterUnmount = log.slice(i).map((r) => `${r.method} ${r.path}`);
+    out.unhandled = [...unhandled];
+    return out;
+  } else if (kind === 'switch') {
+    await tab(root, 'Groups');
+    holdGets['/api/groups'] = new Promise<void>((r) => { release = r; });
+    await click(btn(root, /^Try again$/)!); await settle(2);
+    await act(async () => { await doSwitch('to-b'); });
+    release(); await settle();
+    out.showsAAfterRelease = /A group|Alice A/.test(root.textContent ?? '');
+    await tab(root, 'Groups');
+    out.groupsTabShowsA = /A group/.test(root.textContent ?? '');
+    out.groupsTabShowsB = /B group/.test(root.textContent ?? '');
+    out.stuckLoading = /Loading…/.test(root.textContent ?? '');
+  }
+  out.unhandled = [...unhandled];
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+
 // ---------------------------------------------------------------- L3 StrictMode
 async function l3InPeople(impl: Impl, kind: 'groups' | 'moments') {
   await fresh();
@@ -412,6 +497,8 @@ async function main() {
     r.l7.push(await l7(I));
     r.l8 = await l8Initial(I);
     r.l9 = [await l9(I, false), await l9(I, true)];
+    r.l10 = name === 'CUR' ? [] : null;
+    if (name === 'CUR') for (const k of ['groups-recovers', 'groups-retries-fail', 'moments-recovers', 'pending-tabs', 'empty', 'strict', 'unmount', 'switch'] as const) r.l10.push(await l10(I, k));
     for (const k of ['groups', 'moments'] as const) r.l3p.push(await l3InPeople(I, k));
     for (const k of ['groups', 'moments'] as const) for (const o of ['none', 'current', 'stale-to-b', 'stale-relogin'] as const) r.l3d.push(await l3Direct(I, k, o));
     for (const k of ['groups', 'moments'] as const) r.l3d.push(await l3Direct(I, k, 'none', true));
@@ -448,6 +535,19 @@ async function main() {
   // L9 (StrictMode initial load)
   check('L9 reproduces on e9d65bda: under StrictMode the replayed initial load cascades twice, and an abandoned first answer arriving LAST is applied', OLD.l9[0].counts.groups === 2 && OLD.l9[1].abandonedShown, OLD.l9);
   check('L9 closed (= AUTH L6 / L7): under StrictMode the abandoned first initial load never cascades (upcoming, Groups and Moments loaded once each) and, answering LAST, is never applied', CUR.l9[0].counts.upcoming === 1 && CUR.l9[0].counts.groups === 1 && CUR.l9[0].counts.moments === 1 && CUR.l9[1].liveShown && !CUR.l9[1].abandonedShown && CUR.l9[1].stillLive, CUR.l9);
+
+  // L10 (40721)
+  const L10 = (k: string) => CUR.l10.find((o: any) => o.kind === k);
+  console.log('L10 ' + JSON.stringify(CUR.l10));
+  for (const k of ['groups-recovers', 'groups-retries-fail', 'strict'] as const) {
+    const o = L10(k);
+    check(`L10 ${k}: initial Groups failure (no Moments load: ${o.initial.moments === 0}); after Groups recovers through Try again, the FIRST Moments visit sends exactly GET /api/moments and shows the list; revisits send nothing`, o.groupsError && o.groupsShown && o.initial.moments === 0 && JSON.stringify(o.onMoments) === '["/api/moments"]' && o.momentsShown && o.revisit.length === 0 && o.unhandled.length === 0, o);
+  }
+  { const o = L10('moments-recovers'); check('L10 moments-recovers: an initial Moments failure keeps its error on the visit (no automatic reload); Try again sends exactly GET /api/moments and shows the list', o.initial.moments === 1 && o.onMoments.length === 0 && o.momentsError && JSON.stringify(o.retry) === '["/api/moments"]' && o.momentsShown, o); }
+  { const o = L10('pending-tabs'); check('L10 pending-tabs: tab switches while the initial Moments load is pending add no request; after it answers the list shows; one GET /api/moments in all', o.whilePending === 1 && o.total === 1 && o.momentsShown, o); }
+  { const o = L10('empty'); check('L10 empty: lists loaded EMPTY are loaded -- revisiting the tabs reloads nothing (one GET each) and nothing shows "Loading…"', o.total.groups === 1 && o.total.moments === 1 && !o.loadingShown, o); }
+  { const o = L10('switch'); check('L10 account switch during recovery (dashboard keyed on the account epoch, as page.tsx): the Groups retry dispatched for A and answering after the switch to B is never applied; the remounted view shows only B, nothing stuck on "Loading…"', !o.showsAAfterRelease && !o.groupsTabShowsA && o.groupsTabShowsB && !o.stuckLoading && o.unhandled.length === 0, o); }
+  { const o = L10('unmount'); check('L10 unmount during recovery: after PeopleView unmounted, the Groups retry answering sends no further request; no unhandled rejection', o.afterUnmount.length === 0 && o.unhandled.length === 0, o); }
 
   // L6 / L7 (40717)
   check('L6 closed (= AUTH L3 / L4; Groups and Moments delete): Back, then the other tab -- the late confirmed write does not refresh the inactive list and the chosen tab stays; exactly one fresh load when the user returns to it', CUR.l6.every((o: any) => o.shownAfter === o.expected && o.whileInactive === 0 && o.onReturn === 1 && o.unhandled.length === 0), CUR.l6);
