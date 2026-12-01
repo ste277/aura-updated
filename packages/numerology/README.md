@@ -4,7 +4,7 @@ This is the calculation engine only. It has no UI, API, persistence, AI, network
 
 Each result carries `methodId`, `methodVersion`, `tradition`, the original `input`, `normalizedInput`, `intermediate` values, ordered `steps` (plain arithmetic), and `warnings`. Reduced results also carry `compoundTotal`, `reducedValue` and `reductionChain` (compound → … → root).
 
-Tests: `npx ts-node test/num02NumerologyCore.test.ts`
+Tests: `npx ts-node test/num02NumerologyCore.test.ts` and `npx ts-node test/num05I1SepharialKabala.test.ts`
 
 ## Personal profile (NUM-03-I1)
 
@@ -37,6 +37,9 @@ Tests: `npx ts-node test/num02NumerologyCore.test.ts`
 | Practical | `NUM_PRACTICAL_DIGIT_SUM_V1` | Σ digits → digital root |
 | Practical | `NUM_PRACTICAL_ALPHANUMERIC_CHALDEAN_V1` / `_PYTHAGOREAN_V1` | letters by selected alphabet, digits at face value → digital root |
 | Sepharial | `NUM_SEPHARIAL_AGE_YEAR_ARITHMETIC_V1` | age = selected − birth; total = selected + age; one digit-sum pass |
+| Sepharial (NUM-05-I1) | `NUM_SEPHARIAL_AGE_YEAR_TAROT_RANGE_V1` | same age-year total, then the reconstructed Tarot-range reduction (below) |
+| Sepharial (NUM-05-I1) | `NUM_SEPHARIAL_HEBRAIC_NAME_SUM_V1` | p. 30 unit values, letter by letter, summed; Tarot-range reduction |
+| Sepharial (NUM-05-I1) | `NUM_SEPHARIAL_HEBRAIC_REVERSE_WEIGHTED_V1` | each letter × its position from the end of its word; each word reduced; words summed and reduced |
 
 The Indian life-path/destiny arithmetic is the same as the Pythagorean life path, but the two use separate identifiers and are never merged.
 
@@ -84,6 +87,29 @@ No interpretation tables or book passages are reproduced.
 ## Known source discrepancy
 
 Sepharial's John Milton example reportedly associates 1712 with 13, but 1 + 7 + 1 + 2 = 11. This is recorded as unresolved. No special-case arithmetic reproduces 13, and the test suite asserts 11.
+
+## Sepharial Kabala methods (NUM-05-I1, calculation only)
+
+These are Sepharial's own early-20th-century English methods, from *The Kabala of Numbers* (Rider, 1911). They do **not** represent Kabbalah traditions in general, or Hebrew gematria as practised elsewhere. Page references are to the 1911 edition. Full research and fixtures are in the NUM-05 research report.
+
+- **Letter table (p. 30, unit values only).** 1 A I J Q Y · 2 B C K R · 3 G L S · 4 D M T · 5 E N · 6 U V W X · 7 O Z · 8 F H P · 9 has no letter. This differs from the Chaldean table.
+- **Tarot-range reduction (reconstructed, D1).** The source states only that 23 "will be equal to 1" (p. 133). The rule is reconstructed from its worked examples:
+  1. A value of 22 or less is kept.
+  2. Otherwise take the digit sum once.
+  3. While the result is over 22, subtract 22.
+
+  A raw total of 23 therefore becomes 5, by its digit sum. The source's "23 = 1" is about a *digit sum* of 23 (e.g. 1868 → 23 → 1). Repeated subtraction above 25 is an extrapolation, since no source example exceeds 25. Results are bare numbers from 1 to 22, using Sepharial's numbering where the Fool is 22. No card titles or meanings are produced (D2, D7).
+- **Digraphs (D3).** TH, TZ and PH are not merged. Letters are counted one by one, and a `SEPHARIAL_DIGRAPH_NOT_MERGED` warning lists each occurrence.
+- **Reverse weighting (D4).** Names only, with no Sun-position key. A hyphenated part is one word, and hyphens and apostrophes take no position.
+- **Age (D5).** Age is the selected year minus the birth year.
+- **Known source discrepancies, not special-cased:**
+  - Hickman (p. 131): the source uses age 30, the rule gives 29, so the result is 15 where the book prints 16.
+  - Milton's 1712 = 13 (p. 40): the digit sum is 11.
+- **Deferred:**
+  - the Square of Three (D6);
+  - the name + Sun key;
+  - phonetic/digraph merging;
+  - all interpretation tables.
 
 ## Deferred (NUM-05, needs source-level verification)
 
