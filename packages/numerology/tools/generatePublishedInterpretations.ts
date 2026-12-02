@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fromLibraryEntry, LIBRARY_SCHEMA_VERSION, type LibraryEntry } from '../src/interpretations/library';
 import { publicationFailures } from '../src/interpretations/gates';
-import type { InterpretationEntry } from '../src/interpretations/types';
+import { PRODUCT_OWNER_APPROVER, PRODUCT_OWNER_ROLES, type InterpretationEntry } from '../src/interpretations/types';
 
 export interface GenerationResult {
   publishable: InterpretationEntry[];
@@ -80,9 +80,27 @@ export const PUBLISHED_INTERPRETATIONS: readonly InterpretationEntry[] = ${r.pub
  * a complete, well-formed approval for the entry.
  */
 export const REDACTED_APPROVER = 'APPROVER_RECORDED_IN_LIBRARY';
+/**
+ * Personal identities never reach the bundle (53022). "Product Owner" is a role
+ * title, not an identity, and the runtime gate needs it to bind owner roles;
+ * any other approver (an independent scholar, a lawyer) is replaced by an
+ * opaque marker. Library-only fields (reviewNotes, openTasks text, etc.) are
+ * never mapped into entries in the first place.
+ */
+function redactBy<T extends { by: string; role: string }>(a: T): T {
+  return { ...a, by: (PRODUCT_OWNER_ROLES as readonly string[]).includes(a.role) ? PRODUCT_OWNER_APPROVER : REDACTED_APPROVER };
+}
 function redactApprovers(e: InterpretationEntry): InterpretationEntry {
-  const r = (a: InterpretationEntry['gates']['editorialApproval']) => (a ? { ...a, by: REDACTED_APPROVER } : a);
-  return { ...e, gates: { ...e.gates, editorialApproval: r(e.gates.editorialApproval), licensingApproval: r(e.gates.licensingApproval) } };
+  const g = e.gates;
+  return {
+    ...e,
+    gates: {
+      ...g,
+      editorialApproval: g.editorialApproval ? redactBy(g.editorialApproval) : null,
+      licensingApproval: g.licensingApproval ? redactBy(g.licensingApproval) : null,
+      sourcePublicationDecisions: (g.sourcePublicationDecisions ?? []).map(redactBy),
+    },
+  };
 }
 
 if (require.main === module) {
@@ -97,7 +115,9 @@ if (require.main === module) {
   const out = outIdx >= 0 ? args[outIdx + 1] : path.join(__dirname, '../src/interpretations/published.ts');
   const date = dateIdx >= 0 ? args[dateIdx + 1] : new Date().toISOString().slice(0, 10);
   const library = JSON.parse(fs.readFileSync(libPath, 'utf8'));
-  const revision = typeof library.revisionR9 === 'string' ? 'R9' : 'UNKNOWN'; // schemaVersion is checked in selectPublishable
+  // Latest revisionR<N> marker in the library (R9, R10, ...); schemaVersion is checked in selectPublishable.
+  const revs = Object.keys(library).map((k) => /^revisionR(\d+)$/.exec(k)).filter((m): m is RegExpExecArray => !!m).map((m) => Number(m[1]));
+  const revision = revs.length ? `R${Math.max(...revs)}` : 'UNKNOWN';
   const result = selectPublishable(library, revision);
   fs.writeFileSync(out, renderPublishedModule(result, path.basename(libPath), library.entries.length, date));
   console.log(`publishable ${result.publishable.length}, rejected ${result.rejected.length}, not reading entries ${result.skipped.length}`);

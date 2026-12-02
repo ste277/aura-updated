@@ -10,7 +10,13 @@
  * never from its self-declared flags (53018 R1).
  */
 import {
+  APPROVAL_BASES,
   CLEARANCE_REQUIRED_SOURCES,
+  EDITORIAL_ROLES,
+  LICENSING_ROLES,
+  PRODUCT_OWNER_APPROVER,
+  PRODUCT_OWNER_ROLES,
+  SOURCE_PUBLICATION_BASES,
   INDIAN_PLANET_TABLE,
   READING_METHOD_IDS,
   traditionOfMethod,
@@ -30,6 +36,8 @@ export type GateFailure =
   | 'LICENSING_APPROVAL_MISSING'
   | 'SOURCE_VERIFICATION_PENDING'
   | 'PUBLICATION_CLEARANCE_PENDING'
+  | 'SOURCE_PUBLICATION_DECISION_MISSING'
+  | 'SOURCE_PUBLICATION_DECISION_UNEXPECTED'
   | 'OPEN_TASKS'
   | 'EMPTY_CONTENT'
   | 'PLANET_LABEL_NOT_ALLOWED'
@@ -41,7 +49,24 @@ export const PUBLISHABLE_EVIDENCE = ['SOURCE_INSPECTED', 'MODERN_CONVENTION', 'A
 /** Fixture markers: exact prefixes/values used by syntheticFixtures.ts, so real names containing the word are not caught. */
 const SYNTHETIC_MARKERS = /^SYNTHETIC(?:$|[:_])/;
 const SYNTHETIC_TEXT_MARKER = 'SYNTHETIC_NUMEROLOGY_FIXTURE';
-const APPROVAL_KEYS = ['by', 'date', 'decision', 'entryId'];
+const APPROVAL_KEYS = ['basis', 'by', 'date', 'decision', 'entryId', 'role'];
+const SOURCE_DECISION_KEYS = ['basis', 'by', 'date', 'decision', 'entryId', 'role', 'source'];
+
+function exactKeys(o: Record<string, unknown>, keys: string[]): boolean {
+  const k = Object.keys(o).sort();
+  return k.length === keys.length && k.every((x, i) => x === keys[i]);
+}
+
+/**
+ * Approver/role binding: Product Owner roles must be held by "Product Owner";
+ * independent-review and professional-clearance roles must be held by someone
+ * else (non-blank, not "Product Owner"). Prevents owner decisions being
+ * recorded as independent review or legal clearance, and the reverse.
+ */
+function approverMatchesRole(by: unknown, role: string): boolean {
+  if (typeof by !== 'string' || by.trim() === '' || by !== by.trim() || SYNTHETIC_MARKERS.test(by) || by === 'SYNTHETIC_FIXTURE') return false;
+  return (PRODUCT_OWNER_ROLES as readonly string[]).includes(role) ? by === PRODUCT_OWNER_APPROVER : by !== PRODUCT_OWNER_APPROVER;
+}
 
 /** A real Gregorian calendar date in strict YYYY-MM-DD form (no 2026-13-45, no 0000-00-00). */
 export function isCalendarDate(s: unknown): boolean {
@@ -52,16 +77,41 @@ export function isCalendarDate(s: unknown): boolean {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
-/** Strict approval schema: exactly {by, date, decision: 'APPROVED', entryId === entry.id}; no other keys. */
-export function validApproval(a: unknown, entryId: string): boolean {
+/**
+ * Strict approval schema (53022): exactly {by, date, decision: 'APPROVED',
+ * entryId === entry.id, role, basis}; role from the closed list for this
+ * approval kind; basis permitted for that role; approver consistent with the
+ * role. Legacy records without role/basis fail closed.
+ */
+export function validApproval(a: unknown, entryId: string, kind: 'EDITORIAL' | 'LICENSING'): boolean {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return false;
   const o = a as Record<string, unknown>;
-  const keys = Object.keys(o).sort();
-  if (keys.length !== APPROVAL_KEYS.length || keys.some((k, i) => k !== APPROVAL_KEYS[i])) return false;
+  if (!exactKeys(o, APPROVAL_KEYS)) return false;
+  const roles: readonly string[] = kind === 'EDITORIAL' ? EDITORIAL_ROLES : LICENSING_ROLES;
+  if (typeof o.role !== 'string' || !roles.includes(o.role)) return false;
+  const bases = APPROVAL_BASES[o.role as keyof typeof APPROVAL_BASES] ?? [];
   return (
-    typeof o.by === 'string' &&
-    o.by.trim() !== '' &&
-    o.by !== 'SYNTHETIC_FIXTURE' &&
+    typeof o.basis === 'string' &&
+    bases.includes(o.basis) &&
+    approverMatchesRole(o.by, o.role) &&
+    isCalendarDate(o.date) &&
+    o.decision === 'APPROVED' &&
+    o.entryId === entryId
+  );
+}
+
+/** Strict source-specific publication decision for one required source and this entry (53022). */
+export function validSourceDecision(d: unknown, entryId: string, source: string): boolean {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  const o = d as Record<string, unknown>;
+  if (!exactKeys(o, SOURCE_DECISION_KEYS)) return false;
+  if (o.source !== source) return false;
+  if (typeof o.role !== 'string' || !(LICENSING_ROLES as readonly string[]).includes(o.role)) return false;
+  const bases = SOURCE_PUBLICATION_BASES[source]?.[o.role as (typeof LICENSING_ROLES)[number]] ?? [];
+  return (
+    typeof o.basis === 'string' &&
+    bases.includes(o.basis) &&
+    approverMatchesRole(o.by, o.role) &&
     isCalendarDate(o.date) &&
     o.decision === 'APPROVED' &&
     o.entryId === entryId
@@ -102,12 +152,22 @@ export function publicationFailures(entry: InterpretationEntry): GateFailure[] {
   if (!(PUBLISHABLE_EVIDENCE as readonly string[]).includes(e.evidenceLevel)) f.push('EVIDENCE_NOT_SUPPORTED');
   const g = e.gates ?? ({} as InterpretationEntry['gates']);
   if (g.reviewStatus !== 'APPROVED') f.push('REVIEW_STATUS_NOT_APPROVED');
-  if (!validApproval(g.editorialApproval, e.id)) f.push('EDITORIAL_APPROVAL_MISSING');
-  if (!validApproval(g.licensingApproval, e.id)) f.push('LICENSING_APPROVAL_MISSING');
+  if (!validApproval(g.editorialApproval, e.id, 'EDITORIAL')) f.push('EDITORIAL_APPROVAL_MISSING');
+  if (!validApproval(g.licensingApproval, e.id, 'LICENSING')) f.push('LICENSING_APPROVAL_MISSING');
   // Source verification / clearance: required by the entry's sources, whatever its own flags say.
   const required = requiresSourceClearance(e) || g.sourceVerification !== 'NOT_REQUIRED' || g.publicationClearance !== 'NOT_REQUIRED';
   if (required && g.sourceVerification !== 'VERIFIED') f.push('SOURCE_VERIFICATION_PENDING');
   if (required && g.publicationClearance !== 'CLEARED') f.push('PUBLICATION_CLEARANCE_PENDING');
+  // Source-specific publication decision (53022): exactly one valid decision per clearance-required
+  // source the entry cites; a decision for any other source, or a malformed list, is contradictory.
+  const decisions: unknown = g.sourcePublicationDecisions ?? [];
+  const requiredSources = (e.sourceIds ?? []).filter((s) => CLEARANCE_REQUIRED_SOURCES.includes(s));
+  if (!Array.isArray(decisions)) f.push('SOURCE_PUBLICATION_DECISION_UNEXPECTED');
+  else {
+    const forSource = (src: string) => decisions.filter((d) => d && typeof d === 'object' && (d as { source?: unknown }).source === src);
+    if (requiredSources.some((src) => forSource(src).length !== 1 || !validSourceDecision(forSource(src)[0], e.id, src))) f.push('SOURCE_PUBLICATION_DECISION_MISSING');
+    if (decisions.some((d) => !d || typeof d !== 'object' || !requiredSources.includes(String((d as { source?: unknown }).source)))) f.push('SOURCE_PUBLICATION_DECISION_UNEXPECTED');
+  }
   if ((e.openTasks ?? []).some((t) => typeof t !== 'string' || t.trim() !== '')) f.push('OPEN_TASKS');
   if (typeof e.summary !== 'string' || e.summary.trim() === '' || typeof e.title !== 'string' || e.title.trim() === '') f.push('EMPTY_CONTENT');
   // Planet labels: Indian methods only (D2), and only the Indian-table planet for this number.
