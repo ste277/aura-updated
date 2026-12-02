@@ -65,7 +65,22 @@ function exactKeys(o: Record<string, unknown>, keys: string[]): boolean {
  */
 function approverMatchesRole(by: unknown, role: string): boolean {
   if (typeof by !== 'string' || by.trim() === '' || by !== by.trim() || SYNTHETIC_MARKERS.test(by) || by === 'SYNTHETIC_FIXTURE') return false;
-  return (PRODUCT_OWNER_ROLES as readonly string[]).includes(role) ? by === PRODUCT_OWNER_APPROVER : by !== PRODUCT_OWNER_APPROVER;
+  if ((PRODUCT_OWNER_ROLES as readonly string[]).includes(role)) return by === PRODUCT_OWNER_APPROVER;
+  // 53022 R1: an independent or professional approver must not be the Product Owner under another spelling
+  // ("product owner", NBSP, "Product Owner (acting)", "PO"). Exact-string checks cannot stop the owner signing
+  // under a personal name; that is a procedural control (README).
+  return !looksLikeOwner(by);
+}
+
+/** Normalises an approver label and reports whether it names the Product Owner in any spelling. */
+export function looksLikeOwner(by: string): boolean {
+  const n = by
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\u200b-\u200d\u2060\ufeff]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return /\bproduct\s*owner\b/.test(n) || /\bowner\b/.test(n) || /^p\s*o$/.test(n) || n === 'productowner';
 }
 
 /** A real Gregorian calendar date in strict YYYY-MM-DD form (no 2026-13-45, no 0000-00-00). */
@@ -166,7 +181,9 @@ export function publicationFailures(entry: InterpretationEntry): GateFailure[] {
   else {
     const forSource = (src: string) => decisions.filter((d) => d && typeof d === 'object' && (d as { source?: unknown }).source === src);
     if (requiredSources.some((src) => forSource(src).length !== 1 || !validSourceDecision(forSource(src)[0], e.id, src))) f.push('SOURCE_PUBLICATION_DECISION_MISSING');
-    if (decisions.some((d) => !d || typeof d !== 'object' || !requiredSources.includes(String((d as { source?: unknown }).source)))) f.push('SOURCE_PUBLICATION_DECISION_UNEXPECTED');
+    // Every element must itself be a valid decision for a source this entry requires (53022 R1): junk,
+    // non-string sources or decisions for uncited sources make the list contradictory.
+    if (decisions.some((d) => { const src = d && typeof d === 'object' ? (d as { source?: unknown }).source : undefined; return typeof src !== 'string' || !requiredSources.includes(src) || !validSourceDecision(d, e.id, src); })) f.push('SOURCE_PUBLICATION_DECISION_UNEXPECTED');
   }
   if ((e.openTasks ?? []).some((t) => typeof t !== 'string' || t.trim() !== '')) f.push('OPEN_TASKS');
   if (typeof e.summary !== 'string' || e.summary.trim() === '' || typeof e.title !== 'string' || e.title.trim() === '') f.push('EMPTY_CONTENT');

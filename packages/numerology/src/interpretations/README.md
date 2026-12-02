@@ -35,6 +35,10 @@ Each approval is exactly `{by, date, decision: 'APPROVED', entryId, role, basis}
 
 There is no override.
 
+**Approver names.** An independent or professional approver must not name the Product Owner in any spelling: names are normalised (NFKC, case, invisible characters and punctuation) and "product owner", "owner" or "PO" are rejected for those roles. No string check can stop the owner signing under a personal name, so recording an independent review or legal clearance stays a **procedural control**: it needs the actual report or opinion, referenced in the decision record.
+
+**`publicationClearance: "CLEARED"`** means "a source-specific publication decision is recorded". It does **not** mean legal clearance. Who decided, and on what basis, is the decision's `role` and `basis`.
+
 In the library (C2), a Johari entry records its decision under `authorizedEditionVerification.publicationDecisions`, next to `publicationClearance: "CLEARED"`.
 
 **In the production bundle:**
