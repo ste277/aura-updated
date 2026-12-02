@@ -23,6 +23,8 @@ jobs:
         run: npx ts-node test/num02NumerologyCore.test.ts
       - name: Run NUM-03-I1 numerology profile test
         run: npx ts-node test/num03I1Profile.test.ts
+      - name: Run NUM-03-I2 interpretation content gate test
+        run: npx ts-node test/num03I2ContentGate.test.ts
       - name: Run NUM-05-I1 Sepharial Kabala calculation test
         run: npx ts-node test/num05I1SepharialKabala.test.ts
       - name: Run PA-3B solar windows timezone fix test
@@ -291,6 +293,8 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/palm01I1ExploreJsdom.test.ts
       - name: Run NUM-03-I1 numerology view component test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/num03I1NumerologyJsdom.test.ts
+      - name: Run NUM-03-I2 numerology reading component test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/num03I2ReadingJsdom.test.ts
       - name: Run Personal Style Guidance component test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/num03StyleGuidanceJsdom.test.ts
       # AURA-PALM-01-P4 -- runs the real apps/web/scripts/vercel-build.sh (what
@@ -1199,6 +1203,12 @@ jobs:
       - name: Verify the palm reading engine is excluded from the build
         working-directory: apps/web
         run: node scripts/check-palm-engine-bundle.js
+      # AURA-NUM-03-I2 -- synthetic numerology fixtures (dev-only layout preview) and draft
+      # interpretation content must never be bundled; unconditional, sentinels self-checked
+      # by test/num03I2ContentGate.test.ts.
+      - name: Verify synthetic and draft numerology content is excluded from the build
+        working-directory: apps/web
+        run: node scripts/check-numerology-bundle.js
       # AURA-PALM-03-E1 -- the personalised interpretation engine and its unreviewed
       # catalogue must never be bundled; unconditional, sentinels self-checked by the
       # E1 package tests.
