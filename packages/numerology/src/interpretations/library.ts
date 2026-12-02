@@ -86,10 +86,11 @@ export function fromLibraryEntry(e: LibraryEntry, contentRevision: string): Inte
     value = Number.NaN;
   }
   const exp = EXPECTED[methodId];
-  if (e.tradition !== undefined && e.tradition !== exp.tradition) issues.push(`tradition "${e.tradition}" does not match ${methodId}`);
+  // 53018: missing identity fields fail closed, like mismatching ones.
+  if (e.tradition !== exp.tradition) issues.push(`tradition "${String(e.tradition)}" does not match ${methodId}`);
   const expType = methodId === 'NUM_PYTHAGOREAN_VOWEL_V1' && value === 0 ? 'VOWEL_NONE_NOTICE' : exp.numberType;
-  if (e.numberType !== undefined && e.numberType !== expType) issues.push(`numberType "${e.numberType}" does not match ${methodId}`);
-  if (e.number !== undefined && e.number !== null && e.number !== value) issues.push(`number ${e.number} does not match value ${String(e.value)}`);
+  if (e.numberType !== expType) issues.push(`numberType "${String(e.numberType)}" does not match ${methodId}`);
+  if (e.number !== value) issues.push(`number ${String(e.number)} does not match value ${String(e.value)}`);
   const pa = e.planetaryAssociation;
   const planetLabel = tradition === 'INDIAN' && pa && pa.system === 'INDIAN_NUMEROLOGY_TABLE' && pa.userVisible !== false && pa.displayLabel ? pa.displayLabel : null;
   return {

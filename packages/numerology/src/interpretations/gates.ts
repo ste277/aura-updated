@@ -38,7 +38,9 @@ export type GateFailure =
 /** Evidence levels that may be shown as an interpretation in I2. GAP and SECONDARY_ONLY never are. */
 export const PUBLISHABLE_EVIDENCE = ['SOURCE_INSPECTED', 'MODERN_CONVENTION', 'AURA_POLICY'] as const;
 
-const SYNTHETIC_MARKERS = /SYNTHETIC/i;
+/** Fixture markers: exact prefixes/values used by syntheticFixtures.ts, so real names containing the word are not caught. */
+const SYNTHETIC_MARKERS = /^SYNTHETIC(?:$|[:_])/;
+const SYNTHETIC_TEXT_MARKER = 'SYNTHETIC_NUMEROLOGY_FIXTURE';
 const APPROVAL_KEYS = ['by', 'date', 'decision', 'entryId'];
 
 /** A real Gregorian calendar date in strict YYYY-MM-DD form (no 2026-13-45, no 0000-00-00). */
@@ -59,7 +61,7 @@ export function validApproval(a: unknown, entryId: string): boolean {
   return (
     typeof o.by === 'string' &&
     o.by.trim() !== '' &&
-    !SYNTHETIC_MARKERS.test(o.by) &&
+    o.by !== 'SYNTHETIC_FIXTURE' &&
     isCalendarDate(o.date) &&
     o.decision === 'APPROVED' &&
     o.entryId === entryId
@@ -76,7 +78,11 @@ function isSynthetic(e: InterpretationEntry): boolean {
   return (
     e.synthetic !== undefined && e.synthetic !== false
       ? true
-      : SYNTHETIC_MARKERS.test(String(e.id)) || SYNTHETIC_MARKERS.test(String(e.contentRevision)) || (e.sourceIds ?? []).some((s) => SYNTHETIC_MARKERS.test(s)) || approvers.some((b) => SYNTHETIC_MARKERS.test(b))
+      : SYNTHETIC_MARKERS.test(String(e.id)) ||
+        SYNTHETIC_MARKERS.test(String(e.contentRevision)) ||
+        (e.sourceIds ?? []).some((s) => SYNTHETIC_MARKERS.test(s)) ||
+        approvers.some((b) => b === 'SYNTHETIC_FIXTURE') ||
+        [e.title, e.summary, ...(e.themes ?? []), ...(e.strengths ?? []), ...(e.challenges ?? [])].some((t) => String(t).includes(SYNTHETIC_TEXT_MARKER))
   );
 }
 

@@ -133,6 +133,9 @@ const r9like = (o: Partial<LibraryEntry>): LibraryEntry => ({
   id: 'NUM_INDIAN_DESTINY_V1:7',
   methodId: 'NUM_INDIAN_DESTINY_V1',
   value: 7,
+  tradition: 'Indian / Chaldean',
+  number: 7,
+  numberType: 'DESTINY',
   title: 'Destiny Number 7',
   summary: 's',
   themes: ['a'],
@@ -153,7 +156,7 @@ check('C2. VERIFIED_DOWNLOADED_EDITION -> verified, but clearance stays PENDING'
 check('C3. Johari entry with both approvals still blocked until clearance', only({ ...m1, gates: { ...m1.gates, reviewStatus: 'APPROVED', editorialApproval: ap(m1.id, 'E'), licensingApproval: ap(m1.id, 'L') } }, 'PUBLICATION_CLEARANCE_PENDING'));
 check('C4. citing NUM-SR-06 without a verification record -> verification PENDING', fromLibraryEntry(r9like({ authorizedEditionVerification: null }), 'R9')!.gates.sourceVerification === 'PENDING');
 check('C5. non-Johari entry -> NOT_REQUIRED for both', (() => {
-  const e = fromLibraryEntry(r9like({ id: 'NUM_PYTHAGOREAN_LIFE_PATH_V1:7', methodId: 'NUM_PYTHAGOREAN_LIFE_PATH_V1', sourceRefs: [{ sourceId: 'NUM-SR-22' }], authorizedEditionVerification: undefined, planetaryAssociation: null }), 'R9')!;
+  const e = fromLibraryEntry(r9like({ id: 'NUM_PYTHAGOREAN_LIFE_PATH_V1:7', methodId: 'NUM_PYTHAGOREAN_LIFE_PATH_V1', tradition: 'Modern Pythagorean', numberType: 'LIFE_PATH', sourceRefs: [{ sourceId: 'NUM-SR-22' }], authorizedEditionVerification: undefined, planetaryAssociation: null }), 'R9')!;
   return e.gates.sourceVerification === 'NOT_REQUIRED' && e.gates.publicationClearance === 'NOT_REQUIRED' && e.planetLabel === null;
 })());
 check('C6. planet label dropped for Pythagorean even if the library had one', fromLibraryEntry(r9like({ methodId: 'NUM_PYTHAGOREAN_EXPRESSION_V1' }), 'R9')!.planetLabel === null);
@@ -171,10 +174,10 @@ const lib = {
   schemaVersion: 'NUM_CONTENT_V0.2',
   entries: [
     r9like({}), // Johari, unapproved
-    r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:3', methodId: 'NUM_INDIAN_PSYCHIC_V1', value: 3, ...ok('NUM_INDIAN_PSYCHIC_V1:3'), planetaryAssociation: PL(3), sourceRefs: [{ sourceId: 'NUM-SR-01' }], authorizedEditionVerification: undefined }),
-    r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:4', methodId: 'NUM_INDIAN_PSYCHIC_V1', value: 4, ...ok('NUM_INDIAN_PSYCHIC_V1:4'), licensingApproval: null, planetaryAssociation: PL(4), sourceRefs: [{ sourceId: 'NUM-SR-01' }], authorizedEditionVerification: undefined }),
-    r9like({ id: 'NUM_INDIAN_DESTINY_V1:1', value: 1, ...ok('NUM_INDIAN_DESTINY_V1:1'), planetaryAssociation: PL(1) }), // Johari, approved, clearance pending
-    r9like({ id: 'NUM_INDIAN_DESTINY_V1:2', value: 2, ...ok('NUM_INDIAN_DESTINY_V1:2'), planetaryAssociation: PL(2), authorizedEditionVerification: { status: 'VERIFIED_DOWNLOADED_EDITION', publicationClearance: 'CLEARED' } }),
+    r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:3', methodId: 'NUM_INDIAN_PSYCHIC_V1', value: 3, number: 3, numberType: 'PSYCHIC', ...ok('NUM_INDIAN_PSYCHIC_V1:3'), planetaryAssociation: PL(3), sourceRefs: [{ sourceId: 'NUM-SR-01' }], authorizedEditionVerification: undefined }),
+    r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:4', methodId: 'NUM_INDIAN_PSYCHIC_V1', value: 4, number: 4, numberType: 'PSYCHIC', ...ok('NUM_INDIAN_PSYCHIC_V1:4'), licensingApproval: null, planetaryAssociation: PL(4), sourceRefs: [{ sourceId: 'NUM-SR-01' }], authorizedEditionVerification: undefined }),
+    r9like({ id: 'NUM_INDIAN_DESTINY_V1:1', value: 1, number: 1, ...ok('NUM_INDIAN_DESTINY_V1:1'), planetaryAssociation: PL(1) }), // Johari, approved, clearance pending
+    r9like({ id: 'NUM_INDIAN_DESTINY_V1:2', value: 2, number: 2, ...ok('NUM_INDIAN_DESTINY_V1:2'), planetaryAssociation: PL(2), authorizedEditionVerification: { status: 'VERIFIED_DOWNLOADED_EDITION', publicationClearance: 'CLEARED' } }),
     r9like({ id: 'COMPARISON_INDIAN:FRAMING', methodId: null, value: 'FRAMING' }),
   ],
 };
@@ -222,6 +225,9 @@ check('N26. library numberType mismatch reported', has(fromLibraryEntry(r9like({
 check('N27. string value "7" is not coerced', (() => { const e = fromLibraryEntry(r9like({ value: '7' }), 'R9')!; return has(e, 'LIBRARY_RECORD_INCONSISTENT') && has(e, 'VALUE_OUT_OF_RANGE'); })());
 check('N28. library id that does not match methodId:value rejected', has(fromLibraryEntry(r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:7' }), 'R9')!, 'IDENTITY_MISMATCH'));
 check('N29. real R9-shaped record with matching tradition/number/numberType has no library issues', (fromLibraryEntry(r9like({ tradition: 'Indian / Chaldean', number: 7, numberType: 'DESTINY' }), 'R9')!.libraryIssues ?? []).length === 0);
+check('N42. missing tradition / numberType / number fields fail closed (53018 re-verification)', ['tradition', 'numberType', 'number'].every((k) => { const raw: any = r9like({ tradition: 'Indian / Chaldean', number: 7, numberType: 'DESTINY' }); delete raw[k]; return has(fromLibraryEntry(raw, 'R9')!, 'LIBRARY_RECORD_INCONSISTENT'); }));
+check('N43. a real approver whose name contains "synthetic" is not mistaken for a fixture', isPublishable(approved({}, { editorialApproval: ap(base3.id, 'Ann Synthetics') })));
+check('N44. a fixture rewritten to look real is still caught by its text marker', has({ ...SYNTHETIC_INTERPRETATIONS[0], synthetic: undefined, id: 'NUM_INDIAN_PSYCHIC_V1:1', contentRevision: 'R9', sourceIds: ['NUM-SR-01'], gates: { ...approved({ value: 1, planetLabel: 'Sun (in the Indian numerology planet table)' }).gates } } as any, 'SYNTHETIC_FIXTURE'));
 const twoIds = createInterpretationCatalog([approved(), { ...approved({ value: 4, planetLabel: 'Rahu (in the Indian numerology planet table)' }), id: 'NUM_INDIAN_PSYCHIC_V1:3' }], { version: 'T' });
 check('N30. the same id on two keys: neither is served', twoIds.entries.size === 0 && twoIds.rejected.every((r) => r.failures.includes('DUPLICATE_ID')));
 check('N31. mode "published" (lower case) is gated: synthetic fixtures give 0 entries', createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: 'x', mode: 'published' }).entries.size === 0);
