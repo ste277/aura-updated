@@ -76,7 +76,10 @@ export async function GET(req: NextRequest) {
   }
   const durationMs = Date.now() - startedAt;
 
-  if (suggestions.length > 0) {
+  // 39312 (A4): a read the client issued before its account was known, and sent after the session check verified a
+  // DIFFERENT account, was not a deliberate view by this account -- record no impression for it.
+  const acrossTransition = req.headers.get('x-aura-account-transition') === '1';
+  if (suggestions.length > 0 && !acrossTransition) {
     // suggestionCount is what's actually DISPLAYED (capped at 3, brief
     // section 18/19) -- suggestions itself may carry a small reserve pool
     // beyond that for the client's "Another idea" swap (see

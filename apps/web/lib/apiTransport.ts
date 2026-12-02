@@ -136,6 +136,12 @@ export interface TransportHooks {
   observe?: (response: Response) => void;
 }
 export const EXPECTED_ACCOUNT_HEADER_NAME = 'X-Aura-Expected-Account';
+/**
+ * 39312 (A4): marks a READ that was issued while this tab's account was unknown and is sent after the session check
+ * verified a DIFFERENT account than the tab last knew. The read itself is legitimate (it returns the verified account's
+ * data), but it was not a deliberate view by that account, so routes record no "viewed" telemetry for it.
+ */
+export const ACCOUNT_TRANSITION_HEADER_NAME = 'X-Aura-Account-Transition';
 function isSameOriginApi(input: RequestInfo | URL): boolean {
   try {
     const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
@@ -147,19 +153,29 @@ function isSameOriginApi(input: RequestInfo | URL): boolean {
     return false;
   }
 }
-function stampAccount(store: SessionStore, input: RequestInfo | URL, init: RequestInit | undefined): RequestInit {
+function stampAccount(store: SessionStore, input: RequestInfo | URL, init: RequestInit | undefined, acrossTransition = false): RequestInit {
   const next: RequestInit = { ...(init ?? {}) };
   const account = store.account;
   if (typeof account !== 'string' || !isSameOriginApi(input)) return next;
   const headers = new Headers(init?.headers ?? (typeof input === 'object' && 'headers' in (input as Request) ? (input as Request).headers : undefined));
   if (!headers.has(EXPECTED_ACCOUNT_HEADER_NAME)) headers.set(EXPECTED_ACCOUNT_HEADER_NAME, account);
+  if (acrossTransition) headers.set(ACCOUNT_TRANSITION_HEADER_NAME, '1');
   next.headers = headers;
   return next;
 }
 
-/** A request that can change server state (anything but GET/HEAD/OPTIONS). */
-function isWriteRequest(input: RequestInfo | URL, init: RequestInit | undefined): boolean {
-  const m = String(init?.method ?? (typeof input === 'object' && 'method' in (input as Request) ? (input as Request).method : 'GET')).toUpperCase();
+/**
+ * A request that can change server state. 39312: resolved exactly as fetch resolves the method -- an init method that
+ * is present and not undefined wins, even null (fetch sends it as the custom method "null"); otherwise a Request
+ * input's own method; otherwise GET -- and FAIL CLOSED: anything that is not plainly a GET, HEAD or OPTIONS string
+ * (null, a number, an object) is a write.
+ */
+export function isWriteRequest(input: RequestInfo | URL, init: RequestInit | undefined): boolean {
+  let raw: unknown = 'GET';
+  if (init && init.method !== undefined) raw = init.method;
+  else if (typeof input === 'object' && input !== null && !(input instanceof URL) && 'method' in input) raw = (input as { method?: unknown }).method;
+  if (typeof raw !== 'string') return true;
+  const m = raw.toUpperCase();
   return m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS';
 }
 
@@ -170,9 +186,11 @@ export function createTransport(store: SessionStore, fetchImpl: FetchImpl, hooks
     // invalidation) may wait for the designated session check -- but it is sent only if that check verifies the SAME
     // account the tab last knew. A different account (A -> unknown -> B) is a transition: never sent under B.
     // Reads keep the B3 contract (verify first, then state the verified account): a view remounted for the new account
-    // must load that account's data (R3 B5).
+    // must load that account's data (R3 B5). 39312: such a read is marked (ACCOUNT_TRANSITION_HEADER_NAME) so no
+    // "viewed" telemetry is attributed to the new account for it.
     const knownAtDispatch = typeof store.account === 'string' ? store.account : null;
-    const priorAtDispatch = isWriteRequest(input, init) ? store.lastKnownAccount : null;
+    const priorAtDispatch = store.lastKnownAccount;
+    const write = isWriteRequest(input, init);
     let done = false;
     const finish = (o: ApiOutcome) => {
       if (done) return;
@@ -227,13 +245,14 @@ export function createTransport(store: SessionStore, fetchImpl: FetchImpl, hooks
         waiting = true;
         return false;
       }
-      if (knownAtDispatch === null && priorAtDispatch !== null && store.account !== priorAtDispatch) {
+      const acrossTransition = knownAtDispatch === null && priorAtDispatch !== null && store.account !== priorAtDispatch;
+      if (acrossTransition && write) {
         finish({ kind: 'not_dispatched', generation, reason: 'transition' });
         return true;
       }
       let pending: Promise<Response>;
       try {
-        pending = fetchImpl(input, { ...stampAccount(store, input, init), signal: combine(store.signal, init?.signal) });
+        pending = fetchImpl(input, { ...stampAccount(store, input, init, acrossTransition), signal: combine(store.signal, init?.signal) });
       } catch (error) {
         pending = Promise.reject(error);
       }

@@ -10,8 +10,8 @@
  *   message (AUTH D8; lib/signOut.ts re-exports it).
  * - 39310/39311 (AUTH + Android convergence): the app signs out ONLY through
  *   lib/signOut.ts performSignOut -- ONE account-bound attempt, then a bounded
- *   read-only reconciliation, never an automatic retry. signOutDurably (below,
- *   AUTH's earlier one-automatic-retry helper) has no production caller.
+ *   read-only reconciliation, never an automatic retry. (39312: AUTH's earlier
+ *   one-automatic-retry helper signOutDurably had no caller and was removed.)
  *
  * Framework-free so it is directly testable.
  */
@@ -42,24 +42,6 @@ export async function fetchSessionBootstrap<T extends { user?: unknown }>(fetchI
 }
 
 export const SIGN_OUT_FAILED_MESSAGE = "Couldn't sign out. Try again.";
-export const SIGN_OUT_RETRY_DELAY_MS = 1000;
-
-/** 'signed_out' only after a 200 (revocation durably committed); 'failed' after one automatic retry. */
-export async function signOutDurably(
-  fetchImpl: FetchLike,
-  wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))
-): Promise<'signed_out' | 'failed'> {
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      const res = await fetchImpl('/api/auth/logout', { method: 'POST' });
-      if (res.status === 200) return 'signed_out';
-    } catch {
-      // network failure: the outcome is unknown, so it is not a sign-out
-    }
-    if (attempt === 1) await wait(SIGN_OUT_RETRY_DELAY_MS);
-  }
-  return 'failed';
-}
 
 /**
  * AURA-AUTH-SESSION-01-I2-R1..R8 -- the session fence is now THE per-tab

@@ -25,6 +25,7 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as net from 'net';
 import * as path from 'path';
+import { v2BrowserCookie } from './rel04V2BrowserSession';
 
 const WEB = path.join(__dirname, '..', 'apps', 'web');
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -32,7 +33,6 @@ if (!DATABASE_URL) { console.log('FAIL DATABASE_URL is required (a disposable da
 const AUTH_SECRET = 'rel04-r15-operation-contract-secret-not-for-production-0123456789'; // same synthetic secret as the R15 suite (one shared build)
 const env = { ...process.env, DATABASE_URL, AUTH_SECRET, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1' };
 process.env.AUTH_SECRET = AUTH_SECRET;
-const auth = require(path.join(WEB, 'lib', 'auth'));
 let passed = 0, failed = 0;
 function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' ' + JSON.stringify(detail) : ''}`); }
 const freePort = () => new Promise<number>((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); }); });
@@ -112,7 +112,7 @@ async function main() {
       const email = `sw312-${tag}-${Date.now()}@example.invalid`;
       const user = await prisma.user.create({ data: { email, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata', onboardingResolvedAt: new Date() } });
       users.push(user.id);
-      return { id: user.id as string, email, cookie: { name: 'as_session', value: auth.createSessionToken(user.id, email), url: origin } };
+      return { id: user.id as string, email, cookie: await v2BrowserCookie(user.id, origin) }; // AUTH I2 v2 session (combined tree)
     }
     const newContext = async (acct: { cookie: any } | null) => {
       const ctx = await browser.newContext({ serviceWorkers: 'allow', timezoneId: 'Asia/Kolkata' });
@@ -298,7 +298,7 @@ async function main() {
     server?.kill('SIGTERM');
     front.close();
     if (users.length) {
-      await prisma.$executeRawUnsafe('delete from "VisitLog" where "userId" = any($1::text[])', users).catch((e: Error) => console.log('cleanup note', e.message));
+      for (const t of ['VisitLog', 'AuthSession']) await prisma.$executeRawUnsafe(`delete from "${t}" where "userId" = any($1::text[])`, users).catch((e: Error) => console.log('cleanup note', e.message));
       await prisma.user.deleteMany({ where: { id: { in: users } } }).catch((e: Error) => console.log('cleanup note', e.message));
     }
     await prisma.$disconnect();

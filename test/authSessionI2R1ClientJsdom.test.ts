@@ -32,7 +32,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const { createAuthFence, fetchSessionBootstrap, signOutDurably } = require('../apps/web/lib/sessionClient');
+const { createAuthFence, fetchSessionBootstrap } = require('../apps/web/lib/sessionClient');
+// 39312: the app's sign-out contract (lib/signOut.ts performSignOut): ONE attempt; signed out only on a 200; never an
+// automatic retry. (The earlier one-retry helper signOutDurably was removed.) This probe exercises the FENCE around it.
+async function signOutOnce(fetchImpl: (u: string, i?: unknown) => Promise<{ status: number }>): Promise<'signed_out' | 'failed'> {
+  try { return (await fetchImpl('/api/auth/logout', { method: 'POST' })).status === 200 ? 'signed_out' : 'failed'; } catch { return 'failed'; }
+}
 
 // ---------------------------------------------------------------- F5 -------------------
 type Fetch = (url: string, init?: { method?: string }) => Promise<ReturnType<typeof res>>;
@@ -68,7 +73,7 @@ function HomeAuthProbe(props: { expose: (api: { refresh(): Promise<void>; logout
     fence.current.startSignOut();
     let outcome = 'failed';
     try {
-      outcome = await signOutDurably((u: string, i: unknown) => routeFetch(u, i as never), async () => undefined);
+      outcome = await signOutOnce((u: string, i?: unknown) => routeFetch(u, i as never));
     } finally {
       fence.current.endSignOut(outcome as 'signed_out' | 'failed');
     }
@@ -133,7 +138,7 @@ async function f5() {
   await act(async () => loggingOut);
   check('F5-2b logout completes signed out', state().user === 'null', state());
 
-  // F5-3 logout 503 twice (unknown outcome): stays signed in, error shown, one retry, then re-checks.
+  // F5-3 logout 503 (unknown outcome): stays signed in, error shown, NO automatic retry, then re-checks.
   routeFetch = async (u) => (u === '/api/auth/session' ? res(200, { user: { id: 'u1' } }) : res(200, ['p1']));
   await act(async () => api.refresh());
   const calls: string[] = [];
@@ -150,7 +155,7 @@ async function f5() {
   };
   await act(async () => api.logout());
   await flush();
-  check('F5-3a logout 503 x2: still signed in, failure shown, exactly one automatic retry', state().user === 'u1' && state().error === 'failed' && calls.filter((c) => c === '/api/auth/logout').length === 2, { state: state(), calls });
+  check('F5-3a logout 503: still signed in, failure shown, exactly one request (no automatic retry -- the selected contract)', state().user === 'u1' && state().error === 'failed' && calls.filter((c) => c === '/api/auth/logout').length === 1, { state: state(), calls });
   check('F5-3b after the failed sign-out the page re-checks (fresh ticket) and is current', calls.includes('/api/auth/session') && state().plans === 'p-fresh', { state: state(), calls });
   // The stale refresh would now load stale data if it were allowed to continue.
   routeFetch = async (u) => (u === '/api/auth/session' ? res(200, { user: { id: 'u1' } }) : res(200, ['p-stale3']));
