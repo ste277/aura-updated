@@ -106,8 +106,11 @@ async function main() {
     check('4/49. createPlannedActivity with no mode stated persists NULL (the DB helper never grants FLEXIBLE by default)', helperPlan.schedulingMode === null);
     const garbage = await createPlannedActivity({ userId: U.id, title: `Helper garbage ${Date.now()}`, plannedStartAt: new Date(Date.now() + 211 * DAY), plannedEndAt: new Date(Date.now() + 211 * DAY + HOUR), durationMinutes: 60, windowType: 'NEUTRAL', schedulingMode: 'MOVABLE' as any });
     check('49. an unrecognised mode handed to the DB helper degrades to NULL (protected), never to FLEXIBLE and never a crash', garbage.schedulingMode === null);
-    const trustWindow = { date: '2027-06-20', start: new Date('2027-06-20T09:00:00Z'), end: new Date('2027-06-20T17:00:00Z'), timezone: TZ, source: 'EXPLICIT_RANGE' as const };
-    const trustItem = { intentId: 'x1', title: 'Trust check', start: new Date('2027-06-20T10:00:00Z'), end: new Date('2027-06-20T10:30:00Z'), placementSource: 'FIXED_CONSTRAINT' as const };
+    // 39310: fixed dates kept clear of every RELATIVE fixture in this test (now + up to ~272 days). With 2027-06-20 the
+    // "legacy row" at now + 200 days (1 h) overlapped this item whenever the run fell on 2026-12-02 ~09:00-10:30 UTC
+    // (OVERLAPS_FRESH_BLOCKER), and the replay day 2027-07-01 met the helper row at now + 211 days the same way.
+    const trustWindow = { date: '2031-06-20', start: new Date('2031-06-20T09:00:00Z'), end: new Date('2031-06-20T17:00:00Z'), timezone: TZ, source: 'EXPLICIT_RANGE' as const };
+    const trustItem = { intentId: 'x1', title: 'Trust check', start: new Date('2031-06-20T10:00:00Z'), end: new Date('2031-06-20T10:30:00Z'), placementSource: 'FIXED_CONSTRAINT' as const };
     const trustBody = (over: Record<string, unknown> = {}) => JSON.parse(JSON.stringify({ clientRequestId: `trust-${Date.now()}-${n++}`, constructionWindow: trustWindow, proposedItems: [{ ...trustItem, acceptanceToken: signPreviewItem({ userId: U.id, window: trustWindow, item: trustItem }), ...over }], schedulingMode: 'FLEXIBLE' }));
     const wrongKind = await acceptRoute(fakeReq(tok, trustBody({ schedulingMode: 'FLEXIBLE' })));
     const wrongKindBody = await wrongKind.json();
@@ -170,10 +173,10 @@ async function main() {
     check('33. Move of a GoalActivity-linked FIXED plan: successor FIXED, the GoalActivity is repointed to B and still PLANNED', gaMoved.to.schedulingMode === 'FIXED' && gaRow.plannedActivityId === gaMoved.to.id && deriveGoalActivityState({ status: gaRow.status, plannedActivityId: gaRow.plannedActivityId, linkedPlanStatus: gaRow.linkedPlanStatus }) === 'PLANNED');
 
     // ---- idempotent acceptance replay never rewrites the mode (34) ----
-    const replayReq = request(nextDay(), [item('2027-07-01', 'rp', 'Replay item', 10, 'SELECTED_CANDIDATE')]);
-    replayReq.constructionWindow = { ...replayReq.constructionWindow, date: '2027-07-01', start: new Date('2027-07-01T09:00:00Z'), end: new Date('2027-07-01T17:00:00Z') };
-    const first = (await persistAcceptedConstructedDay(U.id, replayReq, new Date('2027-07-01T08:00:00Z'))) as any;
-    const second = (await persistAcceptedConstructedDay(U.id, { ...replayReq, proposedItems: [{ ...replayReq.proposedItems[0], placementSource: 'FIXED_CONSTRAINT' }] }, new Date('2027-07-01T08:00:00Z'))) as any;
+    const replayReq = request(nextDay(), [item('2031-07-01', 'rp', 'Replay item', 10, 'SELECTED_CANDIDATE')]);
+    replayReq.constructionWindow = { ...replayReq.constructionWindow, date: '2031-07-01', start: new Date('2031-07-01T09:00:00Z'), end: new Date('2031-07-01T17:00:00Z') };
+    const first = (await persistAcceptedConstructedDay(U.id, replayReq, new Date('2031-07-01T08:00:00Z'))) as any;
+    const second = (await persistAcceptedConstructedDay(U.id, { ...replayReq, proposedItems: [{ ...replayReq.proposedItems[0], placementSource: 'FIXED_CONSTRAINT' }] }, new Date('2031-07-01T08:00:00Z'))) as any;
     check('34. replaying an acceptance (even claiming a different placementSource) returns the original plan and never rewrites its scheduling mode', first.status === 'SAVED' && second.status === 'ALREADY_ACCEPTED' && second.plans[0].id === first.plans[0].id && (await row(first.plans[0].id)).schedulingMode === 'FLEXIBLE');
   } finally {
     await sql(`UPDATE "Capture" SET "plannedActivityId" = NULL WHERE "userId" = $1`, [U.id]).catch(() => {});
