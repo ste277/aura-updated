@@ -212,9 +212,14 @@ export function isUpgradeRequired(): boolean { return upgradeRequired; }
  * this tab's session had -- or any sign-in after a sign-out -- starts a new generation (store). Other tabs are told.
  */
 export function setVerifiedAccount(account: string | null, { broadcast = true } = {}) {
-  if (account === null) sessionStore.confirmSignedOut();
-  else sessionStore.confirmSignedIn({ account });
+  // Through a verification ticket like every session answer (AUTH G7): refused while a sign-out is in flight.
+  applyAnswer(account);
   if (broadcast) writeKey(ANNOUNCE_STORAGE_KEY, { account, tab: tabId, at: Date.now() });
+}
+/** Applies a definitive answer through the store's verification tickets (the only way an answer changes the session). */
+function applyAnswer(account: string | null): boolean {
+  const ticket = sessionStore.beginVerification();
+  return account === null ? sessionStore.completeVerification(ticket, 'signed_out') : sessionStore.completeVerification(ticket, 'signed_in', { account });
 }
 
 export type SessionCheck =
@@ -508,7 +513,7 @@ export function beginTransition(kind: 'signing-out' | 'signing-in' = 'signing-ou
         sessionStore.endSignOut('failed');
       } else {
         sessionStore.endSignOut('failed');
-        sessionStore.confirmSignedIn({ account: outcome.switchedTo });
+        applyAnswer(outcome.switchedTo); // the fresh answer this transition obtained: another account (new generation)
         writeKey(ANNOUNCE_STORAGE_KEY, { account: outcome.switchedTo, tab: tabId, at: Date.now() });
       }
     },

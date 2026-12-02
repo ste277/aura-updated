@@ -63,7 +63,7 @@ function defaults(): void {
   handlers.set('GET /api/auth/session', () => signedIn);
   for (const u of ['/api/plans', '/api/habit-logs', '/api/habits']) handlers.set(`GET ${u}`, () => ({ status: 200, body: [] }));
   handlers.set('POST /api/habit-logs', () => ({ status: 201, body: { ok: true } }));
-  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { ok: true } }));
+  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { loggedOut: true } })); // 39309: the real route's body
 }
 (global as any).fetch = async (input: string, init?: { method?: string }) => {
   const method = (init?.method ?? 'GET').toUpperCase();
@@ -206,7 +206,7 @@ async function main() {
     });
     await settle(30);
     check('H2 while logout is pending, the offline replay starts NO authenticated write', posts().length === 0, posts());
-    await act(async () => logout.release({ status: 200, body: { ok: true } }));
+    await act(async () => logout.release({ status: 200, body: { loggedOut: true } }));
     await settle(40);
     check('H2 after the successful logout no replay write was started under the signed-out state', posts().length === 0, posts());
     const q = JSON.parse(store.get('offline_habit_queue') ?? '[]');

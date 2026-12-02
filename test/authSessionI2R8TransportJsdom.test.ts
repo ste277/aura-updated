@@ -291,7 +291,7 @@ function defaults() {
   for (const u of ['/api/plans', '/api/habit-logs', '/api/habits', '/api/people', '/api/cities/custom']) handlers.set(`GET ${u}`, () => ({ status: 200, body: [] }));
   handlers.set('GET /api/location/search', () => ({ status: 200, body: { results: [] } }));
   handlers.set('POST /api/habit-logs', () => ({ status: 201, body: {} }));
-  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { ok: true } }));
+  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { loggedOut: true } })); // 39309: the real route's body
 }
 (global as any).fetch = async (input: string, init?: { method?: string; body?: string }) => {
   const method = (init?.method ?? 'GET').toUpperCase();
@@ -397,9 +397,9 @@ async function mounted() {
       const w = () => (order.includes('neterr') ? write.fail(new TypeError('Failed to fetch')) : write.release({ status: 201, body: {} }));
       if (order === 'write-201-first' || order === 'write-neterr-first') {
         w();
-        logout.release({ status: 200, body: { ok: true } });
+        logout.release({ status: 200, body: { loggedOut: true } });
       } else {
-        logout.release({ status: 200, body: { ok: true } });
+        logout.release({ status: 200, body: { loggedOut: true } });
         w();
       }
     });
@@ -527,9 +527,14 @@ function guards() {
   // Designated raw paths (exact): session check + logout in the page; the platform lookup in the transport
   // (and its ownerless verifier); sign-in (LoginScreen); telemetry (trackEvent).
   const allow: Record<string, RegExp[]> = {
-    'app/page.tsx': [/fetchSessionBootstrap<[^>]*>>?\(\(input, init\) => fetch\(input, init\)\)/, /signOutDurably\(\(input, init\) => fetch\(input, init\)\)/],
+    // 39309 (AUTH + Android convergence): the designated paths are the session check and the ONE sign-out path
+    // (lib/signOut.ts performSignOut: account-bound logout + reconciling session read, both /api/auth/*); the facade's
+    // designated session check (lib/accountSession.ts fetchVerifiedSession) and sign-in (lib/signInCode.ts, used by
+    // LoginScreen) -- all on exempt /api/auth/* routes.
+    'app/page.tsx': [/fetchSessionBootstrap<[^>]*>>?\(\(input, init\) => fetch\(input, init\)\)/, /fetch: \(url, init\) => fetch\(url, init\),/],
     'lib/apiTransport.ts': [/globalThis\.fetch\(input, init\)/],
-    'components/LoginScreen.tsx': [/await fetch\('\/api\/auth\/verify-code'/],
+    'lib/accountSession.ts': [/export async function fetchVerifiedSession\(fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/],
+    'lib/signInCode.ts': [/export async function verifySignInCode\(.*fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/],
     'lib/trackEvent.ts': [/fetch\('\/api\/product-events'/],
   };
   const violations: string[] = [];

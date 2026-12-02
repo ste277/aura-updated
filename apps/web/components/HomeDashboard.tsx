@@ -2296,9 +2296,9 @@ function GoodRightNowCard({
   // AURA-ANDROID-REL-04 R15 -- THE operation this card started (its request id), or the still-open operation it
   // reattaches to after a remount / refresh / restart. Its state comes ONLY from the ID-keyed projection; a list,
   // a title match among server rows or an empty queue view never releases it.
-  const [operationId, setOperationId] = useState<string | null>(null);
+  const [operationId, setOperationId] = useSessionState<string | null>(null);
   // R16: the user explicitly chose to log a SEPARATE activity although an earlier one is still open.
-  const [separate, setSeparate] = useState(false);
+  const [separate, setSeparate] = useSessionState(false);
 
   const definition = card.activityId ? getActivityDefinition(card.activityId) : undefined;
   const action: ImmediateAction = definition?.experience.immediateAction ?? card.immediateAction ?? 'LOG_NOW';

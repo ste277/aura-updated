@@ -287,7 +287,7 @@ function defaults() {
   handlers.clear();
   handlers.set('GET /api/auth/session', () => session(A));
   for (const u of ['/api/plans', '/api/habit-logs', '/api/habits', '/api/people', '/api/goals', '/api/aura-moments']) handlers.set(`GET ${u}`, () => ({ status: 200, body: [] }));
-  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { ok: true } }));
+  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { loggedOut: true } })); // 39309: the real route's body
   handlers.set('POST /api/product-events', () => ({ status: 200, body: {} }));
 }
 const mockFetch = async (input: string, init?: { method?: string; body?: string }) => {
@@ -485,7 +485,8 @@ function guards() {
   const home = graph('app/page.tsx');
   const rel = (f: string) => path.relative(web, f);
   const parse = (f: string) => ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true, f.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const designatedRaw: Record<string, number> = { 'app/page.tsx': 2, 'components/LoginScreen.tsx': 1, 'lib/trackEvent.ts': 1, 'lib/apiTransport.ts': 2 };
+  // 39309: sign-in moved to lib/signInCode.ts (LoginScreen uses it); the facade's designated session check is lib/accountSession.ts.
+  const designatedRaw: Record<string, number> = { 'app/page.tsx': 2, 'lib/signInCode.ts': 1, 'lib/accountSession.ts': 1, 'lib/trackEvent.ts': 1, 'lib/apiTransport.ts': 2 };
   const raw: string[] = [];
   const aliases: string[] = [];
   const ambient: string[] = [];

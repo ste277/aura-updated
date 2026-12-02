@@ -201,11 +201,11 @@ function HomeApp() {
   const [signOutError, setSignOutError] = useSessionState<string | null>(null);
   // Quarantined pre-update activity logs (no owner): shown with an explicit
   // choice, never assigned automatically.
-  const [legacyCount, setLegacyCount] = useState(0);
+  const [legacyCount, setLegacyCount] = useSessionState(0);
   // AURA-ANDROID-REL-04 (R5): the offline queue could not be read -- pending activity is UNKNOWN, not none.
-  const [queueUnavailable, setQueueUnavailable] = useState(false);
+  const [queueUnavailable, setQueueUnavailable] = useSessionState(false);
   // R8: this account's activity kept on this device that does NOT sync automatically (quarantined).
-  const [pausedCount, setPausedCount] = useState(0);
+  const [pausedCount, setPausedCount] = useSessionState(0);
   // AURA-ANDROID-REL-04 IR-01 -- the verified account this dashboard instance
   // belongs to (set from the session answer; the instance is remounted when
   // the account changes).
@@ -216,11 +216,11 @@ function HomeApp() {
   // operation's immutable canonical dispatch body (Retry reuses it verbatim, incl. the original timestamp).
   type OperationRecord = ActivityOperationView & { account: string; body: HabitLogPayload | null; dispatched: boolean; serverLog?: { id: string; activeWindow?: string; logMinuteOfDay?: number; logTimestamp?: string } };
   const operationsRef = useRef<Record<string, OperationRecord>>({});
-  const [operations, setOperationsState] = useState<ActivityOperations>({});
+  const [operations, setOperationsState] = useSessionState<ActivityOperations>({});
   // R15: the account's operations could not be read from durable storage: whether an earlier operation is still
   // unresolved cannot be established, so NEW activity writes are blocked until a read succeeds (Check again).
   const operationsUnreadableRef = useRef(false);
-  const [operationsUnreadable, setOperationsUnreadable] = useState(false);
+  const [operationsUnreadable, setOperationsUnreadable] = useSessionState(false);
   const commitOperations = useCallback((next: Record<string, OperationRecord>) => {
     operationsRef.current = next;
     setOperationsState(next);
@@ -1868,7 +1868,8 @@ function HomeApp() {
     // Signed-out, unconfirmed and account-changed outcomes start a new session generation, which remounts this tree.
     const note = signOutOutcomeMessage(result);
     if (result.outcome === 'failed' || result.outcome === 'unverified') {
-      setSignOutError(note ?? SIGN_OUT_FAILED_MESSAGE);
+      // AUTH's presentation (D8): a failed sign-out says so in its own words; 'unverified' keeps Android's precise note.
+      setSignOutError(result.outcome === 'failed' ? SIGN_OUT_FAILED_MESSAGE : note ?? SIGN_OUT_FAILED_MESSAGE);
       // I2-R5/R6: authenticated work stays paused until a definitive re-check (bounded retry below).
       setReverifyAfterSignOut(true);
       setSessionRetryTick(0);

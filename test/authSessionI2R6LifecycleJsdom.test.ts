@@ -230,7 +230,7 @@ function defaults(): void {
   handlers.set('GET /api/auth/session', () => signedIn);
   for (const u of ['/api/plans', '/api/habit-logs', '/api/habits', '/api/goals', '/api/people']) handlers.set(`GET ${u}`, () => ({ status: 200, body: [] }));
   handlers.set('POST /api/habit-logs', () => ({ status: 201, body: { ok: true } }));
-  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { ok: true } }));
+  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { loggedOut: true } })); // 39309: the real route's body
 }
 (global as any).fetch = async (input: string, init?: { method?: string; body?: string }) => {
   const method = (init?.method ?? 'GET').toUpperCase();
@@ -392,7 +392,7 @@ async function mountedPage() {
     await settle(10);
     check('N3 repeated 503 re-checks: navigation stays locked and nothing is dispatched by a view', onYou(root) && since(mark).every((c) => c.url === '/api/auth/session'), since(mark).map((c) => c.url));
     check('N3 ...the signed-in presentation is preserved', text(root).includes(FAILED) && !text(root).includes(SIGN_IN));
-    handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { ok: true } }));
+    handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { loggedOut: true } })); // 39309: the real route's body
     const retry = buttonByText(root, 'Sign out');
     if (retry) await click(retry);
     await settle(40);

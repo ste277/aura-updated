@@ -12,7 +12,7 @@ import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptySt
 import { GroupDetailView, GroupForm, MyGroupsList, PersonGroupsSection } from './MyGroups';
 import { MomentDetail, MomentForm, MyMomentsList } from './MyMoments';
 import { momentRequestErrorMessage, type MomentDetailView, type MomentListView } from '../lib/myMomentsUi';
-import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
+import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, myGroupsCapabilityHeaderValue, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
 import { groupRequestErrorMessage, type GroupDetail, type GroupListItem } from '../lib/myGroupsUi';
 import { isGroupList, isMomentList } from '../lib/writeOutcomeContract';
 import { KeepInTouchSection } from './MyPeopleRhythms';
@@ -244,8 +244,10 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         return 'failed';
       }
       if (!current()) return 'failed';
-      // 404 = switched off on the server: hide Groups entirely.
-      if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return 'failed'; }
+      // 39309 (Android R26 F3 kept in the combined tree): ONLY the server's actual disabled answer
+      // (lib/myGroupsRoutes notFoundWhileDisabled: 404 + x-aura-my-groups: disabled) means "switched off" -- hide Groups.
+      // Any other 404 (a proxy, a gateway) is a load failure below: Groups stays visible with its error and Try again.
+      if (res.status === 404 && res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) === myGroupsCapabilityHeaderValue(false)) { setGroupsEffective(false); setListTab('PEOPLE'); return 'failed'; }
       // Any other failure came from the ENABLED path (a disabled server answers
       // 404 before anything else), so keep Groups visible with a retry.
       if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return 'failed'; }
@@ -321,6 +323,13 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   const activeList: ListTab | null = mode.kind === 'LIST' ? (groupsEffective ? listTab : 'PEOPLE') : null;
   const activeListRef = useRef(activeList);
   activeListRef.current = activeList;
+  // 39309 (AUTH + Android convergence): the transport may wait (the cross-tab auth lock) before its final, synchronous
+  // dispatch step, where a list load re-checks that its list is still active. The user's tab choice is therefore
+  // recorded IMMEDIATELY (not only on the next render), so that check never sees the list the user just left.
+  const chooseListTab = (t: ListTab) => {
+    if (mode.kind === 'LIST') activeListRef.current = groupsEffective ? t : 'PEOPLE';
+    setListTab(t);
+  };
   const [staleLists, setStaleLists] = useSessionState<{ GROUPS: boolean; MOMENTS: boolean }>({ GROUPS: false, MOMENTS: false });
   const refreshAfterWrite = (list: 'GROUPS' | 'MOMENTS') => {
     if (!viewMounted.current) return; // PeopleView left: nothing now; the next visit loads fresh
@@ -395,7 +404,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           ariaLabel="My People sections"
           options={[{ value: 'PEOPLE', label: 'People' }, { value: 'GROUPS', label: 'Groups' }, { value: 'MOMENTS', label: 'Moments' }]}
           value={listTab}
-          onChange={setListTab}
+          onChange={chooseListTab}
         />
       )}
 
