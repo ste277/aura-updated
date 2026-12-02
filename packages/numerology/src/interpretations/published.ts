@@ -7,12 +7,3610 @@
  * source verification where required and publication clearance where
  * required.
  *
- * Source library: AURA_NUM_03_C2_INTERPRETATION_LIBRARY.R9.draft.json (122 entries)
- * Generated: 2026-12-02. Publishable: 0. Rejected: 122.
- * No entry is approved yet, so this module is empty.
+ * Source library: AURA_NUM_03_C2_INTERPRETATION_LIBRARY.R11.approved.json (122 entries)
+ * Generated: 2026-12-02. Publishable: 64. Rejected: 0. Not reading entries (never published by I2): 58.
  */
 import type { InterpretationEntry } from './types';
 
-export const PUBLISHED_CONTENT_VERSION = 'NUM_CONTENT_R9_PUBLISHED_0' as const;
+export const PUBLISHED_CONTENT_VERSION = 'NUM_CONTENT_R11_PUBLISHED_64' as const;
 
-export const PUBLISHED_INTERPRETATIONS: readonly InterpretationEntry[] = [];
+export const PUBLISHED_INTERPRETATIONS: readonly InterpretationEntry[] = [
+  {
+    "id": "NUM_INDIAN_DESTINY_V1:1",
+    "methodId": "NUM_INDIAN_DESTINY_V1",
+    "value": 1,
+    "tradition": "INDIAN",
+    "title": "Destiny Number 1",
+    "summary": "Your Destiny Number is 1: all the digits of your birth date added together and reduced. In the Indian tradition, the Destiny Number reflects how life and other people tend to meet you, while your Birth Number reflects how you see yourself. In one traditional Indian account (see Sources), it becomes more noticeable from mid-life.",
+    "themes": [
+      "Traditionally linked with recognition and responsibility",
+      "Organising, planning and practical judgement",
+      "A steady, outward focus on getting things done"
+    ],
+    "strengths": [
+      "Organising people and plans",
+      "Quick, usually sound judgement"
+    ],
+    "challenges": [
+      "Quick judgements can benefit from a second look",
+      "A practical focus may need deliberate room for close relationships"
+    ],
+    "planetLabel": "Sun (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-23",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:1",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:1",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_DESTINY_V1:1",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_DESTINY_V1:2",
+    "methodId": "NUM_INDIAN_DESTINY_V1",
+    "value": 2,
+    "tradition": "INDIAN",
+    "title": "Destiny Number 2",
+    "summary": "Your Destiny Number is 2: all the digits of your birth date added together and reduced. In the Indian tradition, the Destiny Number reflects how life and other people tend to meet you, while your Birth Number reflects how you see yourself. In one traditional Indian account (see Sources), it becomes more noticeable from mid-life.",
+    "themes": [
+      "Home, family and close ties as an anchor",
+      "Intuition and sensitivity to others",
+      "Caring, counselling and creative work"
+    ],
+    "strengths": [
+      "Courtesy and self-respect",
+      "Achieving a great deal with the right support"
+    ],
+    "challenges": [
+      "Progress may come in waves; steadiness helps through the dips",
+      "Enjoying company can be balanced with time to focus"
+    ],
+    "planetLabel": "Moon (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-23",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:2",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:2",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_DESTINY_V1:2",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_DESTINY_V1:3",
+    "methodId": "NUM_INDIAN_DESTINY_V1",
+    "value": 3,
+    "tradition": "INDIAN",
+    "title": "Destiny Number 3",
+    "summary": "Your Destiny Number is 3: all the digits of your birth date added together and reduced. In the Indian tradition, the Destiny Number reflects how life and other people tend to meet you, while your Birth Number reflects how you see yourself. In one traditional Indian account (see Sources), it becomes more noticeable from mid-life.",
+    "themes": [
+      "Stamina for demanding workloads",
+      "Leadership in public, civic or educational life",
+      "Generosity and warmth"
+    ],
+    "strengths": [
+      "Building steadily from wherever one starts",
+      "Patience while recognition builds"
+    ],
+    "challenges": [
+      "Pacing a heavy workload",
+      "Choosing collaborators with care"
+    ],
+    "planetLabel": "Jupiter (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-23",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:3",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:3",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_DESTINY_V1:3",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_DESTINY_V1:4",
+    "methodId": "NUM_INDIAN_DESTINY_V1",
+    "value": 4,
+    "tradition": "INDIAN",
+    "title": "Destiny Number 4",
+    "summary": "Your Destiny Number is 4: all the digits of your birth date added together and reduced. In the Indian tradition, the Destiny Number reflects how life and other people tend to meet you, while your Birth Number reflects how you see yourself. In one traditional Indian account (see Sources), it becomes more noticeable from mid-life.",
+    "themes": [
+      "An unconventional path with several strands of work",
+      "Carrying substantial responsibilities",
+      "Traditionally linked with change and new openings"
+    ],
+    "strengths": [
+      "Strength and staying power",
+      "An independent, unconventional viewpoint"
+    ],
+    "challenges": [
+      "Meeting sudden change with flexibility",
+      "Giving new openings a fair look before doubting them"
+    ],
+    "planetLabel": "Rahu (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-23",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:4",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:4",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_DESTINY_V1:4",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_DESTINY_V1:5",
+    "methodId": "NUM_INDIAN_DESTINY_V1",
+    "value": 5,
+    "tradition": "INDIAN",
+    "title": "Destiny Number 5",
+    "summary": "Your Destiny Number is 5: all the digits of your birth date added together and reduced. In the Indian tradition, the Destiny Number reflects how life and other people tend to meet you, while your Birth Number reflects how you see yourself. In one traditional Indian account (see Sources), it becomes more noticeable from mid-life.",
+    "themes": [
+      "Versatility and adaptability",
+      "Communication, enterprise and new ventures",
+      "Travel and variety"
+    ],
+    "strengths": [
+      "Pioneering ideas in one's field",
+      "Ease with people and public life"
+    ],
+    "challenges": [
+      "Weighing risks carefully",
+      "Following through amid frequent change"
+    ],
+    "planetLabel": "Mercury (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-23",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:5",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:5",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_DESTINY_V1:5",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_DESTINY_V1:6",
+    "methodId": "NUM_INDIAN_DESTINY_V1",
+    "value": 6,
+    "tradition": "INDIAN",
+    "title": "Destiny Number 6",
+    "summary": "Your Destiny Number is 6: all the digits of your birth date added together and reduced. In the Indian tradition, the Destiny Number reflects how life and other people tend to meet you, while your Birth Number reflects how you see yourself. In one traditional Indian account (see Sources), it becomes more noticeable from mid-life.",
+    "themes": [
+      "Care for friends and family",
+      "Sociability, conversation and storytelling",
+      "Appreciation of comfort, beauty and travel"
+    ],
+    "strengths": [
+      "Dependability and diplomacy",
+      "A methodical, peaceable approach"
+    ],
+    "challenges": [
+      "Balancing generosity with one's own resources",
+      "Letting reflection balance strong feelings"
+    ],
+    "planetLabel": "Venus (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-23",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:6",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:6",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_DESTINY_V1:6",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_DESTINY_V1:7",
+    "methodId": "NUM_INDIAN_DESTINY_V1",
+    "value": 7,
+    "tradition": "INDIAN",
+    "title": "Destiny Number 7",
+    "summary": "Your Destiny Number is 7: all the digits of your birth date added together and reduced. In the Indian tradition, the Destiny Number reflects how life and other people tend to meet you, while your Birth Number reflects how you see yourself. In one traditional Indian account (see Sources), it becomes more noticeable from mid-life.",
+    "themes": [
+      "Adaptability: bringing out the qualities of one's other numbers",
+      "Diplomacy, mediation and storytelling",
+      "Ideas that arrive through reflection and imagination"
+    ],
+    "strengths": [
+      "Being easy to work with across many circles",
+      "Calm, decisive problem-solving"
+    ],
+    "challenges": [
+      "Giving one's own contribution its due",
+      "Balancing a fast-changing style with consistency"
+    ],
+    "planetLabel": "Ketu (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-23",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:7",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:7",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_DESTINY_V1:7",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_DESTINY_V1:8",
+    "methodId": "NUM_INDIAN_DESTINY_V1",
+    "value": 8,
+    "tradition": "INDIAN",
+    "title": "Destiny Number 8",
+    "summary": "Your Destiny Number is 8: all the digits of your birth date added together and reduced. In the Indian tradition, the Destiny Number reflects how life and other people tend to meet you, while your Birth Number reflects how you see yourself. In one traditional Indian account (see Sources), it becomes more noticeable from mid-life.",
+    "themes": [
+      "Endurance and resilience under pressure",
+      "Long-range planning and large aims",
+      "Traditionally linked with progress through persistence"
+    ],
+    "strengths": [
+      "Staying power when things are hard",
+      "Capacity to rebuild after setbacks"
+    ],
+    "challenges": [
+      "Patience with delays",
+      "Staying open and trusting where it is warranted"
+    ],
+    "planetLabel": "Saturn (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-23",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:8",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:8",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_DESTINY_V1:8",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_DESTINY_V1:9",
+    "methodId": "NUM_INDIAN_DESTINY_V1",
+    "value": 9,
+    "tradition": "INDIAN",
+    "title": "Destiny Number 9",
+    "summary": "Your Destiny Number is 9: all the digits of your birth date added together and reduced. In the Indian tradition, the Destiny Number reflects how life and other people tend to meet you, while your Birth Number reflects how you see yourself. In one traditional Indian account (see Sources), it becomes more noticeable from mid-life.",
+    "themes": [
+      "Teaching and wisdom drawn from experience",
+      "Ease in artistic and creative work",
+      "Care for people and the wider world"
+    ],
+    "strengths": [
+      "Energy and commitment",
+      "Growing humility and breadth of view over time"
+    ],
+    "challenges": [
+      "Channelling intensity constructively",
+      "Not letting doubt or imagined problems slow things down"
+    ],
+    "planetLabel": "Mars (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-23",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:9",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_DESTINY_V1:9",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_DESTINY_V1:9",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:1",
+    "methodId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1",
+    "value": 1,
+    "tradition": "INDIAN",
+    "title": "Name Number 1 (Chaldean)",
+    "summary": "In Indian practice, using the Chaldean letter values, a Name Number of 1 is associated with initiative and independence. The same description applies to any name you choose to explore.",
+    "themes": [
+      "Starting things and taking the first step",
+      "A clear sense of one's own views",
+      "Inventiveness and original ideas",
+      "Preferring self-direction to close supervision"
+    ],
+    "strengths": [
+      "Willingness to lead or organise",
+      "Determination once a course is chosen",
+      "Creative problem-solving"
+    ],
+    "challenges": [
+      "Firm views can benefit from room for other perspectives",
+      "A preference for independence may mean consciously inviting collaboration",
+      "Determination works best when paired with flexibility"
+    ],
+    "planetLabel": "Sun (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:1",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:1",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:2",
+    "methodId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1",
+    "value": 2,
+    "tradition": "INDIAN",
+    "title": "Name Number 2 (Chaldean)",
+    "summary": "In Indian practice, using the Chaldean letter values, a Name Number of 2 is associated with imagination and gentleness. The same description applies to any name you choose to explore.",
+    "themes": [
+      "Imagination and a feel for art",
+      "A gentle, romantic temperament",
+      "Inventive ideas, often developed in thought before action",
+      "Sensitivity to surroundings"
+    ],
+    "strengths": [
+      "Imagination and artistic sense",
+      "Tact and gentleness with others",
+      "Ability to generate ideas"
+    ],
+    "challenges": [
+      "Ideas can be carried through with simple, steady routines",
+      "Confidence can grow by acting on one's own ideas",
+      "Sensitivity can be supported by choosing calm, harmonious settings"
+    ],
+    "planetLabel": "Moon (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:2",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:2",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:3",
+    "methodId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1",
+    "value": 3,
+    "tradition": "INDIAN",
+    "title": "Name Number 3 (Chaldean)",
+    "summary": "In Indian practice, using the Chaldean letter values, a Name Number of 3 is associated with ambition, order and conscientiousness. The same description applies to any name you choose to explore.",
+    "themes": [
+      "Ambition to grow in responsibility",
+      "Respect for order and discipline",
+      "Conscientiousness in carrying out duties",
+      "Strong independence and self-reliance"
+    ],
+    "strengths": [
+      "Reliability in positions of trust",
+      "Organising people and tasks",
+      "Taking duties seriously"
+    ],
+    "challenges": [
+      "Clear direction lands best alongside listening to others",
+      "Self-reliance can include accepting help gracefully",
+      "Independence can be balanced with patience under constraints"
+    ],
+    "planetLabel": "Jupiter (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:3",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:3",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:4",
+    "methodId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1",
+    "value": 4,
+    "tradition": "INDIAN",
+    "title": "Name Number 4 (Chaldean)",
+    "summary": "In Indian practice, using the Chaldean letter values, a Name Number of 4 is associated with an independent, reform-minded outlook. The same description applies to any name you choose to explore.",
+    "themes": [
+      "Seeing situations from an unusual angle",
+      "Questioning rules and established ways",
+      "Interest in social questions and improvement",
+      "A small circle of close, loyal ties"
+    ],
+    "strengths": [
+      "Fresh perspectives others may miss",
+      "Loyalty and devotion to trusted people",
+      "Willingness to stand up for those with less voice"
+    ],
+    "challenges": [
+      "Differing views land best when shared with tact",
+      "Sensitivity can be honoured by building supportive routines",
+      "Independent thinking can be paired with finding allies"
+    ],
+    "planetLabel": "Rahu (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:4",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:4",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:4",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:5",
+    "methodId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1",
+    "value": 5,
+    "tradition": "INDIAN",
+    "title": "Name Number 5 (Chaldean)",
+    "summary": "In Indian practice, using the Chaldean letter values, a Name Number of 5 is associated with versatility and quick thinking. The same description applies to any name you choose to explore.",
+    "themes": [
+      "Quick thinking and decision-making",
+      "Enjoying variety and new ideas",
+      "Making friends easily",
+      "Bouncing back after setbacks"
+    ],
+    "strengths": [
+      "Adaptability to changing situations",
+      "Sociability across many kinds of people",
+      "Resourcefulness with new ideas"
+    ],
+    "challenges": [
+      "Many interests at once can be balanced with follow-through",
+      "A taste for variety may mean building in some steady routines",
+      "Quick decisions can benefit from a moment's pause"
+    ],
+    "planetLabel": "Mercury (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:5",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:5",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:6",
+    "methodId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1",
+    "value": 6,
+    "tradition": "INDIAN",
+    "title": "Name Number 6 (Chaldean)",
+    "summary": "In Indian practice, using the Chaldean letter values, a Name Number of 6 is associated with warmth, devotion and a love of beauty. The same description applies to any name you choose to explore.",
+    "themes": [
+      "Drawing people in through warmth",
+      "Devotion to the people and causes one cares about",
+      "A love of beauty, art and music",
+      "Enjoying hosting and making others comfortable"
+    ],
+    "strengths": [
+      "Making friends readily",
+      "Creating welcoming, beautiful spaces",
+      "Steadfast commitment"
+    ],
+    "challenges": [
+      "Determination can leave room to adjust plans",
+      "Devotion to others can include care for one's own needs",
+      "A dislike of discord can be met by addressing disagreements calmly and early"
+    ],
+    "planetLabel": "Venus (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:6",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:6",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:7",
+    "methodId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1",
+    "value": 7,
+    "tradition": "INDIAN",
+    "title": "Name Number 7 (Chaldean)",
+    "summary": "In Indian practice, using the Chaldean letter values, a Name Number of 7 is associated with independence, originality and a philosophical outlook. The same description applies to any name you choose to explore.",
+    "themes": [
+      "A strongly individual, original turn of mind",
+      "Curiosity about distant places and other ways of life",
+      "Wide reading and a broad knowledge of the world",
+      "A philosophical view that colours creative work"
+    ],
+    "strengths": [
+      "Original ideas",
+      "Creative expression (writing, art, poetry are mentioned)",
+      "Generosity toward causes they value"
+    ],
+    "challenges": [
+      "A love of change can be balanced with some anchoring routines",
+      "Big-picture thinking can be paired with practical next steps",
+      "Independence can include staying connected with close people"
+    ],
+    "planetLabel": "Ketu (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:7",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:7",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:7",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:8",
+    "methodId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1",
+    "value": 8,
+    "tradition": "INDIAN",
+    "title": "Name Number 8 (Chaldean)",
+    "summary": "In Indian practice, using the Chaldean letter values, a Name Number of 8 is associated with depth, persistence and seriousness. The same description applies to any name you choose to explore.",
+    "themes": [
+      "Commitment to causes and long-term aims",
+      "A reserved surface with strong inner feeling",
+      "Interest in philosophy, study and meaning",
+      "Steady concentration of effort"
+    ],
+    "strengths": [
+      "Perseverance through slow or demanding work",
+      "Loyalty to people and principles",
+      "Capacity for focused, patient effort"
+    ],
+    "challenges": [
+      "A reserved manner may mean others need to be told what is felt",
+      "Strong commitment can benefit from pausing to weigh other views",
+      "Seriousness can be balanced with rest and lightness"
+    ],
+    "planetLabel": "Saturn (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:8",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:8",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:9",
+    "methodId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1",
+    "value": 9,
+    "tradition": "INDIAN",
+    "title": "Name Number 9 (Chaldean)",
+    "summary": "In Indian practice, using the Chaldean letter values, a Name Number of 9 is associated with courage, determination and energy. The same description applies to any name you choose to explore.",
+    "themes": [
+      "Courage and drive in what is attempted",
+      "Strong will and persistence",
+      "Independence and a wish to direct one's own path",
+      "Resourcefulness and a talent for organising"
+    ],
+    "strengths": [
+      "Perseverance through early difficulties",
+      "Energy and courage for causes they believe in",
+      "Organising people and resources"
+    ],
+    "challenges": [
+      "Quick responses can benefit from a pause before acting",
+      "Openness to feedback can strengthen plans",
+      "Leadership can include sharing control with others"
+    ],
+    "planetLabel": "Mars (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:9",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1:9",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_PSYCHIC_V1:1",
+    "methodId": "NUM_INDIAN_PSYCHIC_V1",
+    "value": 1,
+    "tradition": "INDIAN",
+    "title": "Birth Number 1 (Psychic Number)",
+    "summary": "In the Chaldean-influenced Indian tradition, a Birth Number (the day of birth, reduced) of 1 is associated with initiative and independence.",
+    "themes": [
+      "Starting things and taking the first step",
+      "A clear sense of one's own views",
+      "Inventiveness and original ideas",
+      "Preferring self-direction to close supervision"
+    ],
+    "strengths": [
+      "Willingness to lead or organise",
+      "Determination once a course is chosen",
+      "Creative problem-solving"
+    ],
+    "challenges": [
+      "Firm views can benefit from room for other perspectives",
+      "A preference for independence may mean consciously inviting collaboration",
+      "Determination works best when paired with flexibility"
+    ],
+    "planetLabel": "Sun (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:1",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:1",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_PSYCHIC_V1:2",
+    "methodId": "NUM_INDIAN_PSYCHIC_V1",
+    "value": 2,
+    "tradition": "INDIAN",
+    "title": "Birth Number 2 (Psychic Number)",
+    "summary": "In the Chaldean-influenced Indian tradition, a Birth Number (the day of birth, reduced) of 2 is associated with imagination and gentleness.",
+    "themes": [
+      "Imagination and a feel for art",
+      "A gentle, romantic temperament",
+      "Inventive ideas, often developed in thought before action",
+      "Sensitivity to surroundings"
+    ],
+    "strengths": [
+      "Imagination and artistic sense",
+      "Tact and gentleness with others",
+      "Ability to generate ideas"
+    ],
+    "challenges": [
+      "Ideas can be carried through with simple, steady routines",
+      "Confidence can grow by acting on one's own ideas",
+      "Sensitivity can be supported by choosing calm, harmonious settings"
+    ],
+    "planetLabel": "Moon (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:2",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:2",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_PSYCHIC_V1:3",
+    "methodId": "NUM_INDIAN_PSYCHIC_V1",
+    "value": 3,
+    "tradition": "INDIAN",
+    "title": "Birth Number 3 (Psychic Number)",
+    "summary": "In the Chaldean-influenced Indian tradition, a Birth Number (the day of birth, reduced) of 3 is associated with ambition, order and conscientiousness.",
+    "themes": [
+      "Ambition to grow in responsibility",
+      "Respect for order and discipline",
+      "Conscientiousness in carrying out duties",
+      "Strong independence and self-reliance"
+    ],
+    "strengths": [
+      "Reliability in positions of trust",
+      "Organising people and tasks",
+      "Taking duties seriously"
+    ],
+    "challenges": [
+      "Clear direction lands best alongside listening to others",
+      "Self-reliance can include accepting help gracefully",
+      "Independence can be balanced with patience under constraints"
+    ],
+    "planetLabel": "Jupiter (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:3",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:3",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_PSYCHIC_V1:4",
+    "methodId": "NUM_INDIAN_PSYCHIC_V1",
+    "value": 4,
+    "tradition": "INDIAN",
+    "title": "Birth Number 4 (Psychic Number)",
+    "summary": "In the Chaldean-influenced Indian tradition, a Birth Number (the day of birth, reduced) of 4 is associated with an independent, reform-minded outlook.",
+    "themes": [
+      "Seeing situations from an unusual angle",
+      "Questioning rules and established ways",
+      "Interest in social questions and improvement",
+      "A small circle of close, loyal ties"
+    ],
+    "strengths": [
+      "Fresh perspectives others may miss",
+      "Loyalty and devotion to trusted people",
+      "Willingness to stand up for those with less voice"
+    ],
+    "challenges": [
+      "Differing views land best when shared with tact",
+      "Sensitivity can be honoured by building supportive routines",
+      "Independent thinking can be paired with finding allies"
+    ],
+    "planetLabel": "Rahu (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:4",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:4",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_PSYCHIC_V1:4",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_PSYCHIC_V1:5",
+    "methodId": "NUM_INDIAN_PSYCHIC_V1",
+    "value": 5,
+    "tradition": "INDIAN",
+    "title": "Birth Number 5 (Psychic Number)",
+    "summary": "In the Chaldean-influenced Indian tradition, a Birth Number (the day of birth, reduced) of 5 is associated with versatility and quick thinking.",
+    "themes": [
+      "Quick thinking and decision-making",
+      "Enjoying variety and new ideas",
+      "Making friends easily",
+      "Bouncing back after setbacks"
+    ],
+    "strengths": [
+      "Adaptability to changing situations",
+      "Sociability across many kinds of people",
+      "Resourcefulness with new ideas"
+    ],
+    "challenges": [
+      "Many interests at once can be balanced with follow-through",
+      "A taste for variety may mean building in some steady routines",
+      "Quick decisions can benefit from a moment's pause"
+    ],
+    "planetLabel": "Mercury (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:5",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:5",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_PSYCHIC_V1:6",
+    "methodId": "NUM_INDIAN_PSYCHIC_V1",
+    "value": 6,
+    "tradition": "INDIAN",
+    "title": "Birth Number 6 (Psychic Number)",
+    "summary": "In the Chaldean-influenced Indian tradition, a Birth Number (the day of birth, reduced) of 6 is associated with warmth, devotion and a love of beauty.",
+    "themes": [
+      "Drawing people in through warmth",
+      "Devotion to the people and causes one cares about",
+      "A love of beauty, art and music",
+      "Enjoying hosting and making others comfortable"
+    ],
+    "strengths": [
+      "Making friends readily",
+      "Creating welcoming, beautiful spaces",
+      "Steadfast commitment"
+    ],
+    "challenges": [
+      "Determination can leave room to adjust plans",
+      "Devotion to others can include care for one's own needs",
+      "A dislike of discord can be met by addressing disagreements calmly and early"
+    ],
+    "planetLabel": "Venus (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:6",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:6",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_PSYCHIC_V1:7",
+    "methodId": "NUM_INDIAN_PSYCHIC_V1",
+    "value": 7,
+    "tradition": "INDIAN",
+    "title": "Birth Number 7 (Psychic Number)",
+    "summary": "In the Chaldean-influenced Indian tradition, a Birth Number (the day of birth, reduced) of 7 is associated with independence, originality and a philosophical outlook.",
+    "themes": [
+      "A strongly individual, original turn of mind",
+      "Curiosity about distant places and other ways of life",
+      "Wide reading and a broad knowledge of the world",
+      "A philosophical view that colours creative work"
+    ],
+    "strengths": [
+      "Original ideas",
+      "Creative expression, such as writing, art or poetry",
+      "Generosity toward causes they value"
+    ],
+    "challenges": [
+      "A love of change can be balanced with some anchoring routines",
+      "Big-picture thinking can be paired with practical next steps",
+      "Independence can include staying connected with close people"
+    ],
+    "planetLabel": "Ketu (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12",
+      "NUM-SR-06"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:7",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:7",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "VERIFIED",
+      "publicationClearance": "CLEARED",
+      "sourcePublicationDecisions": [
+        {
+          "source": "NUM-SR-06",
+          "by": "Product Owner",
+          "date": "2026-12-02",
+          "decision": "APPROVED",
+          "entryId": "NUM_INDIAN_PSYCHIC_V1:7",
+          "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+          "basis": "NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "NUM_INDIAN_PSYCHIC_V1:8",
+    "methodId": "NUM_INDIAN_PSYCHIC_V1",
+    "value": 8,
+    "tradition": "INDIAN",
+    "title": "Birth Number 8 (Psychic Number)",
+    "summary": "In the Chaldean-influenced Indian tradition, a Birth Number (the day of birth, reduced) of 8 is associated with depth, persistence and seriousness.",
+    "themes": [
+      "Commitment to causes and long-term aims",
+      "A reserved surface with strong inner feeling",
+      "Interest in philosophy, study and meaning",
+      "Steady concentration of effort"
+    ],
+    "strengths": [
+      "Perseverance through slow or demanding work",
+      "Loyalty to people and principles",
+      "Capacity for focused, patient effort"
+    ],
+    "challenges": [
+      "A reserved manner may mean others need to be told what is felt",
+      "Strong commitment can benefit from pausing to weigh other views",
+      "Seriousness can be balanced with rest and lightness"
+    ],
+    "planetLabel": "Saturn (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:8",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:8",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_INDIAN_PSYCHIC_V1:9",
+    "methodId": "NUM_INDIAN_PSYCHIC_V1",
+    "value": 9,
+    "tradition": "INDIAN",
+    "title": "Birth Number 9 (Psychic Number)",
+    "summary": "In the Chaldean-influenced Indian tradition, a Birth Number (the day of birth, reduced) of 9 is associated with courage, determination and energy.",
+    "themes": [
+      "Courage and drive in what is attempted",
+      "Strong will and persistence",
+      "Independence and a wish to direct one's own path",
+      "Resourcefulness and a talent for organising"
+    ],
+    "strengths": [
+      "Perseverance through early difficulties",
+      "Energy and courage for causes they believe in",
+      "Organising people and resources"
+    ],
+    "challenges": [
+      "Quick responses can benefit from a pause before acting",
+      "Openness to feedback can strengthen plans",
+      "Leadership can include sharing control with others"
+    ],
+    "planetLabel": "Mars (in the Indian numerology planet table)",
+    "sourceIds": [
+      "NUM-SR-01",
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:9",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_INDIAN_PSYCHIC_V1:9",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_CONSONANT_V1:1",
+    "methodId": "NUM_PYTHAGOREAN_CONSONANT_V1",
+    "value": 1,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Consonant Number 1 (Personality)",
+    "summary": "In modern Pythagorean numerology, a name whose consonants reduce to 1 is associated with creativity, originality and initiative. The Consonant Number is read in this convention as the first impression a person tends to make.",
+    "themes": [
+      "Creative ability and original ideas",
+      "Independence and initiative",
+      "A pioneering spirit",
+      "Unity of thought and action"
+    ],
+    "strengths": [
+      "Starting new things",
+      "Inventiveness",
+      "Concentration and drive"
+    ],
+    "challenges": [
+      "Drive can include genuine consideration of others' needs",
+      "Confidence grows by acting on one's own ideas"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:1",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:1",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_CONSONANT_V1:2",
+    "methodId": "NUM_PYTHAGOREAN_CONSONANT_V1",
+    "value": 2,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Consonant Number 2 (Personality)",
+    "summary": "In modern Pythagorean numerology, a name whose consonants reduce to 2 is associated with cooperation, diplomacy and receptiveness. The Consonant Number is read in this convention as the first impression a person tends to make.",
+    "themes": [
+      "Cooperation and kindness",
+      "Diplomacy and tact",
+      "Gathering and organising information",
+      "Working well with and through others"
+    ],
+    "strengths": [
+      "Patient collaboration",
+      "Collecting and compiling detail",
+      "Sensitivity to others"
+    ],
+    "challenges": [
+      "Concern for others' opinions can be balanced with one's own judgement",
+      "Considering both sides can be followed by a clear decision"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:2",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:2",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_CONSONANT_V1:3",
+    "methodId": "NUM_PYTHAGOREAN_CONSONANT_V1",
+    "value": 3,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Consonant Number 3 (Personality)",
+    "summary": "In modern Pythagorean numerology, a name whose consonants reduce to 3 is associated with joyful self-expression. The Consonant Number is read in this convention as the first impression a person tends to make.",
+    "themes": [
+      "Joyous expression in art or service",
+      "Humour and quick conversation",
+      "Sociability",
+      "Bringing comfort and enjoyment to others"
+    ],
+    "strengths": [
+      "Expressiveness",
+      "A sense of humour",
+      "Creative and artistic interests"
+    ],
+    "challenges": [
+      "Many outlets can be narrowed to a chosen few",
+      "Enthusiasm can be paired with patience"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:3",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:3",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_CONSONANT_V1:4",
+    "methodId": "NUM_PYTHAGOREAN_CONSONANT_V1",
+    "value": 4,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Consonant Number 4 (Personality)",
+    "summary": "In modern Pythagorean numerology, a name whose consonants reduce to 4 is associated with building, method and conscientiousness. The Consonant Number is read in this convention as the first impression a person tends to make.",
+    "themes": [
+      "Building systems and structures",
+      "Method, analysis and attention to detail",
+      "Honesty and conscientiousness",
+      "Steady, faithful effort"
+    ],
+    "strengths": [
+      "Reliability",
+      "Organisation and efficiency",
+      "Thoroughness"
+    ],
+    "challenges": [
+      "Hard work can be balanced with rest",
+      "Careful analysis can leave room for intuition",
+      "High standards can be expressed as encouragement"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:4",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:4",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_CONSONANT_V1:5",
+    "methodId": "NUM_PYTHAGOREAN_CONSONANT_V1",
+    "value": 5,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Consonant Number 5 (Personality)",
+    "summary": "In modern Pythagorean numerology, a name whose consonants reduce to 5 is associated with freedom, variety and curiosity. The Consonant Number is read in this convention as the first impression a person tends to make.",
+    "themes": [
+      "Love of freedom, change and new experiences",
+      "Curiosity about life from every angle",
+      "Versatility and charm",
+      "Reading people well"
+    ],
+    "strengths": [
+      "Adaptability",
+      "Enthusiasm that energises others",
+      "Insight into human nature"
+    ],
+    "challenges": [
+      "Variety can be balanced with commitments kept",
+      "Curiosity can be paired with follow-through"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:5",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:5",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_CONSONANT_V1:6",
+    "methodId": "NUM_PYTHAGOREAN_CONSONANT_V1",
+    "value": 6,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Consonant Number 6 (Personality)",
+    "summary": "In modern Pythagorean numerology, a name whose consonants reduce to 6 is associated with responsibility, care and community. The Consonant Number is read in this convention as the first impression a person tends to make.",
+    "themes": [
+      "Care for home, family and community",
+      "Taking on responsibility willingly",
+      "Interest in teaching, guiding and others' welfare",
+      "Ease in conversation"
+    ],
+    "strengths": [
+      "Reliability",
+      "Nurturing and guiding others",
+      "Sense of duty"
+    ],
+    "challenges": [
+      "Care for others can include sharing the load",
+      "Strong views can make room for listening",
+      "Looking after others can include looking after oneself"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:6",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:6",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_CONSONANT_V1:7",
+    "methodId": "NUM_PYTHAGOREAN_CONSONANT_V1",
+    "value": 7,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Consonant Number 7 (Personality)",
+    "summary": "In modern Pythagorean numerology, a name whose consonants reduce to 7 is associated with reflection, depth and perfection. The Consonant Number is read in this convention as the first impression a person tends to make.",
+    "themes": [
+      "Depth that reveals itself over time",
+      "Attention to detail, finish and quality",
+      "Poise and a firm will",
+      "Intuition, a love of nature and interest in deeper questions"
+    ],
+    "strengths": [
+      "Thoroughness",
+      "Keeping confidences",
+      "Independent, considered judgement"
+    ],
+    "challenges": [
+      "A reserved style can include saying what one thinks and feels",
+      "Reflection can be balanced with action",
+      "Independence can include staying open to others' views"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:7",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:7",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_CONSONANT_V1:8",
+    "methodId": "NUM_PYTHAGOREAN_CONSONANT_V1",
+    "value": 8,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Consonant Number 8 (Personality)",
+    "summary": "In modern Pythagorean numerology, a name whose consonants reduce to 8 is associated with balance, organisation and executive ability. The Consonant Number is read in this convention as the first impression a person tends to make.",
+    "themes": [
+      "Balancing ideas with practical results",
+      "Organising large undertakings",
+      "Tact, discernment and a sense of fairness",
+      "Driving projects to completion"
+    ],
+    "strengths": [
+      "Executive and organising ability",
+      "Combining vision with practicality",
+      "Fair-mindedness"
+    ],
+    "challenges": [
+      "Drive can be tempered with consideration for others",
+      "Ambition can be shared so that others grow too"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:8",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:8",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_CONSONANT_V1:9",
+    "methodId": "NUM_PYTHAGOREAN_CONSONANT_V1",
+    "value": 9,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Consonant Number 9 (Personality)",
+    "summary": "In modern Pythagorean numerology, a name whose consonants reduce to 9 is associated with broad sympathy and humanitarian outlook. The Consonant Number is read in this convention as the first impression a person tends to make.",
+    "themes": [
+      "Care for people beyond one's own circle",
+      "Artistic and expressive gifts",
+      "Emotional depth and understanding",
+      "A wide, outward-looking view"
+    ],
+    "strengths": [
+      "Compassion",
+      "Generosity of spirit",
+      "Inspiring and encouraging others"
+    ],
+    "challenges": [
+      "Generosity can be balanced with healthy boundaries",
+      "Strong feeling can be balanced with clear judgement"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:9",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_CONSONANT_V1:9",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_EXPRESSION_V1:1",
+    "methodId": "NUM_PYTHAGOREAN_EXPRESSION_V1",
+    "value": 1,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Expression Number 1",
+    "summary": "In modern Pythagorean numerology, a full name that reduces to 1 is associated with creativity, originality and initiative. The Expression Number is read in this convention as the way a person tends to express their abilities.",
+    "themes": [
+      "Creative ability and original ideas",
+      "Independence and initiative",
+      "A pioneering spirit",
+      "Unity of thought and action"
+    ],
+    "strengths": [
+      "Starting new things",
+      "Inventiveness",
+      "Concentration and drive"
+    ],
+    "challenges": [
+      "Drive can include genuine consideration of others' needs",
+      "Confidence grows by acting on one's own ideas"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:1",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:1",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_EXPRESSION_V1:2",
+    "methodId": "NUM_PYTHAGOREAN_EXPRESSION_V1",
+    "value": 2,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Expression Number 2",
+    "summary": "In modern Pythagorean numerology, a full name that reduces to 2 is associated with cooperation, diplomacy and receptiveness. The Expression Number is read in this convention as the way a person tends to express their abilities.",
+    "themes": [
+      "Cooperation and kindness",
+      "Diplomacy and tact",
+      "Gathering and organising information",
+      "Working well with and through others"
+    ],
+    "strengths": [
+      "Patient collaboration",
+      "Collecting and compiling detail",
+      "Sensitivity to others"
+    ],
+    "challenges": [
+      "Concern for others' opinions can be balanced with one's own judgement",
+      "Considering both sides can be followed by a clear decision"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:2",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:2",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_EXPRESSION_V1:3",
+    "methodId": "NUM_PYTHAGOREAN_EXPRESSION_V1",
+    "value": 3,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Expression Number 3",
+    "summary": "In modern Pythagorean numerology, a full name that reduces to 3 is associated with joyful self-expression. The Expression Number is read in this convention as the way a person tends to express their abilities.",
+    "themes": [
+      "Joyous expression in art or service",
+      "Humour and quick conversation",
+      "Sociability",
+      "Bringing comfort and enjoyment to others"
+    ],
+    "strengths": [
+      "Expressiveness",
+      "A sense of humour",
+      "Creative and artistic interests"
+    ],
+    "challenges": [
+      "Many outlets can be narrowed to a chosen few",
+      "Enthusiasm can be paired with patience"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:3",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:3",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_EXPRESSION_V1:4",
+    "methodId": "NUM_PYTHAGOREAN_EXPRESSION_V1",
+    "value": 4,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Expression Number 4",
+    "summary": "In modern Pythagorean numerology, a full name that reduces to 4 is associated with building, method and conscientiousness. The Expression Number is read in this convention as the way a person tends to express their abilities.",
+    "themes": [
+      "Building systems and structures",
+      "Method, analysis and attention to detail",
+      "Honesty and conscientiousness",
+      "Steady, faithful effort"
+    ],
+    "strengths": [
+      "Reliability",
+      "Organisation and efficiency",
+      "Thoroughness"
+    ],
+    "challenges": [
+      "Hard work can be balanced with rest",
+      "Careful analysis can leave room for intuition",
+      "High standards can be expressed as encouragement"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:4",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:4",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_EXPRESSION_V1:5",
+    "methodId": "NUM_PYTHAGOREAN_EXPRESSION_V1",
+    "value": 5,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Expression Number 5",
+    "summary": "In modern Pythagorean numerology, a full name that reduces to 5 is associated with freedom, variety and curiosity. The Expression Number is read in this convention as the way a person tends to express their abilities.",
+    "themes": [
+      "Love of freedom, change and new experiences",
+      "Curiosity about life from every angle",
+      "Versatility and charm",
+      "Reading people well"
+    ],
+    "strengths": [
+      "Adaptability",
+      "Enthusiasm that energises others",
+      "Insight into human nature"
+    ],
+    "challenges": [
+      "Variety can be balanced with commitments kept",
+      "Curiosity can be paired with follow-through"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:5",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:5",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_EXPRESSION_V1:6",
+    "methodId": "NUM_PYTHAGOREAN_EXPRESSION_V1",
+    "value": 6,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Expression Number 6",
+    "summary": "In modern Pythagorean numerology, a full name that reduces to 6 is associated with responsibility, care and community. The Expression Number is read in this convention as the way a person tends to express their abilities.",
+    "themes": [
+      "Care for home, family and community",
+      "Taking on responsibility willingly",
+      "Interest in teaching, guiding and others' welfare",
+      "Ease in conversation"
+    ],
+    "strengths": [
+      "Reliability",
+      "Nurturing and guiding others",
+      "Sense of duty"
+    ],
+    "challenges": [
+      "Care for others can include sharing the load",
+      "Strong views can make room for listening",
+      "Looking after others can include looking after oneself"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:6",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:6",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_EXPRESSION_V1:7",
+    "methodId": "NUM_PYTHAGOREAN_EXPRESSION_V1",
+    "value": 7,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Expression Number 7",
+    "summary": "In modern Pythagorean numerology, a full name that reduces to 7 is associated with reflection, depth and perfection. The Expression Number is read in this convention as the way a person tends to express their abilities.",
+    "themes": [
+      "Depth that reveals itself over time",
+      "Attention to detail, finish and quality",
+      "Poise and a firm will",
+      "Intuition, a love of nature and interest in deeper questions"
+    ],
+    "strengths": [
+      "Thoroughness",
+      "Keeping confidences",
+      "Independent, considered judgement"
+    ],
+    "challenges": [
+      "A reserved style can include saying what one thinks and feels",
+      "Reflection can be balanced with action",
+      "Independence can include staying open to others' views"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:7",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:7",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_EXPRESSION_V1:8",
+    "methodId": "NUM_PYTHAGOREAN_EXPRESSION_V1",
+    "value": 8,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Expression Number 8",
+    "summary": "In modern Pythagorean numerology, a full name that reduces to 8 is associated with balance, organisation and executive ability. The Expression Number is read in this convention as the way a person tends to express their abilities.",
+    "themes": [
+      "Balancing ideas with practical results",
+      "Organising large undertakings",
+      "Tact, discernment and a sense of fairness",
+      "Driving projects to completion"
+    ],
+    "strengths": [
+      "Executive and organising ability",
+      "Combining vision with practicality",
+      "Fair-mindedness"
+    ],
+    "challenges": [
+      "Drive can be tempered with consideration for others",
+      "Ambition can be shared so that others grow too"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:8",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:8",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_EXPRESSION_V1:9",
+    "methodId": "NUM_PYTHAGOREAN_EXPRESSION_V1",
+    "value": 9,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Expression Number 9",
+    "summary": "In modern Pythagorean numerology, a full name that reduces to 9 is associated with broad sympathy and humanitarian outlook. The Expression Number is read in this convention as the way a person tends to express their abilities.",
+    "themes": [
+      "Care for people beyond one's own circle",
+      "Artistic and expressive gifts",
+      "Emotional depth and understanding",
+      "A wide, outward-looking view"
+    ],
+    "strengths": [
+      "Compassion",
+      "Generosity of spirit",
+      "Inspiring and encouraging others"
+    ],
+    "challenges": [
+      "Generosity can be balanced with healthy boundaries",
+      "Strong feeling can be balanced with clear judgement"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:9",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_EXPRESSION_V1:9",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_LIFE_PATH_V1:1",
+    "methodId": "NUM_PYTHAGOREAN_LIFE_PATH_V1",
+    "value": 1,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Life Path 1",
+    "summary": "In modern Pythagorean numerology, a birth date that reduces to 1 is associated with creativity, originality and initiative. The Life Path is read in this convention as a life lesson or direction.",
+    "themes": [
+      "Creative ability and original ideas",
+      "Independence and initiative",
+      "A pioneering spirit",
+      "Unity of thought and action"
+    ],
+    "strengths": [
+      "Starting new things",
+      "Inventiveness",
+      "Concentration and drive"
+    ],
+    "challenges": [
+      "Drive can include genuine consideration of others' needs",
+      "Confidence grows by acting on one's own ideas"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:1",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:1",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_LIFE_PATH_V1:2",
+    "methodId": "NUM_PYTHAGOREAN_LIFE_PATH_V1",
+    "value": 2,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Life Path 2",
+    "summary": "In modern Pythagorean numerology, a birth date that reduces to 2 is associated with cooperation, diplomacy and receptiveness. The Life Path is read in this convention as a life lesson or direction.",
+    "themes": [
+      "Cooperation and kindness",
+      "Diplomacy and tact",
+      "Gathering and organising information",
+      "Working well with and through others"
+    ],
+    "strengths": [
+      "Patient collaboration",
+      "Collecting and compiling detail",
+      "Sensitivity to others"
+    ],
+    "challenges": [
+      "Concern for others' opinions can be balanced with one's own judgement",
+      "Considering both sides can be followed by a clear decision"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:2",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:2",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_LIFE_PATH_V1:3",
+    "methodId": "NUM_PYTHAGOREAN_LIFE_PATH_V1",
+    "value": 3,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Life Path 3",
+    "summary": "In modern Pythagorean numerology, a birth date that reduces to 3 is associated with joyful self-expression. The Life Path is read in this convention as a life lesson or direction.",
+    "themes": [
+      "Joyous expression in art or service",
+      "Humour and quick conversation",
+      "Sociability",
+      "Bringing comfort and enjoyment to others"
+    ],
+    "strengths": [
+      "Expressiveness",
+      "A sense of humour",
+      "Creative and artistic interests"
+    ],
+    "challenges": [
+      "Many outlets can be narrowed to a chosen few",
+      "Enthusiasm can be paired with patience"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:3",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:3",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_LIFE_PATH_V1:4",
+    "methodId": "NUM_PYTHAGOREAN_LIFE_PATH_V1",
+    "value": 4,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Life Path 4",
+    "summary": "In modern Pythagorean numerology, a birth date that reduces to 4 is associated with building, method and conscientiousness. The Life Path is read in this convention as a life lesson or direction.",
+    "themes": [
+      "Building systems and structures",
+      "Method, analysis and attention to detail",
+      "Honesty and conscientiousness",
+      "Steady, faithful effort"
+    ],
+    "strengths": [
+      "Reliability",
+      "Organisation and efficiency",
+      "Thoroughness"
+    ],
+    "challenges": [
+      "Hard work can be balanced with rest",
+      "Careful analysis can leave room for intuition",
+      "High standards can be expressed as encouragement"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:4",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:4",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_LIFE_PATH_V1:5",
+    "methodId": "NUM_PYTHAGOREAN_LIFE_PATH_V1",
+    "value": 5,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Life Path 5",
+    "summary": "In modern Pythagorean numerology, a birth date that reduces to 5 is associated with freedom, variety and curiosity. The Life Path is read in this convention as a life lesson or direction.",
+    "themes": [
+      "Love of freedom, change and new experiences",
+      "Curiosity about life from every angle",
+      "Versatility and charm",
+      "Reading people well"
+    ],
+    "strengths": [
+      "Adaptability",
+      "Enthusiasm that energises others",
+      "Insight into human nature"
+    ],
+    "challenges": [
+      "Variety can be balanced with commitments kept",
+      "Curiosity can be paired with follow-through"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:5",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:5",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_LIFE_PATH_V1:6",
+    "methodId": "NUM_PYTHAGOREAN_LIFE_PATH_V1",
+    "value": 6,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Life Path 6",
+    "summary": "In modern Pythagorean numerology, a birth date that reduces to 6 is associated with responsibility, care and community. The Life Path is read in this convention as a life lesson or direction.",
+    "themes": [
+      "Care for home, family and community",
+      "Taking on responsibility willingly",
+      "Interest in teaching, guiding and others' welfare",
+      "Ease in conversation"
+    ],
+    "strengths": [
+      "Reliability",
+      "Nurturing and guiding others",
+      "Sense of duty"
+    ],
+    "challenges": [
+      "Care for others can include sharing the load",
+      "Strong views can make room for listening",
+      "Looking after others can include looking after oneself"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:6",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:6",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_LIFE_PATH_V1:7",
+    "methodId": "NUM_PYTHAGOREAN_LIFE_PATH_V1",
+    "value": 7,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Life Path 7",
+    "summary": "In modern Pythagorean numerology, a birth date that reduces to 7 is associated with reflection, depth and perfection. The Life Path is read in this convention as a life lesson or direction.",
+    "themes": [
+      "Depth that reveals itself over time",
+      "Attention to detail, finish and quality",
+      "Poise and a firm will",
+      "Intuition, a love of nature and interest in deeper questions"
+    ],
+    "strengths": [
+      "Thoroughness",
+      "Keeping confidences",
+      "Independent, considered judgement"
+    ],
+    "challenges": [
+      "A reserved style can include saying what one thinks and feels",
+      "Reflection can be balanced with action",
+      "Independence can include staying open to others' views"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:7",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:7",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_LIFE_PATH_V1:8",
+    "methodId": "NUM_PYTHAGOREAN_LIFE_PATH_V1",
+    "value": 8,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Life Path 8",
+    "summary": "In modern Pythagorean numerology, a birth date that reduces to 8 is associated with balance, organisation and executive ability. The Life Path is read in this convention as a life lesson or direction.",
+    "themes": [
+      "Balancing ideas with practical results",
+      "Organising large undertakings",
+      "Tact, discernment and a sense of fairness",
+      "Driving projects to completion"
+    ],
+    "strengths": [
+      "Executive and organising ability",
+      "Combining vision with practicality",
+      "Fair-mindedness"
+    ],
+    "challenges": [
+      "Drive can be tempered with consideration for others",
+      "Ambition can be shared so that others grow too"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:8",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:8",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_LIFE_PATH_V1:9",
+    "methodId": "NUM_PYTHAGOREAN_LIFE_PATH_V1",
+    "value": 9,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Life Path 9",
+    "summary": "In modern Pythagorean numerology, a birth date that reduces to 9 is associated with broad sympathy and humanitarian outlook. The Life Path is read in this convention as a life lesson or direction.",
+    "themes": [
+      "Care for people beyond one's own circle",
+      "Artistic and expressive gifts",
+      "Emotional depth and understanding",
+      "A wide, outward-looking view"
+    ],
+    "strengths": [
+      "Compassion",
+      "Generosity of spirit",
+      "Inspiring and encouraging others"
+    ],
+    "challenges": [
+      "Generosity can be balanced with healthy boundaries",
+      "Strong feeling can be balanced with clear judgement"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:9",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_LIFE_PATH_V1:9",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:0",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 0,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "No vowels in this name",
+    "summary": "This name has no A, E, I, O or U (Aura treats Y as a consonant), so its vowel total is 0 and no vowel number is described. Nothing is implied by this.",
+    "themes": [],
+    "strengths": [],
+    "challenges": [],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-12"
+    ],
+    "evidenceLevel": "AURA_POLICY",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:0",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:0",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:1",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 1,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Vowel Number 1 (Soul Urge)",
+    "summary": "In modern Pythagorean numerology, a name whose vowels reduce to 1 is associated with creativity, originality and initiative. The Vowel Number is read in this convention as inner inclinations: what comes naturally.",
+    "themes": [
+      "Creative ability and original ideas",
+      "Independence and initiative",
+      "A pioneering spirit",
+      "Unity of thought and action"
+    ],
+    "strengths": [
+      "Starting new things",
+      "Inventiveness",
+      "Concentration and drive"
+    ],
+    "challenges": [
+      "Drive can include genuine consideration of others' needs",
+      "Confidence grows by acting on one's own ideas"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:1",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:1",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:2",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 2,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Vowel Number 2 (Soul Urge)",
+    "summary": "In modern Pythagorean numerology, a name whose vowels reduce to 2 is associated with cooperation, diplomacy and receptiveness. The Vowel Number is read in this convention as inner inclinations: what comes naturally.",
+    "themes": [
+      "Cooperation and kindness",
+      "Diplomacy and tact",
+      "Gathering and organising information",
+      "Working well with and through others"
+    ],
+    "strengths": [
+      "Patient collaboration",
+      "Collecting and compiling detail",
+      "Sensitivity to others"
+    ],
+    "challenges": [
+      "Concern for others' opinions can be balanced with one's own judgement",
+      "Considering both sides can be followed by a clear decision"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:2",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:2",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:3",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 3,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Vowel Number 3 (Soul Urge)",
+    "summary": "In modern Pythagorean numerology, a name whose vowels reduce to 3 is associated with joyful self-expression. The Vowel Number is read in this convention as inner inclinations: what comes naturally.",
+    "themes": [
+      "Joyous expression in art or service",
+      "Humour and quick conversation",
+      "Sociability",
+      "Bringing comfort and enjoyment to others"
+    ],
+    "strengths": [
+      "Expressiveness",
+      "A sense of humour",
+      "Creative and artistic interests"
+    ],
+    "challenges": [
+      "Many outlets can be narrowed to a chosen few",
+      "Enthusiasm can be paired with patience"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:3",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:3",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:4",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 4,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Vowel Number 4 (Soul Urge)",
+    "summary": "In modern Pythagorean numerology, a name whose vowels reduce to 4 is associated with building, method and conscientiousness. The Vowel Number is read in this convention as inner inclinations: what comes naturally.",
+    "themes": [
+      "Building systems and structures",
+      "Method, analysis and attention to detail",
+      "Honesty and conscientiousness",
+      "Steady, faithful effort"
+    ],
+    "strengths": [
+      "Reliability",
+      "Organisation and efficiency",
+      "Thoroughness"
+    ],
+    "challenges": [
+      "Hard work can be balanced with rest",
+      "Careful analysis can leave room for intuition",
+      "High standards can be expressed as encouragement"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:4",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:4",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:5",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 5,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Vowel Number 5 (Soul Urge)",
+    "summary": "In modern Pythagorean numerology, a name whose vowels reduce to 5 is associated with freedom, variety and curiosity. The Vowel Number is read in this convention as inner inclinations: what comes naturally.",
+    "themes": [
+      "Love of freedom, change and new experiences",
+      "Curiosity about life from every angle",
+      "Versatility and charm",
+      "Reading people well"
+    ],
+    "strengths": [
+      "Adaptability",
+      "Enthusiasm that energises others",
+      "Insight into human nature"
+    ],
+    "challenges": [
+      "Variety can be balanced with commitments kept",
+      "Curiosity can be paired with follow-through"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:5",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:5",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:6",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 6,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Vowel Number 6 (Soul Urge)",
+    "summary": "In modern Pythagorean numerology, a name whose vowels reduce to 6 is associated with responsibility, care and community. The Vowel Number is read in this convention as inner inclinations: what comes naturally.",
+    "themes": [
+      "Care for home, family and community",
+      "Taking on responsibility willingly",
+      "Interest in teaching, guiding and others' welfare",
+      "Ease in conversation"
+    ],
+    "strengths": [
+      "Reliability",
+      "Nurturing and guiding others",
+      "Sense of duty"
+    ],
+    "challenges": [
+      "Care for others can include sharing the load",
+      "Strong views can make room for listening",
+      "Looking after others can include looking after oneself"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:6",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:6",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:7",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 7,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Vowel Number 7 (Soul Urge)",
+    "summary": "In modern Pythagorean numerology, a name whose vowels reduce to 7 is associated with reflection, depth and perfection. The Vowel Number is read in this convention as inner inclinations: what comes naturally.",
+    "themes": [
+      "Depth that reveals itself over time",
+      "Attention to detail, finish and quality",
+      "Poise and a firm will",
+      "Intuition, a love of nature and interest in deeper questions"
+    ],
+    "strengths": [
+      "Thoroughness",
+      "Keeping confidences",
+      "Independent, considered judgement"
+    ],
+    "challenges": [
+      "A reserved style can include saying what one thinks and feels",
+      "Reflection can be balanced with action",
+      "Independence can include staying open to others' views"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:7",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:7",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:8",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 8,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Vowel Number 8 (Soul Urge)",
+    "summary": "In modern Pythagorean numerology, a name whose vowels reduce to 8 is associated with balance, organisation and executive ability. The Vowel Number is read in this convention as inner inclinations: what comes naturally.",
+    "themes": [
+      "Balancing ideas with practical results",
+      "Organising large undertakings",
+      "Tact, discernment and a sense of fairness",
+      "Driving projects to completion"
+    ],
+    "strengths": [
+      "Executive and organising ability",
+      "Combining vision with practicality",
+      "Fair-mindedness"
+    ],
+    "challenges": [
+      "Drive can be tempered with consideration for others",
+      "Ambition can be shared so that others grow too"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:8",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:8",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  },
+  {
+    "id": "NUM_PYTHAGOREAN_VOWEL_V1:9",
+    "methodId": "NUM_PYTHAGOREAN_VOWEL_V1",
+    "value": 9,
+    "tradition": "MODERN_PYTHAGOREAN",
+    "title": "Vowel Number 9 (Soul Urge)",
+    "summary": "In modern Pythagorean numerology, a name whose vowels reduce to 9 is associated with broad sympathy and humanitarian outlook. The Vowel Number is read in this convention as inner inclinations: what comes naturally.",
+    "themes": [
+      "Care for people beyond one's own circle",
+      "Artistic and expressive gifts",
+      "Emotional depth and understanding",
+      "A wide, outward-looking view"
+    ],
+    "strengths": [
+      "Compassion",
+      "Generosity of spirit",
+      "Inspiring and encouraging others"
+    ],
+    "challenges": [
+      "Generosity can be balanced with healthy boundaries",
+      "Strong feeling can be balanced with clear judgement"
+    ],
+    "planetLabel": null,
+    "sourceIds": [
+      "NUM-SR-22",
+      "NUM-SR-04"
+    ],
+    "evidenceLevel": "SOURCE_INSPECTED",
+    "contentRevision": "R11",
+    "openTasks": [],
+    "libraryIssues": [],
+    "gates": {
+      "reviewStatus": "APPROVED",
+      "editorialApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:9",
+        "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+        "basis": "NUM_C3_D1_OWNER_EDITORIAL_APPROVAL"
+      },
+      "licensingApproval": {
+        "by": "Product Owner",
+        "date": "2026-12-02",
+        "decision": "APPROVED",
+        "entryId": "NUM_PYTHAGOREAN_VOWEL_V1:9",
+        "role": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+        "basis": "NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE"
+      },
+      "sourceVerification": "NOT_REQUIRED",
+      "publicationClearance": "NOT_REQUIRED",
+      "sourcePublicationDecisions": []
+    }
+  }
+];

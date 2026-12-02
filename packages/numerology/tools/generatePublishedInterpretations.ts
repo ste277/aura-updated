@@ -64,7 +64,7 @@ export function renderPublishedModule(r: GenerationResult, sourceName: string, t
  * required.
  *
  * Source library: ${sourceName} (${total} entries)
- * Generated: ${date}. Publishable: ${r.publishable.length}. Rejected: ${r.rejected.length + r.skipped.length}.
+ * Generated: ${date}. Publishable: ${r.publishable.length}. Rejected: ${r.rejected.length}. Not reading entries (never published by I2): ${r.skipped.length}.
 ${r.publishable.length === 0 ? ' * No entry is approved yet, so this module is empty.\n' : ''} */
 import type { InterpretationEntry } from './types';
 

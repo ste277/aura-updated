@@ -318,7 +318,17 @@ check('S25. generator keeps role and basis, redacts identities, and the redacted
 check('S26. generator labels an R10 library as R10', /NUM_CONTENT_R10_PUBLISHED_1/.test(renderPublishedModule(selectPublishable({ ...libJ([jd('NUM_INDIAN_DESTINY_V1:7')]), revisionR10: 'x' } as any, 'R10'), 't', 1, '2026-12-02')));
 
 // ---------------------------------------------------------------- E. shipped module and production exclusion (source level)
-check('E1. shipped published module is empty (no approvals yet) and versioned', PUBLISHED_INTERPRETATIONS.length === 0 && PUBLISHED_CONTENT_VERSION === 'NUM_CONTENT_R9_PUBLISHED_0');
+// 53025: the shipped module is generated from the Product Owner-approved R11 library (Scope A, 64 entries).
+const APPROVED_READING_CONTENT_DIGEST = '646f51105c7fcf881b293fc3126e1fa13f0d5425d26aa17c80bf4bffdd587c87';
+const { createHash } = require('crypto');
+const shippedDigest = createHash('sha256').update(JSON.stringify([...PUBLISHED_INTERPRETATIONS].map((e) => ({ challenges: e.challenges, id: e.id, planetLabel: e.planetLabel, strengths: e.strengths, summary: e.summary, themes: e.themes })).sort((a, b) => (a.id < b.id ? -1 : 1)))).digest('hex');
+check('E1. shipped module: exactly 64 approved entries, version NUM_CONTENT_R11_PUBLISHED_64', PUBLISHED_INTERPRETATIONS.length === 64 && PUBLISHED_CONTENT_VERSION === 'NUM_CONTENT_R11_PUBLISHED_64');
+check('E1a. shipped user-facing content matches the Product Owner-approved reading-content digest exactly', shippedDigest === APPROVED_READING_CONTENT_DIGEST);
+check('E1b. every supported method x number (63) plus the no-vowels notice is present once', (() => { const k = new Set(PUBLISHED_INTERPRETATIONS.map((e) => `${e.methodId}:${e.value}`)); return k.size === 64 && READING_METHOD_IDS.every((m) => [1, 2, 3, 4, 5, 6, 7, 8, 9].every((v) => k.has(`${m}:${v}`))) && k.has('NUM_PYTHAGOREAN_VOWEL_V1:0'); })());
+check('E1c. 13 Johari-dependent entries, each with a valid source-specific decision (owner risk acceptance, L-J1/L-J2 basis)', (() => { const j = PUBLISHED_INTERPRETATIONS.filter((e) => e.sourceIds.includes('NUM-SR-06')); return j.length === 13 && j.every((e) => e.gates.publicationClearance === 'CLEARED' && e.gates.sourcePublicationDecisions?.length === 1 && e.gates.sourcePublicationDecisions[0].role === 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE' && e.gates.sourcePublicationDecisions[0].basis === 'NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2'); })());
+check('E1d. only Product Owner roles and bases; no legal-clearance or scholarly-review role is claimed', PUBLISHED_INTERPRETATIONS.every((e) => e.gates.editorialApproval?.role === 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW' && e.gates.editorialApproval?.basis === 'NUM_C3_D1_OWNER_EDITORIAL_APPROVAL' && e.gates.licensingApproval?.role === 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE' && e.gates.licensingApproval?.basis === 'NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE'));
+check('E1e. deferred content is absent: no cycle, Lo Shu, framing, disclosure, GAP or SECONDARY_ONLY entry', PUBLISHED_INTERPRETATIONS.every((e) => (READING_METHOD_IDS as readonly string[]).includes(e.methodId) && e.evidenceLevel !== 'GAP' && e.evidenceLevel !== 'SECONDARY_ONLY'));
+check('E1f. the PUBLISHED catalog keeps all 64 at runtime', createInterpretationCatalog(PUBLISHED_INTERPRETATIONS, { version: PUBLISHED_CONTENT_VERSION, mode: 'PUBLISHED' }).entries.size === 64);
 check('E2. every shipped published entry passes every gate (invariant)', PUBLISHED_INTERPRETATIONS.every(isPublishable));
 const root = path.join(__dirname, '..');
 const publishedSrc = fs.readFileSync(path.join(root, 'packages/numerology/src/interpretations/published.ts'), 'utf8');
@@ -347,6 +357,23 @@ check('E11. no new API route, storage or network use for numerology', !/fetch\(|
 const { SENTINELS: BUNDLE_SENTINELS } = require('../apps/web/scripts/check-numerology-bundle.js');
 const fixtureSrc = fs.readFileSync(path.join(root, 'packages/numerology/src/interpretations/syntheticFixtures.ts'), 'utf8');
 const fixtureText = JSON.stringify(SYNTHETIC_INTERPRETATIONS) + fixtureSrc;
+const guard = require('../apps/web/scripts/check-numerology-bundle.js');
+check('E13. the bundle guard derives approved-content sentinels from the shipped module (so the PENDING-gate exclusion check cannot pass vacuously)', guard.publishedContentSentinels().length > 100 && guard.publishedContentSentinels().includes(PUBLISHED_INTERPRETATIONS[0].summary));
+const excl = require('../apps/web/numerology-build-exclusion.js');
+const interpDir = path.join(root, 'packages/numerology/src/interpretations');
+check('E14. build exclusion targets exactly the generated module request from interpretations/', excl.isPublishedModuleRequest({ request: './published', context: interpDir }) && excl.isPublishedModuleRequest({ request: './published.ts', context: interpDir }) && !excl.isPublishedModuleRequest({ request: './published', context: path.join(root, 'apps/web') }) && !excl.isPublishedModuleRequest({ request: './published.unpublished', context: interpDir }) && !excl.isPublishedModuleRequest({ request: './catalog', context: interpDir }));
+check('E15. build exclusion is applied in production builds while the gate is PENDING, never in dev or when APPROVED', (() => {
+  class P { constructor(public re: RegExp, public fn: any) {} }
+  const wp = { NormalModuleReplacementPlugin: P };
+  const prodPending = excl.applyNumerologyExclusion({ plugins: [] }, { dev: false, webpack: wp, approved: false });
+  const dev = excl.applyNumerologyExclusion({ plugins: [] }, { dev: true, webpack: wp, approved: false });
+  const prodApproved = excl.applyNumerologyExclusion({ plugins: [] }, { dev: false, webpack: wp, approved: true });
+  const r: any = { request: './published', context: interpDir };
+  prodPending.plugins[0].fn(r);
+  return prodPending.plugins.length === 1 && r.request === excl.STUB_PATH && dev.plugins.length === 0 && prodApproved.plugins.length === 0 && excl.isNumerologyApproved() === false;
+})());
+const stub = require('../packages/numerology/src/interpretations/published.unpublished');
+check('E16. the withheld stand-in is empty and carries the withheld marker', stub.PUBLISHED_INTERPRETATIONS.length === 0 && stub.PUBLISHED_CONTENT_VERSION === guard.WITHHELD_MARKER);
 check('E12. bundle-guard sentinels are real: fixture sentinels occur in the fixtures, the draft sentinel in no shipped module', BUNDLE_SENTINELS.slice(0, 3).every((s: string) => fixtureText.includes(s)) && BUNDLE_SENTINELS[3] === 'DRAFT_PENDING_HUMAN_REVIEW' && !publishedSrc.includes(BUNDLE_SENTINELS[3]));
 
 // Optional: the real R9 draft library, when present next to the repo (never committed).

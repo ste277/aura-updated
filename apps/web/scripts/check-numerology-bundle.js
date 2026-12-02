@@ -27,6 +27,24 @@ function* walk(dir) {
     else if (/\.(js|mjs|cjs|json|html|rsc|txt)$/.test(name)) yield full;
   }
 }
+// AURA-NUM-C3 (53025): while the numerology review gate is not APPROVED, the generated interpretation text
+// must not be bundled either (numerology-build-exclusion.js swaps in an empty stand-in). The sentinels are
+// taken from the generated module itself, so they always track the current approved content.
+const PUBLISHED_PATH = path.resolve(__dirname, '../../../packages/numerology/src/interpretations/published.ts');
+const REVIEW_STATUS_PATH = path.resolve(__dirname, '../../../packages/numerology/src/review-status.json');
+const WITHHELD_MARKER = 'NUM_CONTENT_WITHHELD_GATE_PENDING';
+function publishedContentSentinels() {
+  const src = fs.readFileSync(PUBLISHED_PATH, 'utf8');
+  const start = src.indexOf('= [');
+  const entries = start >= 0 ? JSON.parse(src.slice(start + 2, src.lastIndexOf(']') + 1)) : [];
+  const out = new Set();
+  for (const e of entries) for (const t of [e.summary, ...(e.themes || []), ...(e.strengths || []), ...(e.challenges || [])]) if (typeof t === 'string' && t.length >= 25) out.add(t);
+  return [...out];
+}
+function numerologyApproved() {
+  return JSON.parse(fs.readFileSync(REVIEW_STATUS_PATH, 'utf8')).status === 'APPROVED';
+}
+
 function scan(root) {
   const hits = [];
   for (const rel of SCAN_DIRS) {
@@ -47,5 +65,25 @@ if (require.main === module) {
     process.exit(1);
   }
   console.log(`[numerology-bundle] OK: none of ${SENTINELS.length} synthetic/draft sentinels present in ${SCAN_DIRS.join(', ')}.`);
+  if (!numerologyApproved()) {
+    const content = publishedContentSentinels();
+    const leaks = [];
+    let withheld = false;
+    for (const rel of SCAN_DIRS) for (const file of walk(path.join(root, rel))) {
+      const text = fs.readFileSync(file, 'utf8');
+      if (text.includes(WITHHELD_MARKER)) withheld = true;
+      for (const c of content) if (text.includes(c)) leaks.push({ file: path.relative(root, file), sentinel: c.slice(0, 50) });
+    }
+    if (leaks.length > 0) {
+      console.error('[numerology-bundle] FAIL: approved interpretation text is bundled while the numerology gate is not APPROVED:');
+      for (const h of leaks.slice(0, 20)) console.error(`  "${h.sentinel}"  ->  ${h.file}`);
+      process.exit(1);
+    }
+    if (!withheld) {
+      console.error(`[numerology-bundle] FAIL: gate not APPROVED but the withheld stand-in (${WITHHELD_MARKER}) is not in the build.`);
+      process.exit(1);
+    }
+    console.log(`[numerology-bundle] OK: gate not APPROVED; none of ${content.length} approved-content sentinels bundled; withheld stand-in present.`);
+  }
 }
-module.exports = { SENTINELS, SCAN_DIRS, scan };
+module.exports = { SENTINELS, SCAN_DIRS, scan, publishedContentSentinels, WITHHELD_MARKER };
