@@ -242,7 +242,10 @@ async function main() {
   // ---------------------------------------------------------------- B1 bootstrap authentication (real route handler)
   const reqTo = (cookie: string | null) => { const h = new Headers(); if (cookie) h.set('cookie', cookie); return new NextRequest('http://localhost/api/plan-day/bootstrap', { headers: h }); };
   let cookieHolder: { get: (n: string) => { value: string } | undefined } = { get: () => undefined };
-  const r5route = compile(fx('bootstrap.route.ts.txt'), path.join(WEB, 'app', 'api', 'plan-day', 'bootstrap', 'route.r5.js'), { 'next/headers': { cookies: () => cookieHolder } });
+  // 39309: the R5 head verified the retired v1 token (lib/auth verifySessionToken); modelled here (an unverifiable token
+// is no session -- exactly what the assessment exercised), so the head still reproduces against its own code.
+const r5Auth = { ...require(path.join(WEB, 'lib', 'auth')), SESSION_COOKIE_NAME: 'as_sid', verifySessionToken: () => null };
+const r5route = compile(fx('bootstrap.route.ts.txt'), path.join(WEB, 'app', 'api', 'plan-day', 'bootstrap', 'route.r5.js'), { 'next/headers': { cookies: () => cookieHolder }, '../../../../lib/auth': r5Auth });
   const r5Missing = await r5route.GET(reqTo(null));
   const r5MissingBody = await r5Missing.text();
   cookieHolder = { get: () => ({ value: 'not-a-valid-token' }) };

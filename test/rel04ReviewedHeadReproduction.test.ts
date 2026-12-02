@@ -16,7 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vm from 'vm';
 import { execFileSync } from 'child_process';
-import { Device, WEB, addUser, check, closeAllTabs, finish, logsOf, openTab, payload, resetStore, routes, storage } from './rel04AccountIsolationHarness';
+import { Device, WEB, addUser, check, closeAllTabs, finish, logsOf, openTab, payload, resetStore, routes, storage, liveSessionUser, SESSION_COOKIE } from './rel04AccountIsolationHarness';
 
 const REVIEWED = 'a54daf60fe562e83df96f5db90f792ce0f2341e7';
 const FIX = path.join(__dirname, 'fixtures', 'rel04-reviewed-head');
@@ -44,11 +44,23 @@ addUser(B, 'bobsynth@example.invalid');
 })();
 
 // ---------------------------------------------------------------- reviewed-head modules
+/**
+ * 39309 (AUTH + Android convergence): the reviewed head authenticated with the retired v1 stateless token, read
+ * synchronously. Its route and logout are run over a model of THAT server-side session read -- the same identity the
+ * session cookie carries today (v2, harness rows), returned synchronously, with no expected-account check -- so the
+ * head's defect is still reproduced against the head's own code. The CORRECTED halves run the real code unchanged.
+ */
+const reviewedHeadSession = {
+  getSessionFromRequest: (req: any) => { const u = liveSessionUser(req.cookies?.get?.(SESSION_COOKIE)?.value ?? null); return u ? { userId: u } : null; },
+};
+const reviewedHeadAuth = { ...require(path.join(WEB, 'lib', 'auth')), SESSION_COOKIE_NAME: SESSION_COOKIE };
 function compileModule(source: string, fakeFile: string) {
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText;
   const m = new Module(fakeFile, module);
   m.filename = fakeFile;
   m.paths = Module._nodeModulePaths(path.dirname(fakeFile));
+  const orig = m.require.bind(m);
+  m.require = (id: string) => (/\/lib\/session$/.test(id) ? reviewedHeadSession : /\/lib\/auth$/.test(id) ? reviewedHeadAuth : orig(id));
   m._compile(js, fakeFile);
   return m.exports;
 }

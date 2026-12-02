@@ -74,7 +74,7 @@ async function main() {
   // ---------------------------------------------------------------- B2 middleware policy
   const req = (method: string, url: string, cookieUser: string | null, headers: Record<string, string> = {}) => {
     const h = new Headers(headers);
-    if (cookieUser) h.set('cookie', `as_sid=${mintSession(cookieUser)}`);
+    if (cookieUser) { const t = mintSession(cookieUser); h.set('cookie', `as_sid=${t}; __Host-as_sid=${t}`); } // v2: whichever name the mode reads;
     return new NextRequest(`http://localhost${url}`, { method, headers: h });
   };
   const passes = (r: Response) => r.headers.get('x-middleware-next') === '1';
@@ -88,17 +88,22 @@ async function main() {
   check('B2 telemetry (optional): headerless passes, a mismatched statement is refused', passes(await mw.middleware(req('POST', '/api/product-events', A))) && (await mw.middleware(req('POST', '/api/product-events', A, { 'X-Aura-Expected-Account': B }))).status === 409);
 
   // ---------------------------------------------------------------- B3 unknown account: verify before forwarding; never forward on failure
+  // 39309 (AUTH + Android convergence): the R3 global window.fetch wrapper is retired; the ONE request layer is AUTH's
+  // transport (lib/apiTransport.ts). The same boundary is asserted through it: an unknown account verifies first (the
+  // designated, ownerless single-flight check), then states the verified account; a failed check never forwards.
+  const { apiFetch } = require('../apps/web/lib/apiTransport');
+  (globalThis as any).fetch = dev.fetch;
   dev.signIn(A);
   acct.__resetAccountSessionForTests('tab');
   const before = dev.calls.length;
-  await (window as any).fetch('/api/goals?status=ACTIVE');
+  await apiFetch('/api/goals?status=ACTIVE');
   const seq = dev.calls.slice(before).map((c) => `${c.key}|${c.expected}`);
   check('B3 with the account UNKNOWN, a read first verifies the session, then states the verified account', seq[0]?.startsWith('GET /api/auth/session') && seq[1] === `GET /api/goals|${A}`);
   acct.__resetAccountSessionForTests('tab');
   dev.fault('GET', '/api/auth/session', 'network-before');
   const b2 = dev.calls.length;
   let refused = '';
-  try { await (window as any).fetch('/api/goals?status=ACTIVE'); } catch (e: any) { refused = e?.reason; }
+  try { await apiFetch('/api/goals?status=ACTIVE'); } catch (e: any) { refused = e?.reason; }
   check('B3 if verification fails, the request is REFUSED and never forwarded', refused === 'unverified' && dev.calls.slice(b2).every((c) => !c.key.startsWith('GET /api/goals')));
 
   // ---------------------------------------------------------------- B4 signed-out tab, session appears elsewhere
@@ -106,11 +111,15 @@ async function main() {
   acct.__resetAccountSessionForTests('tab');
   await acct.fetchVerifiedSession();
   dev.signIn(B); // another tab signed in; this tab believes "signed out"
-  const r4 = await (window as any).fetch('/api/captures');
+  const b4 = dev.calls.length;
+  let r4: string | number = '';
+  try { r4 = (await apiFetch('/api/captures')).status; } catch (e: any) { r4 = e?.name; }
+  await acct.fetchVerifiedSession();
   await settle(2);
-  // R24 (F3; rule agreed with AUTH #407): the ATTESTED 409 triggers the designated session check instead of a direct
-  // invalidation -- the session check alone switches the account (here: to B, whose session this device now holds).
-  check('B4 a tab that believes "signed out" states it; the server refuses B\'s data (attested 409) and the tab re-verifies through the session check (now B)', r4.status === 409 && acct.getVerifiedAccount() === B);
+  // 39309: a signed-out session dispatches NOTHING account-scoped (AUTH: requests run only in an active generation) --
+  // stronger than R3's "state signed out and be refused"; B's data is never requested. The designated session check
+  // alone switches the account (here: to B, whose session this device now holds).
+  check('B4 a tab that believes "signed out" sends no account-scoped request (never B\'s data); the session check alone switches it (now B)', r4 === 'SessionNotDispatchedError' && dev.calls.slice(b4).every((c) => !c.key.startsWith('GET /api/captures')) && acct.getVerifiedAccount() === B);
 
   // ---------------------------------------------------------------- B5 mounted standalone surfaces
   dev.signIn(A);

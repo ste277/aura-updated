@@ -80,7 +80,7 @@ const currentLogout = require(path.join(WEB, 'app', 'api', 'auth', 'logout', 'ro
 
 function req(method: string, url: string, cookieUser: string | null, headers: Record<string, string> = {}) {
   const h = new Headers(headers);
-  if (cookieUser) h.set('cookie', `as_sid=${mintSession(cookieUser)}`);
+  if (cookieUser) { const t = mintSession(cookieUser); h.set('cookie', `as_sid=${t}; __Host-as_sid=${t}`); } // v2: whichever name the mode reads;
   return new NextRequest(`http://localhost${url}`, { method, headers: h });
 }
 const passes = (res: Response) => res.headers.get('x-middleware-next') === '1';

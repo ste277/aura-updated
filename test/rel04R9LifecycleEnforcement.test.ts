@@ -342,7 +342,10 @@ async function main() {
     check('E9 submitActivityLog sends only after enqueueOwned stored and claimed the activity (storage failure -> storage-unavailable; no "outbox ? … : send anyway" path)', /if \(stored\.status === 'failed' \|\| stored\.status === 'unavailable'\) return \{ kind: 'storage-unavailable' \};/.test(lsrc) && /if \(!stored\.claim\) return/.test(lsrc) && (lsrc.match(/await post\(/g) ?? []).length === 2);
     const callers = execFileSync('git', ['grep', '-l', "fetch('/api/habit-logs', {", '--', 'apps/web'], { encoding: 'utf8' }).trim().split('\n').sort();
     const hookImported = execFileSync('git', ['grep', '-l', 'useHabitLogs', '--', 'apps/web'], { encoding: 'utf8' }).trim().split('\n');
-    check('E9 the only other client POSTs are the unused useHabitLogs hook (never imported) and PastActivityModal\'s fallback (no clientRequestId, never reached: every caller passes onConfirmLog)', JSON.stringify(callers) === JSON.stringify(['apps/web/app/hooks/useHabitLogs.ts', 'apps/web/components/PastActivityModal.tsx']) && JSON.stringify(hookImported) === JSON.stringify(['apps/web/app/hooks/useHabitLogs.ts']));
+    // 39309 (AUTH + Android convergence): PastActivityModal's fallback now goes through the one session transport
+    // (apiFetch: it states the account and is never dispatched outside its session); the only raw caller left is the
+    // unused useHabitLogs hook (never imported).
+    check('E9 the only other raw client POST is the unused useHabitLogs hook (never imported); PastActivityModal\'s fallback (never reached: every caller passes onConfirmLog) goes through the session transport', JSON.stringify(callers) === JSON.stringify(['apps/web/app/hooks/useHabitLogs.ts']) && /apiFetch\('\/api\/habit-logs', \{/.test(fs.readFileSync(path.join(__dirname, '../apps/web/components/PastActivityModal.tsx'), 'utf8')) && hookImported.every((f) => f === 'apps/web/app/hooks/useHabitLogs.ts'));
     await fresh();
     dev.signIn(A);
     const before = logsOf(A).length;

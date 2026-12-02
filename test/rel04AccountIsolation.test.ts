@@ -51,7 +51,7 @@ const signOut = (tab: ReturnType<typeof openTab>, dev: Device, extra: Record<str
   tab.so.performSignOut({ fetch: dev.fetch as any, confirm: yes, ...extra } as any);
 function routeReq(method: string, url: string, cookieUser: string | null, headers: Record<string, string> = {}, body?: unknown) {
   const h = new Headers(headers);
-  if (cookieUser) h.set('cookie', `as_sid=${mintSession(cookieUser)}`);
+  if (cookieUser) { const t = mintSession(cookieUser); h.set('cookie', `as_sid=${t}; __Host-as_sid=${t}`); } // v2: whichever name the mode reads;
   if (body !== undefined) h.set('content-type', 'application/json');
   return new NextRequest(`http://localhost${url}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
 }
