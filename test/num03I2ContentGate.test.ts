@@ -1,0 +1,222 @@
+/**
+ * AURA-NUM-03-I2 -- interpretation content gates, catalog lookup, library
+ * mapping, generator and source-level production exclusion.
+ *
+ *   npx ts-node test/num03I2ContentGate.test.ts
+ *
+ * Negative tests are discriminating: each starts from an entry that passes
+ * every gate and removes exactly one condition, so a failure can only come
+ * from that gate.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import {
+  createInterpretationCatalog,
+  getInterpretation,
+  isPublishable,
+  publicationFailures,
+  fromLibraryEntry,
+  PUBLISHED_INTERPRETATIONS,
+  PUBLISHED_CONTENT_VERSION,
+  READING_METHOD_IDS,
+  type InterpretationEntry,
+  type LibraryEntry,
+} from '../packages/numerology/src';
+import * as pkgIndex from '../packages/numerology/src';
+import { SYNTHETIC_INTERPRETATIONS, SYNTHETIC_CONTENT_VERSION } from '../packages/numerology/src/interpretations/syntheticFixtures';
+import { selectPublishable, renderPublishedModule } from '../packages/numerology/tools/generatePublishedInterpretations';
+
+let passed = 0;
+let failed = 0;
+function check(label: string, condition: boolean): void {
+  if (condition) {
+    passed++;
+    console.log(`OK   ${label}`);
+  } else {
+    failed++;
+    console.log(`FAIL ${label}`);
+  }
+}
+function throws(fn: () => unknown, re: RegExp): boolean {
+  try {
+    fn();
+    return false;
+  } catch (e) {
+    return re.test(String((e as Error).message));
+  }
+}
+
+/** A real-shaped (non-synthetic) entry that passes every gate. */
+function approved(overrides: Partial<InterpretationEntry> = {}, gates: Partial<InterpretationEntry['gates']> = {}): InterpretationEntry {
+  return {
+    id: 'TEST:NUM_INDIAN_PSYCHIC_V1:3',
+    methodId: 'NUM_INDIAN_PSYCHIC_V1',
+    value: 3,
+    tradition: 'INDIAN',
+    title: 'Birth Number 3 (Psychic Number)',
+    summary: 'Test summary.',
+    themes: ['t1'],
+    strengths: ['s1'],
+    challenges: ['c1'],
+    planetLabel: 'Jupiter (in the Indian numerology planet table)',
+    sourceIds: ['NUM-SR-01'],
+    evidenceLevel: 'SOURCE_INSPECTED',
+    contentRevision: 'TEST',
+    ...overrides,
+    gates: {
+      reviewStatus: 'APPROVED',
+      editorialApproval: { by: 'Editor A', date: '2026-12-10' },
+      licensingApproval: { by: 'Licensing B', date: '2026-12-11' },
+      sourceVerification: 'NOT_REQUIRED',
+      publicationClearance: 'NOT_REQUIRED',
+      ...gates,
+    },
+  };
+}
+
+// ---------------------------------------------------------------- A. gates
+check('A1. fully approved entry is publishable', isPublishable(approved()) && publicationFailures(approved()).length === 0);
+const only = (e: InterpretationEntry, f: string) => {
+  const fs_ = publicationFailures(e);
+  return fs_.length === 1 && fs_[0] === f;
+};
+check('A2. missing editorial approval alone blocks', only(approved({}, { editorialApproval: null }), 'EDITORIAL_APPROVAL_MISSING'));
+check('A3. missing licensing approval alone blocks', only(approved({}, { licensingApproval: null }), 'LICENSING_APPROVAL_MISSING'));
+check('A4. editorial approval without a date blocks', only(approved({}, { editorialApproval: { by: 'Editor A', date: '' } }), 'EDITORIAL_APPROVAL_MISSING'));
+check('A5. editorial approval with a blank approver blocks', only(approved({}, { editorialApproval: { by: '  ', date: '2026-12-10' } }), 'EDITORIAL_APPROVAL_MISSING'));
+check('A6. review status DRAFT_PENDING_HUMAN_REVIEW blocks even with both approvals', only(approved({}, { reviewStatus: 'DRAFT_PENDING_HUMAN_REVIEW' }), 'REVIEW_STATUS_NOT_APPROVED'));
+check('A7. source verification PENDING blocks (Johari-dependent)', only(approved({}, { sourceVerification: 'PENDING', publicationClearance: 'CLEARED' }), 'SOURCE_VERIFICATION_PENDING'));
+check('A8. publication clearance PENDING blocks even when verified and both approvals are set', only(approved({}, { sourceVerification: 'VERIFIED', publicationClearance: 'PENDING' }), 'PUBLICATION_CLEARANCE_PENDING'));
+check('A9. verified + cleared Johari-dependent entry is publishable', isPublishable(approved({}, { sourceVerification: 'VERIFIED', publicationClearance: 'CLEARED' })));
+check('A10. synthetic fixture is never publishable, even fully approved', only(approved({ synthetic: true }), 'SYNTHETIC_FIXTURE'));
+check('A11. GAP evidence blocks', only(approved({ evidenceLevel: 'GAP' }), 'EVIDENCE_NOT_SUPPORTED'));
+check('A12. SECONDARY_ONLY evidence blocks', only(approved({ evidenceLevel: 'SECONDARY_ONLY' }), 'EVIDENCE_NOT_SUPPORTED'));
+check('A13. out-of-scope method (personal year) blocks', publicationFailures(approved({ methodId: 'NUM_MODERN_PERSONAL_YEAR_V1' as any })).includes('METHOD_OUT_OF_SCOPE'));
+check('A14. value 0 blocks except for the vowel notice', only(approved({ value: 0 }), 'VALUE_OUT_OF_RANGE') && isPublishable(approved({ methodId: 'NUM_PYTHAGOREAN_VOWEL_V1', tradition: 'MODERN_PYTHAGOREAN', planetLabel: null, value: 0 })));
+check('A15. value 11 (master number) blocks: no master-number interpretation', only(approved({ value: 11 }), 'VALUE_OUT_OF_RANGE'));
+check('A16. planet label on a Pythagorean entry blocks (Indian methods only)', only(approved({ methodId: 'NUM_PYTHAGOREAN_LIFE_PATH_V1', tradition: 'MODERN_PYTHAGOREAN' }), 'PLANET_LABEL_NOT_ALLOWED'));
+check('A17. empty summary blocks', only(approved({ summary: ' ' }), 'EMPTY_CONTENT'));
+
+// ---------------------------------------------------------------- B. catalog
+const pubCat = createInterpretationCatalog(
+  [approved(), approved({ id: 'X2', value: 4 }, { licensingApproval: null }), approved({ id: 'X3', value: 5, synthetic: true })],
+  { version: 'TEST_V1', mode: 'PUBLISHED', nodeEnv: 'production' }
+);
+check('B1. PUBLISHED catalog keeps only publishable entries', pubCat.entries.size === 1 && !!getInterpretation(pubCat, 'NUM_INDIAN_PSYCHIC_V1', 3));
+check('B2. PUBLISHED catalog records each rejection with its reason', pubCat.rejected.length === 2 && pubCat.rejected.some((r) => r.id === 'X2' && r.failures.includes('LICENSING_APPROVAL_MISSING')) && pubCat.rejected.some((r) => r.id === 'X3' && r.failures.includes('SYNTHETIC_FIXTURE')));
+check('B3. lookup of a rejected entry returns null', getInterpretation(pubCat, 'NUM_INDIAN_PSYCHIC_V1', 4) === null);
+check('B4. PREVIEW catalog refuses to build in production', throws(() => createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: 'P', mode: 'PREVIEW', nodeEnv: 'production' }), /not allowed in production/));
+check('B5. synthetic fixtures through a PUBLISHED catalog give zero entries', createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: 'P', mode: 'PUBLISHED', nodeEnv: 'development' }).entries.size === 0);
+check('B6. duplicate (methodId, value) is an error, not a silent override', throws(() => createInterpretationCatalog([approved(), approved({ id: 'dup' })], { version: 'T' }), /Duplicate interpretation/));
+const preview = createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: SYNTHETIC_CONTENT_VERSION, mode: 'PREVIEW', nodeEnv: 'test' });
+let allLookups = true;
+for (const m of READING_METHOD_IDS) {
+  for (let v = 1; v <= 9; v++) {
+    const e = getInterpretation(preview, m, v);
+    if (!e || e.methodId !== m || e.value !== v || e.id !== `SYNTHETIC:${m}:${v}`) allLookups = false;
+  }
+}
+check('B7. lookup returns the exact entry for every supported method and number 1-9 (63 keys)', allLookups && preview.entries.size === 63);
+check('B8. unsupported values return null (0, 10, 11, 22, -1, 3.5)', [0, 10, 11, 22, -1, 3.5].every((v) => getInterpretation(preview, 'NUM_INDIAN_DESTINY_V1', v) === null));
+check('B9. unsupported method returns null', getInterpretation(preview, 'NUM_MODERN_PERSONAL_YEAR_V1', 3) === null && getInterpretation(preview, 'NUM_SEPHARIAL_HEBRAIC_NAME_SUM_V1', 3) === null);
+check('B10. Pythagorean fixtures never carry a planet label; Indian 4 and 7 carry Rahu and Ketu', SYNTHETIC_INTERPRETATIONS.filter((e) => e.tradition !== 'INDIAN').every((e) => e.planetLabel === null) && /^Rahu/.test(getInterpretation(preview, 'NUM_INDIAN_PSYCHIC_V1', 4)!.planetLabel ?? '') && /^Ketu/.test(getInterpretation(preview, 'NUM_INDIAN_DESTINY_V1', 7)!.planetLabel ?? ''));
+
+// ---------------------------------------------------------------- C. library mapping (R9 shape)
+const r9like = (o: Partial<LibraryEntry>): LibraryEntry => ({
+  id: 'NUM_INDIAN_DESTINY_V1:7',
+  methodId: 'NUM_INDIAN_DESTINY_V1',
+  value: 7,
+  title: 'Destiny Number 7',
+  summary: 's',
+  themes: ['a'],
+  strengths: ['b'],
+  challenges: ['c'],
+  evidenceLevel: 'SOURCE_INSPECTED',
+  reviewStatus: 'DRAFT_PENDING_HUMAN_REVIEW',
+  editorialApproval: null,
+  licensingApproval: null,
+  planetaryAssociation: { system: 'INDIAN_NUMEROLOGY_TABLE', displayLabel: 'Ketu (in the Indian numerology planet table)', userVisible: true },
+  sourceRefs: [{ sourceId: 'NUM-SR-06' }, { sourceId: 'NUM-SR-23' }],
+  authorizedEditionVerification: { status: 'VERIFIED_DOWNLOADED_EDITION', publicationClearance: 'PENDING_LICENSING_REVIEW' },
+  ...o,
+});
+const m1 = fromLibraryEntry(r9like({}), 'R9')!;
+check('C1. R9 Johari entry maps with null approvals kept null', m1.gates.editorialApproval === null && m1.gates.licensingApproval === null && m1.gates.reviewStatus === 'DRAFT_PENDING_HUMAN_REVIEW');
+check('C2. VERIFIED_DOWNLOADED_EDITION -> verified, but clearance stays PENDING', m1.gates.sourceVerification === 'VERIFIED' && m1.gates.publicationClearance === 'PENDING');
+check('C3. Johari entry with both approvals still blocked until clearance', only({ ...m1, gates: { ...m1.gates, reviewStatus: 'APPROVED', editorialApproval: { by: 'E', date: '2026-12-10' }, licensingApproval: { by: 'L', date: '2026-12-11' } } }, 'PUBLICATION_CLEARANCE_PENDING'));
+check('C4. citing NUM-SR-06 without a verification record -> verification PENDING', fromLibraryEntry(r9like({ authorizedEditionVerification: null }), 'R9')!.gates.sourceVerification === 'PENDING');
+check('C5. non-Johari entry -> NOT_REQUIRED for both', (() => {
+  const e = fromLibraryEntry(r9like({ id: 'NUM_PYTHAGOREAN_LIFE_PATH_V1:7', methodId: 'NUM_PYTHAGOREAN_LIFE_PATH_V1', sourceRefs: [{ sourceId: 'NUM-SR-22' }], authorizedEditionVerification: undefined, planetaryAssociation: null }), 'R9')!;
+  return e.gates.sourceVerification === 'NOT_REQUIRED' && e.gates.publicationClearance === 'NOT_REQUIRED' && e.planetLabel === null;
+})());
+check('C6. planet label dropped for Pythagorean even if the library had one', fromLibraryEntry(r9like({ methodId: 'NUM_PYTHAGOREAN_EXPRESSION_V1' }), 'R9')!.planetLabel === null);
+check('C7. hidden planet (userVisible false) is not shown', fromLibraryEntry(r9like({ planetaryAssociation: { system: 'INDIAN_NUMEROLOGY_TABLE', displayLabel: 'Ketu (x)', userVisible: false } }), 'R9')!.planetLabel === null);
+check('C8. framings, disclosures, cycles and Lo Shu are not reading entries', [null, 'NUM_MODERN_PERSONAL_YEAR_V1', 'NUM_LOSHU_BIRTH_DATE_GRID_V1'].every((m) => fromLibraryEntry(r9like({ methodId: m as any }), 'R9') === null));
+check('C9. approval objects need both "by" and "date" strings', fromLibraryEntry(r9like({ editorialApproval: { by: 'E' } }), 'R9')!.gates.editorialApproval === null);
+
+// ---------------------------------------------------------------- D. generator
+const lib = {
+  entries: [
+    r9like({}), // Johari, unapproved
+    r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:3', methodId: 'NUM_INDIAN_PSYCHIC_V1', value: 3, reviewStatus: 'APPROVED', editorialApproval: { by: 'E', date: '2026-12-10' }, licensingApproval: { by: 'L', date: '2026-12-11' }, sourceRefs: [{ sourceId: 'NUM-SR-01' }], authorizedEditionVerification: undefined }),
+    r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:4', methodId: 'NUM_INDIAN_PSYCHIC_V1', value: 4, reviewStatus: 'APPROVED', editorialApproval: { by: 'E', date: '2026-12-10' }, licensingApproval: null, sourceRefs: [{ sourceId: 'NUM-SR-01' }], authorizedEditionVerification: undefined }),
+    r9like({ id: 'NUM_INDIAN_DESTINY_V1:1', value: 1, reviewStatus: 'APPROVED', editorialApproval: { by: 'E', date: '2026-12-10' }, licensingApproval: { by: 'L', date: '2026-12-11' } }), // Johari, approved, clearance pending
+    r9like({ id: 'NUM_INDIAN_DESTINY_V1:2', value: 2, reviewStatus: 'APPROVED', editorialApproval: { by: 'E', date: '2026-12-10' }, licensingApproval: { by: 'L', date: '2026-12-11' }, authorizedEditionVerification: { status: 'VERIFIED_DOWNLOADED_EDITION', publicationClearance: 'CLEARED' } }),
+    r9like({ id: 'COMPARISON_INDIAN:FRAMING', methodId: null, value: 'FRAMING' }),
+  ],
+};
+const gen = selectPublishable(lib, 'R9');
+check('D1. generator keeps only fully approved and cleared entries', gen.publishable.map((e) => e.id).join(',') === 'NUM_INDIAN_DESTINY_V1:2,NUM_INDIAN_PSYCHIC_V1:3');
+check('D2. generator rejects licensing-missing and clearance-pending entries with reasons', gen.rejected.some((r) => r.id === 'NUM_INDIAN_PSYCHIC_V1:4' && r.failures.includes('LICENSING_APPROVAL_MISSING')) && gen.rejected.some((r) => r.id === 'NUM_INDIAN_DESTINY_V1:1' && r.failures.includes('PUBLICATION_CLEARANCE_PENDING')));
+check('D3. non-reading entries are skipped, not published', gen.skipped.includes('COMPARISON_INDIAN:FRAMING'));
+const rendered = renderPublishedModule(gen, 'test.json', lib.entries.length, '2026-12-02');
+check('D4. rendered module is deterministic and versioned by count', rendered === renderPublishedModule(selectPublishable(lib, 'R9'), 'test.json', lib.entries.length, '2026-12-02') && /NUM_CONTENT_R9_PUBLISHED_2/.test(rendered));
+check('D5. rendered module contains no draft or unapproved entry ids', !/NUM_INDIAN_PSYCHIC_V1:4|NUM_INDIAN_DESTINY_V1:1"|DESTINY_V1:7/.test(rendered));
+
+// ---------------------------------------------------------------- E. shipped module and production exclusion (source level)
+check('E1. shipped published module is empty (no approvals yet) and versioned', PUBLISHED_INTERPRETATIONS.length === 0 && PUBLISHED_CONTENT_VERSION === 'NUM_CONTENT_R9_PUBLISHED_0');
+check('E2. every shipped published entry passes every gate (invariant)', PUBLISHED_INTERPRETATIONS.every(isPublishable));
+const root = path.join(__dirname, '..');
+const publishedSrc = fs.readFileSync(path.join(root, 'packages/numerology/src/interpretations/published.ts'), 'utf8');
+check('E3. published module contains no synthetic or draft markers', !/SYNTHETIC|DRAFT_PENDING_HUMAN_REVIEW|Sample summary/.test(publishedSrc));
+check('E4. synthetic fixtures are not exported from the package index', !('SYNTHETIC_INTERPRETATIONS' in pkgIndex) && !('SYNTHETIC_FIXTURE_MARKER' in pkgIndex));
+function walk(dir: string, out: string[] = []): string[] {
+  for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (f.name === 'node_modules' || f.name === '.next' || f.name.startsWith('.')) continue;
+    const p = path.join(dir, f.name);
+    if (f.isDirectory()) walk(p, out);
+    else if (/\.(ts|tsx|js|json)$/.test(f.name)) out.push(p);
+  }
+  return out;
+}
+const appFiles = [...walk(path.join(root, 'apps/web')), ...walk(path.join(root, 'packages'))];
+const fixtureImporters = appFiles.filter((f) => !f.endsWith('syntheticFixtures.ts') && /interpretations\/syntheticFixtures/.test(fs.readFileSync(f, 'utf8')));
+check('E5. only NumerologyView references the synthetic fixtures', fixtureImporters.length === 1 && fixtureImporters[0].endsWith(path.join('components', 'NumerologyView.tsx')));
+const viewSrc = fs.readFileSync(path.join(root, 'apps/web/components/NumerologyView.tsx'), 'utf8');
+check('E6. that reference is a dynamic import inside a NODE_ENV !== production guard', /if \(process\.env\.NODE_ENV !== 'production'[^]*?import\('\.\.\/\.\.\/\.\.\/packages\/numerology\/src\/interpretations\/syntheticFixtures'\)/.test(viewSrc) && !/^import .*syntheticFixtures/m.test(viewSrc));
+check('E7. no app or package file embeds draft library content', appFiles.every((f) => f.endsWith('check-numerology-bundle.js') || !/DRAFT_NOT_FOR_PUBLICATION|DRAFT_PENDING_HUMAN_REVIEW|"revisionR9"/.test(fs.readFileSync(f, 'utf8'))));
+check('E8. no draft library JSON is committed in the repo', !fs.readdirSync(root).some((f) => /INTERPRETATION_LIBRARY/.test(f)));
+check('E9. no Johari PDF in the repo', !walk(root).some((f) => /\.pdf$/i.test(f)) && !fs.readdirSync(root).some((f) => /Numerology-With|Johari/i.test(f)));
+check('E10. the web view builds its default catalog in PUBLISHED mode from the generated module', /createInterpretationCatalog\(PUBLISHED_INTERPRETATIONS, \{\s*version: PUBLISHED_CONTENT_VERSION,\s*mode: 'PUBLISHED',/.test(viewSrc));
+check('E11. no new API route, storage or network use for numerology', !/fetch\(|localStorage|sessionStorage|sendBeacon/.test(viewSrc + fs.readFileSync(path.join(root, 'apps/web/components/NumerologyReading.tsx'), 'utf8') + fs.readFileSync(path.join(root, 'apps/web/lib/numerologyReading.ts'), 'utf8')) && !fs.existsSync(path.join(root, 'apps/web/app/api/numerology')));
+
+const { SENTINELS: BUNDLE_SENTINELS } = require('../apps/web/scripts/check-numerology-bundle.js');
+const fixtureSrc = fs.readFileSync(path.join(root, 'packages/numerology/src/interpretations/syntheticFixtures.ts'), 'utf8');
+const fixtureText = JSON.stringify(SYNTHETIC_INTERPRETATIONS) + fixtureSrc;
+check('E12. bundle-guard sentinels are real: fixture sentinels occur in the fixtures, the draft sentinel in no shipped module', BUNDLE_SENTINELS.slice(0, 3).every((s: string) => fixtureText.includes(s)) && BUNDLE_SENTINELS[3] === 'DRAFT_PENDING_HUMAN_REVIEW' && !publishedSrc.includes(BUNDLE_SENTINELS[3]));
+
+// Optional: the real R9 draft library, when present next to the repo (never committed).
+const r9Path = process.env.AURA_C2_R9_PATH;
+if (r9Path && fs.existsSync(r9Path)) {
+  const r9 = JSON.parse(fs.readFileSync(r9Path, 'utf8'));
+  const res = selectPublishable(r9, 'R9');
+  check('R9-1. real R9 library: 0 publishable today (no approvals recorded)', res.publishable.length === 0);
+  check('R9-2. real R9 library: 64 reading entries rejected, 13 also for pending Johari clearance', res.rejected.length === 64 && res.rejected.filter((r) => r.failures.includes('PUBLICATION_CLEARANCE_PENDING')).length === 13);
+}
+
+console.log(`${passed + failed} checks`);
+if (failed) {
+  console.log('NUM-03-I2 CONTENT GATE: FAILURES');
+  process.exit(1);
+}
+console.log('ALL NUM-03-I2 CONTENT GATE CHECKS PASSED');

@@ -21,8 +21,17 @@
  * one always-mounted status region, responsive date row down to 320px,
  * traces for the nine-year cycle and Lo Shu grid, Aura's sans-serif
  * typography, and plain-language notes instead of raw engine messages.
+ *
+ * I2 (53017): the calculation results become a personal reading
+ * (NumerologyReading). Descriptions come only from a gated interpretation
+ * catalog: in every build that is the generated production module
+ * (PUBLISHED_INTERPRETATIONS, empty until entries are approved). Outside
+ * production, `?numerologyPreview=synthetic` swaps in SYNTHETIC placeholder
+ * fixtures for layout review; that branch is compiled out of production
+ * builds. The I1 calculation cards stay available under "How each number
+ * was calculated".
  */
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import reviewStatus from '../../../packages/numerology/src/review-status.json';
 import {
   buildNumerologyProfile,
@@ -38,13 +47,25 @@ import {
   type ValidationWarning,
   type MethodId,
   type GregorianDate,
+  type InterpretationCatalog,
+  createInterpretationCatalog,
+  PUBLISHED_INTERPRETATIONS,
+  PUBLISHED_CONTENT_VERSION,
 } from '../../../packages/numerology/src';
+import { buildReadingModel, usableNameIndexes } from '../lib/numerologyReading';
+import { NumerologyReading } from './NumerologyReading';
 import * as theme from './theme';
 import { spacing, typography } from './theme';
 import { PageHeader, PrimaryButton, SurfaceCard } from './ui';
 import { StyleColourPanel } from './StyleColourPanel';
 
 export const NUMEROLOGY_CONTENT_REVIEW: { status: string } = reviewStatus;
+
+/** The production catalog: generated, gate-checked content only (re-checked here, mode PUBLISHED). */
+export const PUBLISHED_NUMEROLOGY_CATALOG: InterpretationCatalog = createInterpretationCatalog(PUBLISHED_INTERPRETATIONS, {
+  version: PUBLISHED_CONTENT_VERSION,
+  mode: 'PUBLISHED',
+});
 
 /** Same launch-gate shape as isPalmistryAvailable: one pure function over two values. */
 export function isNumerologyAvailable(
@@ -174,9 +195,24 @@ export interface NumerologyViewProps {
   now?: () => Date;
   /** Only namespaces this device's style-line preference (lib/styleLineViewState); never sent anywhere. */
   userId?: string;
+  /** Test seam: the interpretation catalog. Defaults to the published (gated) catalog. */
+  catalog?: InterpretationCatalog;
 }
 
-export function NumerologyView({ onBack, timezone, now = () => new Date(), userId }: NumerologyViewProps) {
+export function NumerologyView({ onBack, timezone, now = () => new Date(), userId, catalog: catalogProp }: NumerologyViewProps) {
+  const [previewCatalog, setPreviewCatalog] = useState<InterpretationCatalog | null>(null);
+  const [nameIndex, setNameIndex] = useState<number | null>(null);
+  const [editing, setEditing] = useState(true);
+  // Development-only layout preview with SYNTHETIC placeholder text. NODE_ENV is a build-time
+  // constant, so this whole branch (and the fixture chunk) is removed from production builds.
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'production' && !catalogProp && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('numerologyPreview') === 'synthetic') {
+      import('../../../packages/numerology/src/interpretations/syntheticFixtures').then((m) =>
+        setPreviewCatalog(createInterpretationCatalog(m.SYNTHETIC_INTERPRETATIONS, { version: m.SYNTHETIC_CONTENT_VERSION, mode: 'PREVIEW' }))
+      );
+    }
+  }, [catalogProp]);
+  const catalog = catalogProp ?? previewCatalog ?? PUBLISHED_NUMEROLOGY_CATALOG;
   const [day, setDay] = useState('');
   const [month, setMonth] = useState('');
   const [year, setYear] = useState('');
@@ -188,6 +224,7 @@ export function NumerologyView({ onBack, timezone, now = () => new Date(), userI
 
   /** F2: any change to a calculation input removes the old results. */
   function invalidate() {
+    setEditing(true);
     if (profile || formError) {
       setProfile(null);
       setFormError(null);
@@ -222,6 +259,8 @@ export function NumerologyView({ onBack, timezone, now = () => new Date(), userI
     }
     setFormError(null);
     setProfile(next);
+    setNameIndex(null);
+    setEditing(false);
     const shown = countShownNumbers(next);
     const problems = (next.birthDate.status === 'INVALID' ? 1 : 0) + next.names.filter((n) => n.indianName.status === 'INVALID').length;
     const message = `${shown} ${shown === 1 ? 'number' : 'numbers'} calculated.` + (problems ? ` ${problems} ${problems === 1 ? 'entry needs' : 'entries need'} attention.` : '');
@@ -246,8 +285,19 @@ export function NumerologyView({ onBack, timezone, now = () => new Date(), userI
       </div>
       <PageHeader title="Numerology" subtitle="Your numbers, calculated from your birth date and name." />
 
+      {profile && !editing && (
+        <SurfaceCard>
+          <div data-testid="num-input-summary" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap', minWidth: 0 }}>
+            <p style={{ ...typography.body, minWidth: 0, overflowWrap: 'anywhere' }}>{inputSummary(profile)}</p>
+            <button type="button" onClick={() => setEditing(true)} aria-expanded={false} aria-controls="num-details-form" style={{ ...theme.linkButtonStyle, minHeight: 44, padding: '0 4px' }}>
+              Edit details
+            </button>
+          </div>
+        </SurfaceCard>
+      )}
+      <div hidden={!!profile && !editing}>
       <SurfaceCard>
-        <form onSubmit={calculate} noValidate aria-label="Numerology details" style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg, minWidth: 0 }}>
+        <form id="num-details-form" onSubmit={calculate} noValidate aria-label="Numerology details" style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg, minWidth: 0 }}>
           <p style={typography.meta}>
             Calculated on this device. What you enter here is not saved or sent anywhere.
           </p>
@@ -314,10 +364,39 @@ export function NumerologyView({ onBack, timezone, now = () => new Date(), userI
           <p role="status" aria-live="polite" data-testid="num-status" style={visuallyHidden}>{status}</p>
         </form>
       </SurfaceCard>
+      </div>
 
-      {profile && <ProfileResults profile={profile} timezone={timezone} userId={userId} />}
+      {profile && (
+        <>
+          <ReadingSection profile={profile} catalog={catalog} nameIndex={nameIndex} onSelectName={setNameIndex} />
+          <details data-testid="num-calculations">
+            <summary style={{ ...typography.bodyStrong, cursor: 'pointer', color: theme.colors.info, minHeight: 44, display: 'flex', alignItems: 'center' }}>
+              How each number was calculated
+            </summary>
+            <div style={{ marginTop: spacing.md }}>
+              <ProfileResults profile={profile} timezone={timezone} />
+            </div>
+          </details>
+          {/* Personal Style Guidance -- own PENDING review gate; birth number only. Unchanged by I2, kept visible outside the calculations disclosure. */}
+          {profile.birthDate.status === 'OK' && <StyleColourPanel birthDate={profile.birthDate.result} today={profile.today} userId={userId} />}
+        </>
+      )}
     </div>
   );
+}
+
+function inputSummary(p: NumerologyProfile): string {
+  const parts: string[] = [];
+  if (p.birthDate.status === 'OK') parts.push(`Born ${formatDate(p.birthDate.result)}`);
+  for (const n of p.names) if (n.input.trim()) parts.push(n.input.trim());
+  return parts.join(' · ');
+}
+
+function ReadingSection({ profile, catalog, nameIndex, onSelectName }: { profile: NumerologyProfile; catalog: InterpretationCatalog; nameIndex: number | null; onSelectName: (i: number) => void }) {
+  const model = useMemo(() => buildReadingModel(profile, catalog, nameIndex), [profile, catalog, nameIndex]);
+  if (model.indian.length + model.pythagorean.length === 0) return null;
+  const nameOptions = usableNameIndexes(profile).map((i) => ({ index: i, label: profile.names[i].input.trim() || NAME_LABELS[profile.names[i].label] }));
+  return <NumerologyReading model={model} nameOptions={nameOptions} onSelectName={onSelectName} />;
 }
 
 function countShownNumbers(p: NumerologyProfile): number {
@@ -327,7 +406,7 @@ function countShownNumbers(p: NumerologyProfile): number {
   return n;
 }
 
-function ProfileResults({ profile, timezone, userId }: { profile: NumerologyProfile; timezone: string; userId?: string }) {
+function ProfileResults({ profile, timezone }: { profile: NumerologyProfile; timezone: string }) {
   const birthError = profile.birthDate.status === 'INVALID' ? profile.birthDate.error : null;
   const hasBirth = profile.birthDate.status === 'OK';
   const todayLabel = formatDate(profile.today);
@@ -397,8 +476,6 @@ function ProfileResults({ profile, timezone, userId }: { profile: NumerologyProf
 
       {hasBirth && profile.loShu.status === 'OK' && <LoShuCard grid={profile.loShu.result} />}
 
-      {/* Personal Style Guidance -- own PENDING review gate; birth number only. */}
-      {profile.birthDate.status === 'OK' && <StyleColourPanel birthDate={profile.birthDate.result} today={profile.today} userId={userId} />}
 
       <p style={typography.caption}>These are calculations only. They do not describe what any number means.</p>
     </div>

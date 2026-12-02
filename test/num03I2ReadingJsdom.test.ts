@@ -1,0 +1,220 @@
+/**
+ * AURA-NUM-03-I2 -- the personal reading: model (pure) and mounted view
+ * (jsdom + React 18 via test/jsdomReactHarness.ts).
+ *
+ *   npx ts-node --project tsconfig.jsdom-tests.json test/num03I2ReadingJsdom.test.ts
+ *
+ * Uses SYNTHETIC fixtures only ("Sample … for layout testing"); no real entry
+ * is marked approved. Layout at 320px is checked separately in a browser.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { React, mount, click, typeInto, act } from './jsdomReactHarness';
+import {
+  buildNumerologyProfile,
+  createInterpretationCatalog,
+  type InterpretationEntry,
+} from '../packages/numerology/src';
+import { SYNTHETIC_INTERPRETATIONS, SYNTHETIC_CONTENT_VERSION } from '../packages/numerology/src/interpretations/syntheticFixtures';
+
+const { NumerologyView, isNumerologyAvailable, PUBLISHED_NUMEROLOGY_CATALOG } = require('../apps/web/components/NumerologyView');
+const { UNAVAILABLE_TEXT } = require('../apps/web/components/NumerologyReading');
+const { buildReadingModel } = require('../apps/web/lib/numerologyReading');
+
+let passed = 0;
+let failed = 0;
+function check(label: string, condition: boolean): void {
+  if (condition) {
+    passed++;
+    console.log(`OK   ${label}`);
+  } else {
+    failed++;
+    console.log(`FAIL ${label}`);
+  }
+}
+
+// ---- Privacy spies ----
+const netCalls: unknown[] = [];
+(global as any).fetch = (...a: unknown[]) => {
+  netCalls.push(a);
+  return new Promise(() => {});
+};
+(global as any).XMLHttpRequest = class {
+  open(...a: unknown[]) {
+    netCalls.push(a);
+  }
+  send() {}
+};
+const storageWrites: string[] = [];
+for (const store of [window.localStorage, window.sessionStorage]) {
+  const orig = store.setItem.bind(store);
+  store.setItem = (k: string, v: string) => {
+    storageWrites.push(k);
+    orig(k, v);
+  };
+}
+
+const preview = createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: SYNTHETIC_CONTENT_VERSION, mode: 'PREVIEW', nodeEnv: 'test' });
+const empty = PUBLISHED_NUMEROLOGY_CATALOG;
+const partial = createInterpretationCatalog(
+  SYNTHETIC_INTERPRETATIONS.filter((e: InterpretationEntry) => e.methodId === 'NUM_INDIAN_PSYCHIC_V1'),
+  { version: 'PARTIAL', mode: 'PREVIEW', nodeEnv: 'test' }
+);
+const TODAY = { year: 2026, month: 9, day: 14 };
+const NOW = () => new Date(Date.UTC(2026, 8, 13, 20, 0));
+const prof = (d: string, ...names: string[]) => buildNumerologyProfile({ birthDate: d, names: names.map((n, i) => ({ label: i === 0 ? 'BIRTH_NAME' : 'EVERYDAY_NAME', name: n })), today: TODAY });
+
+// ================================================================ M. model (pure)
+// 16 Jul 1985 + "Maya Iyer": Birth 7, Destiny 1, Name 7, Life Path 1, Expression 7, Vowel 7, Consonant 9.
+const maya = buildReadingModel(prof('1985-07-16', 'Maya Iyer'), preview, null);
+const val = (k: string) => [...maya.indian, ...maya.pythagorean].find((p: any) => p.key === k)?.value;
+check('M1. values come straight from the engine (B7 D1 N7 LP1 E7 V7 C9)', [val('BIRTH'), val('DESTINY'), val('NAME'), val('LIFE_PATH'), val('EXPRESSION'), val('VOWEL'), val('CONSONANT')].join(' ') === '7 1 7 1 7 7 9');
+check('M2. every position looks up its own method and value', [...maya.indian, ...maya.pythagorean].every((p: any) => p.entry && p.entry.value === p.value && p.entry.id.includes(p.key === 'BIRTH' ? 'PSYCHIC' : p.key === 'NAME' ? 'NAME_CHALDEAN_DIRECT' : p.key === 'LIFE_PATH' ? 'LIFE_PATH' : p.key)));
+check('M3. Expression 7 and Vowel 7 share one meaning group; Life Path and Consonant stand alone', maya.pythagoreanGroups.length === 3 && maya.pythagoreanGroups.some((g: any) => g.positions.map((p: any) => p.key).join() === 'EXPRESSION,VOWEL'));
+check('M4. Name 7 shares the Birth 7 description (Indian single-number meaning)', maya.nameSharesBirthMeaning === true);
+check('M5. overview = Birth, Destiny, Name, Life Path, Expression (no combined number)', maya.overview.map((p: any) => p.key).join() === 'BIRTH,DESTINY,NAME,LIFE_PATH,EXPRESSION');
+check('M6. three reflection prompts from Birth, Destiny and Life Path, all distinct', maya.reflections.length === 3 && maya.reflections.map((r: any) => r.from).join() === 'BIRTH,DESTINY,LIFE_PATH' && new Set(maya.reflections.map((r: any) => r.text)).size === 3);
+check('M7. availability FULL with complete fixtures, NONE with the published (empty) catalog, PARTIAL otherwise', maya.availability === 'FULL' && buildReadingModel(prof('1985-07-16', 'Maya Iyer'), empty, null).availability === 'NONE' && buildReadingModel(prof('1985-07-16', 'Maya Iyer'), partial, null).availability === 'PARTIAL');
+const none = buildReadingModel(prof('1985-07-16', 'Maya Iyer'), empty, null);
+check('M8. with no content: every position has no entry, no reflections, no sources', [...none.indian, ...none.pythagorean].every((p: any) => p.entry === null) && none.reflections.length === 0 && none.sourceIds.length === 0);
+check('M9. unsupported (no entry) positions never borrow another position’s text', buildReadingModel(prof('1985-07-16', 'Maya Iyer'), partial, null).indian.find((p: any) => p.key === 'DESTINY').entry === null);
+const two = prof('1985-07-16', 'Maya Iyer', 'Priya Nair');
+const m0 = buildReadingModel(two, preview, 0);
+const m1 = buildReadingModel(two, preview, 1);
+check('M10. switching names changes only name-based positions', m0.indian[0].value === m1.indian[0].value && m0.indian[1].value === m1.indian[1].value && m0.pythagorean[0].value === m1.pythagorean[0].value && (m0.indian[2].value !== m1.indian[2].value || m0.pythagorean[1].value !== m1.pythagorean[1].value));
+check('M11. an invalid requested name index falls back to the first usable name', buildReadingModel(two, preview, 7).nameIndex === 0);
+const dateOnly = buildReadingModel(prof('1985-07-16'), preview, null);
+check('M12. date only: Birth, Destiny, Life Path; no name positions', dateOnly.indian.map((p: any) => p.key).join() === 'BIRTH,DESTINY' && dateOnly.pythagorean.map((p: any) => p.key).join() === 'LIFE_PATH' && dateOnly.nameIndex === null);
+check('M13. planet labels only on Indian positions; 7 is Ketu, 4 is Rahu', maya.pythagorean.every((p: any) => !p.entry.planetLabel) && /^Ketu/.test(maya.indian[0].entry.planetLabel) && /^Rahu/.test(buildReadingModel(prof('1994-02-22', 'Priya Nair'), preview, null).indian[0].entry.planetLabel));
+check('M14. model is deterministic', JSON.stringify(buildReadingModel(prof('1985-07-16', 'Maya Iyer'), preview, null)) === JSON.stringify(maya));
+
+// ================================================================ V. mounted view
+async function selectValue(el: HTMLSelectElement, value: string) {
+  await act(async () => {
+    el.value = value;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+async function submit(c: HTMLElement) {
+  const form = c.querySelector('form')!;
+  await act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+}
+const byId = (c: HTMLElement, id: string) => c.querySelector(`#${id}`) as HTMLInputElement & HTMLSelectElement;
+const text = (c: Element | null) => c?.textContent ?? '';
+async function fill(c: HTMLElement, day: string, month: string, year: string, name?: string) {
+  await typeInto(byId(c, 'num-birth-day'), day);
+  await selectValue(byId(c, 'num-birth-month'), month);
+  await typeInto(byId(c, 'num-birth-year'), year);
+  if (name !== undefined) await typeInto(byId(c, 'num-name-1'), name);
+}
+const BANNED = /\b(lucky|unlucky|fortunate|guarantee[sd]?|predict(s|ion|ed)?|will (be|bring|happen|face|find|achieve)|compatib\w*|score|remed(y|ies)|destined|fate|karma|gemstone|wear)\b|\d\s*%|\bpercent|\bconfidence\b/i;
+const AUTHORS = /Cheiro|Johari|Taylor|Balliett|Ojha|Walton|Cheasley|Householder/;
+
+async function run() {
+  const h = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW, catalog: preview }));
+  const c = h.container;
+  await fill(c, '16', '7', '1985', 'Maya Iyer');
+  await submit(c);
+  const reading = c.querySelector('[data-testid="num-reading"]')!;
+  check('V1. reading renders after calculation with the catalog version', !!reading && reading.getAttribute('data-content-version') === SYNTHETIC_CONTENT_VERSION && reading.getAttribute('data-availability') === 'FULL');
+  const sections = Array.from(reading.querySelectorAll('section h2')).map((e) => e.textContent);
+  check('V2. sections in order: overview, Indian, Pythagorean, side by side, reflections, sources', sections.join('|') === 'Your numbers at a glance|Indian tradition|Pythagorean tradition|Traditions side by side|Things to reflect on|Sources and limits');
+  check('V3. overview chips link to their cards (5 chips)', reading.querySelectorAll('[data-overview]').length === 5 && Array.from(reading.querySelectorAll('[data-overview]')).every((a) => !!c.querySelector((a as HTMLAnchorElement).getAttribute('href')!)));
+  const indianSec = reading.querySelector('section[aria-labelledby="num-reading-indian"]')!;
+  const pythSec = reading.querySelector('section[aria-labelledby="num-reading-pythagorean"]')!;
+  check('V4. Indian section: Birth, Destiny, Name cards in order', Array.from(indianSec.querySelectorAll('[data-reading-position]')).map((e) => e.getAttribute('data-reading-position')).join() === 'BIRTH,DESTINY,NAME');
+  check('V5. Name card does not repeat the Birth description and says why', !!indianSec.querySelector('[data-reading-position="NAME"][data-shared-with="BIRTH"]') && /same description as your Birth Number 7/.test(text(indianSec.querySelector('[data-reading-position="NAME"]'))) && !/Sample Indian single-number theme A for 7/.test(text(indianSec.querySelector('[data-reading-position="NAME"]'))));
+  const themeA7 = (text(pythSec).match(/Sample Pythagorean theme A for 7/g) ?? []).length;
+  check('V6. shared Pythagorean meaning (Expression 7 + Vowel 7) is shown once in its section', themeA7 === 1 && !!pythSec.querySelector('[data-reading-group="EXPRESSION VOWEL"]'));
+  check('V7. Pythagorean shows 3 cards for 4 positions', pythSec.querySelectorAll('[data-reading-group]').length === 3);
+  check('V8. planet labels appear only in Indian cards; Ketu on Birth 7', pythSec.querySelectorAll('[data-planet-label]').length === 0 && /^Ketu/.test(text(indianSec.querySelector('[data-reading-position="BIRTH"] [data-planet-label]'))));
+  const mainText = text(reading).replace(text(reading.querySelector('section[aria-labelledby="num-reading-sources"]')), '');
+  check('V9. Western planets are named only inside the methodology explainer', !/Uranus|Neptune/.test(mainText.replace(text(reading.querySelector('section[aria-labelledby="num-reading-compare"] details')), '')) && /Uranus and Neptune/.test(text(reading.querySelector('section[aria-labelledby="num-reading-compare"] details'))));
+  check('V10. no scores, ratings, percentages, predictions or gemstone advice anywhere', !BANNED.test(text(reading)));
+  check('V11. author names only in Sources (R4)', !AUTHORS.test(mainText));
+  check('V12. side-by-side table lists each tradition’s numbers separately (7 rows, no combined row)', reading.querySelectorAll('section[aria-labelledby="num-reading-compare"] tbody tr').length === 7 && !/combined|total of/i.test(text(reading.querySelector('section[aria-labelledby="num-reading-compare"] tbody'))));
+  check('V13. three reflection prompts, each attributed', reading.querySelectorAll('section[aria-labelledby="num-reading-reflect"] li').length === 3 && /From your Birth Number/.test(text(reading)));
+  check('V14. limitations disclosure present', /not a scientific method/.test(text(reading)) && /health, money, relationships or legal matters/.test(text(reading)));
+  check('V15. calculation traces kept under "How each number was calculated"', /How each number was calculated/.test(text(c.querySelector('[data-testid="num-calculations"] summary'))) && c.querySelectorAll('[data-testid="num-calculations"] [data-method-id]').length > 0);
+
+  // Input summary and recalculation
+  const summary = c.querySelector('[data-testid="num-input-summary"]');
+  check('V16. inputs collapse to a summary after calculating', !!summary && /Born 16 July 1985 · Maya Iyer/.test(text(summary)) && (byId(c, 'num-details-form').closest('[hidden]') !== null));
+  await click(Array.from(c.querySelectorAll('button')).find((b) => b.textContent === 'Edit details')!);
+  check('V17. "Edit details" reopens the form without discarding the reading until something changes', byId(c, 'num-details-form').closest('[hidden]') === null && !!c.querySelector('[data-testid="num-reading"]'));
+  await typeInto(byId(c, 'num-birth-day'), '22');
+  check('V18. changing an input hides the reading immediately', !c.querySelector('[data-testid="num-reading"]') && !c.querySelector('[data-testid="num-calculations"]'));
+  check('V19. recalculation is required (status asks for it)', /calculate again/.test(text(c.querySelector('[data-testid="num-status"]'))));
+  await selectValue(byId(c, 'num-birth-month'), '2');
+  await typeInto(byId(c, 'num-birth-year'), '1994');
+  await typeInto(byId(c, 'num-name-1'), 'Priya Nair');
+  await submit(c);
+  check('V20. after recalculation the reading reflects the new inputs (Birth 4 with Rahu)', /^Rahu/.test(text(c.querySelector('[data-reading-position="BIRTH"] [data-planet-label]'))) && c.querySelector('[data-reading-position="BIRTH"]')!.getAttribute('data-value') === '4');
+  await h.unmount();
+
+  // Name switching
+  const h2 = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW, catalog: preview }));
+  await fill(h2.container, '16', '7', '1985', 'Maya Iyer');
+  await click(Array.from(h2.container.querySelectorAll('button')).find((b) => /Compare another name/.test(b.textContent ?? ''))!);
+  await typeInto(byId(h2.container, 'num-name-2'), 'Priya Nair');
+  await submit(h2.container);
+  const pressed = () => Array.from(h2.container.querySelectorAll('[aria-label="Name used for name-based numbers"] button')).map((b) => `${b.textContent}:${b.getAttribute('aria-pressed')}`).join();
+  const birthBefore = h2.container.querySelector('[data-reading-position="BIRTH"]')!.getAttribute('data-value');
+  const nameBefore = h2.container.querySelector('[data-reading-position="NAME"]')!.getAttribute('data-value');
+  check('V21. two names: a name switch is shown, first name selected', pressed() === 'Maya Iyer:true,Priya Nair:false');
+  await click(Array.from(h2.container.querySelectorAll('[aria-label="Name used for name-based numbers"] button'))[1]);
+  check('V22. switching updates name-based cards only', pressed() === 'Maya Iyer:false,Priya Nair:true' && h2.container.querySelector('[data-reading-position="BIRTH"]')!.getAttribute('data-value') === birthBefore && h2.container.querySelector('[data-reading-position="NAME"]')!.getAttribute('data-value') !== nameBefore);
+  await h2.unmount();
+
+  // No content (the shipped published catalog)
+  const h3 = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW }));
+  await fill(h3.container, '16', '7', '1985', 'Maya Iyer');
+  await submit(h3.container);
+  const r3 = h3.container.querySelector('[data-testid="num-reading"]')!;
+  check('V23. default catalog is the published (empty) one: availability NONE', r3.getAttribute('data-availability') === 'NONE' && r3.getAttribute('data-content-version') === 'NUM_CONTENT_R9_PUBLISHED_0');
+  check('V24. empty reading is not presented as complete: pending notice, no reflections, no sources list', !!r3.querySelector('[data-testid="num-reading-pending"]') && /isn’t a full reading yet/.test(text(r3)) && !r3.querySelector('section[aria-labelledby="num-reading-reflect"]') && !/Sources for these descriptions/.test(text(r3)));
+  check('V25. every card (3 Indian + 4 Pythagorean, none merged without content) shows the neutral unavailable message, numbers still shown', r3.querySelectorAll('[data-unavailable]').length === 7 && text(r3).includes(UNAVAILABLE_TEXT) && r3.querySelector('[data-reading-position="BIRTH"]')!.getAttribute('data-value') === '7');
+  check('V26. no synthetic or draft text reaches the default view', !/Sample|SYNTHETIC|DRAFT/.test(text(h3.container)));
+  await h3.unmount();
+
+  // Partial content
+  const h4 = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW, catalog: partial }));
+  await fill(h4.container, '16', '7', '1985', 'Maya Iyer');
+  await submit(h4.container);
+  check('V27. partial content: partial notice, Birth described, Destiny unavailable', !!h4.container.querySelector('[data-testid="num-reading-partial"]') && !h4.container.querySelector('[data-reading-position="BIRTH"] [data-unavailable]') && !!h4.container.querySelector('[data-reading-position="DESTINY"] [data-unavailable]'));
+  // Accessibility: interactive targets
+  const interactive = Array.from(h4.container.querySelectorAll('[data-testid="num-reading"] button, [data-testid="num-reading"] summary, [data-testid="num-reading"] a, [data-testid="num-input-summary"] button')) as HTMLElement[];
+  check('V28. reading tap targets declare min-height 44px', interactive.length > 0 && interactive.every((e) => parseInt(e.style.minHeight || '0', 10) >= 44));
+  check('V29. headings are h2 per section and h3 per card', h4.container.querySelectorAll('[data-testid="num-reading"] section > h2, [data-testid="num-reading"] section > div > h2').length === 6 && h4.container.querySelectorAll('[data-testid="num-reading"] h3').length >= 5);
+  check('V30. sizes in the reading scale with text (em/inherit, no fixed px heights)', !/height: \d+px/.test(h4.container.querySelector('[data-testid="num-reading"]')!.innerHTML.replace(/min-height: \d+px/g, '')));
+  await h4.unmount();
+
+  // Gate and privacy
+  check('G1. gate: PENDING + production -> unavailable; development -> available', isNumerologyAvailable('PENDING', 'production') === false && isNumerologyAvailable('PENDING', 'development') === true);
+  const status = JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/numerology/src/review-status.json'), 'utf8'));
+  check('G2. shipped numerology review status stays PENDING', status.status === 'PENDING');
+  check('G3. preview catalog cannot be built in production', (() => {
+    try {
+      createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: 'x', mode: 'PREVIEW', nodeEnv: 'production' });
+      return false;
+    } catch {
+      return true;
+    }
+  })());
+  check('P1. no network calls during any reading interaction', netCalls.length === 0);
+  check('P2. no storage writes (inputs not persisted)', storageWrites.length === 0);
+
+  console.log(`${passed + failed} checks`);
+  if (failed) {
+    console.log('NUM-03-I2 READING JSDOM: FAILURES');
+    process.exit(1);
+  }
+  console.log('ALL NUM-03-I2 READING CHECKS PASSED');
+}
+
+run().catch((e) => {
+  console.log('FAIL unexpected error', e);
+  process.exit(1);
+});
