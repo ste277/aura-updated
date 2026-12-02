@@ -9,6 +9,7 @@
  */
 import {
   getInterpretation,
+  isPublishable,
   meaningFingerprint,
   type InterpretationCatalog,
   type InterpretationEntry,
@@ -59,6 +60,12 @@ export interface ReadingPosition {
   /** The engine method that produced the value (trace / data attributes). */
   engineMethodId: string;
   entry: InterpretationEntry | null;
+  /**
+   * False when no description exists or is planned for this value (e.g. a
+   * Consonant total of 0 for an all-vowel name). Such positions never count
+   * as "still being reviewed".
+   */
+  describable: boolean;
 }
 
 /** Pythagorean positions that share one meaning are shown together, once. */
@@ -100,13 +107,18 @@ function position(key: ReadingPositionKey, r: AnyReduced | null, catalog: Interp
   // The Chaldean component aggregation always reaches the same final digit as the direct one (G3),
   // and the content is keyed by the default (direct) method.
   const method = POSITION_METHOD[key];
+  const describable = (r.reducedValue >= 1 && r.reducedValue <= 9) || (key === 'VOWEL' && r.reducedValue === 0);
+  const found = describable ? getInterpretation(catalog, method, r.reducedValue) : null;
+  // Defence in depth (53018): outside a PREVIEW catalog, an entry is shown only if it passes every gate here too.
+  const entry = found && (catalog.mode === 'PREVIEW' || isPublishable(found)) ? found : null;
   return {
     key,
     label: POSITION_LABELS[key],
     tradition: key === 'BIRTH' || key === 'DESTINY' || key === 'NAME' ? 'INDIAN' : 'MODERN_PYTHAGOREAN',
     value: r.reducedValue,
     engineMethodId: r.methodId,
-    entry: getInterpretation(catalog, method, r.reducedValue),
+    entry,
+    describable,
   };
 }
 
@@ -163,8 +175,9 @@ export function buildReadingModel(profile: NumerologyProfile, catalog: Interpret
     if (p && next) reflections.push({ text: next, from: k });
   }
 
-  const withEntry = all.filter((p) => p.entry).length;
-  const availability: ReadingAvailability = withEntry === 0 ? 'NONE' : withEntry === all.length ? 'FULL' : 'PARTIAL';
+  const expected = all.filter((p) => p.describable);
+  const withEntry = expected.filter((p) => p.entry).length;
+  const availability: ReadingAvailability = withEntry === 0 ? 'NONE' : withEntry === expected.length ? 'FULL' : 'PARTIAL';
   const sourceIds = Array.from(new Set(all.flatMap((p) => p.entry?.sourceIds ?? []))).sort();
 
   return { contentVersion: catalog.version, indian, pythagorean, pythagoreanGroups: groups, nameSharesBirthMeaning, overview, reflections, availability, sourceIds, nameIndex };

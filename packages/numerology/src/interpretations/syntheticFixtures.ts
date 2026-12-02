@@ -58,8 +58,8 @@ function entry(methodId: ReadingMethodId, value: number): InterpretationEntry {
     synthetic: true,
     gates: {
       reviewStatus: 'APPROVED',
-      editorialApproval: { by: 'SYNTHETIC_FIXTURE', date: '2026-01-01' },
-      licensingApproval: { by: 'SYNTHETIC_FIXTURE', date: '2026-01-01' },
+      editorialApproval: { by: 'SYNTHETIC_FIXTURE', date: '2026-01-01', entryId: `SYNTHETIC:${methodId}:${value}`, decision: 'APPROVED' },
+      licensingApproval: { by: 'SYNTHETIC_FIXTURE', date: '2026-01-01', entryId: `SYNTHETIC:${methodId}:${value}`, decision: 'APPROVED' },
       sourceVerification: 'NOT_REQUIRED',
       publicationClearance: 'NOT_REQUIRED',
     },

@@ -123,9 +123,11 @@ async function run() {
   check('A10. Pythagorean section holds only Pythagorean methods', methodsIn(pyth).length === 4 && methodsIn(pyth).every((m) => m.startsWith('NUM_PYTHAGOREAN_')));
   check('A11. Indian/Chaldean group is shown first (G1)', indian.compareDocumentPosition(pyth) === 4);
   // I2: the reading adds its own disclosures (strengths, planets, sources), so traces are counted per calculation card.
-  const methodCards = Array.from(c.querySelectorAll('[data-method-id]'));
-  const traces = methodCards.map((e) => e.querySelector(':scope > details, :scope details'));
-  check('A12. every number card has a "How this was calculated" trace', methodCards.length > 0 && traces.every((t) => !!t && /How this was calculated/.test(t.textContent ?? '')));
+  // 53018: scoped to the calculations section; there, every <details> is a trace and the counts still match one-to-one.
+  const calc = c.querySelector('[data-testid="num-calculations"]')!;
+  const methodCards = Array.from(calc.querySelectorAll('[data-method-id]'));
+  const traces = Array.from(calc.querySelectorAll('[data-testid="num-results"] details'));
+  check('A12. every number card has a "How this was calculated" trace', methodCards.length > 0 && traces.length === methodCards.length && traces.every((t) => /How this was calculated/.test(t.textContent ?? '')) && c.querySelectorAll('[data-method-id]').length === methodCards.length);
   const destinyTrace = c.querySelector('[data-method-id="NUM_INDIAN_DESTINY_V1"] details')!.textContent ?? '';
   check('A13. trace shows the actual NUM-02 steps and method id', /1 \+ 9 \+ 8 \+ 8 \+ 0 \+ 5 \+ 2 \+ 4 = 37/.test(destinyTrace) && /3 \+ 7 = 10/.test(destinyTrace) && /Method: NUM_INDIAN_DESTINY_V1/.test(destinyTrace));
   const nameTrace = c.querySelector('[data-method-id="NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1"] details')!.textContent ?? '';

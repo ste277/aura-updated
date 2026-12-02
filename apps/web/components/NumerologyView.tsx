@@ -212,7 +212,8 @@ export function NumerologyView({ onBack, timezone, now = () => new Date(), userI
       );
     }
   }, [catalogProp]);
-  const catalog = catalogProp ?? previewCatalog ?? PUBLISHED_NUMEROLOGY_CATALOG;
+  // 53018: the catalog prop is a test seam only. Production always uses the published (gated) catalog.
+  const catalog = process.env.NODE_ENV === 'production' ? PUBLISHED_NUMEROLOGY_CATALOG : catalogProp ?? previewCatalog ?? PUBLISHED_NUMEROLOGY_CATALOG;
   const [day, setDay] = useState('');
   const [month, setMonth] = useState('');
   const [year, setYear] = useState('');

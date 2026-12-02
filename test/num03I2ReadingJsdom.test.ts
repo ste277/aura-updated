@@ -86,6 +86,9 @@ check('M11. an invalid requested name index falls back to the first usable name'
 const dateOnly = buildReadingModel(prof('1985-07-16'), preview, null);
 check('M12. date only: Birth, Destiny, Life Path; no name positions', dateOnly.indian.map((p: any) => p.key).join() === 'BIRTH,DESTINY' && dateOnly.pythagorean.map((p: any) => p.key).join() === 'LIFE_PATH' && dateOnly.nameIndex === null);
 check('M13. planet labels only on Indian positions; 7 is Ketu, 4 is Rahu', maya.pythagorean.every((p: any) => !p.entry.planetLabel) && /^Ketu/.test(maya.indian[0].entry.planetLabel) && /^Rahu/.test(buildReadingModel(prof('1994-02-22', 'Priya Nair'), preview, null).indian[0].entry.planetLabel));
+const vowelsOnly = buildReadingModel(prof('1985-07-16', 'Aia'), preview, null);
+const cons0 = vowelsOnly.pythagorean.find((p: any) => p.key === 'CONSONANT');
+check('M15. Consonant total 0 (all-vowel name) is "not described", not "still being reviewed", and does not block FULL', !!cons0 && cons0.value === 0 && cons0.describable === false && cons0.entry === null && vowelsOnly.availability === 'FULL');
 check('M14. model is deterministic', JSON.stringify(buildReadingModel(prof('1985-07-16', 'Maya Iyer'), preview, null)) === JSON.stringify(maya));
 
 // ================================================================ V. mounted view
@@ -122,12 +125,14 @@ async function run() {
   const sections = Array.from(reading.querySelectorAll('section h2')).map((e) => e.textContent);
   check('V2. sections in order: overview, Indian, Pythagorean, side by side, reflections, sources', sections.join('|') === 'Your numbers at a glance|Indian tradition|Pythagorean tradition|Traditions side by side|Things to reflect on|Sources and limits');
   check('V3. overview chips link to their cards (5 chips)', reading.querySelectorAll('[data-overview]').length === 5 && Array.from(reading.querySelectorAll('[data-overview]')).every((a) => !!c.querySelector((a as HTMLAnchorElement).getAttribute('href')!)));
+  const chips = Array.from(reading.querySelectorAll('[data-overview]'));
+  check('V3b. overview chips name the number and its basis, without repeating card descriptions (53018)', chips.every((a) => !/Sample/.test(a.textContent ?? '')) && /Birth Number 7Indian · Day of birth/.test(chips[0].textContent ?? '') && /Pythagorean · Full name, Pythagorean letter values/.test(chips[4].textContent ?? ''));
   const indianSec = reading.querySelector('section[aria-labelledby="num-reading-indian"]')!;
   const pythSec = reading.querySelector('section[aria-labelledby="num-reading-pythagorean"]')!;
   check('V4. Indian section: Birth, Destiny, Name cards in order', Array.from(indianSec.querySelectorAll('[data-reading-position]')).map((e) => e.getAttribute('data-reading-position')).join() === 'BIRTH,DESTINY,NAME');
   check('V5. Name card does not repeat the Birth description and says why', !!indianSec.querySelector('[data-reading-position="NAME"][data-shared-with="BIRTH"]') && /same description as your Birth Number 7/.test(text(indianSec.querySelector('[data-reading-position="NAME"]'))) && !/Sample Indian single-number theme A for 7/.test(text(indianSec.querySelector('[data-reading-position="NAME"]'))));
-  const themeA7 = (text(pythSec).match(/Sample Pythagorean theme A for 7/g) ?? []).length;
-  check('V6. shared Pythagorean meaning (Expression 7 + Vowel 7) is shown once in its section', themeA7 === 1 && !!pythSec.querySelector('[data-reading-group="EXPRESSION VOWEL"]'));
+  const themeA7 = (text(reading).match(/Sample Pythagorean theme A for 7/g) ?? []).length;
+  check('V6. shared Pythagorean meaning (Expression 7 + Vowel 7) is shown once in the whole reading', themeA7 === 1 && !!pythSec.querySelector('[data-reading-group="EXPRESSION VOWEL"]'));
   check('V7. Pythagorean shows 3 cards for 4 positions', pythSec.querySelectorAll('[data-reading-group]').length === 3);
   check('V8. planet labels appear only in Indian cards; Ketu on Birth 7', pythSec.querySelectorAll('[data-planet-label]').length === 0 && /^Ketu/.test(text(indianSec.querySelector('[data-reading-position="BIRTH"] [data-planet-label]'))));
   const mainText = text(reading).replace(text(reading.querySelector('section[aria-labelledby="num-reading-sources"]')), '');

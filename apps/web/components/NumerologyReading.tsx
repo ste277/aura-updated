@@ -138,11 +138,13 @@ function Overview({ model }: { model: ReadingModel }) {
         {model.overview.map((p) => (
           <li key={p.key} style={{ minWidth: 0 }}>
             <a href={`#${anchorId(p.key)}`} data-overview={p.key} style={overviewChipStyle}>
-              <span style={{ ...typography.caption, display: 'block' }}>{p.tradition === 'INDIAN' ? 'Indian' : 'Pythagorean'}</span>
+              {/* 53018: the chip names the number and what it is based on; its description lives once, on its card. */}
               <span style={{ ...typography.bodyStrong, display: 'block', overflowWrap: 'anywhere' }}>
                 {p.label} <span style={{ fontSize: '1.4em', fontWeight: 900 }}>{p.value}</span>
               </span>
-              <span style={{ ...typography.caption, display: 'block', overflowWrap: 'anywhere' }}>{p.entry?.themes[0] ?? 'Description not yet available'}</span>
+              <span style={{ ...typography.caption, display: 'block', overflowWrap: 'anywhere' }}>
+                {p.tradition === 'INDIAN' ? 'Indian' : 'Pythagorean'} · {POSITION_BASIS[p.key]}
+              </span>
             </a>
           </li>
         ))}
@@ -162,7 +164,7 @@ function MeaningCard({ entryPosition }: { entryPosition: ReadingPosition }) {
           {p.label} <span style={{ fontSize: '1.5em', fontWeight: 900 }}>{p.value}</span>
         </h3>
         {e?.planetLabel && <p data-planet-label style={{ ...typography.meta, color: theme.colors.traditional }}>{e.planetLabel}</p>}
-        {e ? <EntryBody entry={e} /> : <Unavailable />}
+        {e ? <EntryBody entry={e} /> : <Unavailable describable={p.describable} />}
       </div>
     </SurfaceCard>
   );
@@ -215,7 +217,7 @@ function PythagoreanGroupCard({ group }: { group: MeaningGroup }) {
             <EntryBody entry={e} hideSummary />
           </>
         ) : (
-          <Unavailable />
+          <Unavailable describable={first.describable} />
         )}
       </div>
     </SurfaceCard>
@@ -262,10 +264,16 @@ function EntryBody({ entry, hideSummary = false }: { entry: NonNullable<ReadingP
   );
 }
 
-function Unavailable() {
-  return (
+export const NOT_DESCRIBED_TEXT = 'Traditions don’t describe a total of 0, so there is no description for this number.';
+
+function Unavailable({ describable = true }: { describable?: boolean }) {
+  return describable ? (
     <p data-unavailable style={{ ...typography.meta, color: theme.colors.textSecondary }}>
       {UNAVAILABLE_TEXT}
+    </p>
+  ) : (
+    <p data-not-described style={{ ...typography.meta, color: theme.colors.textSecondary }}>
+      {NOT_DESCRIBED_TEXT}
     </p>
   );
 }

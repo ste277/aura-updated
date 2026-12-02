@@ -22,10 +22,39 @@ export type ReadingMethodId = (typeof READING_METHOD_IDS)[number];
 
 export type ReadingTradition = 'INDIAN' | 'MODERN_PYTHAGOREAN';
 
-/** A named person and date for an approval. Null = not given. Never inferred. */
+/** The tradition a reading method belongs to. Identity comes from the method, never from the entry. */
+export function traditionOfMethod(methodId: string): ReadingTradition | null {
+  if (!(READING_METHOD_IDS as readonly string[]).includes(methodId)) return null;
+  return methodId.startsWith('NUM_INDIAN_') ? 'INDIAN' : 'MODERN_PYTHAGOREAN';
+}
+
+/** Indian numerology planet table (owner decision D2: Rahu 4, Ketu 7; Indian methods only). */
+export const INDIAN_PLANET_TABLE: Readonly<Record<number, string>> = Object.freeze({
+  1: 'Sun',
+  2: 'Moon',
+  3: 'Jupiter',
+  4: 'Rahu',
+  5: 'Mercury',
+  6: 'Venus',
+  7: 'Ketu',
+  8: 'Saturn',
+  9: 'Mars',
+});
+
+/** Sources whose entries need an edition check AND a separate publication clearance. */
+export const CLEARANCE_REQUIRED_SOURCES: readonly string[] = ['NUM-SR-06'];
+
+/**
+ * An explicit approval decision for ONE entry. Null = not given. Never inferred.
+ * Strict schema (gates.ts validApproval): exactly these four keys, a real
+ * calendar date, a non-blank approver, decision APPROVED and an entryId equal
+ * to the entry's own id. Anything else fails closed.
+ */
 export interface ApprovalRecord {
   by: string;
   date: string;
+  entryId: string;
+  decision: 'APPROVED';
 }
 
 /**
@@ -68,5 +97,13 @@ export interface InterpretationEntry {
   contentRevision: string;
   /** True only for synthetic layout/test fixtures. Never publishable. */
   synthetic?: boolean;
+  /** Open editorial/source tasks recorded in the library. Any open task blocks publication. */
+  openTasks?: string[];
+  /**
+   * Disagreements between the library record and its identity (tradition,
+   * number, numberType, value type), found by the mapper. Never corrected
+   * silently: any issue blocks publication.
+   */
+  libraryIssues?: string[];
   gates: InterpretationGates;
 }

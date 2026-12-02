@@ -12,7 +12,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { fromLibraryEntry, type LibraryEntry } from '../src/interpretations/library';
+import { fromLibraryEntry, LIBRARY_SCHEMA_VERSION, type LibraryEntry } from '../src/interpretations/library';
 import { publicationFailures } from '../src/interpretations/gates';
 import type { InterpretationEntry } from '../src/interpretations/types';
 
@@ -23,7 +23,10 @@ export interface GenerationResult {
   revision: string;
 }
 
-export function selectPublishable(library: { entries: LibraryEntry[]; revisionR9?: string }, revision: string): GenerationResult {
+export function selectPublishable(library: { entries: LibraryEntry[]; schemaVersion?: string }, revision: string): GenerationResult {
+  if (library.schemaVersion !== LIBRARY_SCHEMA_VERSION) {
+    throw new Error(`Unsupported library schema "${String(library.schemaVersion)}"; expected ${LIBRARY_SCHEMA_VERSION}.`);
+  }
   const publishable: InterpretationEntry[] = [];
   const rejected: { id: string; failures: string[] }[] = [];
   const skipped: string[] = [];
@@ -36,6 +39,14 @@ export function selectPublishable(library: { entries: LibraryEntry[]; revisionR9
     const failures = publicationFailures(e);
     if (failures.length) rejected.push({ id: e.id, failures });
     else publishable.push(e);
+  }
+  // Duplicates never override (53018 R1): two publishable entries for one key or id stop generation.
+  const seen = new Map<string, string>();
+  for (const e of publishable) {
+    for (const k of [`key:${e.methodId}:${e.value}`, `id:${e.id}`]) {
+      if (seen.has(k)) throw new Error(`Duplicate publishable interpretation (${k}): ${seen.get(k)} and ${e.id}. Resolve in the library before generating.`);
+      seen.set(k, e.id);
+    }
   }
   publishable.sort((a, b) => (a.methodId === b.methodId ? a.value - b.value : a.methodId < b.methodId ? -1 : 1));
   return { publishable, rejected, skipped, revision };
@@ -59,8 +70,19 @@ import type { InterpretationEntry } from './types';
 
 export const PUBLISHED_CONTENT_VERSION = '${version}' as const;
 
-export const PUBLISHED_INTERPRETATIONS: readonly InterpretationEntry[] = ${r.publishable.length ? JSON.stringify(r.publishable, null, 2) : '[]'};
+export const PUBLISHED_INTERPRETATIONS: readonly InterpretationEntry[] = ${r.publishable.length ? JSON.stringify(r.publishable.map(redactApprovers), null, 2) : '[]'};
 `;
+}
+
+/**
+ * Approver names stay in the library (the record of who approved what); the
+ * client bundle carries only an opaque reference. The runtime gate still sees
+ * a complete, well-formed approval for the entry.
+ */
+export const REDACTED_APPROVER = 'APPROVER_RECORDED_IN_LIBRARY';
+function redactApprovers(e: InterpretationEntry): InterpretationEntry {
+  const r = (a: InterpretationEntry['gates']['editorialApproval']) => (a ? { ...a, by: REDACTED_APPROVER } : a);
+  return { ...e, gates: { ...e.gates, editorialApproval: r(e.gates.editorialApproval), licensingApproval: r(e.gates.licensingApproval) } };
 }
 
 if (require.main === module) {
@@ -75,7 +97,7 @@ if (require.main === module) {
   const out = outIdx >= 0 ? args[outIdx + 1] : path.join(__dirname, '../src/interpretations/published.ts');
   const date = dateIdx >= 0 ? args[dateIdx + 1] : new Date().toISOString().slice(0, 10);
   const library = JSON.parse(fs.readFileSync(libPath, 'utf8'));
-  const revision = typeof library.revisionR9 === 'string' ? 'R9' : 'UNKNOWN';
+  const revision = typeof library.revisionR9 === 'string' ? 'R9' : 'UNKNOWN'; // schemaVersion is checked in selectPublishable
   const result = selectPublishable(library, revision);
   fs.writeFileSync(out, renderPublishedModule(result, path.basename(libPath), library.entries.length, date));
   console.log(`publishable ${result.publishable.length}, rejected ${result.rejected.length}, not reading entries ${result.skipped.length}`);
