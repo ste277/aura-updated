@@ -29,6 +29,8 @@
  *   L12 R26 (shared dispatch invariant with AUTH #407): a post-write refresh or an activation load whose destination
  *       list stops being the active view while it waits at the dispatch point (the Web Locks check) is NEVER SENT; not a
  *       failure -- the list keeps its prior state, is out of date, and loads exactly once on the next visit
+ *   L13 (AUTH 40725 follow-up) a FAILED list whose refresh is refused at the dispatch point is never left on
+ *       "Loading...": nothing is sent, and the next visit loads it exactly once
  *   L9  StrictMode PeopleView mount (= AUTH L6 / L7): the replay abandons the first initial load -- it never cascades
  *       (one dependent load each) and, answering LAST, is never applied. R26 (39304 F1): stronger -- the abandoned load
  *       is canceled before dispatch, so exactly one GET /api/people is sent
@@ -482,6 +484,34 @@ async function l12(impl: Impl, kind: 'post-write' | 'stale-activation' | 'first-
   return out;
 }
 
+// ---------------------------------------------------------------- L13 (AUTH 40725 follow-up): a FAILED list refused at dispatch
+/** The Moments list FAILED (its refresh after a change answered 500, error + Try again shown); a later write's refresh onto
+ * it is refused at the dispatch point (the user left for Groups). Refused is not a result: the failed list must not be
+ * left half-cleared (error gone, still "failed") -- on the next visit it loads exactly once and is shown. */
+async function l13(impl: Impl) {
+  await fresh();
+  const { h, root } = await openPeople(impl);
+  await openMoment(root);
+  collectionMode = 'fail-500';
+  await click(btn(root, /^Change people$/)!); await pickArun(root, 'moment-person-option'); await click(btn(root, /^Save people$/)!); await settle();
+  let release: () => void = () => {};
+  holdWrite = new Promise<void>((r) => { release = r; });
+  await click(btn(root, /^Change people$/)!); await pickArun(root, 'moment-person-option'); await click(btn(root, /^Save people$/)!); await settle(2);
+  await click(btn(root, /^Back$/)!); await settle(); // onto the Moments list: its stale load answers 500
+  const failedShown = { error: alerts(root).length > 0, tryAgain: !!btn(root, /^Try again$/) };
+  collectionMode = 'ok';
+  onLockQuery = () => { tabEl(root, 'Groups').click(); }; // the user leaves Moments while the refresh waits
+  const i = log.length; release(); await settle();
+  const sentWhileWaiting = getsOf(log.slice(i), '/api/moments');
+  const j = log.length;
+  await tab(root, 'Moments'); await settle();
+  const text = root.textContent ?? '';
+  const out = { failedShown, sentWhileWaiting, onNextVisit: getsOf(log.slice(j), '/api/moments'), shown: /A moment/.test(text) && !/Loading…/.test(text), stuckLoading: /Loading…/.test(text) && !btn(root, /^Try again$/), unhandled: [...unhandled] };
+  onLockQuery = null;
+  await h.unmount().catch(() => undefined);
+  return out;
+}
+
 // ---------------------------------------------------------------- L3 StrictMode
 async function l3InPeople(impl: Impl, kind: 'groups' | 'moments') {
   await fresh();
@@ -584,6 +614,7 @@ async function main() {
     r.l11 = [await l11(I, 'moments', 'disabled', 'initial'), await l11(I, 'moments', 'plain', 'initial'), await l11(I, 'groups', 'disabled', 'initial'), await l11(I, 'groups', 'plain', 'initial'), await l11(I, 'groups', 'disabled', 'reconciliation'), await l11(I, 'moments', 'disabled', 'reconciliation')];
     r.l10 = name === 'CUR' ? [] : null;
     r.l12 = name === 'CUR' ? [await l12(I, 'post-write'), await l12(I, 'stale-activation'), await l12(I, 'first-activation')] : null;
+    r.l13 = name === 'CUR' ? await l13(I) : null;
     if (name === 'CUR') for (const k of ['groups-recovers', 'groups-retries-fail', 'moments-recovers', 'pending-tabs', 'empty', 'strict', 'unmount', 'switch'] as const) r.l10.push(await l10(I, k));
     for (const k of ['groups', 'moments'] as const) r.l3p.push(await l3InPeople(I, k));
     for (const k of ['groups', 'moments'] as const) for (const o of ['none', 'current', 'stale-to-b', 'stale-relogin'] as const) r.l3d.push(await l3Direct(I, k, o));
@@ -625,6 +656,10 @@ async function main() {
   // L12 (R26 dispatch invariant)
   console.log('L12 ' + JSON.stringify(CUR.l12));
   check('L12 closed (post-write refresh, stale activation, first activation): the destination list left while the load waited at the dispatch point -> GET /api/moments NEVER SENT, the chosen Groups tab stays; on the next visit exactly one GET /api/moments and the list is shown', CUR.l12.every((o: any) => o.sentWhileWaiting === 0 && o.leftTo === 'groups-tab' && o.onNextVisit === 1 && o.shown && o.unhandled.length === 0), CUR.l12);
+
+  // L13 (AUTH 40725 follow-up)
+  console.log('L13 ' + JSON.stringify(CUR.l13));
+  check('L13: a FAILED Moments list (error + Try again shown) whose refresh is refused at the dispatch point is never left on "Loading..." -- nothing sent while waiting; on the next visit exactly one GET /api/moments and the list is shown', CUR.l13.failedShown.error && CUR.l13.failedShown.tryAgain && CUR.l13.sentWhileWaiting === 0 && CUR.l13.onNextVisit === 1 && CUR.l13.shown && !CUR.l13.stuckLoading && CUR.l13.unhandled.length === 0, CUR.l13);
 
   // L11 (R26 F3)
   const [md, mp, gd, gp, rg, rm] = CUR.l11, [omd, omp, , ogp, org, orm] = OLD.l11;

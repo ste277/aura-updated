@@ -79,7 +79,7 @@ AUTH reported the same invariant for #407. In R26 (`34524c76`):
 **Defence in depth.** The dashboard rebuild on account change is still a safeguard, but it is no longer the only protection.
 
 **Inspected, not changed** (out of scope; listed for the final AUTH + Android audit):
-- the custom-city read (LOCATION-01 disposition);
+- the custom-city read (LOCATION-01 disposition; a mandatory combined-integration item, §5.5);
 - `/api/goals` in `MyPeopleRhythms`;
 - My People writes (person, occasion and rhythm) and the birth-profile and custom-city writes.
 
@@ -127,9 +127,10 @@ Logs: `probes-39303/*.on-98e2d459.log` and `probes-9323062d/` (the earlier `aa4b
 - G5: no async gap; checked at runtime and in source.
 - The funnels and `sessionRead` use the guard.
 
-**`rel04R25Lifecycle`: 47/47.**
+**`rel04R25Lifecycle`: 48/48.**
 - New L11 (F3): disabled against arbitrary 404, initial and reconciliation, with `e9d65bda` controls.
 - New L12 (§2.1): a refresh or activation load is not sent once the user has left the list during the lock wait.
+- New L13 (39306): a **failed** Moments list whose refresh is refused at the dispatch point is never left on "Loading…": nothing is sent, the next visit loads it once and shows it. This is **additional regression coverage for behaviour R26 already implements** (AUTH's 40725 follow-up rule); it passes on `9323062d` and is **not** a failing-before / fixed-after reproduction.
 - L9 is stronger: under StrictMode the abandoned first initial load is now canceled before dispatch, so exactly **one** GET `/api/people` is sent (`e9d65bda` sent two).
 
 ### 5.3 Regression
@@ -159,6 +160,10 @@ The 40718 and 40720 copies of AUTH's lifecycle test each fail **L7** ("StrictMod
 
 ### 5.5 Notes for combined integration (AUTH #407)
 
+**Refused list loads (AUTH 40725 follow-up).** The observable behaviour matches AUTH's rule (L13). One internal difference is recorded: after a refused refresh, R26 keeps a previously **failed** list's status as `failed` (its error already cleared when the load began) and marks it out of date, where #407 sets it to `unloaded`. It is not observable: the list is inactive and the out-of-date mark always loads it once on the next visit. No standalone correction (39306).
+
+**Custom-cities preload: mandatory combined-integration acceptance item (39306).** The My People edit form's `/api/cities/custom` preload is session-bound on #407 and is **not** duplicated in R26. Combined integration must verify: the originating account and session binding; view eligibility at dispatch; account switching and same-account re-login; Back and unmount; suppression of stale responses; and normal custom-city selection with birth-location persistence.
+
 **Dispatch rule.** AUTH 40724 reports the same dispatch gap on #407 and proposes this same rule. If #407 adopts it, its L7 needs the L9-style rewrite.
 
 **Unconfirmed-delete reconciliation.** Android keeps the agreed reconciliation (39298): a bound collection refresh while the detail is live. So the disabled-404 reconciliation case exists on Android; #407 does not read the collection there. This is a pre-existing difference, to be listed for combined integration.
@@ -184,4 +189,8 @@ Evidence: `docs/android/evidence/rel04-r26/local-*-9323062d/`.
 ### 6.2 Hosted CI
 
 - `c0900ede` (superseded): run 46713511998, 9/9 on attempt 1.
-- Final head: _filled in after the push._
+- `8731c859` (code `9323062d` + evidence), run 46739459830:
+  - attempt 1: 8/9. Day Constructor DB job 142972277573 failed one check in `test/myPeopleR3Db.test.ts` ("ENABLED: changing the selected city (Chennai -> London)", no request sent); the DISABLED variant passed. Recorded as **CI-DEBT-14 occurrence #4**; root cause unverified. The test passed in the local sweep and 5/5 local repeats (40/40). R26 does not touch the Add-form path.
+  - attempt 2 (39306: `gh run rerun 46739459830 --job 142972277573` only): job 143119558827 passed; run **9/9**.
+  - Logs and provenance of both attempts: `~/Desktop/Claude/AuraEvidence/REL-04-R26-CI-46739459830/`.
+- Final evidence head (this commit: L13 and this handover, no runtime change): see the PR #392 description for its run.
