@@ -260,32 +260,42 @@ async function main() {
   {
     const fs = require('fs');
     const tsc = require(require.resolve('typescript', { paths: [WEB] }));
+    // 39311 round 2 (independent): receivers unwrapped (as / ! / parentheses), top / parent / frames /
+    // document.defaultView are global, element access (x['fetch']), destructuring from a global, global
+    // XMLHttpRequest / EventSource / WebSocket members, and intrinsic-element / DOM form actions are all hits; each hit
+    // is identified by its OWN call / declaration node text (not its line) and every allowlist entry has an exact count.
     const detect = (file: string, text: string) => {
       const kind = /\.tsx$/.test(file) ? tsc.ScriptKind.TSX : /\.jsx?$|\.mjs$/.test(file) ? tsc.ScriptKind.JS : tsc.ScriptKind.TS;
       const sf = tsc.createSourceFile(file, text, tsc.ScriptTarget.Latest, true, kind);
-      const lines = text.split('\n');
       const out: Array<{ line: number; kind: string; text: string }> = [];
-      const GLOBALS = new Set(['window', 'globalThis', 'self']);
-      const add = (n: any, k: string) => { const { line } = sf.getLineAndCharacterOfPosition(n.getStart(sf)); out.push({ line: line + 1, kind: k, text: lines[line].trim() }); };
+      const GLOBALS = new Set(['window', 'globalThis', 'self', 'top', 'parent', 'frames']);
+      const NET = new Set(['fetch', 'XMLHttpRequest', 'EventSource', 'WebSocket']);
+      const unwrap = (e: any): any => { while (e && (tsc.isParenthesizedExpression(e) || tsc.isAsExpression(e) || tsc.isNonNullExpression(e) || tsc.isTypeAssertionExpression?.(e) || (tsc.isSatisfiesExpression && tsc.isSatisfiesExpression(e)))) e = e.expression; return e; };
+      const isGlobal = (e: any): boolean => { e = unwrap(e); return (tsc.isIdentifier(e) && GLOBALS.has(e.text)) || (tsc.isPropertyAccessExpression(e) && e.name.text === 'defaultView') || (tsc.isPropertyAccessExpression(e) && isGlobal(e.expression) && GLOBALS.has(e.name.text)); };
+      const ctx = (n: any) => { let c = n; while (c.parent && !tsc.isCallExpression(c) && !tsc.isNewExpression(c) && !tsc.isVariableDeclaration(c) && !tsc.isParameter(c) && !tsc.isJsxAttribute(c) && !tsc.isBinaryExpression(c) && !tsc.isExpressionStatement(c)) c = c.parent; return c.getText(sf).replace(/\s+/g, ' ').trim(); };
+      const add = (n: any, k: string) => { const { line } = sf.getLineAndCharacterOfPosition(n.getStart(sf)); out.push({ line: line + 1, kind: k, text: ctx(n) }); };
+      const apiStr = (e: any) => { e = unwrap(e); return e && (tsc.isStringLiteral(e) || tsc.isNoSubstitutionTemplateLiteral(e) || tsc.isTemplateExpression(e)) && /^['"`]\/api/.test(e.getText(sf)); };
       const visit = (n: any) => {
         if (tsc.isIdentifier(n)) {
           const t = n.text, p = n.parent;
-          if (t === 'fetch') {
+          if (NET.has(t)) {
             const isPropName = p && tsc.isPropertyAccessExpression(p) && p.name === n;
-            const ownName = p && (((tsc.isPropertyAssignment(p) || tsc.isPropertySignature(p) || tsc.isMethodDeclaration(p) || tsc.isParameter(p) || tsc.isBindingElement(p) || tsc.isVariableDeclaration(p) || tsc.isImportSpecifier(p)) && p.name === n) || (tsc.isBindingElement(p) && p.propertyName === n));
-            if (isPropName) { if (tsc.isIdentifier(p.expression) && GLOBALS.has(p.expression.text)) add(n, 'global-fetch'); }
-            else if (!ownName && !(p && tsc.isTypeQueryNode(p))) add(n, 'global-fetch');
-          } else if (t === 'XMLHttpRequest' || t === 'EventSource' || t === 'WebSocket') { if (!(p && tsc.isPropertyAccessExpression(p) && p.name === n)) add(n, t); }
-          else if (t === 'sendBeacon') add(n, 'sendBeacon');
+            const isBindingKey = p && tsc.isBindingElement(p) && (p.propertyName === n || (!p.propertyName && p.name === n));
+            const ownName = p && (tsc.isPropertyAssignment(p) || tsc.isPropertySignature(p) || tsc.isMethodDeclaration(p) || tsc.isParameter(p) || tsc.isVariableDeclaration(p) || tsc.isImportSpecifier(p)) && p.name === n;
+            if (isPropName) { if (isGlobal(p.expression)) add(n, 'global-' + t); }
+            else if (isBindingKey) { let d = p.parent; while (d && !tsc.isVariableDeclaration(d)) d = d.parent; if (d && d.initializer && isGlobal(d.initializer)) add(n, 'global-' + t); }
+            else if (!ownName && !(p && tsc.isTypeQueryNode(p)) && !(p && tsc.isTypeReferenceNode(p)) && !(p && tsc.isQualifiedName(p))) add(n, 'global-' + t);
+          } else if (t === 'sendBeacon' && !(p && (tsc.isPropertyAssignment(p) || tsc.isMethodDeclaration(p)) && p.name === n)) add(n, 'sendBeacon');
         }
-        if (tsc.isJsxAttribute(n) && n.name.getText(sf) === 'action' && n.initializer && /['"`{]\s*['"`]?\/api/.test(n.initializer.getText(sf))) add(n, 'form-action');
+        if (tsc.isElementAccessExpression(n) && n.argumentExpression && (tsc.isStringLiteral(n.argumentExpression) || tsc.isNoSubstitutionTemplateLiteral(n.argumentExpression)) && (NET.has(n.argumentExpression.text) || n.argumentExpression.text === 'sendBeacon')) add(n, 'element-' + n.argumentExpression.text);
+        if (tsc.isJsxAttribute(n) && /^(action|formAction)$/.test(n.name.getText(sf)) && n.initializer && /^[a-z]/.test(n.parent.parent.tagName.getText(sf))) { const ini = n.initializer; const lit = tsc.isStringLiteral(ini) ? ini : (tsc.isJsxExpression(ini) && ini.expression && (tsc.isStringLiteral(ini.expression) || tsc.isNoSubstitutionTemplateLiteral(ini.expression)) ? ini.expression : null); if (!lit || /^\/api/.test(lit.text)) add(n, 'form-action'); }
+        if (tsc.isBinaryExpression(n) && n.operatorToken.kind === tsc.SyntaxKind.EqualsToken && tsc.isPropertyAccessExpression(n.left) && /^(action|formAction)$/.test(n.left.name.text) && apiStr(n.right)) add(n, 'form-action');
+        if (tsc.isCallExpression(n) && tsc.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'setAttribute' && n.arguments.length === 2 && /^['"](action|formaction)['"]$/i.test(n.arguments[0].getText(sf)) && apiStr(n.arguments[1])) add(n, 'form-action');
         if ((tsc.isStringLiteral(n) || tsc.isNoSubstitutionTemplateLiteral(n)) && /action\s*=\s*["']\/api/i.test(n.text)) add(n, 'form-action');
         tsc.forEachChild(n, visit);
       };
-      visit(sf);
-      return out;
+      visit(sf); return out;
     };
-    // negative controls: the independent verifier's 16 shapes (+ a call split over lines) MUST all be caught
     const corpus: Array<[string, string]> = [
       ['raw global fetch', "fetch('/api/people', { method: 'POST' })"],
       ['template URL', 'fetch(`/api/groups/${id}`, { method: "DELETE" })'],
@@ -303,34 +313,59 @@ async function main() {
       ['EventSource', "new EventSource('/api/aura-updates')"],
       ['form post (JSX)', 'const F = () => <form action="/api/people" method="post" />;'],
       ['"//" inside a string earlier on the line', "const site = 'https://aura.example'; fetch('/api/people', { method: 'POST' })"],
+      ['(window as any).fetch', "(window as any).fetch('/api/people')"],
+      ['(globalThis as any).fetch', "(globalThis as any).fetch('/api/people')"],
+      ["window['fetch']", "window['fetch']('/api/people')"],
+      ['destructured from window', "const { fetch: send } = window; send('/api/people')"],
+      ['top.fetch', "top.fetch('/api/people')"],
+      ['document.defaultView.fetch', "document.defaultView.fetch('/api/people')"],
+      ['new window.XMLHttpRequest', "new window.XMLHttpRequest()"],
+      ['new window.EventSource', "new window.EventSource('/api/aura-updates')"],
+      ["navigator['sendBeacon']", "navigator['sendBeacon']('/api/product-events', b)"],
+      ['JSX formAction', 'const F = () => <button formAction="/api/people" />;'],
+      ['DOM form action', "f.action = '/api/people'; f.submit();"],
+      ['JSX action={expr}', 'const F = () => <form action={URL} />;'],
+      ['setAttribute action', "f.setAttribute('action', '/api/people')"],
     ];
     const missed = corpus.filter(([, code]) => detect('corpus.tsx', code).length === 0).map(([k]) => k);
-    check('C11 negative controls: the guard catches every planted unstated request shape (16 shapes incl. window/globalThis/self, alias, bind, ?.(), Reflect.apply, multi-line, XHR, sendBeacon, EventSource, JSX form, "//" in a string)', missed.length === 0, missed);
-    const benign = ["const r = await viewFetch.fetch('/api/people');", "function f(fetchImpl: typeof fetch) { return fetchImpl('/x'); }", "const o = { fetch: apiFetch }; o.fetch('/api/x');", "const { fetch: f } = op;"];
-    check('C11 the guard does not flag the bound request layer (operation / view fetch, injected fetch parameters, typeof fetch)', benign.every((c) => detect('benign.tsx', c).length === 0), benign.map((c) => detect('benign.tsx', c)));
-    const ALLOWED: Array<{ file: string; kind: string; re: RegExp; why: string }> = [
-      { file: 'app/moment/[token]/AuraMomentClient.tsx', kind: 'global-fetch', re: /fetch\(`\/api\/aura-moments\//, why: 'public Moment link (exempt route)' },
-      { file: 'app/find/GuestFindClient.tsx', kind: 'global-fetch', re: /fetch\(`\/api\/guest\/|fetch\('\/api\/guest\/|\(i, n\) => fetch\(i, \{ \.\.\.n, signal \}\)/, why: 'guest routes (exempt); sign-in code request (auth, exempt)' },
-      { file: 'app/page.tsx', kind: 'global-fetch', re: /\(input, init\) => fetch\(input, init\)\);$|fetch: \(url, init\) => fetch\(url, init\)/, why: 'session bootstrap (auth, exempt); performSignOut states its account itself (C10, R5)' },
-      { file: 'lib/accountSession.ts', kind: 'global-fetch', re: /fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/, why: 'the designated session check (/api/auth/session, exempt)' },
-      { file: 'lib/signInCode.ts', kind: 'global-fetch', re: /^fetchImpl: typeof fetch = fetch$|fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/, why: 'sign-in code request / verification (auth, exempt)' },
-      { file: 'lib/apiTransport.ts', kind: 'global-fetch', re: /\(input, init\) => globalThis\.fetch\(input, init\)/, why: 'the ONE request layer itself (it states the account) and its session check' },
-      { file: 'lib/trackEvent.ts', kind: 'global-fetch', re: /fetch\('\/api\/product-events'/, why: 'telemetry ("optional" route): states the verified account when there is one (39310)' },
-      { file: 'lib/email.ts', kind: 'global-fetch', re: /fetch\(url, \{|fetch\('https:\/\/api\.resend\.com/, why: 'server-side email provider (external URL)' },
-      { file: 'lib/geocoding.ts', kind: 'global-fetch', re: /fetch\(url\.toString\(\)/, why: 'server-side geocoding provider (external URL)' },
-      { file: 'public/sw.js', kind: 'global-fetch', re: /fetch\(request\)|fetch\(event\.request\)/, why: 'service worker pass-through of the PAGE\'s own request (already stated by the page\'s transport)' },
-      { file: 'public/sw.js', kind: 'global-fetch', re: /fetch\('\/api\/reminders\/seen'|fetch\('\/api\/product-events'/, why: 'notification click: "optional" routes by policy (reminders/seen verifies the reminder belongs to the session user); see independent note N5' },
+    check(`C11 negative controls: the guard catches every planted unstated request shape (${corpus.length} shapes from both independent rounds)`, missed.length === 0, missed);
+    const benign = ["const r = await viewFetch.fetch('/api/people');", "function f(fetchImpl: typeof fetch) { return fetchImpl('/x'); }", "const o = { fetch: apiFetch }; o.fetch('/api/x');", "const { fetch: f } = op;", "const E = () => <EmptyState action={<Button onClick={go}>Go</Button>} />;", "// fetch('/api/people')", "const s = \"fetch('/api/people')\";"];
+    check('C11 the guard does not flag the bound request layer, custom-component action props, comments or strings', benign.every((c) => detect('benign.tsx', c).length === 0), benign.map((c) => detect('benign.tsx', c)));
+    // Each entry: the hit's own node text must match `re`, and exactly `count` hits in `file` match it.
+    const ALLOWED: Array<{ file: string; kind: string; re: RegExp; count: number; why: string }> = [
+      { file: 'app/moment/[token]/AuraMomentClient.tsx', kind: 'global-fetch', re: /^fetch\(`\/api\/aura-moments\/\$\{token\}\/response`, \{/, count: 1, why: 'public Moment link (exempt route)' },
+      { file: 'app/find/GuestFindClient.tsx', kind: 'global-fetch', re: /^fetch\((`\/api\/guest\/state\?token=|'\/api\/guest\/timing-search'|'\/api\/guest\/state')/, count: 3, why: 'guest routes (exempt)' },
+      { file: 'app/find/GuestFindClient.tsx', kind: 'global-fetch', re: /^fetch\(i, \{ \.\.\.n, signal \}\)$/, count: 1, why: 'sign-in code request (auth, exempt)' },
+      { file: 'app/page.tsx', kind: 'global-fetch', re: /^fetch\(input, init\)$/, count: 1, why: 'session bootstrap (/api/auth/session, exempt)' },
+      { file: 'app/page.tsx', kind: 'global-fetch', re: /^fetch\(url, init\)$/, count: 1, why: 'performSignOut transport: it states its account itself (C10, R5)' },
+      { file: 'lib/accountSession.ts', kind: 'global-fetch', re: /^fetch\(i, n\)$/, count: 1, why: 'the designated session check (/api/auth/session, exempt)' },
+      { file: 'lib/signInCode.ts', kind: 'global-fetch', re: /^fetchImpl: typeof fetch = fetch$|^fetch\(i, n\)$/, count: 2, why: 'sign-in code request / verification (auth, exempt)' },
+      { file: 'lib/apiTransport.ts', kind: 'global-fetch', re: /^globalThis\.fetch\(input, init\)$/, count: 2, why: 'the ONE request layer itself (it states the account) and its session check' },
+      { file: 'lib/trackEvent.ts', kind: 'global-fetch', re: /^fetch\('\/api\/product-events', \{ method: 'POST', headers,/, count: 1, why: 'telemetry ("optional" route): states the verified account when there is one (39310)' },
+      { file: 'lib/email.ts', kind: 'global-fetch', re: /^fetch\(url, \{|^fetch\('https:\/\/api\.resend\.com\/emails'/, count: 2, why: 'server-side email provider (external URL)' },
+      { file: 'lib/geocoding.ts', kind: 'global-fetch', re: /^fetch\(url\.toString\(\), /, count: 1, why: 'server-side geocoding provider (external URL)' },
+      { file: 'public/sw.js', kind: 'global-fetch', re: /^fetch\((request|event\.request)\)$/, count: 4, why: 'service worker pass-through of the PAGE\'s own request (already stated by the page\'s transport)' },
+      { file: 'public/sw.js', kind: 'global-fetch', re: /^fetch\('\/api\/(reminders\/seen|product-events)', \{/, count: 2, why: 'notification click: "optional" routes by policy (reminders/seen verifies the reminder belongs to the session user); independent note N5' },
     ];
     const files: string[] = [];
     const walk = (d: string) => { if (!fs.existsSync(d)) return; for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { if (!((d === path.join(WEB, 'app') || d === path.join(WEB, 'pages')) && e.name === 'api')) walk(f); } else if (/\.(ts|tsx|js|jsx|mjs)$/.test(e.name) && !/\.d\.ts$/.test(e.name)) files.push(f); } };
     ['app', 'components', 'lib', 'public', 'pages'].forEach((r) => walk(path.join(WEB, r)));
     const unknown: string[] = [];
+    const used = new Map<number, number>();
     let hits = 0;
     for (const f of files) {
       const rel = path.relative(WEB, f).split(path.sep).join('/');
-      for (const h of detect(rel, fs.readFileSync(f, 'utf8'))) { hits++; if (!ALLOWED.some((a) => a.file === rel && a.kind === h.kind && a.re.test(h.text))) unknown.push(`${rel}:${h.line} [${h.kind}] ${h.text.slice(0, 120)}`); }
+      for (const h of detect(rel, fs.readFileSync(f, 'utf8'))) {
+        hits++;
+        const k = ALLOWED.findIndex((a) => a.file === rel && a.kind === h.kind && a.re.test(h.text));
+        if (k < 0) unknown.push(`${rel}:${h.line} [${h.kind}] ${h.text.slice(0, 120)}`); else used.set(k, (used.get(k) ?? 0) + 1);
+      }
     }
-    check(`C11 every raw request site in the web app's browser/library code (${files.length} files incl. public/; ${hits} sites) is an allowlisted exempt, external, transport-internal or self-stating site -- account-scoped requests go through the ONE request layer`, unknown.length === 0 && files.some((f) => f.endsWith(path.join('public', 'sw.js'))), unknown);
+    const countMismatch = ALLOWED.map((a, k) => ({ file: a.file, re: String(a.re), expected: a.count, found: used.get(k) ?? 0 })).filter((x) => x.expected !== x.found);
+    check(`C11 every raw request site in the web app's browser/library code (${files.length} files incl. public/; ${hits} sites) is an allowlisted exempt, external, transport-internal or self-stating site, matched by its own node text with an exact count -- account-scoped requests go through the ONE request layer`, unknown.length === 0 && countMismatch.length === 0 && files.some((f) => f.endsWith(path.join('public', 'sw.js'))), { unknown, countMismatch });
+    // the line-level hole (independent R4): a second, unstated call beside an allowlisted one is NOT covered by it
+    const r4 = detect('app/page.tsx', "const boot = await fetchSessionBootstrap((input, init) => fetch(input, init)); fetch('/api/people', { method: 'POST' });");
+    check('C11 negative control (R4): an unstated call placed on the same line as an allowlisted call is still a hit outside the allowlist', r4.some((h) => !ALLOWED.some((a) => a.file === 'app/page.tsx' && a.re.test(h.text))));
     const hookRefs = files.filter((f) => /useHabitLogs/.test(fs.readFileSync(f, 'utf8')));
     check('C11 the removed raw-fetch hook (app/hooks/useHabitLogs.ts) stays removed and unreferenced', hookRefs.length === 0 && !fs.existsSync(path.join(WEB, 'app', 'hooks', 'useHabitLogs.ts')), hookRefs);
     // trackEvent states the verified account

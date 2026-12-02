@@ -128,18 +128,37 @@ for (const impl of [STRETCH, CONTAINER]) {
   const P4I2 = 'e6c27ccd7207105e373216c2d60c3943b0853df4';
   const P4I2_PARENT = 'aab56029bb6804ff36c837f3b06ce076dc4d9bbf';
   const PALM_RUNTIME = ['apps/web/components/palm-scan/PalmImageInput.tsx', 'apps/web/lib/palm-analysis/tracingGeometry.ts', 'apps/web/lib/palm-analysis/index.ts'];
-  const AUTHORISED_PALM_PACKAGES = ['react'];
+  // 39311 round 2 (independent): D7b scans the WHOLE Palm runtime closure (every module reachable by relative import from
+  // the roots above), not only the roots. @mediapipe/tasks-vision is the closure's one other, already-declared package.
+  const AUTHORISED_PALM_PACKAGES = ['react', 'react-dom', '@mediapipe/tasks-vision']; // react-dom: via the shared components/ui.tsx
   const changeAddsNoDependency = (before: { root: string | null; web: string | null }, after: { root: string | null; web: string | null }) =>
     deps(before.root) === deps(after.root) && deps(before.web) === deps(after.web);
   const barePackages = (src: string) => [...strip(src).matchAll(/(?:from\s+|require\(\s*|import\(\s*)['"]([^'".][^'"]*)['"]/g)].map((m) => m[1].startsWith('@') ? m[1].split('/').slice(0, 2).join('/') : m[1].split('/')[0]);
   const onlyAuthorised = (srcs: string[]) => srcs.flatMap(barePackages).every((pkg) => AUTHORISED_PALM_PACKAGES.includes(pkg));
+  const relSpecs = (src: string) => [...strip(src).matchAll(/(?:from\s+|require\(\s*|import\(\s*)['"](\.{1,2}\/[^'"]*)['"]/g)].map((m) => m[1]);
+  const resolveRel = (fromFile: string, spec: string): string | null => {
+    const base = path.join(path.dirname(fromFile), spec);
+    for (const c of [base, base + '.ts', base + '.tsx', base + '.js', path.join(base, 'index.ts'), path.join(base, 'index.tsx')]) if (fs.existsSync(path.join(ROOT, c)) && fs.statSync(path.join(ROOT, c)).isFile()) return c;
+    return null;
+  };
+  const closure = (roots: string[], readFile: (f: string) => string = read) => {
+    const seen = new Set<string>(); const queue = [...roots];
+    while (queue.length) { const f = queue.shift()!; if (seen.has(f)) continue; seen.add(f); for (const sp of relSpecs(readFile(f))) { const r = resolveRel(f, sp); if (r && !seen.has(r)) queue.push(r); } }
+    return [...seen];
+  };
+  const PALM_CLOSURE = closure(PALM_RUNTIME);
   const histOk = show(P4I2, 'package.json') !== null && show(P4I2_PARENT, 'package.json') !== null;
   check('D7a. the P4-I2 Palmistry change (#403 e6c27ccd) added no dependency: its root and apps/web package.json equal its parent aab56029', !histOk || changeAddsNoDependency({ root: show(P4I2_PARENT, 'package.json'), web: show(P4I2_PARENT, 'apps/web/package.json') }, { root: show(P4I2, 'package.json'), web: show(P4I2, 'apps/web/package.json') }), histOk ? undefined : 'P4-I2 commits unavailable (shallow clone): skipped');
-  check(`D7b. the P4-I2 Palmistry runtime modules import only authorised packages (${AUTHORISED_PALM_PACKAGES.join(', ')})`, onlyAuthorised(PALM_RUNTIME.map(read)), PALM_RUNTIME.flatMap((f) => barePackages(read(f))));
+  const declared = (() => { const w = JSON.parse(read('apps/web/package.json')); return { ...(w.dependencies ?? {}), ...(w.devDependencies ?? {}) }; })();
+  check(`D7b. every module of the Palm runtime closure (${PALM_CLOSURE.length} modules from ${PALM_RUNTIME.length} roots) imports only authorised packages (${AUTHORISED_PALM_PACKAGES.join(', ')}), each declared in apps/web/package.json`, PALM_CLOSURE.length > PALM_RUNTIME.length && onlyAuthorised(PALM_CLOSURE.map(read)) && AUTHORISED_PALM_PACKAGES.every((p) => p in declared), PALM_CLOSURE.flatMap((f) => barePackages(read(f)).map((p) => `${f}: ${p}`)));
   // negative controls: the corrected guard still rejects an unauthorised Palmistry dependency addition
   const rootNow = read('package.json'), webNow = read('apps/web/package.json');
   const withDep = (t: string, name: string) => { const j = JSON.parse(t); j.dependencies = { ...(j.dependencies ?? {}), [name]: '1.0.0' }; return JSON.stringify(j); };
   check('D7 negative control (a): a Palmistry change that adds a package.json dependency is rejected by D7a', !changeAddsNoDependency({ root: rootNow, web: webNow }, { root: rootNow, web: withDep(webNow, 'palm-line-detector') }));
+  // independent E3: an unauthorised import in a NON-root module of the closure (reached through palm-analysis/index.ts)
+  const deep = PALM_CLOSURE.find((f) => !PALM_RUNTIME.includes(f))!;
+  const planted = (f: string) => (f === deep ? read(f) + "\nimport detect from 'palm-line-detector';\n" : read(f));
+  check(`D7 negative control (c): an unauthorised import planted in a non-root closure module (${deep}) is rejected by D7b`, !!deep && !onlyAuthorised(closure(PALM_RUNTIME, planted).map(planted)));
   check('D7 negative control (b): Palmistry runtime code importing an unauthorised package is rejected by D7b (import, require and dynamic import; scoped packages)', ["import detect from 'palm-line-detector';", "const x = require('palm-line-detector');", "const m = await import('@vendor/palm-ml/model');"].every((line) => !onlyAuthorised([read(PALM_RUNTIME[0]) + '\n' + line])) && onlyAuthorised([read(PALM_RUNTIME[0]) + "\nimport { useState } from 'react';\nimport x from './local';"]));
   const ci = read('.github/workflows/ci.yml');
   check('D8. CI runs the three P4-I2 suites in the G5 job', ['test/palm04I2TracingGeometry.test.ts', 'test/palm04I2TracingUiJsdom.test.ts', 'test/palm04I2TracingBrowser.test.ts'].every((t) => ci.includes(t)));

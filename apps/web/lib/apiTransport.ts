@@ -160,6 +160,11 @@ function stampAccount(store: SessionStore, input: RequestInfo | URL, init: Reque
 export function createTransport(store: SessionStore, fetchImpl: FetchImpl, hooks: TransportHooks = {}): Transport {
   const dispatch: Transport['dispatch'] = (input, init, onOutcome, originGeneration, eligible) => {
     const generation = originGeneration ?? store.generation;
+    // 39311 (independent finding, MyGroupsBinding D): a request dispatched while this tab's account is UNKNOWN (after an
+    // invalidation) may wait for the designated session check -- but it is sent only if that check verifies the SAME
+    // account the tab last knew. A different account (A -> unknown -> B) is a transition: never sent under B.
+    const knownAtDispatch = typeof store.account === 'string' ? store.account : null;
+    const priorAtDispatch = store.lastKnownAccount;
     let done = false;
     const finish = (o: ApiOutcome) => {
       if (done) return;
@@ -213,6 +218,10 @@ export function createTransport(store: SessionStore, fetchImpl: FetchImpl, hooks
         }
         waiting = true;
         return false;
+      }
+      if (knownAtDispatch === null && priorAtDispatch !== null && store.account !== priorAtDispatch) {
+        finish({ kind: 'not_dispatched', generation, reason: 'transition' });
+        return true;
       }
       let pending: Promise<Response>;
       try {

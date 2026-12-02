@@ -43,11 +43,12 @@ const A = 'mg-bind-account-a';
 const writes: Array<{ method: string; url: string; account: string | null }> = [];
 let hold: Promise<void> | null = null;
 let sessionFails = false;
+let sessionAs: string | null = null; // 39311 D3: the session check answers a DIFFERENT account
 const order: string[] = [];
 (global as any).fetch = async (url: string, init: any = {}) => {
   const method = String(init.method ?? 'GET').toUpperCase();
   order.push(`${method} ${url}`);
-  if (url === '/api/auth/session') return sessionFails ? new Response('x', { status: 503 }) : new Response(JSON.stringify({ user: { id: A, email: 'a@example.invalid' } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  if (url === '/api/auth/session') return sessionFails ? new Response('x', { status: 503 }) : new Response(JSON.stringify({ user: { id: sessionAs ?? A, email: 'a@example.invalid' } }), { status: 200, headers: { 'content-type': 'application/json' } });
   const h = new Headers(init.headers ?? {});
   if (method !== 'GET') writes.push({ method, url, account: h.get('X-Aura-Expected-Account') });
   if (hold) await hold;
@@ -109,7 +110,16 @@ async function scenario(impl: any) {
   const d2 = { sent: writes.length, saved: f.saved(), alert: alerts(f.root) };
   await f.h.unmount();
   sessionFails = false;
-  return { h, c, d, d2 };
+  // D3 (39311, independent finding): A was verified, the tab's account becomes UNKNOWN (another tab announced a change)
+  // and the designated check then verifies a DIFFERENT account B -- the write started while unknown is never sent as B.
+  acct.invalidateAccount();
+  writes.length = 0; sessionAs = 'mg-bind-account-b';
+  f = await form(impl);
+  await submit(f.root.querySelector('form')!); await settle();
+  const d3 = { sent: writes.length, saved: f.saved(), alert: alerts(f.root), accounts: writes.map((w: any) => w.account) };
+  await f.h.unmount();
+  sessionAs = null; acct.invalidateAccount();
+  return { h, c, d, d2, d3 };
 }
 
 async function main() {
@@ -121,6 +131,7 @@ async function main() {
     check(`C ${label}: stale completion -- the account changed while the write was in flight -> NO result (no onSaved, no error shown)`, cur.c.sent === 1 && cur.c.saved === 0 && cur.c.alert.trim() === '');
     check(`D ${label}: stale dispatch (39310 unified transport) -- after an invalidation the write waits for the designated session check and is sent once, stating the VERIFIED account (never the old binding)`, cur.d.sent === 1 && cur.d.checkedFirst && cur.d.account === A && cur.d.saved === 1, cur.d);
     check(`D2 ${label}: when that session check cannot verify the session, the write is NOT sent and nothing is saved`, cur.d2.sent === 0 && cur.d2.saved === 0, cur.d2);
+    check(`D3 ${label}: when that session check verifies a DIFFERENT account (A -> unknown -> B), the write is NOT sent (never under B) and nothing is saved`, cur.d3.sent === 0 && cur.d3.saved === 0, cur.d3);
     check(`N ${label} negative control (unchanged component): the write is sent WITHOUT the originating account; a stale completion is reported as a result; it dispatches with no verified account`, old.h.sent[0]?.account === null && (old.c.saved > 0 || old.c.alert.trim() !== '') && old.d.sent > 0);
     const src = fs.readFileSync(path.join(WEB, 'components', file), 'utf8');
     const calls = [...src.matchAll(new RegExp(helper + "<?[^(]*\\((?:apiFetch,\\s*)?'(POST|PATCH|PUT|DELETE)'[^;]*;", 'g'))].map((m) => m[0]);

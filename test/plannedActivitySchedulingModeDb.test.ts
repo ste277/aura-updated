@@ -36,7 +36,8 @@ const minute = (ms: number) => Math.floor(ms / MIN) * MIN;
 // 2027-05 construction days would have met now + 90 d from ~2027-02). Self-checked below for ten years of run times.
 const FAR_YEAR = new Date().getUTCFullYear() + 3;
 const farDay = (month: number, dayOfMonth: number) => new Date(Date.UTC(FAR_YEAR, month - 1, dayOfMonth)).toISOString().slice(0, 10);
-const MAX_RELATIVE_REACH = 273 * DAY + 12 * HOUR; // the furthest relative fixture (Cancel at now + 272 d + n * 4 h) plus its hour
+const MAX_RELATIVE_REACH = 300 * DAY; // 39311 round 2: a generous bound (the shared counter n pushes Cancel to ~277 d); the furthest row is ASSERTED below to stay inside it
+const RUN_START = Date.now();
 const fakeReq = (cookie: string | undefined, body: unknown): any => ({ cookies: { get: (n: string) => (cookie !== undefined && n === TEST_SESSION_COOKIE ? { value: cookie } : undefined) }, json: async () => body, headers: boundHeaders(cookie) });
 async function sql(t: string, p: unknown[] = []): Promise<any[]> {
   const c = await beginTransaction();
@@ -192,6 +193,13 @@ async function main() {
     const first = (await persistAcceptedConstructedDay(U.id, replayReq, new Date(REPLAY_DAY + 'T08:00:00Z'))) as any;
     const second = (await persistAcceptedConstructedDay(U.id, { ...replayReq, proposedItems: [{ ...replayReq.proposedItems[0], placementSource: 'FIXED_CONSTRAINT' }] }, new Date(REPLAY_DAY + 'T08:00:00Z'))) as any;
     check('34. replaying an acceptance (even claiming a different placementSource) returns the original plan and never rewrites its scheduling mode', first.status === 'SAVED' && second.status === 'ALREADY_ACCEPTED' && second.plans[0].id === first.plans[0].id && (await row(first.plans[0].id)).schedulingMode === 'FLEXIBLE');
+    {
+      // 39311 round 2 (independent nit): the self-check's bound must cover the furthest RELATIVE fixture this run created.
+      const fixed0 = Date.UTC(FAR_YEAR, 4, 1);
+      const rows = await sql(`SELECT max("plannedEndAt") AS m FROM "PlannedActivity" WHERE "userId" = $1 AND "plannedStartAt" < $2`, [U.id, new Date(fixed0)]);
+      const reach = rows[0]?.m ? new Date(rows[0].m).getTime() - RUN_START : 0;
+      check('39311. the furthest relative fixture of this run (' + (reach / DAY).toFixed(1) + ' days) lies inside the self-check bound (' + MAX_RELATIVE_REACH / DAY + ' days)', reach > 0 && reach < MAX_RELATIVE_REACH);
+    }
   } finally {
     await sql(`UPDATE "Capture" SET "plannedActivityId" = NULL WHERE "userId" = $1`, [U.id]).catch(() => {});
     await sql(`UPDATE "GoalActivity" SET "plannedActivityId" = NULL WHERE "userId" = $1`, [U.id]).catch(() => {});

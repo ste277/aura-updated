@@ -77,6 +77,8 @@ export class SessionStore {
   private _appliedVerifySeq = 0;
   private _account: string | null | undefined = undefined;
   private _ref: string | null = null;
+  // 39311: the last account verified in this tab -- kept across an invalidation (UNKNOWN), cleared by a confirmed sign-out.
+  private _lastKnownAccount: string | null = null;
   private _lifecycleBeforeSignOut: AuthLifecycle = 'unverified';
   private externalHold: () => boolean = () => false;
 
@@ -86,6 +88,10 @@ export class SessionStore {
   }
   get sessionRef(): string | null {
     return this._ref;
+  }
+  /** 39311: the account last verified in this tab, kept while the session is UNKNOWN (invalidated); null after a confirmed sign-out or before any verification. */
+  get lastKnownAccount(): string | null {
+    return this._lastKnownAccount;
   }
   /** 39309: cross-tab coordination may hold dispatch / delivery (another tab is signing in or out). */
   setExternalHold(hold: (() => boolean) | null): void {
@@ -190,6 +196,7 @@ export class SessionStore {
     if (outcome === 'signed_out') {
       const ended = this._lifecycle !== 'signed_out';
       this._account = null;
+      this._lastKnownAccount = null;
       this._ref = null;
       this.transition('signed_out', ended);
     } else if (outcome === 'resumed') this.transition(this._lifecycleBeforeSignOut, false);
@@ -208,6 +215,7 @@ export class SessionStore {
       if (knownAccount !== null && knownAccount !== identity.account) replaced = true;
       if (knownAccount === identity.account && this._ref && identity.ref && this._ref !== identity.ref) replaced = true;
       this._account = identity.account;
+      this._lastKnownAccount = identity.account;
       this._ref = identity.ref ?? (replaced ? null : this._ref);
     }
     this.transition('active', replaced, false, replaced);
@@ -217,6 +225,7 @@ export class SessionStore {
     if (this._signingOut) return;
     const ended = this._lifecycle !== 'signed_out';
     this._account = null;
+    this._lastKnownAccount = null;
     this._ref = null;
     this.transition('signed_out', ended);
   }
@@ -317,6 +326,7 @@ export function __resetSessionStoreForTests(): void {
   s._verifySeq = 0;
   s._appliedVerifySeq = 0;
   s._account = undefined;
+  s._lastKnownAccount = null;
   s._ref = null;
   s._lifecycleBeforeSignOut = 'unverified';
   s.controller = new AbortController();
