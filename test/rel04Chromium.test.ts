@@ -38,12 +38,26 @@ const EMAIL: Record<string, string> = { 'alicesynth@example.invalid': A, 'bobsyn
 // R24: accountBoundFetch imports the shared write-outcome contract (which imports peopleGroupRequest).
 const MODULES = ['serviceWorkerBridge', 'accountRoutePolicy', 'peopleGroupRequest', 'writeOutcomeContract', 'accountSession', 'pendingReplayReconciliation', 'offlineHabitQueue', 'habitLogSyncPolicy', 'activitySync', 'signOut', 'signInCode', 'accountBoundFetch'];
 const OLD = path.join(__dirname, 'fixtures', 'rel04-reviewed-head');
-function bundle(): string {
-  const defs = MODULES.map((n) => {
+// 39310 (root cause of the 39309 multi-tab failure): the converged client modules import the unified session store,
+// transport and session client, which this hand-kept list did not carry -- the bundle threw at its first __req and the
+// page never became ready. The list is now the TRANSITIVE CLOSURE of the runtime ('./x') requires of the modules
+// above, computed from the transpiled sources (type-only imports are elided by the compiler), so it cannot go stale.
+function moduleClosure(roots: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const visit = (n: string) => {
+    if (out.has(n)) return;
     const src = fs.readFileSync(path.join(WEB, 'lib', `${n}.ts`), 'utf8');
     const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-    return `__def(${JSON.stringify('./' + n)}, function (require, module, exports) {\n${js}\n});`;
-  }).join('\n');
+    out.set(n, js);
+    for (const m of js.matchAll(/require\("\.\/([A-Za-z0-9_]+)"\)/g)) visit(m[1]);
+    const foreign = [...js.matchAll(/require\("(\.\.\/[^"]+)"\)/g)].map((m) => m[1]);
+    if (foreign.length) throw new Error(`bundle: ${n} requires a module outside lib/ at runtime: ${foreign.join(', ')}`);
+  };
+  roots.forEach(visit);
+  return out;
+}
+function bundle(): string {
+  const defs = [...moduleClosure(MODULES)].map(([n, js]) => `__def(${JSON.stringify('./' + n)}, function (require, module, exports) {\n${js}\n});`).join('\n');
   const tsOld = (body: string, params: string) => ts.transpileModule(`async function __f(${params}) {\n${body}\n}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   const oldEnqueue = tsOld(fs.readFileSync(path.join(OLD, 'page.enqueue.txt'), 'utf8'), 'localStorage, payload, tempId');
   const oldReplay = tsOld(fs.readFileSync(path.join(OLD, 'page.syncOfflineLogs.txt'), 'utf8') + '\nreturn syncOfflineLogs();', 'localStorage, fetch, classifyHabitLogSyncOutcome, loadUserDataAndLogs, loadMyDay');
@@ -77,7 +91,10 @@ function compileFixture(file: string, fake: string, overrides: Record<string, un
 }
 const R2F = path.join(__dirname, 'fixtures', 'rel04-r2-head');
 const r2Expected = compileFixture(path.join(R2F, 'expectedAccount.ts.txt'), path.join(WEB, 'lib', 'expectedAccount.r2c.js'));
-const r2Logout = compileFixture(path.join(R2F, 'logout.route.ts.txt'), path.join(WEB, 'app', 'api', 'auth', 'logout', 'route.r2c.js'), { '../../../../lib/expectedAccount': r2Expected });
+// 39310: AUTH's cutover (481f22c0) removed SESSION_COOKIE_NAME from lib/auth; R2's logout cleared THE session cookie, so
+// the negative control is given the name of the cookie this test's sign-in actually sets (as_sid outside production) --
+// without it the fixture cleared a cookie named "undefined" and CH4a no longer reproduced the R2 defect.
+const r2Logout = compileFixture(path.join(R2F, 'logout.route.ts.txt'), path.join(WEB, 'app', 'api', 'auth', 'logout', 'route.r2c.js'), { '../../../../lib/expectedAccount': r2Expected, '../../../../lib/auth': { SESSION_COOKIE_NAME: 'as_sid' } });
 
 // ---------------------------------------------------------------- server
 type Gate = { path: string; phase: 'before' | 'after'; release: () => void; promise: Promise<void>; arrived: Promise<void>; mark: () => void };
