@@ -1518,6 +1518,12 @@ jobs:
       # LAST in this job: it rebuilds apps/web with the My People / My Groups presentation flags on.
       - name: Run REL-04 My Groups write-binding test (production build with My People + My Groups on, real Chromium, PostgreSQL; every write bound to its originating account, stale completion and dispatch refused)
         run: npx ts-node test/rel04MyGroupsBindingChromiumDb.test.ts
+      # 39310 combined acceptance on the flagged build above: custom-cities preload, LOCATION-01, My People lifecycle,
+      # unverified reachability, sign-out failure / lost-acknowledgement reconciliation (real v2 sessions).
+      - name: Run AUTH + Android combined acceptance test (production build with My People + My Groups on, real Chromium, PostgreSQL)
+        env:
+          REL04_MG_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04CombinedAcceptanceChromiumDb.test.ts
   web-build:
     name: Next.js production build
     runs-on: ubuntu-latest
