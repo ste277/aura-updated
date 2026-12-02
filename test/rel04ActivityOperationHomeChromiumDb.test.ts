@@ -22,6 +22,7 @@
  *   DATABASE_URL=postgresql://… npx ts-node test/rel04ActivityOperationHomeChromiumDb.test.ts
  */
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { v2BrowserCookie, v2CookieHeader, V2_PROD_COOKIE } from './rel04V2BrowserSession';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as net from 'net';
@@ -71,7 +72,7 @@ async function main() {
       const user = await prisma.user.create({ data: { email, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata', onboardingResolvedAt: new Date() } });
       users.push(user.id);
       const ctx = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'Asia/Kolkata' });
-      await ctx.addCookies([{ name: 'as_session', value: auth.createSessionToken(user.id, email), url: origin }]);
+      await ctx.addCookies([await v2BrowserCookie(user.id, origin)]);
       const rows = async () => (await pg.query('select id, "userId", "clientRequestId", "activityTitle", "logTimestamp", "durationMinutes", "logSource" from "HabitLog" where "userId" = $1 order by "logTimestamp", id', [user.id])).rows;
       const posts: Record<string, any[]> = { a: [], b: [] };
       const watch = (p: any, k: 'a' | 'b') => {
