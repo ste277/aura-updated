@@ -264,7 +264,6 @@ async function main() {
       { file: 'lib/trackEvent.ts', re: /fetch\('\/api\/product-events'/, why: 'telemetry ("optional" route): states the verified account when there is one (39310)' },
       { file: 'lib/email.ts', re: /fetch\(/, why: 'server-side email provider (external URL)' },
       { file: 'lib/geocoding.ts', re: /fetch\(url\.toString\(\)/, why: 'server-side geocoding provider (external URL)' },
-      { file: 'app/hooks/useHabitLogs.ts', re: /fetch\('\/api\/habit-logs'/, why: 'UNUSED hook (no importer; asserted below)' },
     ];
     const roots = ['app', 'components', 'lib'].map((d) => path.join(WEB, d));
     const files: string[] = [];
@@ -281,8 +280,9 @@ async function main() {
       });
     }
     check('C11 every raw global fetch in the web app\'s client/library code is an allowlisted exempt, external or self-stating call -- account-scoped requests go through the ONE request layer', unknown.length === 0, unknown);
-    const importers = files.filter((f) => /useHabitLogs/.test(fs.readFileSync(f, 'utf8')) && !f.endsWith(path.join('hooks', 'useHabitLogs.ts')));
-    check('C11 the unused raw-fetch hook (app/hooks/useHabitLogs.ts) stays unimported', importers.length === 0, importers);
+    // 39311: the unused raw-fetch hook was removed (no consumer remained); it must not come back.
+    const hookRefs = files.filter((f) => /useHabitLogs/.test(fs.readFileSync(f, 'utf8')));
+    check('C11 the removed raw-fetch hook (app/hooks/useHabitLogs.ts) stays removed and unreferenced', hookRefs.length === 0 && !fs.existsSync(path.join(WEB, 'app', 'hooks', 'useHabitLogs.ts')), hookRefs);
     // trackEvent states the verified account
     const sentTE: any[] = [];
     const prevFetch = (globalThis as any).fetch;

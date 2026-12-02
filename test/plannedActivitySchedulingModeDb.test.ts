@@ -30,6 +30,13 @@ function check(label: string, condition: boolean) {
 const TZ = 'Asia/Kolkata';
 const MIN = 60000; const HOUR = 3600000; const DAY = 86400000;
 const minute = (ms: number) => Math.floor(ms / MIN) * MIN;
+// 39311: every FIXED fixture date is derived from the run date and lies at least ~2.4 years ahead (June of the year after
+// next... + 1), beyond every RELATIVE fixture this test creates (now + at most ~273 days). Fixed calendar dates collided
+// with relative ones on particular run dates (39310: 2027-06-20 vs now + 200 d on 2026-12-02 ~09:00-10:30 UTC; the
+// 2027-05 construction days would have met now + 90 d from ~2027-02). Self-checked below for ten years of run times.
+const FAR_YEAR = new Date().getUTCFullYear() + 3;
+const farDay = (month: number, dayOfMonth: number) => new Date(Date.UTC(FAR_YEAR, month - 1, dayOfMonth)).toISOString().slice(0, 10);
+const MAX_RELATIVE_REACH = 273 * DAY + 12 * HOUR; // the furthest relative fixture (Cancel at now + 272 d + n * 4 h) plus its hour
 const fakeReq = (cookie: string | undefined, body: unknown): any => ({ cookies: { get: (n: string) => (cookie !== undefined && n === TEST_SESSION_COOKIE ? { value: cookie } : undefined) }, json: async () => body, headers: boundHeaders(cookie) });
 async function sql(t: string, p: unknown[] = []): Promise<any[]> {
   const c = await beginTransaction();
@@ -40,12 +47,20 @@ let reqN = 0;
 const request = (day: string, items: AcceptedProposedItem[]): AcceptConstructedDayRequest => ({ clientRequestId: `sched-mode-${Date.now()}-${reqN++}`, constructionWindow: { date: day, start: new Date(`${day}T09:00:00Z`), end: new Date(`${day}T17:00:00Z`), timezone: TZ, source: 'EXPLICIT_RANGE' }, proposedItems: items });
 
 async function main() {
+  {
+    // 39311 date-boundary self-check: for every hourly run time over the next ten years (incl. year ends and leap days),
+    // the earliest fixed fixture day starts after the furthest relative fixture ends.
+    const earliestFixed = (runMs: number) => Date.UTC(new Date(runMs).getUTCFullYear() + 3, 4, 1);
+    let worst = Infinity;
+    for (let t = Date.now(); t < Date.now() + 10 * 365 * DAY; t += HOUR) worst = Math.min(worst, earliestFixed(t) - (t + MAX_RELATIVE_REACH));
+    check('39311. fixed fixture days never meet a relative fixture for any run time in the next ten years (minimum clearance ' + Math.floor(worst / DAY) + ' days)', worst > 30 * DAY);
+  }
   const U = await upsertUserByEmail({ email: 'test-scheduling-mode@example.com', cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: TZ });
   await updateBirthProfile(U.id, { birthDate: '1990-06-15', birthTime: '08:30', birthCityName: 'Chennai', birthLatitude: 13.0827, birthLongitude: 80.2707, birthTimezone: TZ });
   const tok = await createTestSessionToken(U.id, U.email);
   const goalIds: string[] = [];
   let n = 0; let day = 0;
-  const nextDay = () => new Date(Date.UTC(2027, 4, 1 + day++)).toISOString().slice(0, 10);
+  const nextDay = () => new Date(Date.UTC(FAR_YEAR, 4, 1 + day++)).toISOString().slice(0, 10);
   const row = async (id: string) => (await sql(`SELECT * FROM "PlannedActivity" WHERE id = $1`, [id]))[0];
   const dest = () => new Date(minute(Date.now()) + 90 * DAY + n++ * 3 * HOUR);
   const accept = async (items: (d: string) => AcceptedProposedItem[], links: { cap?: [string, string]; goal?: [string, string] } = {}) => {
@@ -106,11 +121,10 @@ async function main() {
     check('4/49. createPlannedActivity with no mode stated persists NULL (the DB helper never grants FLEXIBLE by default)', helperPlan.schedulingMode === null);
     const garbage = await createPlannedActivity({ userId: U.id, title: `Helper garbage ${Date.now()}`, plannedStartAt: new Date(Date.now() + 211 * DAY), plannedEndAt: new Date(Date.now() + 211 * DAY + HOUR), durationMinutes: 60, windowType: 'NEUTRAL', schedulingMode: 'MOVABLE' as any });
     check('49. an unrecognised mode handed to the DB helper degrades to NULL (protected), never to FLEXIBLE and never a crash', garbage.schedulingMode === null);
-    // 39310: fixed dates kept clear of every RELATIVE fixture in this test (now + up to ~272 days). With 2027-06-20 the
-    // "legacy row" at now + 200 days (1 h) overlapped this item whenever the run fell on 2026-12-02 ~09:00-10:30 UTC
-    // (OVERLAPS_FRESH_BLOCKER), and the replay day 2027-07-01 met the helper row at now + 211 days the same way.
-    const trustWindow = { date: '2031-06-20', start: new Date('2031-06-20T09:00:00Z'), end: new Date('2031-06-20T17:00:00Z'), timezone: TZ, source: 'EXPLICIT_RANGE' as const };
-    const trustItem = { intentId: 'x1', title: 'Trust check', start: new Date('2031-06-20T10:00:00Z'), end: new Date('2031-06-20T10:30:00Z'), placementSource: 'FIXED_CONSTRAINT' as const };
+    // 39310/39311: fixed dates derived from FAR_YEAR (see top), clear of every relative fixture.
+    const TRUST_DAY = farDay(6, 20), REPLAY_DAY = farDay(7, 1);
+    const trustWindow = { date: TRUST_DAY, start: new Date(TRUST_DAY + 'T09:00:00Z'), end: new Date(TRUST_DAY + 'T17:00:00Z'), timezone: TZ, source: 'EXPLICIT_RANGE' as const };
+    const trustItem = { intentId: 'x1', title: 'Trust check', start: new Date(TRUST_DAY + 'T10:00:00Z'), end: new Date(TRUST_DAY + 'T10:30:00Z'), placementSource: 'FIXED_CONSTRAINT' as const };
     const trustBody = (over: Record<string, unknown> = {}) => JSON.parse(JSON.stringify({ clientRequestId: `trust-${Date.now()}-${n++}`, constructionWindow: trustWindow, proposedItems: [{ ...trustItem, acceptanceToken: signPreviewItem({ userId: U.id, window: trustWindow, item: trustItem }), ...over }], schedulingMode: 'FLEXIBLE' }));
     const wrongKind = await acceptRoute(fakeReq(tok, trustBody({ schedulingMode: 'FLEXIBLE' })));
     const wrongKindBody = await wrongKind.json();
@@ -173,10 +187,10 @@ async function main() {
     check('33. Move of a GoalActivity-linked FIXED plan: successor FIXED, the GoalActivity is repointed to B and still PLANNED', gaMoved.to.schedulingMode === 'FIXED' && gaRow.plannedActivityId === gaMoved.to.id && deriveGoalActivityState({ status: gaRow.status, plannedActivityId: gaRow.plannedActivityId, linkedPlanStatus: gaRow.linkedPlanStatus }) === 'PLANNED');
 
     // ---- idempotent acceptance replay never rewrites the mode (34) ----
-    const replayReq = request(nextDay(), [item('2031-07-01', 'rp', 'Replay item', 10, 'SELECTED_CANDIDATE')]);
-    replayReq.constructionWindow = { ...replayReq.constructionWindow, date: '2031-07-01', start: new Date('2031-07-01T09:00:00Z'), end: new Date('2031-07-01T17:00:00Z') };
-    const first = (await persistAcceptedConstructedDay(U.id, replayReq, new Date('2031-07-01T08:00:00Z'))) as any;
-    const second = (await persistAcceptedConstructedDay(U.id, { ...replayReq, proposedItems: [{ ...replayReq.proposedItems[0], placementSource: 'FIXED_CONSTRAINT' }] }, new Date('2031-07-01T08:00:00Z'))) as any;
+    const replayReq = request(nextDay(), [item(REPLAY_DAY, 'rp', 'Replay item', 10, 'SELECTED_CANDIDATE')]);
+    replayReq.constructionWindow = { ...replayReq.constructionWindow, date: REPLAY_DAY, start: new Date(REPLAY_DAY + 'T09:00:00Z'), end: new Date(REPLAY_DAY + 'T17:00:00Z') };
+    const first = (await persistAcceptedConstructedDay(U.id, replayReq, new Date(REPLAY_DAY + 'T08:00:00Z'))) as any;
+    const second = (await persistAcceptedConstructedDay(U.id, { ...replayReq, proposedItems: [{ ...replayReq.proposedItems[0], placementSource: 'FIXED_CONSTRAINT' }] }, new Date(REPLAY_DAY + 'T08:00:00Z'))) as any;
     check('34. replaying an acceptance (even claiming a different placementSource) returns the original plan and never rewrites its scheduling mode', first.status === 'SAVED' && second.status === 'ALREADY_ACCEPTED' && second.plans[0].id === first.plans[0].id && (await row(first.plans[0].id)).schedulingMode === 'FLEXIBLE');
   } finally {
     await sql(`UPDATE "Capture" SET "plannedActivityId" = NULL WHERE "userId" = $1`, [U.id]).catch(() => {});

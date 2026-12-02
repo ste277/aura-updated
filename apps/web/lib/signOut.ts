@@ -105,7 +105,9 @@ export interface SignOutDeps {
 
 export const LOGOUT_TIMEOUT_MS = 10_000;
 export const RECONCILE_TIMEOUT_MS = 10_000;
-export const SIGN_OUT_FAILED_MESSAGE = "Couldn't sign out. Check your connection and try again.";
+// 39311: ONE authoritative failed-sign-out message -- AUTH's approved D8 wording (lib/sessionClient), which Home shows.
+export { SIGN_OUT_FAILED_MESSAGE } from './sessionClient';
+import { SIGN_OUT_FAILED_MESSAGE } from './sessionClient';
 export const SIGN_OUT_BUSY_MESSAGE = 'Something is still being saved, or another window is signing in or out. Try again in a moment.';
 export const SIGN_OUT_UNVERIFIED_MESSAGE = "Aura couldn't confirm whether you're signed out. Your unsynced activity is kept. Check your connection and tap Retry.";
 export const SIGN_OUT_UNCONFIRMED_MESSAGE = "You're signed out on this device. Aura couldn't get the server's confirmation, so this account's unsynced activity was kept on this device; nothing is sent automatically, and it can be retried only after you sign in to the same account again.";

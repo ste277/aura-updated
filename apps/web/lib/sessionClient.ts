@@ -5,9 +5,13 @@
  *   "unknown": the client keeps what it has and retries. It is NEVER read as
  *   signed out, and no local state is dropped (N7).
  * - Sign-out succeeds ONLY on a 200 from POST /api/auth/logout, which the
- *   server sends only after the revocation is durably committed. Otherwise it
- *   retries once automatically, then reports failure ("Couldn't sign out. Try
- *   again.") and the user stays signed in. There is no local-only logout.
+ *   server sends only after the revocation is durably committed. There is no
+ *   local-only logout. SIGN_OUT_FAILED_MESSAGE below is the ONE failed-sign-out
+ *   message (AUTH D8; lib/signOut.ts re-exports it).
+ * - 39310/39311 (AUTH + Android convergence): the app signs out ONLY through
+ *   lib/signOut.ts performSignOut -- ONE account-bound attempt, then a bounded
+ *   read-only reconciliation, never an automatic retry. signOutDurably (below,
+ *   AUTH's earlier one-automatic-retry helper) has no production caller.
  *
  * Framework-free so it is directly testable.
  */
