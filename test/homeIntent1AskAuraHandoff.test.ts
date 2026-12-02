@@ -122,14 +122,16 @@ function main() {
       "7b. [STRUCTURAL] the one-shot effect calls the EXISTING handleSend(pendingHandoffRequest!.text) -- no new fetch/parser call site",
       /handleSend\(pendingHandoffRequest!\.text\);/.test(askAuraView)
     );
-    // AURA-ANDROID-REL-04 (R2): the /api/plans call site is now boundFetch( (account-bound); same site.
-    const fetchCallSites = askAuraView.match(/(?:\bfetch|\bboundFetch)\(/g) ?? [];
+    // I2-R8 (39276): the same 4 call sites now go through the explicit authenticated transport (apiFetch);
+    // a raw fetch() would be a boundary bypass, so none may remain.
+    const fetchCallSites = askAuraView.match(/\bapiFetch\(/g) ?? [];
+    const rawFetchSites = askAuraView.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').match(/(?<![\w.$])fetch\(/g) ?? [];
     // The pre-existing call sites are: handleSend's own /api/ask-aura,
     // runAction's /api/plans, /api/aura-moments, and the FORWARD_PLAN
     // CHECK call to /api/timing-search -- exactly 4, unchanged by this
     // PR. If HOME-INTENT-1 had added a second /api/ask-aura (or any
     // other) call site, this count would grow.
-    check('7c. [STRUCTURAL] no new fetch() call site was introduced in AskAuraView.tsx (still exactly 4, all pre-existing)', fetchCallSites.length === 4);
+    check('7c. [STRUCTURAL] no new fetch() call site was introduced in AskAuraView.tsx (still exactly 4, all pre-existing, all through apiFetch)', fetchCallSites.length === 4 && rawFetchSites.length === 0);
   }
 
   // ============================================================
@@ -179,10 +181,10 @@ function main() {
   // ============================================================
   {
     const pageSrc = read('apps/web/app/page.tsx');
-    const handoffStateLine = pageSrc.match(/const \[pendingAskAuraHandoff, setPendingAskAuraHandoff\] = useState[^;]*;/)?.[0] ?? '';
+    const handoffStateLine = pageSrc.match(/const \[pendingAskAuraHandoff, setPendingAskAuraHandoff\] = useSessionState[^;]*;/) /* I2-R9: session-bound in-memory state */?.[0] ?? '';
     check(
       '12. [STRUCTURAL + REASONED] pendingAskAuraHandoff is plain in-memory useState with no persistence call anywhere near it (localStorage/sessionStorage/cookie) -- a refresh naturally discards it, nothing to replay',
-      /useState<AskAuraHandoffRequest \| null>\(null\)/.test(handoffStateLine) && !/localStorage|sessionStorage|document\.cookie/.test(pageSrc.slice(pageSrc.indexOf('pendingAskAuraHandoff') - 200, pageSrc.indexOf('pendingAskAuraHandoff') + 400))
+      /useSessionState<AskAuraHandoffRequest \| null>\(null\)/.test(handoffStateLine) && !/localStorage|sessionStorage|document\.cookie/.test(pageSrc.slice(pageSrc.indexOf('pendingAskAuraHandoff') - 200, pageSrc.indexOf('pendingAskAuraHandoff') + 400))
     );
   }
 

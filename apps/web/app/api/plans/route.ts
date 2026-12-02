@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionFromRequest } from '../../../lib/session';
+import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../lib/session';
 import { refuseUnboundWrite, refuseAccountMismatch } from '../../../lib/expectedAccount';
 import { DIRECT_PLAN_SCHEDULING_MODE } from '../../../lib/plannedActivitySchedulingMode';
 import { beginTransaction, carryGoalActivityPersonToPlan, createPlannedActivity, listPlannedActivities, getPlannedActivityForOwner, getGuestConversionRedemption, claimGuestConversionToken, fillGuestConversionRedemption, getPlanCreationClaim, claimPlanCreation, fillPlanCreationClaim, linkGoalActivityToPlannedActivity, lockGoalParentLifecycleForPlanning, lockLinkedPeopleForGoalActivities, materializeGoalActivityRhythmOccurrence, getUserById, getSavedPersonForOwner } from '../../../lib/db';
@@ -110,7 +110,8 @@ function parseCalendarUrl(value: unknown): string | null {
 // server/DB, same reasoning as muhurthamSearchRequest.ts's own extraction.
 
 export async function GET(req: NextRequest) {
-  const session = getSessionFromRequest(req);
+  const session = await getSessionFromRequest(req);
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
   if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
 
   const plans = await listPlannedActivities(session.userId);
@@ -133,7 +134,8 @@ export async function POST(req: NextRequest) {
   // written in either case. The session stays the only authorization.
   const unbound = refuseUnboundWrite(req);
   if (unbound) return unbound;
-  const session = getSessionFromRequest(req);
+  const session = await getSessionFromRequest(req, { enforceExpectedAccount: false }); // compared below: 409 (route-level guard)
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
   if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
   const accountMismatch = refuseAccountMismatch(req, session.userId);
   if (accountMismatch) return accountMismatch;

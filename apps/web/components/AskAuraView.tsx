@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { colors, spacing, typography, radius } from './theme';
@@ -11,7 +13,6 @@ import type { TimingCandidateLabel, TimingSearchResponse } from '../../../packag
 import { shouldConsumeAskAuraHandoff, isResponseCurrent, type AskAuraHandoffRequest } from '../lib/homeAskAuraHandoff';
 import { StyleGuidanceBlocks } from './StyleGuidanceBlocks';
 import type { StyleGuidance } from '../../../packages/numerology/src';
-import { boundFetch, captureAccountBinding } from '../lib/accountBoundFetch';
 
 /**
  * Ask Aura Orchestration V1 -- this view no longer parses intent or streams
@@ -110,9 +111,12 @@ export function AskAuraView({
   pendingHandoffRequest,
   onHandoffConsumed,
 }: AskAuraProps) {
-  const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [actionState, setActionState] = useState<Record<string, 'saving' | 'done' | 'error'>>({});
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const [input, setInput] = useSessionState('');
+  const [loading, setLoading] = useSessionState(false);
+  const [actionState, setActionState] = useSessionState<Record<string, 'saving' | 'done' | 'error'>>({});
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   // HOME-INTENT-1 -- this surface had no request-generation/staleness
   // guard at all before (handleSend's own `loading` check already
@@ -145,11 +149,11 @@ export function AskAuraView({
   // its own start; a response is only applied if that captured value is
   // still the CURRENT generation when the response arrives.
   const requestGenerationRef = useRef(0);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [greeting] = useState(`Hi ${userName} — I can help you decide what to do now, when to plan something, or what your day looks like.`);
-  const [previousContext, setPreviousContext] = useState<Record<string, unknown> | undefined>(undefined);
-  const [showAllPrompts, setShowAllPrompts] = useState(false);
-  const [isInputFocused, setIsInputFocused] = useState(false);
+  const [messages, setMessages] = useSessionState<Message[]>([]);
+  const [greeting] = useSessionState(`Hi ${userName} — I can help you decide what to do now, when to plan something, or what your day looks like.`);
+  const [previousContext, setPreviousContext] = useSessionState<Record<string, unknown> | undefined>(undefined);
+  const [showAllPrompts, setShowAllPrompts] = useSessionState(false);
+  const [isInputFocused, setIsInputFocused] = useSessionState(false);
   // Brief section 45: the conversation becomes primary the moment the user
   // has actually asked something -- the initial greeting alone still counts
   // as the calm empty state, not a "conversation in progress".
@@ -199,7 +203,7 @@ export function AskAuraView({
     setLoading(true);
 
     try {
-      const res = await fetch('/api/ask-aura', {
+      const res = await apiFetch('/api/ask-aura', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: query, activeWindow, previousContext }),
@@ -257,14 +261,11 @@ export function AskAuraView({
     if (action.type === 'OPEN_MUHURTHAM') return onOpenMuhurthamWithActivity?.(action.activityId ?? '');
     if (action.type === 'OPEN_PLAN') return onOpenPlan?.(activityTitleFor(action.activityId), action.activityId);
 
-    trackEvent('ASK_AURA_RESULT_ACTION', { metadata: { action: action.type } });
+    sessionOp.track('ASK_AURA_RESULT_ACTION', { metadata: { action: action.type } });
     setActionState((prev) => ({ ...prev, [key]: 'saving' }));
     try {
-      // AURA-ANDROID-REL-04 IR-01 (R2) -- the account the user acted under,
-      // captured at the tap and kept through the CHECK-then-save sequence.
-      const binding = captureAccountBinding();
       if (action.type === 'PLAN_THIS' && action.planPayload) {
-        const res = await boundFetch(binding, '/api/plans', {
+        const res = await apiFetch('/api/plans', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(action.planPayload),
@@ -272,7 +273,7 @@ export function AskAuraView({
         if (!res.ok) throw new Error('Unable to save plan.');
         onPlanLogged?.();
       } else if (action.type === 'CREATE_MOMENT' && action.momentPayload) {
-        const res = await fetch('/api/aura-moments', {
+        const res = await apiFetch('/api/aura-moments', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -292,7 +293,7 @@ export function AskAuraView({
         // via CHECK immediately before saving, never a stale/direct save
         // of the ForwardPlannerOption computed earlier in the conversation.
         const { activityId, durationMinutes, candidateStart } = action.forwardPlanPayload;
-        const checkRes = await fetch('/api/timing-search', {
+        const checkRes = await apiFetch('/api/timing-search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'CHECK', activityId, durationMinutes, candidateStart, checkNearbyWindowMinutes: 0 }),
@@ -301,7 +302,7 @@ export function AskAuraView({
         const checkBody: TimingSearchResponse = await checkRes.json();
         const candidate = checkBody.requestedCandidate;
         if (!candidate) throw new Error('Unable to verify this time.');
-        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId, binding });
+        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId, fetchImpl: apiFetch });
         onPlanLogged?.();
       }
       setActionState((prev) => ({ ...prev, [key]: 'done' }));

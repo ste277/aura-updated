@@ -15,7 +15,10 @@
 import { React, mount, click, typeInto, act } from './jsdomReactHarness';
 import { Pool } from 'pg';
 
-const { createSessionToken } = require('../apps/web/lib/auth');
+import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R9: the components under test run inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 const db = require('../apps/web/lib/db');
 const peopleRoute = require('../apps/web/app/api/people/route');
 const personRoute = require('../apps/web/app/api/people/[personId]/route');
@@ -44,7 +47,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const q = (t: string, v?: unknown[]) => pool.query(t, v);
 let token = '';
 const req = (body: unknown, url: string): any => ({
-  cookies: { get: (n: string) => (n === 'as_session' && token ? { value: token } : undefined) },
+  cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE && token ? { value: token } : undefined) },
   json: async () => { if (body === undefined) throw new SyntaxError('no body'); return body; },
   headers: new Headers(),
   nextUrl: new URL(`http://localhost${url}`),
@@ -103,8 +106,7 @@ const personOption = (root: HTMLElement, name: string) => (Array.from(root.query
 async function main() {
   const tag = `mg3ui-${Date.now()}`;
   const user = await db.upsertUserByEmail({ email: `${tag}@mg3.aura.local`, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata' });
-  token = createSessionToken(user.id, user.email);
-  await accountSession.fetchVerifiedSession();
+  token = await createTestSessionToken(user.id, user.email);
   setFlags(true);
   const mk = async (name: string) => (await (await route('POST', '/api/people', { name })).json()).id as string;
   const amma = await mk('Amma'); const appa = await mk('Appa'); const ravi = await mk('Ravi'); const priya = await mk('Priya'); await mk('Meera');

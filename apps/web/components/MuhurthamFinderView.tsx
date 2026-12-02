@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { SUPPORTED_MUHURTHAM_ACTIVITY_IDS, SupportedMuhurthamActivityId, isSupportedMuhurthamActivity } from '../../../packages/recommendation/src/muhurthamFinder';
@@ -16,7 +18,6 @@ import { personHasChartDetails, RELATIONSHIP_ICON, RELATIONSHIP_LABEL, SavedPers
 import { trackEvent } from '../lib/trackEvent';
 import * as theme from './theme';
 import { SegmentedControl } from './ui';
-import { captureAccountBinding } from '../lib/accountBoundFetch';
 
 /** Event Location Search V1: the user's persistent everyday Timing
  * Location -- passed down as a full location object (not just a timezone
@@ -189,6 +190,9 @@ function formatClockTime(iso: string, timezone: string): string {
 }
 
 export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack, onOpenPanchangCalendar, onViewFullPanchang, onPlanLogged, onOpenBirthProfile, onOpenPeople, initialActivityId, initialActivityIdKey }: MuhurthamFinderViewProps) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
   // Event Location Search V1: `eventLocation` is the CURRENT picker
   // selection (null = "use my Timing Location") -- it only ever affects the
   // NEXT search. `resultEventLocation` is a SNAPSHOT of whatever
@@ -199,9 +203,9 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
   // relabel already-displayed results (brief section 23: "Displayed
   // timezone/location must describe the search that ACTUALLY produced the
   // results, not merely current picker state").
-  const [eventLocation, setEventLocation] = useState<CityOption | null>(null);
-  const [resultEventLocation, setResultEventLocation] = useState<CityOption | null>(null);
-  const [showEventLocationPicker, setShowEventLocationPicker] = useState(false);
+  const [eventLocation, setEventLocation] = useSessionState<CityOption | null>(null);
+  const [resultEventLocation, setResultEventLocation] = useSessionState<CityOption | null>(null);
+  const [showEventLocationPicker, setShowEventLocationPicker] = useSessionState(false);
 
   /** The location that actually produced whatever is currently displayed
    * (or, before any search, what a search would currently use) -- falls
@@ -228,35 +232,35 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
 
   const todayDateStr = useMemo(() => getDatePartsInTimezone(searchLocation.timezone, new Date()).dateStr, [searchLocation.timezone]);
 
-  const [activityId, setActivityId] = useState<SupportedMuhurthamActivityId>('start-journey');
-  const [rangePreset, setRangePreset] = useState<RangePreset>('NEXT_MONTH');
-  const [customStart, setCustomStart] = useState('');
-  const [customEnd, setCustomEnd] = useState('');
-  const [timePreference, setTimePreference] = useState<TimingTimePreference>('ANY');
-  const [durationMinutes, setDurationMinutes] = useState(60);
-  const [scope, setScope] = useState<MuhurthamSearchScope>('GENERAL');
+  const [activityId, setActivityId] = useSessionState<SupportedMuhurthamActivityId>('start-journey');
+  const [rangePreset, setRangePreset] = useSessionState<RangePreset>('NEXT_MONTH');
+  const [customStart, setCustomStart] = useSessionState('');
+  const [customEnd, setCustomEnd] = useSessionState('');
+  const [timePreference, setTimePreference] = useSessionState<TimingTimePreference>('ANY');
+  const [durationMinutes, setDurationMinutes] = useSessionState(60);
+  const [scope, setScope] = useSessionState<MuhurthamSearchScope>('GENERAL');
 
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState('');
-  const [result, setResult] = useState<MuhurthamSearchResult | null>(null);
-  const [personalOutcome, setPersonalOutcome] = useState<MuhurthamPersonalSearchOutcome | null>(null);
-  const [sharedOutcome, setSharedOutcome] = useState<MuhurthamSharedSearchOutcome | null>(null);
-  const [activeRange, setActiveRange] = useState<{ start: string; end: string } | null>(null);
+  const [searching, setSearching] = useSessionState(false);
+  const [error, setError] = useSessionState('');
+  const [result, setResult] = useSessionState<MuhurthamSearchResult | null>(null);
+  const [personalOutcome, setPersonalOutcome] = useSessionState<MuhurthamPersonalSearchOutcome | null>(null);
+  const [sharedOutcome, setSharedOutcome] = useSessionState<MuhurthamSharedSearchOutcome | null>(null);
+  const [activeRange, setActiveRange] = useSessionState<{ start: string; end: string } | null>(null);
 
-  const [showAllDates, setShowAllDates] = useState(false);
-  const [showAcceptable, setShowAcceptable] = useState(false);
-  const [expandedDate, setExpandedDate] = useState<string | null>(null);
-  const [savingWindowKey, setSavingWindowKey] = useState<string | null>(null);
-  const [savedWindowKeys, setSavedWindowKeys] = useState<Set<string>>(new Set());
-  const [sharingWindowKey, setSharingWindowKey] = useState<string | null>(null);
-  const [shareFeedback, setShareFeedback] = useState<{ key: string; text: string } | null>(null);
+  const [showAllDates, setShowAllDates] = useSessionState(false);
+  const [showAcceptable, setShowAcceptable] = useSessionState(false);
+  const [expandedDate, setExpandedDate] = useSessionState<string | null>(null);
+  const [savingWindowKey, setSavingWindowKey] = useSessionState<string | null>(null);
+  const [savedWindowKeys, setSavedWindowKeys] = useSessionState<Set<string>>(new Set());
+  const [sharingWindowKey, setSharingWindowKey] = useSessionState<string | null>(null);
+  const [shareFeedback, setShareFeedback] = useSessionState<{ key: string; text: string } | null>(null);
 
   // SHARED's person selector -- lazily fetched (brief section 12: GENERAL/
   // PERSONAL never touch this) the first time the "Us" scope is opened, not
   // on mount, since GENERAL is the default and most searches never need it.
-  const [savedPeople, setSavedPeople] = useState<SavedPersonRow[] | null>(null);
-  const [loadingPeople, setLoadingPeople] = useState(false);
-  const [selectedPersonId, setSelectedPersonId] = useState<string>('');
+  const [savedPeople, setSavedPeople] = useSessionState<SavedPersonRow[] | null>(null);
+  const [loadingPeople, setLoadingPeople] = useSessionState(false);
+  const [selectedPersonId, setSelectedPersonId] = useSessionState<string>('');
 
   // Explore's Quick Explore shortcuts -- same pattern as
   // PanchangCalendarView's own initialSelectedDate/Key effect. Only ever
@@ -282,7 +286,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
   useEffect(() => {
     if (scope !== 'SHARED' || savedPeople !== null || loadingPeople) return;
     setLoadingPeople(true);
-    fetch('/api/people')
+    apiFetch('/api/people')
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Unable to load people.'))))
       .then((data: SavedPersonRow[]) => {
         // AURA-MP-1: SHARED Muhurtham needs both people's birth details, so
@@ -305,14 +309,14 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
     setShowAllDates(false);
     setShowAcceptable(false);
     setExpandedDate(null);
-    trackEvent('MUHURTHAM_SEARCH_STARTED', { metadata: { scope: searchScope, activityId } });
+    sessionOp.track('MUHURTHAM_SEARCH_STARTED', { metadata: { scope: searchScope, activityId } });
     // Event Location Search V1: capture the picker's CURRENT selection at
     // the moment the search is fired -- this is what actually gets sent and
     // (on success) snapshotted as resultEventLocation, so a picker change
     // made WHILE this request is in flight can never relabel it.
     const requestEventLocation = eventLocation;
     try {
-      const res = await fetch('/api/muhurtham-search', {
+      const res = await apiFetch('/api/muhurtham-search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -396,7 +400,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
     setResultEventLocation(null);
     setActiveRange(null);
     setError('');
-    trackEvent('MUHURTHAM_SCOPE_SELECTED', { metadata: { scope: nextScope } });
+    sessionOp.track('MUHURTHAM_SCOPE_SELECTED', { metadata: { scope: nextScope } });
   };
 
   const { strong: strongDates, acceptable: acceptableDates } = useMemo(() => partitionDatesByStrength(result?.dates ?? []), [result]);
@@ -421,8 +425,6 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
     const key = windowKey(dateKey, window);
     setSavingWindowKey(key);
     try {
-      // AURA-ANDROID-REL-04 IR-01 (R2) -- bound at the tap.
-      const binding = captureAccountBinding();
       // Event Location Plan Persistence V1: the snapshot that produced the
       // CURRENTLY DISPLAYED result set -- resultEventLocation, never the
       // live picker (brief section 5) -- trimmed to {cityName, timezone}
@@ -434,7 +436,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       // own `activityId` state is already a genuine SUPPORTED_MUHURTHAM_ACTIVITY_IDS
       // value (a subset of the same FULL_ACTIVITY_CATALOG namespace), never
       // re-derived here.
-      await saveUpcomingPlanFromCandidate(window, durationMinutes, { sharedWithName, eventLocation, activityId, binding });
+      await saveUpcomingPlanFromCandidate(window, durationMinutes, { sharedWithName, eventLocation, activityId, fetchImpl: apiFetch });
       setSavedWindowKeys((prev) => new Set(prev).add(key));
       onPlanLogged?.();
     } catch {
@@ -464,7 +466,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       // omits eventLocation entirely and the route falls back to
       // user.timezone, exactly preserving prior behavior for that case.
       const eventLocation = resultEventLocation ? { cityName: resultEventLocation.cityName, timezone: resultEventLocation.timezone } : undefined;
-      const res = await fetch('/api/aura-moments', {
+      const res = await apiFetch('/api/aura-moments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope, source: 'MUHURTHAM', activityId, startAt: window.start, endAt: window.end, ratingLabel, savedPersonId, ...(eventLocation ? { eventLocation } : {}) }),
@@ -485,11 +487,11 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
         if (typeof navigator !== 'undefined' && navigator.share) {
           await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
           setShareFeedback({ key, text: 'Shared!' });
-          trackEvent('AURA_MOMENT_SHARE_INITIATED', { auraMomentId: data.id, metadata: { scope, method: 'native_share', planningMode: getActivityDefinition(activityId)?.experience.planningMode ?? 'EVERYDAY' } });
+          sessionOp.track('AURA_MOMENT_SHARE_INITIATED', { auraMomentId: data.id, metadata: { scope, method: 'native_share', planningMode: getActivityDefinition(activityId)?.experience.planningMode ?? 'EVERYDAY' } });
         } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
           await navigator.clipboard.writeText(shareUrl);
           setShareFeedback({ key, text: 'Link copied!' });
-          trackEvent('AURA_MOMENT_SHARE_INITIATED', { auraMomentId: data.id, metadata: { scope, method: 'copy_link', planningMode: getActivityDefinition(activityId)?.experience.planningMode ?? 'EVERYDAY' } });
+          sessionOp.track('AURA_MOMENT_SHARE_INITIATED', { auraMomentId: data.id, metadata: { scope, method: 'copy_link', planningMode: getActivityDefinition(activityId)?.experience.planningMode ?? 'EVERYDAY' } });
         } else {
           setShareFeedback({ key, text: shareUrl });
         }
@@ -1459,10 +1461,10 @@ function EventLocationPicker({
   onCancel: () => void;
 }) {
   const OTHER_VALUE = '__other__';
-  const [mode, setMode] = useState<'select' | 'custom'>('select');
-  const [custom, setCustom] = useState({ cityName: initialLocation?.cityName ?? '', latitude: '', longitude: '', timezone: '' });
-  const [touched, setTouched] = useState(false);
-  const [timezoneMenuOpen, setTimezoneMenuOpen] = useState(false);
+  const [mode, setMode] = useSessionState<'select' | 'custom'>('select');
+  const [custom, setCustom] = useSessionState({ cityName: initialLocation?.cityName ?? '', latitude: '', longitude: '', timezone: '' });
+  const [touched, setTouched] = useSessionState(false);
+  const [timezoneMenuOpen, setTimezoneMenuOpen] = useSessionState(false);
 
   const handleSelectChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const value = e.target.value;

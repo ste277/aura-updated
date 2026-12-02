@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { colors, spacing } from './theme';
@@ -31,14 +33,16 @@ import {
  *   created only when the user picks and confirms a time there.
  */
 export function MyPeopleHomeCard({ onPlan, onOpenMyPeople }: { onPlan: (handoff: PersonPlanHandoff) => void; onOpenMyPeople: () => void }) {
-  const [upcoming, setUpcoming] = useState<UpcomingRow[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [upcoming, setUpcoming] = useSessionState<UpcomingRow[] | null>(null);
+  const [busy, setBusy] = useSessionState(false);
+  const [error, setError] = useSessionState('');
 
   const load = useCallback(async () => {
     if (!isMyPeoplePresentationEnabled()) return setUpcoming([]);
     try {
-      const res = await fetch('/api/people/occasions/upcoming?days=30');
+      const res = await apiFetch('/api/people/occasions/upcoming?days=30');
       setUpcoming(res.ok ? await res.json() : []);
     } catch {
       setUpcoming([]);
@@ -58,7 +62,7 @@ export function MyPeopleHomeCard({ onPlan, onOpenMyPeople }: { onPlan: (handoff:
     setBusy(true);
     setError('');
     try {
-      const res = await fetch(`/api/people/occasions/${item.occasionId}/dismissal`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope }) });
+      const res = await apiFetch(`/api/people/occasions/${item.occasionId}/dismissal`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope }) });
       if (!res.ok) throw new Error();
       await load();
     } catch {

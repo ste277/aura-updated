@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserChartContext, FULL_ACTIVITY_CATALOG, normalizeWindowType } from '../../../packages/recommendation/src/personalizedTasks';
@@ -499,51 +501,54 @@ export function HomeDashboard({
   onPlanWithPerson,
   onOpenMyPeople,
 }: HomeDashboardProps) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
   const effectiveTimezone = timezone ?? FALLBACK_HOME_TZ;
 
-  const [askAuraIdeasOpen, setAskAuraIdeasOpen] = useState(false);
+  const [askAuraIdeasOpen, setAskAuraIdeasOpen] = useSessionState(false);
   // HOME-INTENT-1 -- the real, controlled value of the "What would you
   // like to do?" input. Cleared the instant a submission is accepted so
   // a rapid repeated Enter/click reads an already-empty, non-submittable
   // value on any second firing within the same render.
-  const [homeAskAuraInput, setHomeAskAuraInput] = useState('');
+  const [homeAskAuraInput, setHomeAskAuraInput] = useSessionState('');
   const handleHomeAskAuraSubmit = () => {
     const { shouldSubmit, text } = resolveHomeAskAuraSubmission(homeAskAuraInput);
     if (!shouldSubmit) return;
     setHomeAskAuraInput('');
     onAskAuraSubmit?.(text);
   };
-  const [reflectionSaved, setReflectionSaved] = useState(Boolean(todayReflection));
-  const [isEditingReflection, setIsEditingReflection] = useState(false);
-  const [isSavingReflection, setIsSavingReflection] = useState(false);
-  const [reflectionError, setReflectionError] = useState('');
-  const [selectedReflection, setSelectedReflection] = useState<'LOW' | 'MODERATE' | 'PEAK_FLOW' | null>(todayReflection?.outputLevel ?? null);
-  const [showReflectionWhy, setShowReflectionWhy] = useState(false);
+  const [reflectionSaved, setReflectionSaved] = useSessionState(Boolean(todayReflection));
+  const [isEditingReflection, setIsEditingReflection] = useSessionState(false);
+  const [isSavingReflection, setIsSavingReflection] = useSessionState(false);
+  const [reflectionError, setReflectionError] = useSessionState('');
+  const [selectedReflection, setSelectedReflection] = useSessionState<'LOW' | 'MODERATE' | 'PEAK_FLOW' | null>(todayReflection?.outputLevel ?? null);
+  const [showReflectionWhy, setShowReflectionWhy] = useSessionState(false);
   // Home UI V2 -- one expanded timeline item at a time (Why Aura), keyed by
   // HomeTimelineItem.id, generalizing the same single-expansion pattern
   // BestForYouSection.tsx already established for the section it replaces.
-  const [expandedTimelineId, setExpandedTimelineId] = useState<string | null>(null);
+  const [expandedTimelineId, setExpandedTimelineId] = useSessionState<string | null>(null);
   // Home UI V2 -- Day Builder's own intent-setting UI is now reached from
   // Your Day's own empty state or its "+ Add something" toggle, never a
   // permanently-visible top-level module.
-  const [showDayBuilder, setShowDayBuilder] = useState(false);
+  const [showDayBuilder, setShowDayBuilder] = useSessionState(false);
   // Quick Capture V1 PR C -- the Home capture composer (open/closed) and its
   // transient confirmation. No Capture list lives on Home.
-  const [captureOpen, setCaptureOpen] = useState(false);
-  const [captureConfirmed, setCaptureConfirmed] = useState(false);
+  const [captureOpen, setCaptureOpen] = useSessionState(false);
+  const [captureConfirmed, setCaptureConfirmed] = useSessionState(false);
   useEffect(() => {
     if (!captureConfirmed) return;
     const timer = setTimeout(() => setCaptureConfirmed(false), 5000);
     return () => clearTimeout(timer);
   }, [captureConfirmed]);
-  const [planningOpportunityId, setPlanningOpportunityId] = useState<string | null>(null);
-  const [opportunityError, setOpportunityError] = useState('');
+  const [planningOpportunityId, setPlanningOpportunityId] = useSessionState<string | null>(null);
+  const [opportunityError, setOpportunityError] = useSessionState('');
   // AURA-HPG5-V2-I3 (I3-B) -- a Home "Plan" refused at save time (409
   // PLAN_OVERLAP: another plan now overlaps it). Holds the EXACT refused
   // save (candidate + duration + options) so "Save anyway" re-sends it with
   // only the overlap policy changed, and which surface was tapped so the
   // panel renders beside that action.
-  const [homeOverlap, setHomeOverlap] = useState<{
+  const [homeOverlap, setHomeOverlap] = useSessionState<{
     itemId: string;
     itemStart: string;
     source: 'SPOTLIGHT' | 'TIMELINE';
@@ -672,7 +677,7 @@ export function HomeDashboard({
       : `Next shift ${nextShift.startTime}`;
   const remainingText = currentWindow ? `${currentWindow.timeRemaining} left` : nextShift.startsIn;
 
-  const [justLoggedTitles, setJustLoggedTitles] = useState<Set<string>>(() => new Set());
+  const [justLoggedTitles, setJustLoggedTitles] = useSessionState<Set<string>>(() => new Set());
   const handleCardLogged = (title: string) => {
     setJustLoggedTitles((prev) => new Set(prev).add(title.trim().toLowerCase()));
   };
@@ -715,30 +720,30 @@ export function HomeDashboard({
   // Daily Experience V1 PR C2 -- generalized to both confirmed outcomes: Done
   // (COMPLETED) and Skip (SKIPPED). One map, keyed by plan id, never a generic
   // "resolved" state: presentation keeps the outcome distinct.
-  const [executionFacts, setExecutionFacts] = useState<ReadonlyMap<string, ExecutionOutcome>>(new Map());
+  const [executionFacts, setExecutionFacts] = useSessionState<ReadonlyMap<string, ExecutionOutcome>>(new Map());
   // One shared execution guard per plan: Done and Skip can never race each other from this client.
-  const planExecutor = useRef(createPlanExecutor());
+  const planExecutor = useRef(createPlanExecutor(apiFetch));
   // Per-plan in-flight ids and a plan-owned error: A's saving state / error never leak onto B.
-  const [completingPlanIds, setCompletingPlanIds] = useState<ReadonlySet<string>>(new Set());
-  const [skippingPlanIds, setSkippingPlanIds] = useState<ReadonlySet<string>>(new Set());
-  const [completeError, setCompleteError] = useState<CompletionError | null>(null);
-  const [skipError, setSkipError] = useState<CompletionError | null>(null);
+  const [completingPlanIds, setCompletingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
+  const [skippingPlanIds, setSkippingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
+  const [completeError, setCompleteError] = useSessionState<CompletionError | null>(null);
+  const [skipError, setSkipError] = useSessionState<CompletionError | null>(null);
   // HPG4-2 -- "Skip all missed": a synchronous ref (mirroring the executor's
   // own inFlight-Set idiom, and recomposition's acceptInFlight boolean)
   // guards against a same-tick double click that React state alone could
   // not catch; the paired state value only drives the button's own label.
   const skipAllMissedRunningRef = useRef(false);
-  const [skipAllMissedBusy, setSkipAllMissedBusy] = useState(false);
-  const [skipAllMissedNotice, setSkipAllMissedNotice] = useState<{ succeeded: number; failed: number } | null>(null);
+  const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
+  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
   // same execution-fact map (so Right Now, the reminder filter and the next-item filter
   // treat A as resolved) PLUS the confirmed successor B, so the day is right even if
   // every refresh fails. Nothing here knows about linked sources or HabitLogs.
-  const [confirmedSuccessors, setConfirmedSuccessors] = useState<ReadonlyMap<string, PlannedActivity>>(new Map());
-  const [movePickerFor, setMovePickerFor] = useState<string | null>(null);
-  const [moveSelection, setMoveSelection] = useState<MoveSelection>({ day: 'TODAY', time: '09:00' });
-  const [movingPlanIds, setMovingPlanIds] = useState<ReadonlySet<string>>(new Set());
-  const [moveError, setMoveError] = useState<CompletionError | null>(null);
+  const [confirmedSuccessors, setConfirmedSuccessors] = useSessionState<ReadonlyMap<string, PlannedActivity>>(new Map());
+  const [movePickerFor, setMovePickerFor] = useSessionState<string | null>(null);
+  const [moveSelection, setMoveSelection] = useSessionState<MoveSelection>({ day: 'TODAY', time: '09:00' });
+  const [movingPlanIds, setMovingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
+  const [moveError, setMoveError] = useSessionState<CompletionError | null>(null);
   const moveDayRef = useRef<HTMLSelectElement>(null);
 
   // Remaining-Day Recomposition V1 PR F4 -- an explicit, user-requested proposal. The store (lib/homeRecomposition.ts)
@@ -752,7 +757,7 @@ export function HomeDashboard({
   const recompositionStoreRef = useRef<RecompositionStore | null>(null);
   if (recompositionStoreRef.current === null) {
     recompositionStoreRef.current = createRecompositionStore({
-      fetchImpl: (...args) => fetch(...args),
+      fetchImpl: (...args) => apiFetch(...args),
       // ONE batched transition for the whole confirmed batch: every source resolves and every successor appears together.
       applyConfirmedMoves: (moves: ConfirmedMove[]) => {
         setExecutionFacts((current) => withMovedSources(current, moves));
@@ -769,7 +774,7 @@ export function HomeDashboard({
     });
   }
   const recompositionStore = recompositionStoreRef.current;
-  const [recomposition, setRecomposition] = useState(initialRecompositionState);
+  const [recomposition, setRecomposition] = useSessionState(initialRecompositionState);
   useEffect(() => {
     const detach = recompositionStore.attach();
     const unsubscribe = recompositionStore.subscribe(setRecomposition);
@@ -789,7 +794,7 @@ export function HomeDashboard({
   // touching the weekly target) -- resets on a local-day rollover, the
   // SAME lifecycle the recomposition proposal above already uses, so a
   // suggestion dismissed yesterday is never silently hidden forever.
-  const [dismissedGoalRhythmIds, setDismissedGoalRhythmIds] = useState<ReadonlySet<string>>(new Set());
+  const [dismissedGoalRhythmIds, setDismissedGoalRhythmIds] = useSessionState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     setDismissedGoalRhythmIds(new Set());
   }, [agendaLocalDate]);
@@ -908,7 +913,7 @@ export function HomeDashboard({
     const end = new Date(iso).getTime();
     return Number.isFinite(end) ? end + 60_000 : null;
   }, [dailyBriefing?.peakWindow?.endTimestamp]);
-  const [greenLightExpired, setGreenLightExpired] = useState(
+  const [greenLightExpired, setGreenLightExpired] = useSessionState(
     () => greenLightExpiryMs !== null && Date.now() >= greenLightExpiryMs
   );
   useEffect(() => {
@@ -1455,7 +1460,7 @@ export function HomeDashboard({
         // computed earlier: opt in to REJECT_ACTIVE_OVERLAP so a slot that
         // went stale (another plan created since, e.g. in a second tab) is
         // refused inside the save transaction instead of saved over.
-        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { ...options, overlapPolicy: 'REJECT_ACTIVE_OVERLAP' });
+        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { ...options, overlapPolicy: 'REJECT_ACTIVE_OVERLAP', fetchImpl: apiFetch });
       } catch (saveErr) {
         if (saveErr instanceof PlanOverlapSaveError) {
           setHomeOverlap({ itemId: item.id, itemStart: item.start, source, candidate, durationMinutes, options, activityTitle: item.title, conflict: saveErr.conflict, proposed: { title: saveErr.proposed.title, plannedStartAt: saveErr.proposed.plannedStartAt, plannedEndAt: saveErr.proposed.plannedEndAt } });
@@ -1463,7 +1468,7 @@ export function HomeDashboard({
         }
         throw saveErr;
       }
-      trackEvent('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
+      sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
@@ -1489,9 +1494,9 @@ export function HomeDashboard({
     setPlanningOpportunityId(pending.itemId);
     setOpportunityError('');
     try {
-      await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW' });
+      await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
-      trackEvent('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
+      sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
@@ -2073,7 +2078,7 @@ export function HomeDashboard({
           ) : captureConfirmed ? (
             <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginBottom: spacing.md }}>
               <span style={{ ...typography.body, color: colors.textSecondary }}>Added to Things you want to do</span>
-              <TextButton onClick={() => { window.location.href = '/captures'; }}>View →</TextButton>
+              <TextButton onClick={() => { sessionOp.navigate('/captures'); }}>View →</TextButton>
             </div>
           ) : null}
           </>
@@ -2281,10 +2286,12 @@ function GoodRightNowCard({
   cautionAppliesNow?: boolean;
   activeCautionWindowNames?: string;
 }) {
-  const [status, setStatus] = useState<'idle' | 'loading' | 'logged' | 'pending' | 'unresolved' | 'error'>('idle');
-  const [loggedAtLabel, setLoggedAtLabel] = useState('');
-  const [errorText, setErrorText] = useState("Couldn't log. Try again.");
-  const [showDurationPicker, setShowDurationPicker] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const sessionOp = useSessionOperation();
+  const [status, setStatus] = useSessionState<'idle' | 'loading' | 'logged' | 'pending' | 'unresolved' | 'error'>('idle');
+  const [loggedAtLabel, setLoggedAtLabel] = useSessionState('');
+  const [errorText, setErrorText] = useSessionState("Couldn't log. Try again.");
+  const [showDurationPicker, setShowDurationPicker] = useSessionState(false);
   const loggingRef = useRef(false);
   // AURA-ANDROID-REL-04 R15 -- THE operation this card started (its request id), or the still-open operation it
   // reattaches to after a remount / refresh / restart. Its state comes ONLY from the ID-keyed projection; a list,
@@ -2361,7 +2368,7 @@ function GoodRightNowCard({
     setSeparate(false);
     const confirmed = await runLog(() => onLogActivity(planTitle, undefined, undefined, activeWindowName, durationMinutes, 'AURA_DO_NOW', definition?.muhurta.significance, card.activityId, { onOperation: (id) => setOperationId(id), separate: asSeparate }));
     if (confirmed) {
-      trackEvent('ACTIVITY_LOGGED_NOW', {
+      sessionOp.track('ACTIVITY_LOGGED_NOW', {
         metadata: {
           ...(card.activityId ? { activityId: card.activityId } : {}),
           source: 'HOME',

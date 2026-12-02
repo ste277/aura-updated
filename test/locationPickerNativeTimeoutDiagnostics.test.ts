@@ -90,6 +90,9 @@ const rows: string[] = [];
 function check(label: string, ok: boolean) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}`); }
 const { LOCATION_ERROR_MESSAGES: MSG } = require('../apps/web/lib/locationErrors');
 const NL = require('../apps/web/lib/nativeLocationRequest');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 const UNAVAILABLE = MSG.unavailable;
 const TIMEOUT = MSG.timeout;
 const btn = (c: HTMLElement) => c.querySelector('button[aria-label="Use my current location"]') as HTMLButtonElement | null;

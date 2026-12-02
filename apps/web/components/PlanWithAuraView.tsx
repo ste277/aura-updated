@@ -1,4 +1,6 @@
 'use client';
+import { classifyFetchWrite, useSessionFetch, useSessionOperation, useSessionState, writeOutcomeMessage } from '../lib/sessionOperation';
+import { ambientApiFetch, isNotDispatchedError } from '../lib/apiTransport';
 
 import { describeFindATimePreferenceHint } from '../lib/preferenceLinks';
 import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
@@ -377,13 +379,34 @@ function getHorizonHelper(horizon: PlanningHorizon, timezone?: string): string {
  * what each option does.
  */
 
+/**
+ * I2-R9 (39280): the bulk-skip notice when some items are UNCONFIRMED (sent, no definitive answer) or
+ * NOT SENT -- never reported as failed. Null when every outcome is definitive (the existing texts apply).
+ */
+function skipAllUnresolvedText(n: { succeeded: number; failed: number; unconfirmed?: number; notSent?: number }): string | null {
+  if (!n.unconfirmed && !n.notSent) return null;
+  const parts = [`Skipped ${n.succeeded}.`];
+  if (n.unconfirmed) parts.push(`Couldn't confirm ${n.unconfirmed}; check before trying again.`);
+  if (n.notSent) parts.push(`${n.notSent} not sent.`);
+  if (n.failed) parts.push(`${n.failed} failed.`);
+  return parts.join(' ');
+}
+
+/** I2-R9: a confirmed Plan write whose body could not be shown because the session ended. */
+const PLAN_CONFIRMED_NOT_SHOWN = 'Done. You were signed out before Aura could show the update.';
+
 export async function saveUpcomingPlanFromCandidate(candidate: TimingCandidate, durationMinutes: number, options: SaveUpcomingPlanOptions = {}): Promise<UpcomingPlan> {
   // AURA-ANDROID-REL-04 IR-01 (R2) -- bound before any await: the account
   // the user acted under (or, if the caller didn't capture one, now).
-  const binding = options.binding ?? captureAccountBinding();
+  // 39309 (AUTH + Android convergence): inside a session-keyed tree the caller passes its OPERATION's fetch (bound to
+  // the generation it originated in -- a new account or re-login is a new generation, so it is never re-acquired);
+  // otherwise the request is bound to the account captured when the user acted (Android binding, then the same
+  // transport through boundFetch). Either way the server checks the stated account.
+  const binding = options.fetchImpl ? options.binding : (options.binding ?? captureAccountBinding());
   const { sharedWithName, guestConversionToken, clientRequestId, eventLocation, activityId, overlapPolicy } = options;
+  const send = (input: string, init: RequestInit) => (options.fetchImpl ? options.fetchImpl(input, init) : boundFetch(binding!, input, init));
   const plan = planPayloadFromCandidate(candidate, durationMinutes, sharedWithName, eventLocation);
-  const res = await boundFetch(binding, '/api/plans', {
+  const res = await send('/api/plans', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -478,16 +501,19 @@ type PendingPlanOverlap = {
 };
 
 export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, timezone, initialActivity, initialActivityKey, initialActivityId, initialHorizon, onOpenPeople, initialPersonId, initialCustomStartDate, initialCustomEndDate, focusMomentsKey, onMomentSeen, focusMomentToken, focusPlansKey, focusPlanId, focusPlansFilter }: PlanWithAuraViewProps) {
-  const [planMode, setPlanMode] = useState<TimingSearchMode>('FIND');
-  const [taskTitle, setTaskTitle] = useState('');
-  const [, setIsCustomTask] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const [planMode, setPlanMode] = useSessionState<TimingSearchMode>('FIND');
+  const [taskTitle, setTaskTitle] = useSessionState('');
+  const [, setIsCustomTask] = useSessionState(false);
   // HPG1 -- the caller-confirmed activityId for the CURRENT taskTitle, if
   // any. Set only from a validated initialActivityId (prefill effect
   // below) or left unset; cleared the instant taskTitle changes through
   // any OTHER path (typing, voice, a chip, or starting a reschedule) so a
   // stale id can never outlive the title it was resolved for, and two
   // catalog entries that happen to share a title can never cross-resolve.
-  const [prefillActivityId, setPrefillActivityId] = useState<string | undefined>(undefined);
+  const [prefillActivityId, setPrefillActivityId] = useSessionState<string | undefined>(undefined);
   // HPG2 -- explicit Goal-activity linkage for the plan ABOUT TO BE
   // CREATED. A SEPARATE identity space from prefillActivityId above
   // (catalog activity vs. a real, per-user GoalActivity database row --
@@ -496,21 +522,21 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // instant taskTitle changes through any OTHER path, exactly mirroring
   // prefillActivityId's own discipline, so a stale Goal link can never
   // outlive the title/selection it was made for.
-  const [showGoalLinker, setShowGoalLinker] = useState(false);
-  const [goalOptions, setGoalOptions] = useState<{ id: string; title: string }[] | null>(null);
-  const [loadingGoals, setLoadingGoals] = useState(false);
-  const [selectedGoalId, setSelectedGoalId] = useState('');
-  const [goalActivityOptions, setGoalActivityOptions] = useState<{ id: string; title: string; activityId: string | null }[] | null>(null);
-  const [loadingGoalActivities, setLoadingGoalActivities] = useState(false);
-  const [selectedGoalActivityId, setSelectedGoalActivityId] = useState<string | undefined>(undefined);
-  const [selectedGoalActivityTitle, setSelectedGoalActivityTitle] = useState<string | undefined>(undefined);
-  const [horizon, setHorizon] = useState<PlanningHorizon>('TODAY');
-  const [durationMinutes, setDurationMinutes] = useState(30);
-  const [timePreference, setTimePreference] = useState<TimePreference>('AFTERNOON');
-  const [customStartDate, setCustomStartDate] = useState('');
-  const [customEndDate, setCustomEndDate] = useState('');
-  const [findResult, setFindResult] = useState<TimingSearchResponseWithDailyRhythm | null>(null);
-  const [error, setError] = useState('');
+  const [showGoalLinker, setShowGoalLinker] = useSessionState(false);
+  const [goalOptions, setGoalOptions] = useSessionState<{ id: string; title: string }[] | null>(null);
+  const [loadingGoals, setLoadingGoals] = useSessionState(false);
+  const [selectedGoalId, setSelectedGoalId] = useSessionState('');
+  const [goalActivityOptions, setGoalActivityOptions] = useSessionState<{ id: string; title: string; activityId: string | null }[] | null>(null);
+  const [loadingGoalActivities, setLoadingGoalActivities] = useSessionState(false);
+  const [selectedGoalActivityId, setSelectedGoalActivityId] = useSessionState<string | undefined>(undefined);
+  const [selectedGoalActivityTitle, setSelectedGoalActivityTitle] = useSessionState<string | undefined>(undefined);
+  const [horizon, setHorizon] = useSessionState<PlanningHorizon>('TODAY');
+  const [durationMinutes, setDurationMinutes] = useSessionState(30);
+  const [timePreference, setTimePreference] = useSessionState<TimePreference>('AFTERNOON');
+  const [customStartDate, setCustomStartDate] = useSessionState('');
+  const [customEndDate, setCustomEndDate] = useSessionState('');
+  const [findResult, setFindResult] = useSessionState<TimingSearchResponseWithDailyRhythm | null>(null);
+  const [error, setError] = useSessionState('');
   // HPG3-A3b -- a SEPARATE state from `error` above, deliberately: a known
   // scheduling-eligibility code (from POST /api/plans or the reschedule-
   // via-Move route, both below) gets this dedicated, richer banner
@@ -520,87 +546,87 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // before. The two are mutually exclusive by construction -- whichever
   // catch block runs sets exactly one of them and clears the other, so
   // the view never renders two overlapping failure banners for one event.
-  const [schedulingConflict, setSchedulingConflict] = useState<SchedulingEligibilityPresentation | null>(null);
+  const [schedulingConflict, setSchedulingConflict] = useSessionState<SchedulingEligibilityPresentation | null>(null);
   // AURA-HPG5-V2-I1 -- a Find a Time save the server refused because it now
   // overlaps another plan. Shown as an inline choice; never auto-retried.
-  const [planOverlap, setPlanOverlap] = useState<PendingPlanOverlap | null>(null);
+  const [planOverlap, setPlanOverlap] = useSessionState<PendingPlanOverlap | null>(null);
   const planOverlapHeadingRef = useRef<HTMLDivElement | null>(null);
   // AURA-HPG5-V2-I2 -- see saveOpportunity: same-batch double-submit guard.
   const savingOpportunityRef = useRef(false);
   const findResultsHeadingRef = useRef<HTMLDivElement | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useSessionState(false);
   // AURA-READY-02-F4 -- a FAILED Find a Time search (connection, server,
   // timeout, unreadable response), kept apart from the genuine "no suitable
   // time" result and from the shared `error` line other actions use.
-  const [findError, setFindError] = useState<FindTimeErrorKind | null>(null);
+  const [findError, setFindError] = useSessionState<FindTimeErrorKind | null>(null);
   // Synchronous guard: isLoading only updates on the next render, so two taps
   // in the same tick could otherwise both start a search.
   const findInFlightRef = useRef(false);
-  const [isListening, setIsListening] = useState(false);
+  const [isListening, setIsListening] = useSessionState(false);
 
   // Product Structure V2 -- "Who's this with?" (brief section 10/11).
   // Lazily fetched the first time an activity whose socialMode permits a
   // person is selected, never on mount (most FIND searches are solo).
-  const [savedPeople, setSavedPeople] = useState<SavedPersonRow[] | null>(null);
-  const [loadingPeople, setLoadingPeople] = useState(false);
-  const [selectedPersonId, setSelectedPersonId] = useState<string>('');
+  const [savedPeople, setSavedPeople] = useSessionState<SavedPersonRow[] | null>(null);
+  const [loadingPeople, setLoadingPeople] = useSessionState(false);
+  const [selectedPersonId, setSelectedPersonId] = useSessionState<string>('');
   // AURA-MP-3 -- My People is effective (public flag AND the server's
   // x-aura-my-people: enabled on GET /api/people). Then a selected person
   // uses the MAIN Find a Time route (Panchang ranking + the user's own
   // availability and Daily Rhythm) and becomes the saved plan's link; the
   // person's availability is never assumed. Otherwise the pre-existing
   // shared route is used, unchanged.
-  const [peopleEffective, setPeopleEffective] = useState(false);
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [sharedFindResult, setSharedFindResult] = useState<EverydaySharedCandidate[] | null>(null);
-  const [momentSavingKey, setMomentSavingKey] = useState<string | null>(null);
-  const [momentSavedKeys, setMomentSavedKeys] = useState<Set<string>>(() => new Set());
+  const [peopleEffective, setPeopleEffective] = useSessionState(false);
+  const [quickAddOpen, setQuickAddOpen] = useSessionState(false);
+  const [sharedFindResult, setSharedFindResult] = useSessionState<EverydaySharedCandidate[] | null>(null);
+  const [momentSavingKey, setMomentSavingKey] = useSessionState<string | null>(null);
+  const [momentSavedKeys, setMomentSavedKeys] = useSessionState<Set<string>>(() => new Set());
   // Share option under Plan (parity with Muhurtham Finder's "Share this
   // moment"): once a moment is saved, its shareUrl/id are kept here so a
   // second click can open the native share sheet / copy the link without
   // re-creating the moment.
-  const [momentShareInfo, setMomentShareInfo] = useState<Record<string, { id: string; shareUrl: string }>>({});
-  const [sharingMomentKey, setSharingMomentKey] = useState<string | null>(null);
-  const [momentShareFeedback, setMomentShareFeedback] = useState<{ key: string; text: string } | null>(null);
+  const [momentShareInfo, setMomentShareInfo] = useSessionState<Record<string, { id: string; shareUrl: string }>>({});
+  const [sharingMomentKey, setSharingMomentKey] = useSessionState<string | null>(null);
+  const [momentShareFeedback, setMomentShareFeedback] = useSessionState<{ key: string; text: string } | null>(null);
   const momentsSectionRef = useRef<HTMLDivElement | null>(null);
 
   // CHECK mode
-  const [checkTaskTitle, setCheckTaskTitle] = useState('');
-  const [checkDate, setCheckDate] = useState('');
-  const [checkStartTime, setCheckStartTime] = useState('');
-  const [checkDurationMinutes, setCheckDurationMinutes] = useState(60);
-  const [checkResult, setCheckResult] = useState<TimingSearchResponseWithDailyRhythm | null>(null);
-  const [checkError, setCheckError] = useState('');
-  const [isChecking, setIsChecking] = useState(false);
+  const [checkTaskTitle, setCheckTaskTitle] = useSessionState('');
+  const [checkDate, setCheckDate] = useSessionState('');
+  const [checkStartTime, setCheckStartTime] = useSessionState('');
+  const [checkDurationMinutes, setCheckDurationMinutes] = useSessionState(60);
+  const [checkResult, setCheckResult] = useSessionState<TimingSearchResponseWithDailyRhythm | null>(null);
+  const [checkError, setCheckError] = useSessionState('');
+  const [isChecking, setIsChecking] = useSessionState(false);
 
   // COMPARE mode
-  const [compareTaskTitle, setCompareTaskTitle] = useState('');
-  const [compareDurationMinutes, setCompareDurationMinutes] = useState(60);
-  const [compareADate, setCompareADate] = useState('');
-  const [compareAStartTime, setCompareAStartTime] = useState('');
-  const [compareBDate, setCompareBDate] = useState('');
-  const [compareBStartTime, setCompareBStartTime] = useState('');
-  const [compareResult, setCompareResult] = useState<TimingSearchResponseWithDailyRhythm | null>(null);
-  const [compareError, setCompareError] = useState('');
-  const [isComparing, setIsComparing] = useState(false);
-  const [showAllPlans, setShowAllPlans] = useState(false);
+  const [compareTaskTitle, setCompareTaskTitle] = useSessionState('');
+  const [compareDurationMinutes, setCompareDurationMinutes] = useSessionState(60);
+  const [compareADate, setCompareADate] = useSessionState('');
+  const [compareAStartTime, setCompareAStartTime] = useSessionState('');
+  const [compareBDate, setCompareBDate] = useSessionState('');
+  const [compareBStartTime, setCompareBStartTime] = useSessionState('');
+  const [compareResult, setCompareResult] = useSessionState<TimingSearchResponseWithDailyRhythm | null>(null);
+  const [compareError, setCompareError] = useSessionState('');
+  const [isComparing, setIsComparing] = useSessionState(false);
+  const [showAllPlans, setShowAllPlans] = useSessionState(false);
   // DR4-E2 -- the Missed Activities section's own independent expansion
   // control (2-item default, same pattern as showAllPlans' 3-item default
   // for Upcoming). Deliberately a second, separate flag rather than
   // overloading showAllPlans -- "View all upcoming" and "View all missed"
   // must work independently (collapsing one never affects the other).
-  const [showAllMissed, setShowAllMissed] = useState(false);
+  const [showAllMissed, setShowAllMissed] = useSessionState(false);
   // Insights V1 PR7 (finding F-4) -- when an Insights suggestion's
   // subject is more than one unconfirmed plan, the CTA pre-filters this
   // list to that criterion instead of pointing at an invented single
   // plan. null = no filter. DR4-E2: "awaiting confirmation" plans are
   // exactly the Missed collection, so this now drives the Missed section
   // (not Upcoming, which no longer has any missed items to filter to).
-  const [plansFilter, setPlansFilter] = useState<'AWAITING_CONFIRMATION' | null>(null);
-  const [showMoreActivities, setShowMoreActivities] = useState(false);
-  const [savedPlans, setSavedPlans] = useState<UpcomingPlan[]>([]);
-  const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null);
-  const [reschedulingPlanId, setReschedulingPlanId] = useState<string | null>(null);
+  const [plansFilter, setPlansFilter] = useSessionState<'AWAITING_CONFIRMATION' | null>(null);
+  const [showMoreActivities, setShowMoreActivities] = useSessionState(false);
+  const [savedPlans, setSavedPlans] = useSessionState<UpcomingPlan[]>([]);
+  const [expandedPlanId, setExpandedPlanId] = useSessionState<string | null>(null);
+  const [reschedulingPlanId, setReschedulingPlanId] = useSessionState<string | null>(null);
   // DR4-F2B blocking-fix -- a single monotonic counter is the one source of
   // truth for "is this response still relevant". The original DR4-F2B
   // guard only compared reschedulingPlanId before/after a request, which
@@ -622,25 +648,25 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // coincidentally return to what they were and falsely look "unchanged").
   const requestGenerationRef = useRef(0);
   const bumpRequestGeneration = () => { requestGenerationRef.current += 1; };
-  const [confirmingRemovePlanId, setConfirmingRemovePlanId] = useState<string | null>(null);
-  const [savingOpportunityKey, setSavingOpportunityKey] = useState<string | null>(null);
-  const [planActionStates, setPlanActionStates] = useState<Record<string, PlanActionState>>({});
+  const [confirmingRemovePlanId, setConfirmingRemovePlanId] = useSessionState<string | null>(null);
+  const [savingOpportunityKey, setSavingOpportunityKey] = useSessionState<string | null>(null);
+  const [planActionStates, setPlanActionStates] = useSessionState<Record<string, PlanActionState>>({});
   // HPG4-2 -- "Skip all missed", a parallel implementation to Home's own
   // (deliberately not unified -- this surface already has its own separate
   // per-item Skip mechanism, handleSkipPlan). The ref is a synchronous
   // same-tick double-click guard, same idiom as the executor's own
   // inFlight Set elsewhere in this codebase.
   const skipAllMissedRunningRef = useRef(false);
-  const [skipAllMissedBusy, setSkipAllMissedBusy] = useState(false);
-  const [skipAllMissedNotice, setSkipAllMissedNotice] = useState<{ succeeded: number; failed: number } | null>(null);
-  const [plannedOpportunityKeys, setPlannedOpportunityKeys] = useState<Set<string>>(() => new Set());
+  const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
+  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
+  const [plannedOpportunityKeys, setPlannedOpportunityKeys] = useSessionState<Set<string>>(() => new Set());
   // Aura Reminders V1 dedup linkage (brief section 7): the real saved
   // PlannedActivity id for each candidate key that's already been "Plan
   // this"-saved in this session -- handleMakeMoment passes this along when
   // the same candidate is then also "Make this a Moment"-saved, so the two
   // rows can be linked (AuraMoment.plannedActivityId) instead of silently
   // duplicating the same real-world event.
-  const [plannedActivityIdByKey, setPlannedActivityIdByKey] = useState<Record<string, string>>({});
+  const [plannedActivityIdByKey, setPlannedActivityIdByKey] = useSessionState<Record<string, string>>({});
   const plansSectionRef = useRef<HTMLElement | null>(null);
   // DR4-E2 -- the Missed Activities section's own scroll target, separate
   // from plansSectionRef (Upcoming Plans), so an Insights "awaiting
@@ -721,7 +747,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     let cancelled = false;
     const loadPlans = async () => {
       try {
-        const res = await fetch('/api/plans');
+        const res = await apiFetch('/api/plans');
         if (!res.ok) throw new Error('Unable to load plans.');
         const rows = await res.json();
         if (cancelled) return;
@@ -780,7 +806,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   useEffect(() => {
     if (!showPersonPicker || savedPeople !== null || loadingPeople) return;
     setLoadingPeople(true);
-    fetch('/api/people')
+    apiFetch('/api/people')
       .then((res) => {
         if (!res.ok) return Promise.reject(new Error('Unable to load people.'));
         setPeopleEffective(isMyPeopleClientEffective(isMyPeoplePresentationEnabled(), res.headers?.get(MY_PEOPLE_CAPABILITY_HEADER) ?? null));
@@ -798,7 +824,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   useEffect(() => {
     if (!showGoalLinker || goalOptions !== null || loadingGoals) return;
     setLoadingGoals(true);
-    fetch('/api/goals')
+    apiFetch('/api/goals')
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Unable to load goals.'))))
       .then((data: { id: string; title: string }[]) => setGoalOptions(Array.isArray(data) ? data.map((g) => ({ id: g.id, title: g.title })) : []))
       .catch(() => setGoalOptions([]))
@@ -822,7 +848,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     let cancelled = false;
     setLoadingGoalActivities(true);
     setGoalActivityOptions(null);
-    fetch(`/api/goals/${selectedGoalId}`)
+    apiFetch(`/api/goals/${selectedGoalId}`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Unable to load this goal.'))))
       .then((data: { activities: { id: string; title: string; activityId: string | null; derivedState: string }[] }) => {
         if (cancelled) return;
@@ -1005,7 +1031,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // fixes (goal association silently lost; activity title silently
   // renamed via the search's own catalog match).
   const handleReschedulePlanViaMove = async (replacedPlanId: string, newStartAt: string): Promise<UpcomingPlan> => {
-    const res = await fetch(`/api/plans/${replacedPlanId}/move`, {
+    const res = await apiFetch(`/api/plans/${replacedPlanId}/move`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ newStartAt }),
@@ -1033,7 +1059,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     setShowAllPlans(true);
     onPlanLogged?.();
     triggerHaptic('success');
-    trackEvent('PLAN_RESULT_SELECTED', { metadata: { mode: planMode } });
+    sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: planMode } });
     return saved;
   };
 
@@ -1063,14 +1089,15 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
         if (err instanceof PlanActionError && isKnownSchedulingEligibilityCode(err.code)) {
           setSchedulingConflict(presentSchedulingEligibilityError(err.code));
         } else {
-          setError(err instanceof Error && err.message ? err.message : 'Unable to reschedule this activity. Please check your connection and try again.');
+          // I2-R9: never sent / sent but unconfirmed are not definite failures.
+          setError(isNotDispatchedError(err) ? writeOutcomeMessage('not_dispatched', 'rescheduled', '') : !(err instanceof PlanActionError) ? writeOutcomeMessage('unconfirmed', 'rescheduled', '') : err.message || 'Unable to reschedule this activity. Please check your connection and try again.');
         }
         triggerHaptic('warning');
         throw err instanceof Error ? err : new Error('Unable to reschedule plan.');
       }
     }
     try {
-      const res = await boundFetch(binding, '/api/plans', {
+      const res = await apiFetch('/api/plans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1136,7 +1163,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       clearGoalActivitySelection();
       onPlanLogged?.();
       triggerHaptic('success');
-      trackEvent('PLAN_RESULT_SELECTED', { metadata: { mode: planMode } });
+      sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: planMode } });
       return saved;
     } catch (err) {
       // The plan was NOT actually persisted -- do not add it to savedPlans
@@ -1157,6 +1184,13 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       }
       if (err instanceof PlanActionError && isKnownSchedulingEligibilityCode(err.code)) {
         setSchedulingConflict(presentSchedulingEligibilityError(err.code));
+      } else if (isNotDispatchedError(err)) {
+        // I2-R9: never sent -> definitely not saved.
+        setError(writeOutcomeMessage('not_dispatched', 'saved', ''));
+      } else if (!(err instanceof PlanActionError)) {
+        // I2-R9: sent with no definitive answer (network failure, or the session ended) -- the server may have
+        // saved it, so never claim it was not persisted.
+        setError(writeOutcomeMessage('unconfirmed', 'saved', ''));
       } else {
         setError('Unable to save this plan. Please check your connection and try again.');
       }
@@ -1236,9 +1270,20 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (planActionStates[plan.id] || plan.status === 'LOGGED' || plan.status === 'CANCELLED' || plan.status === 'SKIPPED' || plan.status === 'MOVED') return;
     setPlanActionStates((states) => ({ ...states, [plan.id]: 'LOGGING' }));
     try {
-      const res = await fetch(`/api/plans/${plan.id}/log`, { method: 'POST' });
-      if (!res.ok) throw new Error('Unable to log plan.');
-      const result = await res.json();
+      // I2-R9 (39280): never sent / sent but unconfirmed / confirmed -- never collapsed into one failure.
+      const outcome = await classifyFetchWrite(apiFetch, `/api/plans/${plan.id}/log`, { method: 'POST' });
+      if (outcome.kind !== 'confirmed_success') {
+        setError(writeOutcomeMessage(outcome.kind, 'logged', 'Unable to log this activity. Please check your connection and try again.'));
+        triggerHaptic('warning');
+        return;
+      }
+      let result: any;
+      try {
+        result = await outcome.response.json();
+      } catch {
+        setError(PLAN_CONFIRMED_NOT_SHOWN);
+        return;
+      }
       const updated = mapPlanRow(result.plan, timezone);
       setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
       setExpandedPlanId(plan.id);
@@ -1276,8 +1321,12 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       // Server decides cancel vs. permanent removal from the plan's own
       // status -- UPCOMING gets cancelled, LOGGED/CANCELLED gets removed
       // for good (see app/api/plans/[planId]/route.ts).
-      const res = await fetch(`/api/plans/${plan.id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Unable to remove plan.');
+      const outcome = await classifyFetchWrite(apiFetch, `/api/plans/${plan.id}`, { method: 'DELETE' });
+      if (outcome.kind !== 'confirmed_success') {
+        // I2-R9: a removal that was sent but not confirmed is NOT reported as failed (it may have happened).
+        if (outcome.kind !== 'confirmed_failure') setError(writeOutcomeMessage(outcome.kind, 'removed', ''));
+        throw new Error('Unable to remove plan.');
+      }
       setSavedPlans((plans) => plans.filter((item) => item.id !== plan.id));
       setExpandedPlanId(null);
       setConfirmingRemovePlanId(null);
@@ -1307,9 +1356,19 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (planActionStates[plan.id]) return;
     setPlanActionStates((states) => ({ ...states, [plan.id]: 'SKIPPING' }));
     try {
-      const res = await fetch(`/api/plans/${plan.id}/skip`, { method: 'POST' });
-      if (!res.ok) throw new Error('Unable to skip plan.');
-      const result = await res.json();
+      const outcome = await classifyFetchWrite(apiFetch, `/api/plans/${plan.id}/skip`, { method: 'POST' });
+      if (outcome.kind !== 'confirmed_success') {
+        setError(writeOutcomeMessage(outcome.kind, 'skipped', 'Unable to skip this activity. Please check your connection and try again.'));
+        triggerHaptic('warning');
+        return;
+      }
+      let result: any;
+      try {
+        result = await outcome.response.json();
+      } catch {
+        setError(PLAN_CONFIRMED_NOT_SHOWN);
+        return;
+      }
       const updated = mapPlanRow(result.plan, timezone);
       setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
       onPlanLogged?.();
@@ -1346,11 +1405,18 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       async (plan) => {
         setPlanActionStates((states) => ({ ...states, [plan.id]: 'SKIPPING' }));
         try {
-          const res = await fetch(`/api/plans/${plan.id}/skip`, { method: 'POST' });
-          if (!res.ok) throw new Error('Unable to skip plan.');
-          const result = await res.json();
-          const updated = mapPlanRow(result.plan, timezone);
-          setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
+          // I2-R9: each item's outcome stays classified; an unconfirmed skip is never a definite failure.
+          const outcome = await classifyFetchWrite(apiFetch, `/api/plans/${plan.id}/skip`, { method: 'POST' });
+          if (outcome.kind === 'not_dispatched') return 'NOT_SENT';
+          if (outcome.kind === 'unconfirmed') return 'UNCONFIRMED';
+          if (outcome.kind === 'confirmed_failure') return 'FAILED';
+          try {
+            const result = await outcome.response.json();
+            const updated = mapPlanRow(result.plan, timezone);
+            setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
+          } catch {
+            // Confirmed by the server; only its presentation was withheld.
+          }
           return 'SKIPPED';
         } catch {
           return 'FAILED';
@@ -1362,11 +1428,14 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
           });
         }
       },
+      // I2-R9: the sequence ends as soon as its originating session is no longer current.
+      () => sessionOp.isCurrent(),
     );
     skipAllMissedRunningRef.current = false;
     setSkipAllMissedBusy(false);
-    const { succeeded, failed } = summarizeSkipAllOutcome(outcomes);
-    setSkipAllMissedNotice({ succeeded, failed });
+    const summary = summarizeSkipAllOutcome(outcomes);
+    const { succeeded } = summary;
+    setSkipAllMissedNotice(summary);
     if (succeeded > 0) onPlanLogged?.();
   };
 
@@ -1398,7 +1467,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       // AURA-MP-3 -- with My People effective the selected person is only the
       // plan's link: the MAIN route below ranks the user's own times.
       if (selectedPersonId && selection.activityId && !peopleEffective) {
-        const res = await withFindTimeTimeout(fetch('/api/timing-search/shared', {
+        const res = await withFindTimeTimeout(apiFetch('/api/timing-search/shared', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1460,7 +1529,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       // session, so the client can honestly vouch for both ids referring to
       // the same real-world event -- never inferred any other way.
       const plannedActivityId = plannedOpportunityKeys.has(key) ? plannedActivityIdByKey[key] : undefined;
-      const res = await fetch('/api/aura-moments', {
+      const res = await apiFetch('/api/aura-moments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1503,11 +1572,11 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({ title: shareTitle, text: shareText, url: info.shareUrl });
         setMomentShareFeedback({ key, text: 'Shared!' });
-        trackEvent('AURA_MOMENT_SHARE_INITIATED', { auraMomentId: info.id, metadata: { scope, method: 'native_share', planningMode: getActivityDefinition(activityId)?.experience.planningMode ?? 'EVERYDAY' } });
+        sessionOp.track('AURA_MOMENT_SHARE_INITIATED', { auraMomentId: info.id, metadata: { scope, method: 'native_share', planningMode: getActivityDefinition(activityId)?.experience.planningMode ?? 'EVERYDAY' } });
       } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(info.shareUrl);
         setMomentShareFeedback({ key, text: 'Link copied!' });
-        trackEvent('AURA_MOMENT_SHARE_INITIATED', { auraMomentId: info.id, metadata: { scope, method: 'copy_link', planningMode: getActivityDefinition(activityId)?.experience.planningMode ?? 'EVERYDAY' } });
+        sessionOp.track('AURA_MOMENT_SHARE_INITIATED', { auraMomentId: info.id, metadata: { scope, method: 'copy_link', planningMode: getActivityDefinition(activityId)?.experience.planningMode ?? 'EVERYDAY' } });
       } else {
         setMomentShareFeedback({ key, text: info.shareUrl });
       }
@@ -2485,11 +2554,11 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 // own alert-vs-status convention); success and
                 // partial-success stay role="status", unchanged.
                 <span role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.meta, color: colors.textMuted }}>
-                  {skipAllMissedNotice.failed === 0
+                  {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
                     ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
                     : skipAllMissedNotice.succeeded === 0
                       ? "Couldn't skip those. Try again."
-                      : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`}
+                      : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
                 </span>
               )}
             </div>
@@ -3027,7 +3096,7 @@ function TimingResultCard({
    * activity, etc.) -- never invented here. */
   dailyRhythmNote?: string;
 }) {
-  const [showAllReasons, setShowAllReasons] = useState(false);
+  const [showAllReasons, setShowAllReasons] = useSessionState(false);
   const start = new Date(candidate.start);
   const end = new Date(candidate.end);
   const timeOpts: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', timeZone: timezone };

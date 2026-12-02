@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionFromRequest } from '../../../../../lib/session';
+import { markNotApplied } from '../../../../../lib/writeOutcomeContract';
+import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../../../lib/session';
 import { PeopleGroupMemberLimitError, PeopleGroupNotFoundError, PeopleGroupPersonNotFoundError, replacePeopleGroupMembers } from '../../../../../lib/db';
 import { parseJsonObject } from '../../../../../lib/request';
 import { isCanonicalId, parsePeopleGroupMembersReplace } from '../../../../../lib/peopleGroupRequest';
@@ -20,21 +21,23 @@ export const dynamic = 'force-dynamic';
 
 export async function PUT(req: NextRequest, { params }: { params: { groupId: string } }) {
   if (!isMyGroupsServerEnabled()) return notFoundWhileDisabled();
-  const session = getSessionFromRequest(req);
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
+  // AURA-AUTH-SESSION-01-I2: database-backed session check; an outage is 503, never "signed out".
+  const session = await getSessionFromRequest(req);
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
+  if (!session) return markNotApplied(NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }));
   // R1 F2: a malformed id can never be a group -- answered before any database access.
-  if (!isCanonicalId(params.groupId)) return NextResponse.json({ error: 'Group not found.' }, { status: 404 });
+  if (!isCanonicalId(params.groupId)) return markNotApplied(NextResponse.json({ error: 'Group not found.' }, { status: 404 }));
   const body = await parseJsonObject(req);
-  if (!body) return NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 });
+  if (!body) return markNotApplied(NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 }));
   const parsed = parsePeopleGroupMembersReplace(body);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return markNotApplied(NextResponse.json({ error: parsed.error }, { status: 400 }));
   try {
     const group = await replacePeopleGroupMembers(session.userId, params.groupId, parsed.value);
     return withGroupsCapability(NextResponse.json(toPeopleGroupResponse(group)), true);
   } catch (err) {
-    if (err instanceof PeopleGroupNotFoundError) return NextResponse.json({ error: err.message }, { status: 404 });
-    if (err instanceof PeopleGroupPersonNotFoundError || err instanceof PeopleGroupMemberLimitError) return NextResponse.json({ error: err.message }, { status: 400 });
+    if (err instanceof PeopleGroupNotFoundError) return markNotApplied(NextResponse.json({ error: err.message }, { status: 404 }));
+    if (err instanceof PeopleGroupPersonNotFoundError || err instanceof PeopleGroupMemberLimitError) return markNotApplied(NextResponse.json({ error: err.message }, { status: 400 }));
     console.error('[groups] member update failed');
-    return NextResponse.json({ error: 'Could not update the people in this group. Nothing was changed.' }, { status: 500 });
+    return NextResponse.json({ error: 'Could not update the people in this group.' }, { status: 500 });
   }
 }

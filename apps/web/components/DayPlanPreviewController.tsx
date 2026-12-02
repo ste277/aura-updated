@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 import React, { useRef, useState } from 'react';
 import type { ConstructDayPreview } from '../lib/dayConstructorOrchestrator';
 import type { ProposedItem } from '../lib/dayConstructor';
@@ -96,7 +97,9 @@ export interface DayPlanPreviewControllerProps {
 }
 
 export function DayPlanPreviewController({ preview, onDiscard, onSaved, onRefreshRequested, goalActivityLinks, captureLinks, onPreviewReplaced, previewGenerationRef }: DayPlanPreviewControllerProps) {
-  const [actionState, setActionState] = useState<DayPlanAcceptanceUiState>({ kind: 'IDLE' });
+  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
+  const [actionState, setActionState] = useSessionState<DayPlanAcceptanceUiState>({ kind: 'IDLE' });
   // Plan My Day -- single-item time editing. At most ONE item is ever
   // being edited at a time (the modal is exclusive -- this ticket's own
   // section 6 "handle multiple edits safely" is satisfied by the modal's
@@ -112,7 +115,7 @@ export function DayPlanPreviewController({ preview, onDiscard, onSaved, onRefres
   // request -- without that pairing, `onApply`'s own closure would only
   // ever see the `preview`/generation values from the render that created
   // it, which is exactly the stale-closure bug this ticket fixes.
-  const [editing, setEditing] = useState<{ item: ProposedItem; generation: number } | null>(null);
+  const [editing, setEditing] = useSessionState<{ item: ProposedItem; generation: number } | null>(null);
   // Preview IDENTITY, not object reference (pre-commit review hardening --
   // see dayPlanAcceptancePresentation.ts's own doc comment on
   // `computePreviewIdentityKey` for the full rationale/field selection).
@@ -144,7 +147,7 @@ export function DayPlanPreviewController({ preview, onDiscard, onSaved, onRefres
     if (!shouldSubmitAcceptance(actionState)) return; // double-submit guard (this ticket's own section 9) -- ignored, not queued.
     if (!hasSubmittableProposal(preview)) return; // this ticket's own section 23 -- zero proposed items never POSTs, defense-in-depth alongside DayPlanPreview's own disabled Continue button.
     setActionState({ kind: 'SAVING' });
-    const result = await acceptConstructedDay(preview, clientRequestId, goalActivityLinks, captureLinks);
+    const result = await acceptConstructedDay(preview, clientRequestId, goalActivityLinks, captureLinks, apiFetch);
     const nextState = classifyAcceptanceUiState(result);
     setActionState(nextState);
     if (nextState.kind === 'SAVED') {

@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 import React, { useRef, useState } from 'react';
 import type { ConstructionWindow } from '../lib/dayIntent';
 import type { ProposedItem } from '../lib/dayConstructor';
@@ -48,12 +49,14 @@ function minuteOfDayToTimeInputValue(minuteOfDay: number): string {
 }
 
 export function EditProposedItemTimeModal({ item, window, timezone, onApply, onClose }: EditProposedItemTimeModalProps) {
+  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
-  const [date, setDate] = useState(() => getDatePartsInTimezone(timezone, item.start).dateStr);
-  const [time, setTime] = useState(() => minuteOfDayToTimeInputValue(getMinuteOfDayInTimezone(timezone, item.start)));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [date, setDate] = useSessionState(() => getDatePartsInTimezone(timezone, item.start).dateStr);
+  const [time, setTime] = useSessionState(() => minuteOfDayToTimeInputValue(getMinuteOfDayInTimezone(timezone, item.start)));
+  const [saving, setSaving] = useSessionState(false);
+  const [error, setError] = useSessionState<string | null>(null);
 
   // P0 fix -- Escape must respect the SAME `saving` guard every other
   // dismissal path already has (ModalShell's own onClose={saving ?
@@ -86,7 +89,7 @@ export function EditProposedItemTimeModal({ item, window, timezone, onApply, onC
     setSaving(true);
     setError(null);
     const candidateStart = localDateTimeToUTC(date, time, timezone);
-    const result = await updatePreviewItemTime(window, item, originalToken, candidateStart);
+    const result = await updatePreviewItemTime(window, item, originalToken, candidateStart, apiFetch);
     setSaving(false);
     if (result.status === 'UPDATED') {
       onApply(result.item);

@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useState } from 'react';
 import * as theme from './theme';
@@ -143,22 +145,25 @@ function getStatusPill(moment: SharedMomentRow): StatusPill {
 }
 
 export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }: SharedMomentsViewProps) {
-  const [moments, setMoments] = useState<SharedMomentRow[] | null>(null);
-  const [error, setError] = useState('');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [confirmingRevokeId, setConfirmingRevokeId] = useState<string | null>(null);
-  const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const [moments, setMoments] = useSessionState<SharedMomentRow[] | null>(null);
+  const [error, setError] = useSessionState('');
+  const [copiedId, setCopiedId] = useSessionState<string | null>(null);
+  const [confirmingRevokeId, setConfirmingRevokeId] = useSessionState<string | null>(null);
+  const [revokingId, setRevokingId] = useSessionState<string | null>(null);
+  const [confirmingDeleteId, setConfirmingDeleteId] = useSessionState<string | null>(null);
+  const [deletingId, setDeletingId] = useSessionState<string | null>(null);
   // Revoked moments are dead history -- collapsed by default so the list
   // doesn't just keep growing as more get revoked over time. Active moments
   // always show in full (there's rarely more than a handful at once).
-  const [showRevoked, setShowRevoked] = useState(false);
+  const [showRevoked, setShowRevoked] = useSessionState(false);
 
   const loadMoments = async () => {
     setError('');
     try {
-      const res = await fetch('/api/aura-moments');
+      const res = await apiFetch('/api/aura-moments');
       if (!res.ok) throw new Error('Unable to load shared moments.');
       setMoments(await res.json());
     } catch (err) {
@@ -179,12 +184,12 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
    * effect -- that's what tells Home to refetch, since only then does
    * hasSuccessor flip and the update stop requiring action. */
   const markSeen = (publicToken: string) => {
-    fetch(`/api/aura-moments/${publicToken}/seen`, { method: 'POST' }).catch(() => {});
+    apiFetch(`/api/aura-moments/${publicToken}/seen`, { method: 'POST' }).catch(() => {});
     onSeen?.();
   };
 
   const handleView = (moment: SharedMomentRow) => {
-    window.open(moment.shareUrl, '_blank', 'noopener,noreferrer');
+    sessionOp.openWindow(moment.shareUrl, '_blank', 'noopener,noreferrer');
     markSeen(moment.publicToken);
   };
 
@@ -201,7 +206,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
   const handleRevoke = async (moment: SharedMomentRow) => {
     setRevokingId(moment.id);
     try {
-      const res = await fetch(`/api/aura-moments/${moment.publicToken}/revoke`, { method: 'POST' });
+      const res = await apiFetch(`/api/aura-moments/${moment.publicToken}/revoke`, { method: 'POST' });
       if (!res.ok) throw new Error('Unable to revoke this moment.');
       await loadMoments();
     } catch (err) {
@@ -217,7 +222,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
   const handleDelete = async (moment: SharedMomentRow) => {
     setDeletingId(moment.id);
     try {
-      const res = await fetch(`/api/aura-moments/${moment.publicToken}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/aura-moments/${moment.publicToken}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to remove this moment.');
       setMoments((current) => current?.filter((m) => m.id !== moment.id) ?? current);
     } catch (err) {
@@ -411,12 +416,14 @@ function MomentCard({
   onCancelDelete?: () => void;
   onConfirmDelete?: () => void;
 }) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
   const pill = getStatusPill(moment);
-  const [alternatives, setAlternatives] = useState<AlternativesOutcome | null>(null);
-  const [loadingAlternatives, setLoadingAlternatives] = useState(false);
-  const [alternativesError, setAlternativesError] = useState('');
-  const [suggestingIndex, setSuggestingIndex] = useState<number | null>(null);
-  const [suggested, setSuggested] = useState<{ shareUrl: string } | null>(null);
+  const [alternatives, setAlternatives] = useSessionState<AlternativesOutcome | null>(null);
+  const [loadingAlternatives, setLoadingAlternatives] = useSessionState(false);
+  const [alternativesError, setAlternativesError] = useSessionState('');
+  const [suggestingIndex, setSuggestingIndex] = useSessionState<number | null>(null);
+  const [suggested, setSuggested] = useSessionState<{ shareUrl: string } | null>(null);
 
   // Brief section 16: ACCEPTED is terminal for V1 -- no reschedule CTA.
   // Everyday Moment Rescheduling V1: a PLAN moment can look for another time
@@ -433,7 +440,7 @@ function MomentCard({
     setLoadingAlternatives(true);
     setAlternativesError('');
     try {
-      const res = await fetch(`/api/aura-moments/${moment.publicToken}/alternatives`, { method: 'POST' });
+      const res = await apiFetch(`/api/aura-moments/${moment.publicToken}/alternatives`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Unable to find alternatives.');
       setAlternatives(data as AlternativesOutcome);
@@ -455,7 +462,7 @@ function MomentCard({
     setSuggestingIndex(index);
     setAlternativesError('');
     try {
-      const res = await fetch(`/api/aura-moments/${moment.publicToken}/suggest`, {
+      const res = await apiFetch(`/api/aura-moments/${moment.publicToken}/suggest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ index }),

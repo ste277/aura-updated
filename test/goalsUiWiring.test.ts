@@ -125,7 +125,7 @@ function main() {
   check('39. app/page.tsx has zero mention of "/goals" (no new activeTab/navigation wired there)', !/\/goals/.test(pageSource));
   const youViewSource = read('../apps/web/components/YouView.tsx');
   check('4. YouView.tsx contains exactly one FUNCTIONAL navigation to /goals (the single nav entry this ticket asks for -- doc-comment mentions of "/goals" are excluded, not a second entry)', (stripComments(youViewSource).match(/\/goals/g) ?? []).length === 1);
-  check('4. the Goals nav entry navigates via a plain window.location.href, same mechanism as every other cross-route link in this app (no new prop threaded through page.tsx)', /window\.location\.href = '\/goals'/.test(youViewSource));
+  check('4. the Goals nav entry navigates via a plain window.location.href, same mechanism as every other cross-route link in this app (no new prop threaded through page.tsx)', /sessionOp\.navigate\('\/goals'\)/.test(youViewSource) /* I2-R9: the same full-page navigation, through the session operation */);
 
   // ============================================================
   // Y/34. No raw internal enum/id terminology rendered as user-facing

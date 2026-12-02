@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useRef, useState } from 'react';
 import { USER_PRIORITY_GROUPS, UserPriorityGroup } from '../lib/dayBuilder';
 import { trackEvent } from '../lib/trackEvent';
@@ -29,15 +30,17 @@ export function PersonalizationPromptCard({
   dayBuilderPrioritiesPromptDismissed: boolean;
   onChange: (next: Partial<{ dayBuilderPriorities: string[]; dayBuilderPrioritiesPromptDismissed: boolean }>) => void;
 }) {
-  const [selected, setSelected] = useState<Set<UserPriorityGroup>>(new Set());
-  const [saving, setSaving] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const sessionOp = useSessionOperation();
+  const [selected, setSelected] = useSessionState<Set<UserPriorityGroup>>(new Set());
+  const [saving, setSaving] = useSessionState(false);
   const viewedTracked = useRef(false);
 
   const shouldShow = dayBuilderEnabled && dayBuilderPriorities.length === 0 && !dayBuilderPrioritiesPromptDismissed;
 
   useEffect(() => {
     if (shouldShow && !viewedTracked.current) {
-      trackEvent('PERSONALIZATION_PROMPT_VIEWED', {});
+      sessionOp.track('PERSONALIZATION_PROMPT_VIEWED', {});
       viewedTracked.current = true;
     }
   }, [shouldShow]);
@@ -57,7 +60,7 @@ export function PersonalizationPromptCard({
     if (selected.size === 0 || saving) return;
     setSaving(true);
     const priorities = Array.from(selected);
-    trackEvent('PERSONALIZATION_PREFERENCES_SAVED', { metadata: { priorityCount: priorities.length, hasPriorityPerson: false } });
+    sessionOp.track('PERSONALIZATION_PREFERENCES_SAVED', { metadata: { priorityCount: priorities.length, hasPriorityPerson: false } });
     onChange({ dayBuilderPriorities: priorities, dayBuilderPrioritiesPromptDismissed: true });
   };
 

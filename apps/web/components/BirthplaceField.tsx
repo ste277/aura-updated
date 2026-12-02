@@ -18,6 +18,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { SelectInput, FieldLabel } from './ui';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 import { ManualLocationFields, TimezoneSearchInput, locationInputStyle, preventEnterSubmit } from './ManualLocationFields';
 import {
   APPROXIMATE_SEARCH_MATCH_MESSAGE,
@@ -82,14 +83,17 @@ export interface BirthplaceFieldProps {
 }
 
 export function BirthplaceField({ id, label, value, onValueChange, leadingOptions = [], quickOptions, place, onPlaceChange, timezoneEditable = false, timezoneHint, disabled }: BirthplaceFieldProps) {
-  const [panel, setPanel] = useState<null | 'search' | 'manual'>(null);
-  const [pickError, setPickError] = useState<string | null>(null);
+  // AURA-AUTH-SESSION-01-I2-R9: this component's requests and state are bound to its originating session operation
+  // (the debounced search is the same class as the 39272 Location Picker finding).
+  const apiFetch = useSessionFetch();
+  const [panel, setPanel] = useSessionState<null | 'search' | 'manual'>(null);
+  const [pickError, setPickError] = useSessionState<string | null>(null);
   // The time-zone correction shows its error only once the field was left (like the manual fields).
-  const [timezoneTouched, setTimezoneTouched] = useState(false);
+  const [timezoneTouched, setTimezoneTouched] = useSessionState(false);
 
   // ---- search (read-only) ----
-  const [query, setQuery] = useState('');
-  const [search, setSearch] = useState<SearchState>({ status: 'idle' });
+  const [query, setQuery] = useSessionState('');
+  const [search, setSearch] = useSessionState<SearchState>({ status: 'idle' });
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -104,7 +108,7 @@ export function BirthplaceField({ id, label, value, onValueChange, leadingOption
     const timer = setTimeout(async () => {
       setSearch({ status: 'loading', query: trimmed });
       try {
-        const res = await fetch(`/api/location/search?q=${encodeURIComponent(trimmed)}`, { signal: controller.signal });
+        const res = await apiFetch(`/api/location/search?q=${encodeURIComponent(trimmed)}`, { signal: controller.signal });
         const data = await res.json().catch(() => ({}));
         if (controller.signal.aborted) return;
         if (res.ok) {
@@ -127,9 +131,9 @@ export function BirthplaceField({ id, label, value, onValueChange, leadingOption
   }, [query, panel]);
 
   // ---- manual entry ----
-  const [draft, setDraft] = useState<ManualLocationDraft>(EMPTY_MANUAL_LOCATION);
-  const [touched, setTouched] = useState<Record<ManualLocationFieldName, boolean>>({ cityName: false, latitude: false, longitude: false, timezone: false });
-  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [draft, setDraft] = useSessionState<ManualLocationDraft>(EMPTY_MANUAL_LOCATION);
+  const [touched, setTouched] = useSessionState<Record<ManualLocationFieldName, boolean>>({ cityName: false, latitude: false, longitude: false, timezone: false });
+  const [submitAttempted, setSubmitAttempted] = useSessionState(false);
 
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {

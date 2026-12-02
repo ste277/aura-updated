@@ -19,6 +19,9 @@ process.env.NEXT_PUBLIC_AURA_MY_PEOPLE = '1';
 const { PersonForm } = require('../apps/web/components/PeopleView');
 const { BirthChartSection } = require('../apps/web/components/BirthChartSection');
 const { LATITUDE_OUT_OF_RANGE_MESSAGE, APPROXIMATE_SEARCH_MATCH_MESSAGE } = require('../apps/web/lib/locationEntry');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R9: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 function check(label: string, condition: boolean, detail?: unknown) {

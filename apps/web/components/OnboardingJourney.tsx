@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import { useState, useEffect, useCallback } from 'react';
 import { colors, spacing, radius, typography } from './theme';
@@ -95,16 +97,18 @@ export function OnboardingJourney({
   onExit,
   onPlanMyDay,
 }: OnboardingJourneyProps) {
-  const [step, setStep] = useState<OnboardingStep>('WELCOME');
-  const [confirming, setConfirming] = useState(false);
-  const [confirmError, setConfirmError] = useState<string | null>(null);
-  const [locationConfirmedLocal, setLocationConfirmedLocal] = useState(locationConfirmed);
+  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
+  const [step, setStep] = useSessionState<OnboardingStep>('WELCOME');
+  const [confirming, setConfirming] = useSessionState(false);
+  const [confirmError, setConfirmError] = useSessionState<string | null>(null);
+  const [locationConfirmedLocal, setLocationConfirmedLocal] = useSessionState(locationConfirmed);
   // Onboarding V1 PR 4 -- carries the just-created GoalActivity from GOAL
   // into FIRST_STEP. Pure component state, never persisted (same
   // established convention as LocationPicker's own `pending` -- a refresh
   // here simply restarts the journey at WELCOME, exactly like a refresh
   // during the pre-existing LOCATION step already does today).
-  const [goalActivity, setGoalActivity] = useState<OnboardingGoalActivityRef | null>(null);
+  const [goalActivity, setGoalActivity] = useSessionState<OnboardingGoalActivityRef | null>(null);
 
   // GOAL/FIRST_STEP are an optional continuation past the core 3-step
   // journey, not additional steps to "complete" (section G: "should feel
@@ -124,7 +128,7 @@ export function OnboardingJourney({
     setConfirming(true);
     setConfirmError(null);
     const curated = findCity(cityName);
-    const result = await submitLocationConfirmation(curated ? { cityName } : { custom: { cityName, latitude, longitude, timezone } });
+    const result = await submitLocationConfirmation(curated ? { cityName } : { custom: { cityName, latitude, longitude, timezone } }, apiFetch);
     if (result.ok) {
       onLocationChanged({ cityName, latitude, longitude, timezone, locationConfirmedAt: result.locationConfirmedAt });
       setLocationConfirmedLocal(true);
@@ -449,17 +453,19 @@ export function RecommendationStep({
  * category persisted anywhere.
  */
 function GoalStep({ onGoalCreated, onSkip }: { onGoalCreated: (goalActivity: OnboardingGoalActivityRef) => void; onSkip: () => void }) {
-  const [phase, setPhase] = useState<'CHOOSE' | 'COMPOSE'>('CHOOSE');
-  const [title, setTitle] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [phase, setPhase] = useSessionState<'CHOOSE' | 'COMPOSE'>('CHOOSE');
+  const [title, setTitle] = useSessionState('');
   // `null` represents "currently invalid" (e.g. Custom rhythm with an
   // empty/invalid number) -- RhythmPicker's own doc comment is explicit
   // that a caller must never silently fall back to NONE in that case, so
   // Create goal is disabled on `rhythm === null` below rather than reusing
   // a stale prior value. Initial value is "Once" ({kind:'NONE'}) -- the
   // SAME disclosed default CreateGoalModal's own RhythmPicker shows.
-  const [rhythm, setRhythm] = useState<RhythmPickerValue | null>({ kind: 'NONE' });
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [rhythm, setRhythm] = useSessionState<RhythmPickerValue | null>({ kind: 'NONE' });
+  const [submitting, setSubmitting] = useSessionState(false);
+  const [error, setError] = useSessionState<string | null>(null);
   // One id per GoalStep mount, reused across every retry within this mount
   // -- the exact same clientRequestId lifecycle CreateGoalModal's own
   // `useState(() => generateClientRequestId())` already establishes, giving
@@ -467,7 +473,7 @@ function GoalStep({ onGoalCreated, onSkip }: { onGoalCreated: (goalActivity: Onb
   // free. generateClientRequestId() (not crypto.randomUUID() directly) --
   // the latter throws outside a secure context, e.g. the Android emulator's
   // http://10.0.2.2 dev alias (AURA-MOBILE-01-M2-A/AND-01).
-  const [clientRequestId] = useState(() => generateClientRequestId());
+  const [clientRequestId] = useSessionState(() => generateClientRequestId());
 
   function chooseCategory(category: OnboardingGoalCategory) {
     setTitle(category.suggestedTitle);
@@ -486,7 +492,7 @@ function GoalStep({ onGoalCreated, onSkip }: { onGoalCreated: (goalActivity: Onb
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch('/api/goals', {
+      const res = await apiFetch('/api/goals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildOnboardingGoalCreateRequestBody(title, rhythm, clientRequestId)),
@@ -583,7 +589,9 @@ function GoalStep({ onGoalCreated, onSkip }: { onGoalCreated: (goalActivity: Onb
  * normal planning entry point.
  */
 function FirstActivityStep({ goalActivity, timezone, onDone }: { goalActivity: OnboardingGoalActivityRef; timezone: string; onDone: () => void }) {
-  const [state, setState] = useState<
+  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
+  const [state, setState] = useSessionState<
     | { kind: 'LOADING' }
     | { kind: 'READY'; preview: ConstructDayPreview; goalActivityLinks: GoalActivityLink[] }
     | { kind: 'FAILED'; message: string; retryable: boolean }
@@ -593,7 +601,7 @@ function FirstActivityStep({ goalActivity, timezone, onDone }: { goalActivity: O
     setState({ kind: 'LOADING' });
     const planningDate = resolveOnboardingPlanningDate(timezone, new Date());
     const { row, intents } = buildOnboardingFirstActivityIntent(goalActivity, timezone, planningDate);
-    const result = await previewConstructedDay(intents, planningDate);
+    const result = await previewConstructedDay(intents, planningDate, apiFetch);
     if (result.status === 'READY') {
       const goalActivityLinks = buildOnboardingFirstActivityGoalLinks(row, result.preview.constructedDay.proposedItems);
       setState({ kind: 'READY', preview: result.preview, goalActivityLinks });

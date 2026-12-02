@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
 
 import React, { useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -40,8 +42,16 @@ import {
 export { KIND_ICON, birthdayFromChartDate, formatSavedDay, nextLine, occasionTitle };
 export type { OccasionRow, UpcomingRow };
 
-async function send(method: 'POST' | 'PATCH' | 'DELETE', url: string, body?: Record<string, unknown>) {
-  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+async function send(fetchImpl: typeof fetch, method: 'POST' | 'PATCH' | 'DELETE', url: string, body?: Record<string, unknown>) {
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  } catch (err) {
+    // I2-R9: never claim "nothing was changed" for a request that was sent but not confirmed.
+    if (isNotDispatchedError(err)) throw new Error('Not sent: you were signed out. Nothing was changed.');
+    if (isSessionFencedError(err)) throw new Error("Aura couldn't confirm whether this was saved. Check before trying again.");
+    throw err;
+  }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || 'Something went wrong. Nothing was changed.');
@@ -110,17 +120,19 @@ export function SpecialDaysSection({
   onChanged: () => void;
   /** AURA-MP-3 -- "Plan something" for this day (opens Plan; nothing is saved here). */
   onPlanOccasion?: (handoff: PersonPlanHandoff) => void;
-}) {
-  const [editing, setEditing] = useState<{ kind: 'NEW' } | { kind: 'EDIT'; occasion: OccasionRow } | null>(null);
-  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
-  const [error, setError] = useState('');
+}) {  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
+
+  const [editing, setEditing] = useSessionState<{ kind: 'NEW' } | { kind: 'EDIT'; occasion: OccasionRow } | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useSessionState<string | null>(null);
+  const [error, setError] = useSessionState('');
   const hasBirthday = occasions.some((o) => o.kind === 'BIRTHDAY');
   const sorted = [...occasions].sort((a, b) => (a.next?.daysUntil ?? 9999) - (b.next?.daysUntil ?? 9999));
 
   const remove = async (occasionId: string) => {
     setError('');
     try {
-      await send('DELETE', `/api/people/${personId}/occasions/${occasionId}`);
+      await send(apiFetch, 'DELETE', `/api/people/${personId}/occasions/${occasionId}`);
       setConfirmingDelete(null);
       onChanged();
     } catch (err) {
@@ -220,14 +232,16 @@ function OccasionForm({
   currentYear: number;
   onDone: () => void;
   onCancel: () => void;
-}) {
+}) {  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
+
   const initial: OccasionFormValues = original
     ? occasionToValues(original)
     : { kind: allowBirthday ? 'BIRTHDAY' : 'ANNIVERSARY', label: '', month: '', day: '', year: '', reminder: String(REMINDER_DEFAULT) };
-  const [values, setValues] = useState<OccasionFormValues>(initial);
-  const [reminderTouched, setReminderTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [values, setValues] = useSessionState<OccasionFormValues>(initial);
+  const [reminderTouched, setReminderTouched] = useSessionState(false);
+  const [saving, setSaving] = useSessionState(false);
+  const [error, setError] = useSessionState('');
   const set = (patch: Partial<OccasionFormValues>) => setValues((v) => ({ ...v, ...patch }));
   const chartDay = birthdayFromChartDate(chartBirthDate);
   // A saved reminder outside the three choices is kept and shown, never replaced.
@@ -244,8 +258,8 @@ function OccasionForm({
     if (!payload.body) { onDone(); return; }
     setSaving(true);
     try {
-      if (original) await send('PATCH', `/api/people/${personId}/occasions/${original.id}`, payload.body);
-      else await send('POST', `/api/people/${personId}/occasions`, payload.body);
+      if (original) await send(apiFetch, 'PATCH', `/api/people/${personId}/occasions/${original.id}`, payload.body);
+      else await send(apiFetch, 'POST', `/api/people/${personId}/occasions`, payload.body);
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save this special day.');
