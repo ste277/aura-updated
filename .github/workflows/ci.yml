@@ -1029,6 +1029,16 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04AccountIsolation.test.ts
+      # 39309/39310 (AUTH + Android convergence, P1): the edge account boundary on AUTH I2's real v2 tokens
+      # (both cookie formats, invalid/expired/missing/malformed statements, legacy-cookie conflicts, fail-closed).
+      - name: Run REL-04 v2 account boundary test (AUTH + Android convergence, P1)
+        run: npx ts-node test/rel04V2AccountBoundary.test.ts
+      # 39309/39310: the ONE client session authority + ONE request layer (sign-out contract, offline replay,
+      # sign-out/transport deadlock regression C10).
+      - name: Run AUTH + Android client convergence test (39309/39310)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04AuthConvergence.test.ts
       # The real Home page and /find mounted in jsdom across sign-out, sign-in,
       # late responses, session expiry and another tab's account switch.
       - name: Run REL-04 Home and /find transition test (IR-01/IR-03)
@@ -2312,6 +2322,10 @@ jobs:
       # rejection is attested not-applied (and nothing changed), 2xx records pass the client validators.
       - name: Run Moments and Groups write-outcome attestation DB test (AUTH-SESSION-01-I2)
         run: npx ts-node test/authSessionI2WriteAttestationDb.test.ts
+      # 39309/39310 (P1): the account boundary end to end on a real database with real v2 sessions --
+      # cross-account reads/writes refused, revoked/expired sessions, logout binding, database unchanged after refusals.
+      - name: Run REL-04 v2 account boundary DB test (AUTH + Android convergence, P1)
+        run: npx ts-node test/rel04V2AccountBoundaryDb.test.ts
       # AURA-MG-03-I1 -- the Moments screens: real PeopleView in jsdom + real
       # routes + real database.
       - name: Run AURA-MG-03-I1 Moments screens DB test
