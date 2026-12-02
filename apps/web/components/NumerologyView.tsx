@@ -42,6 +42,7 @@ import {
 import * as theme from './theme';
 import { spacing, typography } from './theme';
 import { PageHeader, PrimaryButton, SurfaceCard } from './ui';
+import { StyleColourPanel } from './StyleColourPanel';
 
 export const NUMEROLOGY_CONTENT_REVIEW: { status: string } = reviewStatus;
 
@@ -171,9 +172,11 @@ export interface NumerologyViewProps {
   timezone: string;
   /** Test seam: the current instant. Defaults to the real clock at calculation time. */
   now?: () => Date;
+  /** Only namespaces this device's style-line preference (lib/styleLineViewState); never sent anywhere. */
+  userId?: string;
 }
 
-export function NumerologyView({ onBack, timezone, now = () => new Date() }: NumerologyViewProps) {
+export function NumerologyView({ onBack, timezone, now = () => new Date(), userId }: NumerologyViewProps) {
   const [day, setDay] = useState('');
   const [month, setMonth] = useState('');
   const [year, setYear] = useState('');
@@ -312,7 +315,7 @@ export function NumerologyView({ onBack, timezone, now = () => new Date() }: Num
         </form>
       </SurfaceCard>
 
-      {profile && <ProfileResults profile={profile} timezone={timezone} />}
+      {profile && <ProfileResults profile={profile} timezone={timezone} userId={userId} />}
     </div>
   );
 }
@@ -324,7 +327,7 @@ function countShownNumbers(p: NumerologyProfile): number {
   return n;
 }
 
-function ProfileResults({ profile, timezone }: { profile: NumerologyProfile; timezone: string }) {
+function ProfileResults({ profile, timezone, userId }: { profile: NumerologyProfile; timezone: string; userId?: string }) {
   const birthError = profile.birthDate.status === 'INVALID' ? profile.birthDate.error : null;
   const hasBirth = profile.birthDate.status === 'OK';
   const todayLabel = formatDate(profile.today);
@@ -393,6 +396,9 @@ function ProfileResults({ profile, timezone }: { profile: NumerologyProfile; tim
       )}
 
       {hasBirth && profile.loShu.status === 'OK' && <LoShuCard grid={profile.loShu.result} />}
+
+      {/* Personal Style Guidance -- own PENDING review gate; birth number only. */}
+      {profile.birthDate.status === 'OK' && <StyleColourPanel birthDate={profile.birthDate.result} today={profile.today} userId={userId} />}
 
       <p style={typography.caption}>These are calculations only. They do not describe what any number means.</p>
     </div>

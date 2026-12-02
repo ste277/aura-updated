@@ -5,6 +5,7 @@ import { colors, spacing, typography } from './theme';
 import { SectionHeader, SurfaceCard, PrimaryButton, TextButton } from './ui';
 import { loadLastExpandedLocalDate, saveLastExpandedLocalDate } from '../lib/dailyBriefingViewState';
 import type { AstroDailyBriefing } from '../lib/dailyAstroBriefing';
+import { StyleDailyLine } from './StyleDailyLine';
 
 /**
  * AURA DB2 -- the Home "Personalized Daily Briefing" card.
@@ -226,6 +227,9 @@ export function DailyBriefingCard({
       <BriefingSection label="Finances" text={b.finance} />
       <BriefingSection label="Focus" text={b.focus} />
       <BriefingSection label="Be Mindful" text={b.beMindful} last />
+
+      {/* Personal Style Guidance -- one optional line inside the briefing (own PENDING gate). */}
+      <StyleDailyLine userId={userId} localDate={b.localDate} />
 
       {onPlanClick && (
         <div style={{ marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${colors.borderSubtle}` }}>

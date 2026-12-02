@@ -2157,7 +2157,7 @@ export default function DashboardPage() {
 
         {activeTab === 'palmistry' && palmistryAvailable && <PalmistryView onBack={() => setActiveTab('explore')} />}
 
-        {activeTab === 'numerology' && numerologyAvailable && <NumerologyView timezone={user.timezone} onBack={() => setActiveTab('explore')} />}
+        {activeTab === 'numerology' && numerologyAvailable && <NumerologyView timezone={user.timezone} userId={user.id} onBack={() => setActiveTab('explore')} />}
 
         {activeTab === 'planner' && (
           <ForwardPlannerView timezone={user.timezone} onBack={() => setActiveTab('explore')} onOpenBirthProfile={() => setActiveTab('chart')} />

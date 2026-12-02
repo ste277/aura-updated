@@ -42,12 +42,22 @@ import { mapGuidanceToBestForYouItems } from './bestForYouViewModel';
 import { buildForwardPlannerRequest, buildForwardPlannerResult, ForwardPlannerOption } from './forwardPlannerOrchestrator';
 import { resolveForwardPlannerRange, ForwardPlannerHorizon } from './forwardPlanner';
 import { buildWhyAuraExplanation } from './whyAuraViewModel';
+import {
+  buildStyleGuidance,
+  calendarDateInTimeZone,
+  GEMSTONE_QUESTION_REPLY,
+  isStyleGuidanceAvailable,
+  parseIsoDate,
+  varaNameForCivilDate,
+  type GregorianDate,
+  type StyleGuidance,
+} from '../../../packages/numerology/src';
 
 // ============================================================
 // Structured response model (brief section 17).
 // ============================================================
 
-export type AskAuraCardType = 'ACTIVITY_OPTIONS' | 'TIMING_RESULT' | 'PANCHANG_SUMMARY' | 'MUHURTHAM_RESULTS' | 'CLARIFICATION' | 'FORWARD_PLAN_RESULT';
+export type AskAuraCardType = 'ACTIVITY_OPTIONS' | 'TIMING_RESULT' | 'PANCHANG_SUMMARY' | 'MUHURTHAM_RESULTS' | 'CLARIFICATION' | 'FORWARD_PLAN_RESULT' | 'STYLE_GUIDANCE';
 
 export interface AskAuraCard {
   type: AskAuraCardType;
@@ -438,9 +448,88 @@ export const NON_TIMING_MESSAGES = {
     "Aura doesn't label anything as lucky or unlucky. I can help you find a favourable time for something you're planning, or explain today's Panchang.",
 } as const;
 
-function handleNonTimingQuestion(parsed: ParsedAskAuraRequest): AskAuraResponse {
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function addDays(d: GregorianDate, n: number): GregorianDate {
+  const t = new Date(Date.UTC(d.year, d.month - 1, d.day + n));
+  return { year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() };
+}
+
+/** Gemstone question while the style content gate is closed (no Explore education to point to). */
+export const GEMSTONE_GATE_CLOSED_MESSAGE =
+  'Aura doesn’t recommend gemstones. In jyotiṣa practice a stone is chosen only from a full birth chart by a practitioner.';
+
+/** Resolves the single civil date a style question is about; undefined for ranges or no date. */
+export function resolveStyleTargetDate(parsed: ParsedAskAuraRequest, today: GregorianDate): GregorianDate | undefined {
+  const day = parsed.styleDay;
+  if (!day) return undefined;
+  if (day.kind === 'TODAY') return today;
+  if (day.kind === 'TOMORROW') return addDays(today, 1);
+  if (day.kind === 'DATE') {
+    try {
+      return parseIsoDate(day.date);
+    } catch {
+      return undefined;
+    }
+  }
+  if (day.kind === 'WEEKDAY') {
+    // styleDay can arrive from an echoed client context: accept only 0-6.
+    if (!Number.isInteger(day.weekday) || day.weekday < 0 || day.weekday > 6) return undefined;
+    const todayWd = new Date(Date.UTC(today.year, today.month - 1, today.day)).getUTCDay();
+    return addDays(today, (day.weekday - todayWd + 7) % 7);
+  }
+  return undefined;
+}
+
+/**
+ * Personal Style Guidance (behind its own PENDING review gate). Builds the
+ * three-layer result from the user's stored birth date (birth number only)
+ * and the target date's civil weekday. Never a timing window, Plan action,
+ * recommendation, score or gemstone prescription.
+ */
+function handleStyleGuidance(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestratorDeps): AskAuraResponse {
+  if (parsed.nonTimingTopic === 'GEMSTONE') {
+    return { intent: 'STYLE_QUESTION', message: GEMSTONE_QUESTION_REPLY, context: parsed };
+  }
+  let today: GregorianDate | undefined;
+  try {
+    today = calendarDateInTimeZone(deps.context.now, deps.user.timezone);
+  } catch {
+    today = undefined; // Unknown/invalid zone: no weekday row, never a UTC fallback.
+  }
+  let birthDate: GregorianDate | undefined;
+  if (deps.user.birthDate) {
+    try {
+      birthDate = parseIsoDate(new Date(deps.user.birthDate).toISOString().slice(0, 10));
+    } catch {
+      birthDate = undefined;
+    }
+  }
+  const target = today ? resolveStyleTargetDate(parsed, today) : undefined;
+  const guidance: StyleGuidance = buildStyleGuidance({
+    birthDate: today ? birthDate : undefined,
+    today: today ?? { year: 2000, month: 1, day: 1 },
+    varaName: target ? varaNameForCivilDate(target) : undefined,
+    targetLabel: target ? `${WEEKDAY_LABELS[new Date(Date.UTC(target.year, target.month - 1, target.day)).getUTCDay()]} ${target.day} ${MONTH_NAMES[target.month - 1]}` : undefined,
+    occasion: parsed.styleOccasion,
+    statedPreference: parsed.styleStatedPreference,
+  });
+  const missingBirth = !birthDate ? ' Add your birth date to see what traditions associate with your birth number.' : '';
+  return {
+    intent: 'STYLE_QUESTION',
+    message: `${guidance.traditionsNote}${missingBirth}`,
+    cards: [{ type: 'STYLE_GUIDANCE', guidance }],
+    context: parsed,
+  };
+}
+
+function handleNonTimingQuestion(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestratorDeps): AskAuraResponse {
+  if (parsed.intent === 'STYLE_QUESTION' && isStyleGuidanceAvailable()) return handleStyleGuidance(parsed, deps);
   const message =
-    parsed.intent === 'STYLE_QUESTION'
+    parsed.intent === 'STYLE_QUESTION' && parsed.nonTimingTopic === 'GEMSTONE'
+      ? GEMSTONE_GATE_CLOSED_MESSAGE
+      : parsed.intent === 'STYLE_QUESTION'
       ? NON_TIMING_MESSAGES.STYLE_QUESTION
       : parsed.nonTimingTopic === 'LUCKY'
         ? NON_TIMING_MESSAGES.OUT_OF_SCOPE_LUCKY
@@ -463,13 +552,13 @@ export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: Ask
   // UX-01 F1 -- a follow-up ("Why?", "Other times", "Plan it") after a
   // non-timing reply has no timing result to refer to: repeat the clear
   // non-timing answer instead of timing-result wording.
-  if (parsed.followUp && (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE')) return handleNonTimingQuestion(parsed);
+  if (parsed.followUp && (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE')) return handleNonTimingQuestion(parsed, deps);
   if (parsed.followUp === 'WHY') return handleWhy(parsed, deps);
   if (parsed.followUp === 'OTHER_TIMES') return handleOtherTimes(parsed, deps);
   if (parsed.followUp === 'PLAN_IT') return handlePlanIt(parsed);
 
   // UX-01 F1 -- clear, useful non-timing answers; never a timing window or Plan action.
-  if (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE') return handleNonTimingQuestion(parsed);
+  if (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE') return handleNonTimingQuestion(parsed, deps);
 
   if (parsed.confidence === 'LOW' || parsed.intent === 'UNKNOWN') {
     return {

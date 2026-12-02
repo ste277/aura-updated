@@ -83,6 +83,10 @@ export interface ParsedAskAuraRequest {
   confidence: 'HIGH' | 'LOW';
   /** UX-01 F1 -- set only for STYLE_QUESTION / OUT_OF_SCOPE. */
   nonTimingTopic?: NonTimingTopic;
+  /** Personal Style Guidance -- set only for STYLE_QUESTION. */
+  styleOccasion?: StyleOccasionHint;
+  styleStatedPreference?: boolean;
+  styleDay?: StyleDayHint;
 
   activityId?: string;
   /** Free text, only set when no catalog activity resolved (brief section
@@ -724,7 +728,45 @@ export interface AskAuraParseContext {
 // Pure and deterministic; no catalog activity is about clothing or colour.
 // ---------------------------------------------------------------------------
 
-export type NonTimingTopic = 'CLOTHING' | 'COLOUR_FOR_ME' | 'COLOUR_OF_OBJECT' | 'PURCHASE_CHOICE' | 'LUCKY';
+export type NonTimingTopic = 'CLOTHING' | 'COLOUR_FOR_ME' | 'GEMSTONE' | 'COLOUR_OF_OBJECT' | 'PURCHASE_CHOICE' | 'LUCKY';
+
+/** Personal Style Guidance -- request facts carried on STYLE_QUESTION (enums only, never the prompt text). */
+export type StyleOccasionHint = 'INTERVIEW' | 'BUSINESS_MEETING' | 'WEDDING_GUEST' | 'TRAVEL' | 'EVERYDAY';
+export type StyleDayHint =
+  | { kind: 'TODAY' }
+  | { kind: 'TOMORROW' }
+  | { kind: 'DATE'; date: string }
+  | { kind: 'WEEKDAY'; weekday: number }
+  | { kind: 'RANGE' }
+  | { kind: 'UNSPECIFIED' };
+
+const GEM_RE = /\b(gem|gems|gemstone|gemstones|ratna|ratnas|navaratna|birthstone|birthstones)\b|\bwhich stone\b|\bwhat stone\b/;
+const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+export function detectStyleOccasion(text: string): StyleOccasionHint {
+  const t = text.toLowerCase();
+  if (/\binterview(s)?\b/.test(t)) return 'INTERVIEW';
+  if (/\b(business meeting|client meeting|work meeting|meeting|presentation|conference)\b/.test(t)) return 'BUSINESS_MEETING';
+  if (/\b(wedding|marriage|reception|sangeet|mehendi|engagement)\b/.test(t)) return 'WEDDING_GUEST';
+  if (/\b(travel|travelling|traveling|trip|journey|flight|vacation|holiday)\b/.test(t)) return 'TRAVEL';
+  return 'EVERYDAY';
+}
+
+export function detectStatedPreference(text: string): boolean {
+  return /\b(i('ll| will) be wearing|i('m| am) wearing|i don'?t wear|i do not wear|i prefer|dress code)\b/.test(text.toLowerCase());
+}
+
+export function detectStyleDay(text: string): StyleDayHint {
+  const t = text.toLowerCase();
+  const { horizonPhrase, customDate } = parseHorizonPhrase(t);
+  if (horizonPhrase === 'CUSTOM_DATE' && customDate) return { kind: 'DATE', date: customDate };
+  if (horizonPhrase === 'TOMORROW') return { kind: 'TOMORROW' };
+  if (horizonPhrase === 'TODAY' || horizonPhrase === 'NOW') return { kind: 'TODAY' };
+  if (horizonPhrase) return { kind: 'RANGE' };
+  const wd = WEEKDAY_NAMES.findIndex((n) => new RegExp(`\\b${n}\\b`).test(t));
+  if (wd >= 0) return { kind: 'WEEKDAY', weekday: wd };
+  return { kind: 'UNSPECIFIED' };
+}
 
 // "when" counts only when it asks for a time: at the start, before an
 // auxiliary ("when should/can/is ..."), or as "and when" / a trailing
@@ -768,13 +810,16 @@ const LUCKY_RE = /\b(lucky|unlucky|luckiest)\b/;
 export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION' | 'OUT_OF_SCOPE'; topic: NonTimingTopic } | null {
   const t = text.trim().toLowerCase();
   if (!t) return null;
-  const choiceShaped = WEAR_RE.test(t) || COLOUR_RE.test(t) || PURCHASE_CHOICE_RE.test(t) || LUCKY_RE.test(t);
+  // Personal Style Guidance adds gemstone questions to the choice-shaped set
+  // (education reply only); everything else is the verified F1 classifier.
+  const choiceShaped = WEAR_RE.test(t) || COLOUR_RE.test(t) || PURCHASE_CHOICE_RE.test(t) || LUCKY_RE.test(t) || GEM_RE.test(t);
   // Only choice-shaped requests are ever intercepted, so every other prompt
   // reaches the timing parser exactly as before (timing parity).
   if (!choiceShaped) return null;
   let forTiming = t.replace(QUOTED_RE, ' ').replace(NEGATED_TIMING_RE, ' ');
   forTiming = stripIncidentalTimingNouns(forTiming).replace(/\s+/g, ' ').trim();
   if (TIMING_SIGNAL_RE.test(forTiming)) return null;
+  if (GEM_RE.test(t) && !PURCHASE_CHOICE_RE.test(t)) return { intent: 'STYLE_QUESTION', topic: 'GEMSTONE' };
   if (WEAR_RE.test(t)) return { intent: 'STYLE_QUESTION', topic: 'CLOTHING' };
   if (COLOUR_RE.test(t) && (COLOUR_SELECTION_RE.test(t) || LUCKY_RE.test(t))) {
     return COLOURED_OBJECT_RE.test(t) || PURCHASE_CHOICE_RE.test(t)
@@ -797,7 +842,19 @@ export function parseAskAuraRequest(rawText: string, context: AskAuraParseContex
 
   // UX-01 F1: non-timing questions never reach the timing steps below.
   const nonTiming = classifyNonTimingTopic(text);
-  if (nonTiming) return { intent: nonTiming.intent, confidence: 'HIGH', nonTimingTopic: nonTiming.topic };
+  if (nonTiming) {
+    if (nonTiming.intent === 'STYLE_QUESTION') {
+      return {
+        intent: 'STYLE_QUESTION',
+        confidence: 'HIGH',
+        nonTimingTopic: nonTiming.topic,
+        styleOccasion: detectStyleOccasion(text),
+        styleStatedPreference: detectStatedPreference(text),
+        styleDay: detectStyleDay(text),
+      };
+    }
+    return { intent: nonTiming.intent, confidence: 'HIGH', nonTimingTopic: nonTiming.topic };
+  }
 
   const { horizonPhrase: relativeHorizonPhrase, customDate: relativeCustomDate } = parseHorizonPhrase(text);
   // Only attempted when no relative phrase (today/tomorrow/next month/ISO
