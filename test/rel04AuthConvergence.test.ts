@@ -249,38 +249,88 @@ async function main() {
     check('C10 sign-out with an account-bound write in flight completes (not busy); the write is unconfirmed and sent once; the logout is account-bound', out.outcome === 'signed-out' && writeErr === 'StaleAccountCompletionError' && writes === 1 && logouts.length === 1 && logouts[0].expected === 'acct-a', { out: out.outcome, writeErr, writes, logouts });
   }
 
-  // ---- C11 (39310) no raw, unstated request to an account-scoped route ------------------------------------------
-  // With the global wrapper retired, a raw global fetch carries no X-Aura-Expected-Account: the account boundary refuses
-  // it (503) or -- for an "optional" route -- cannot refuse a stale page. 39310 found two (RhythmSettingsEditor's PATCH,
-  // trackEvent). Every raw global `fetch(` in the web app's client and library code must be one of these, with a reason.
+  // ---- C11 (39310; rewritten 39311 after independent finding D2) no raw, unstated request to an account-scoped route --
+  // With the global wrapper retired, a raw request carries no X-Aura-Expected-Account: the account boundary refuses it
+  // (503) or -- for an "optional" route -- cannot refuse a stale page. 39310 found two (RhythmSettingsEditor, trackEvent).
+  // 39311: the earlier line regex missed 14 of 16 request shapes and never scanned public/ (independent D2). This guard
+  // walks the TypeScript AST of every browser/library module (app/ minus app/api, components/, lib/, public/, pages/
+  // minus pages/api) and flags EVERY reference to the global fetch (call, alias, bind, ?.(), Reflect.apply, via
+  // window / globalThis / self, across lines), XMLHttpRequest, EventSource, WebSocket, sendBeacon and /api form
+  // actions. Each hit must be an allowlisted exempt, external, transport-internal or self-stating site, with a reason.
   {
     const fs = require('fs');
-    const ALLOWED: Array<{ file: string; re: RegExp; why: string }> = [
-      { file: 'app/moment/[token]/AuraMomentClient.tsx', re: /fetch\(`\/api\/aura-moments\//, why: 'public Moment link (exempt route)' },
-      { file: 'app/find/GuestFindClient.tsx', re: /fetch\(`?'?\/api\/guest\/|fetch\(i, \{ \.\.\.n, signal/, why: 'guest routes (exempt); sign-in code request (auth, exempt)' },
-      { file: 'app/page.tsx', re: /\(input, init\) => fetch\(|fetch: \(url, init\) => fetch\(url, init\)/, why: 'session bootstrap (auth, exempt); performSignOut states its account itself (C10, R5)' },
-      { file: 'lib/accountSession.ts', re: /fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/, why: 'the designated session check (/api/auth/session, exempt)' },
-      { file: 'lib/signInCode.ts', re: /fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/, why: 'sign-in code verification (auth, exempt)' },
-      { file: 'lib/trackEvent.ts', re: /fetch\('\/api\/product-events'/, why: 'telemetry ("optional" route): states the verified account when there is one (39310)' },
-      { file: 'lib/email.ts', re: /fetch\(/, why: 'server-side email provider (external URL)' },
-      { file: 'lib/geocoding.ts', re: /fetch\(url\.toString\(\)/, why: 'server-side geocoding provider (external URL)' },
+    const tsc = require(require.resolve('typescript', { paths: [WEB] }));
+    const detect = (file: string, text: string) => {
+      const kind = /\.tsx$/.test(file) ? tsc.ScriptKind.TSX : /\.jsx?$|\.mjs$/.test(file) ? tsc.ScriptKind.JS : tsc.ScriptKind.TS;
+      const sf = tsc.createSourceFile(file, text, tsc.ScriptTarget.Latest, true, kind);
+      const lines = text.split('\n');
+      const out: Array<{ line: number; kind: string; text: string }> = [];
+      const GLOBALS = new Set(['window', 'globalThis', 'self']);
+      const add = (n: any, k: string) => { const { line } = sf.getLineAndCharacterOfPosition(n.getStart(sf)); out.push({ line: line + 1, kind: k, text: lines[line].trim() }); };
+      const visit = (n: any) => {
+        if (tsc.isIdentifier(n)) {
+          const t = n.text, p = n.parent;
+          if (t === 'fetch') {
+            const isPropName = p && tsc.isPropertyAccessExpression(p) && p.name === n;
+            const ownName = p && (((tsc.isPropertyAssignment(p) || tsc.isPropertySignature(p) || tsc.isMethodDeclaration(p) || tsc.isParameter(p) || tsc.isBindingElement(p) || tsc.isVariableDeclaration(p) || tsc.isImportSpecifier(p)) && p.name === n) || (tsc.isBindingElement(p) && p.propertyName === n));
+            if (isPropName) { if (tsc.isIdentifier(p.expression) && GLOBALS.has(p.expression.text)) add(n, 'global-fetch'); }
+            else if (!ownName && !(p && tsc.isTypeQueryNode(p))) add(n, 'global-fetch');
+          } else if (t === 'XMLHttpRequest' || t === 'EventSource' || t === 'WebSocket') { if (!(p && tsc.isPropertyAccessExpression(p) && p.name === n)) add(n, t); }
+          else if (t === 'sendBeacon') add(n, 'sendBeacon');
+        }
+        if (tsc.isJsxAttribute(n) && n.name.getText(sf) === 'action' && n.initializer && /['"`{]\s*['"`]?\/api/.test(n.initializer.getText(sf))) add(n, 'form-action');
+        if ((tsc.isStringLiteral(n) || tsc.isNoSubstitutionTemplateLiteral(n)) && /action\s*=\s*["']\/api/i.test(n.text)) add(n, 'form-action');
+        tsc.forEachChild(n, visit);
+      };
+      visit(sf);
+      return out;
+    };
+    // negative controls: the independent verifier's 16 shapes (+ a call split over lines) MUST all be caught
+    const corpus: Array<[string, string]> = [
+      ['raw global fetch', "fetch('/api/people', { method: 'POST' })"],
+      ['template URL', 'fetch(`/api/groups/${id}`, { method: "DELETE" })'],
+      ['window.fetch', "window.fetch('/api/people', { method: 'POST' })"],
+      ['globalThis.fetch', "globalThis.fetch('/api/people', { method: 'POST' })"],
+      ['self.fetch', "self.fetch('/api/people')"],
+      ['whitespace before paren', "fetch ('/api/people', { method: 'POST' })"],
+      ['call split over lines', "async function f() { await fetch\n  ('/api/people', { method: 'POST' }); }"],
+      ['alias of fetch', "const send = fetch; send('/api/people')"],
+      ['bound fetch', "const f = fetch.bind(window); f('/api/people')"],
+      ['optional call', "fetch?.('/api/people')"],
+      ['Reflect.apply', "Reflect.apply(fetch, window, ['/api/people'])"],
+      ['XMLHttpRequest', "const x = new XMLHttpRequest(); x.open('POST', '/api/people')"],
+      ['sendBeacon', "navigator.sendBeacon('/api/product-events', body)"],
+      ['EventSource', "new EventSource('/api/aura-updates')"],
+      ['form post (JSX)', 'const F = () => <form action="/api/people" method="post" />;'],
+      ['"//" inside a string earlier on the line', "const site = 'https://aura.example'; fetch('/api/people', { method: 'POST' })"],
     ];
-    const roots = ['app', 'components', 'lib'].map((d) => path.join(WEB, d));
+    const missed = corpus.filter(([, code]) => detect('corpus.tsx', code).length === 0).map(([k]) => k);
+    check('C11 negative controls: the guard catches every planted unstated request shape (16 shapes incl. window/globalThis/self, alias, bind, ?.(), Reflect.apply, multi-line, XHR, sendBeacon, EventSource, JSX form, "//" in a string)', missed.length === 0, missed);
+    const benign = ["const r = await viewFetch.fetch('/api/people');", "function f(fetchImpl: typeof fetch) { return fetchImpl('/x'); }", "const o = { fetch: apiFetch }; o.fetch('/api/x');", "const { fetch: f } = op;"];
+    check('C11 the guard does not flag the bound request layer (operation / view fetch, injected fetch parameters, typeof fetch)', benign.every((c) => detect('benign.tsx', c).length === 0), benign.map((c) => detect('benign.tsx', c)));
+    const ALLOWED: Array<{ file: string; kind: string; re: RegExp; why: string }> = [
+      { file: 'app/moment/[token]/AuraMomentClient.tsx', kind: 'global-fetch', re: /fetch\(`\/api\/aura-moments\//, why: 'public Moment link (exempt route)' },
+      { file: 'app/find/GuestFindClient.tsx', kind: 'global-fetch', re: /fetch\(`\/api\/guest\/|fetch\('\/api\/guest\/|\(i, n\) => fetch\(i, \{ \.\.\.n, signal \}\)/, why: 'guest routes (exempt); sign-in code request (auth, exempt)' },
+      { file: 'app/page.tsx', kind: 'global-fetch', re: /\(input, init\) => fetch\(input, init\)\);$|fetch: \(url, init\) => fetch\(url, init\)/, why: 'session bootstrap (auth, exempt); performSignOut states its account itself (C10, R5)' },
+      { file: 'lib/accountSession.ts', kind: 'global-fetch', re: /fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/, why: 'the designated session check (/api/auth/session, exempt)' },
+      { file: 'lib/signInCode.ts', kind: 'global-fetch', re: /^fetchImpl: typeof fetch = fetch$|fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/, why: 'sign-in code request / verification (auth, exempt)' },
+      { file: 'lib/apiTransport.ts', kind: 'global-fetch', re: /\(input, init\) => globalThis\.fetch\(input, init\)/, why: 'the ONE request layer itself (it states the account) and its session check' },
+      { file: 'lib/trackEvent.ts', kind: 'global-fetch', re: /fetch\('\/api\/product-events'/, why: 'telemetry ("optional" route): states the verified account when there is one (39310)' },
+      { file: 'lib/email.ts', kind: 'global-fetch', re: /fetch\(url, \{|fetch\('https:\/\/api\.resend\.com/, why: 'server-side email provider (external URL)' },
+      { file: 'lib/geocoding.ts', kind: 'global-fetch', re: /fetch\(url\.toString\(\)/, why: 'server-side geocoding provider (external URL)' },
+      { file: 'public/sw.js', kind: 'global-fetch', re: /fetch\(request\)|fetch\(event\.request\)/, why: 'service worker pass-through of the PAGE\'s own request (already stated by the page\'s transport)' },
+      { file: 'public/sw.js', kind: 'global-fetch', re: /fetch\('\/api\/reminders\/seen'|fetch\('\/api\/product-events'/, why: 'notification click: "optional" routes by policy (reminders/seen verifies the reminder belongs to the session user); see independent note N5' },
+    ];
     const files: string[] = [];
-    const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { if (!(d === path.join(WEB, 'app') && e.name === 'api')) walk(f); } else if (/\.(ts|tsx)$/.test(e.name)) files.push(f); } };
-    roots.forEach(walk);
+    const walk = (d: string) => { if (!fs.existsSync(d)) return; for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { if (!((d === path.join(WEB, 'app') || d === path.join(WEB, 'pages')) && e.name === 'api')) walk(f); } else if (/\.(ts|tsx|js|jsx|mjs)$/.test(e.name) && !/\.d\.ts$/.test(e.name)) files.push(f); } };
+    ['app', 'components', 'lib', 'public', 'pages'].forEach((r) => walk(path.join(WEB, r)));
     const unknown: string[] = [];
+    let hits = 0;
     for (const f of files) {
       const rel = path.relative(WEB, f).split(path.sep).join('/');
-      const src = fs.readFileSync(f, 'utf8').split('\n');
-      src.forEach((line: string, i: number) => {
-        const code = line.replace(/\/\/.*$/, '');
-        if (/^\s*\*/.test(line) || !/(^|[^.\w])fetch\(/.test(code)) return;
-        if (!ALLOWED.some((a) => a.file === rel && a.re.test(code))) unknown.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
-      });
+      for (const h of detect(rel, fs.readFileSync(f, 'utf8'))) { hits++; if (!ALLOWED.some((a) => a.file === rel && a.kind === h.kind && a.re.test(h.text))) unknown.push(`${rel}:${h.line} [${h.kind}] ${h.text.slice(0, 120)}`); }
     }
-    check('C11 every raw global fetch in the web app\'s client/library code is an allowlisted exempt, external or self-stating call -- account-scoped requests go through the ONE request layer', unknown.length === 0, unknown);
-    // 39311: the unused raw-fetch hook was removed (no consumer remained); it must not come back.
+    check(`C11 every raw request site in the web app's browser/library code (${files.length} files incl. public/; ${hits} sites) is an allowlisted exempt, external, transport-internal or self-stating site -- account-scoped requests go through the ONE request layer`, unknown.length === 0 && files.some((f) => f.endsWith(path.join('public', 'sw.js'))), unknown);
     const hookRefs = files.filter((f) => /useHabitLogs/.test(fs.readFileSync(f, 'utf8')));
     check('C11 the removed raw-fetch hook (app/hooks/useHabitLogs.ts) stays removed and unreferenced', hookRefs.length === 0 && !fs.existsSync(path.join(WEB, 'app', 'hooks', 'useHabitLogs.ts')), hookRefs);
     // trackEvent states the verified account
