@@ -249,6 +249,51 @@ async function main() {
     check('C10 sign-out with an account-bound write in flight completes (not busy); the write is unconfirmed and sent once; the logout is account-bound', out.outcome === 'signed-out' && writeErr === 'StaleAccountCompletionError' && writes === 1 && logouts.length === 1 && logouts[0].expected === 'acct-a', { out: out.outcome, writeErr, writes, logouts });
   }
 
+  // ---- C11 (39310) no raw, unstated request to an account-scoped route ------------------------------------------
+  // With the global wrapper retired, a raw global fetch carries no X-Aura-Expected-Account: the account boundary refuses
+  // it (503) or -- for an "optional" route -- cannot refuse a stale page. 39310 found two (RhythmSettingsEditor's PATCH,
+  // trackEvent). Every raw global `fetch(` in the web app's client and library code must be one of these, with a reason.
+  {
+    const fs = require('fs');
+    const ALLOWED: Array<{ file: string; re: RegExp; why: string }> = [
+      { file: 'app/moment/[token]/AuraMomentClient.tsx', re: /fetch\(`\/api\/aura-moments\//, why: 'public Moment link (exempt route)' },
+      { file: 'app/find/GuestFindClient.tsx', re: /fetch\(`?'?\/api\/guest\/|fetch\(i, \{ \.\.\.n, signal/, why: 'guest routes (exempt); sign-in code request (auth, exempt)' },
+      { file: 'app/page.tsx', re: /\(input, init\) => fetch\(|fetch: \(url, init\) => fetch\(url, init\)/, why: 'session bootstrap (auth, exempt); performSignOut states its account itself (C10, R5)' },
+      { file: 'lib/accountSession.ts', re: /fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/, why: 'the designated session check (/api/auth/session, exempt)' },
+      { file: 'lib/signInCode.ts', re: /fetchImpl: typeof fetch = \(i, n\) => fetch\(i, n\)/, why: 'sign-in code verification (auth, exempt)' },
+      { file: 'lib/trackEvent.ts', re: /fetch\('\/api\/product-events'/, why: 'telemetry ("optional" route): states the verified account when there is one (39310)' },
+      { file: 'lib/email.ts', re: /fetch\(/, why: 'server-side email provider (external URL)' },
+      { file: 'lib/geocoding.ts', re: /fetch\(url\.toString\(\)/, why: 'server-side geocoding provider (external URL)' },
+      { file: 'app/hooks/useHabitLogs.ts', re: /fetch\('\/api\/habit-logs'/, why: 'UNUSED hook (no importer; asserted below)' },
+    ];
+    const roots = ['app', 'components', 'lib'].map((d) => path.join(WEB, d));
+    const files: string[] = [];
+    const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { if (!(d === path.join(WEB, 'app') && e.name === 'api')) walk(f); } else if (/\.(ts|tsx)$/.test(e.name)) files.push(f); } };
+    roots.forEach(walk);
+    const unknown: string[] = [];
+    for (const f of files) {
+      const rel = path.relative(WEB, f).split(path.sep).join('/');
+      const src = fs.readFileSync(f, 'utf8').split('\n');
+      src.forEach((line: string, i: number) => {
+        const code = line.replace(/\/\/.*$/, '');
+        if (/^\s*\*/.test(line) || !/(^|[^.\w])fetch\(/.test(code)) return;
+        if (!ALLOWED.some((a) => a.file === rel && a.re.test(code))) unknown.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
+      });
+    }
+    check('C11 every raw global fetch in the web app\'s client/library code is an allowlisted exempt, external or self-stating call -- account-scoped requests go through the ONE request layer', unknown.length === 0, unknown);
+    const importers = files.filter((f) => /useHabitLogs/.test(fs.readFileSync(f, 'utf8')) && !f.endsWith(path.join('hooks', 'useHabitLogs.ts')));
+    check('C11 the unused raw-fetch hook (app/hooks/useHabitLogs.ts) stays unimported', importers.length === 0, importers);
+    // trackEvent states the verified account
+    const sentTE: any[] = [];
+    const prevFetch = (globalThis as any).fetch;
+    (globalThis as any).fetch = async (u: any, init: any) => { sentTE.push({ u: String(u), expected: new Headers(init?.headers ?? {}).get('X-Aura-Expected-Account') }); return new Response('{}', { status: 200 }); };
+    store.sessionStore.confirmSignedIn({ account: 'acct-telemetry' });
+    require(path.join(WEB, 'lib', 'trackEvent')).trackEvent('home_viewed');
+    await settle();
+    (globalThis as any).fetch = prevFetch;
+    check('C11 telemetry from a signed-in page states the verified account', sentTE.some((x) => x.u === '/api/product-events' && x.expected === 'acct-telemetry'), sentTE);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

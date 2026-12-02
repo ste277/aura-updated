@@ -8,6 +8,10 @@
  *   npx ts-node --project tsconfig.jsdom-tests.json test/myRhythmPreferencesEditorJsdom.test.ts
  */
 import { React, mount, click, typeInto, act } from './jsdomReactHarness';
+import { verifyClientSessionForTests, TEST_CLIENT_ACCOUNT } from './clientSessionTestSupport';
+// 39310: the editor's PATCH goes through its session operation (the ONE request layer); Goal Detail runs inside a
+// verified client session in the app, so the component under test does too.
+verifyClientSessionForTests();
 
 const { RhythmSettingsEditor } = require('../apps/web/components/RhythmSettingsEditor');
 
@@ -24,10 +28,10 @@ function check(label: string, condition: boolean): void {
 }
 
 type Reply = { status: number; body?: unknown } | 'NETWORK' | { pending: Promise<{ status: number; body?: unknown }> };
-let calls: Array<{ url: string; method: string; body: any }> = [];
+let calls: Array<{ url: string; method: string; body: any; account?: string | null }> = [];
 let replies: Reply[] = [];
 (global as any).fetch = async (url: string, init: any) => {
-  calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(init.body) : undefined });
+  calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(init.body) : undefined, account: new Headers(init?.headers ?? {}).get('X-Aura-Expected-Account') });
   const reply = replies.shift() ?? { status: 200, body: {} };
   if (reply === 'NETWORK') throw new TypeError('Failed to fetch');
   const resolved = 'pending' in reply ? await reply.pending : reply;
@@ -86,6 +90,7 @@ async function main() {
     await click(byText(root, 'Save changes')!);
     await flush();
     check('J9. Save sends ONE PATCH to the rhythm endpoint with exactly the three preferences', calls.length === 1 && calls[0].method === 'PATCH' && calls[0].url === '/api/goals/g1/activities/a1/rhythm' && JSON.stringify(calls[0].body) === JSON.stringify({ preferences: { preferredWeekdays: [1, 3, 5], preferredTimeOfDay: 'MORNING', preferredDurationMinutes: 45 } }));
+    check('J9b. (39310) the PATCH states the verified account (X-Aura-Expected-Account) -- sent through the session operation, never the raw global fetch', calls.length === 1 && calls[0].account === TEST_CLIENT_ACCOUNT);
     check('J10. on success the editor closes and onSaved fires once', saves() === 1 && !byText(root, 'Save changes'));
     await h.unmount();
   }

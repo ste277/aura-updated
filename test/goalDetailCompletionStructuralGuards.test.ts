@@ -51,7 +51,7 @@ check('no new progress-write fetch/POST was added to GoalDetailClient.tsx (still
   // has the 5 pre-existing endpoints and no progress-write endpoint exists
   // in either file.
   const editorSrc = read('../apps/web/components/RhythmSettingsEditor.tsx');
-  const editorFetches = editorSrc.match(/fetch\(/g) ?? [];
+  const editorFetches = editorSrc.match(/\b(?:fetch|sessionFetch)\(/g) ?? []; // 39310: the session operation's fetch
   return fetchCalls.length === 5 && fetchCalls.every((call) => /\/api\/goals\/\$\{goalId\}`|\/dismiss`|\/activities`|\/archive`|\/api\/goals\/\$\{goal\.id\}`/.test(call))
     && editorFetches.length === 1 && /\/activities\/\$\{goalActivityId\}\/rhythm`/.test(editorSrc) && !/progress|currentValue|complete/i.test(editorSrc.match(/const send = [\s\S]*?\n  \};/)?.[0] ?? 'x');
 })());

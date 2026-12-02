@@ -36,8 +36,10 @@ let passed = 0, failed = 0;
 function check(label: string, ok: boolean, detail?: unknown) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail).slice(0, 800) : ''}`); }
 const freePort = () => new Promise<number>((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); }); });
 const FIXED = Date.parse('2026-11-27T06:35:00.000Z');
-const SIGN_OUT_FAILED = "Couldn't sign out. Check your connection and try again.";
-const ACCOUNT_SCOPED = /^\/api\/(people|groups|moments|cities\/custom|habit-logs|plans|goals|daily-assistant|users?\/|me\b)/;
+// Home presents a failed sign-out in AUTH's accepted wording (D8): lib/sessionClient SIGN_OUT_FAILED_MESSAGE.
+const SIGN_OUT_FAILED = "Couldn't sign out. Try again.";
+// Account-scoped = every /api request except the session/auth endpoints and health (classified by exclusion).
+const isAccountScoped = (p: string) => p.startsWith('/api/') && !p.startsWith('/api/auth/') && p !== '/api/health';
 
 async function main() {
   if (!(process.env.REL04_MG_SKIP_BUILD === '1' && fs.existsSync(path.join(WEB, '.next', 'BUILD_ID')))) {
@@ -159,12 +161,14 @@ async function main() {
       await p.goto(origin);
       const retryShown = await p.getByText("can't confirm your sign-in right now", { exact: false }).first().waitFor({ timeout: 15000 }).then(() => true, () => false);
       await p.waitForTimeout(1500);
-      const scopedWhileUnverified = S.reqs.filter((r) => ACCOUNT_SCOPED.test(r.path));
+      const scopedWhileUnverified = S.reqs.filter((r) => isAccountScoped(r.path));
       unavailable = false;
       await p.getByRole('button', { name: 'Try again' }).click().catch(() => undefined);
       const loaded = await youNav(p).waitFor({ timeout: 15000 }).then(() => true, () => false);
-      const scopedAfter = S.reqs.filter((r) => ACCOUNT_SCOPED.test(r.path));
-      console.log('A3 ' + JSON.stringify({ retryShown, scopedWhileUnverified, after: scopedAfter.length, allBound: scopedAfter.every((r) => r.account === A.id) }));
+      await until(p, async () => S.reqs.some((r) => isAccountScoped(r.path)), 10000); // the view's first data request
+      await p.waitForTimeout(1000);
+      const scopedAfter = S.reqs.filter((r) => isAccountScoped(r.path));
+      console.log('A3 ' + JSON.stringify({ retryShown, scopedWhileUnverified, after: scopedAfter.map((r) => r.path), unbound: scopedAfter.filter((r) => r.account !== A.id).map((r) => `${r.method} ${r.path} -> ${r.account ?? "none"}`), allBound: scopedAfter.every((r) => r.account === A.id) }));
       check('A3 while the session check is unavailable the app shows the retry screen and sends NO account-scoped request', retryShown && scopedWhileUnverified.length === 0);
       check('A3 once the check answers, the account\'s view loads and every account-scoped request states that account', loaded && scopedAfter.length > 0 && scopedAfter.every((r) => r.account === A.id));
       await S.ctx.close();
@@ -188,6 +192,9 @@ async function main() {
       const checks = S.reqs.filter((r) => r.path === '/api/auth/session').length;
       const mid = await sessionRow(S.token);
       const stillHome = await youNav(p).isVisible();
+      const shownText = (await p.locator('body').innerText()).split('\n').filter((l: string) => /sign|signed|connection|confirm/i.test(l)).slice(0, 12);
+      const generationTrail = await p.evaluate(() => (window as any).__auraGenerationTrail ?? null).catch(() => null);
+      console.log('A4-shown ' + JSON.stringify({ shownText, generationTrail }));
       console.log('A4 ' + JSON.stringify({ before, mid, failedShown, logouts: logoutsFailed.length, logoutBound: logoutsFailed.every((r) => r.account === A.id), sessionChecks: checks, stillHome }));
       check('A4 a sign-out that never reaches the server: ONE account-bound attempt, no automatic retry; the failure is shown and the still-valid session is kept (row not revoked, still signed in)', failedShown && logoutsFailed.length === 1 && logoutsFailed[0].account === A.id && mid.revoked === 0 && stillHome);
       check('A4 the outcome was reconciled read-only (a session check after the failed attempt)', checks >= 1);
