@@ -35,7 +35,7 @@ Each approval is exactly `{by, date, decision: 'APPROVED', entryId, role, basis}
 
 There is no override.
 
-**Approver names.** An independent or professional approver must not name the Product Owner in any spelling: names are normalised (NFKC, case, invisible characters and punctuation) and "product owner", "owner" or "PO" are rejected for those roles. No string check can stop the owner signing under a personal name, so recording an independent review or legal clearance stays a **procedural control**: it needs the actual report or opinion, referenced in the decision record.
+**Approver names.** An independent or professional approver must not name the Product Owner in any spelling: names are normalised (compatibility forms, invisible formatting characters, accents, case, digit zero, punctuation; Latin mixed with Cyrillic or Greek is rejected) and "product owner(s)", "owner(s)" or a bare "PO" are rejected for those roles. This fails safe: a genuine third party whose name contains the word "Owner" would need a different approver label (for example their firm name). No string check can stop the owner signing under a personal name, so recording an independent review or legal clearance stays a **procedural control**: it needs the actual report or opinion, referenced in the decision record.
 
 **`publicationClearance: "CLEARED"`** means "a source-specific publication decision is recorded". It does **not** mean legal clearance. Who decided, and on what basis, is the decision's `role` and `basis`.
 

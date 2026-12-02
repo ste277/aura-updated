@@ -74,13 +74,17 @@ function approverMatchesRole(by: unknown, role: string): boolean {
 
 /** Normalises an approver label and reports whether it names the Product Owner in any spelling. */
 export function looksLikeOwner(by: string): boolean {
+  // Mixed Latin + Cyrillic/Greek in one name is treated as a look-alike attempt (53022 R2).
+  if (/\p{Script=Latin}/u.test(by) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(by)) return true;
   const n = by
-    .normalize('NFKC')
+    .normalize('NFKD')
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .replace(/\p{M}/gu, '')
     .toLowerCase()
-    .replace(/[\u200b-\u200d\u2060\ufeff]/g, '')
+    .replace(/0/g, 'o')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-  return /\bproduct\s*owner\b/.test(n) || /\bowner\b/.test(n) || /^p\s*o$/.test(n) || n === 'productowner';
+  return /\bproduct\s*owners?\b/.test(n) || /\bowners?\b/.test(n) || /^p\s*o$/.test(n) || /productowners?/.test(n.replace(/\s+/g, ''));
 }
 
 /** A real Gregorian calendar date in strict YYYY-MM-DD form (no 2026-13-45, no 0000-00-00). */
