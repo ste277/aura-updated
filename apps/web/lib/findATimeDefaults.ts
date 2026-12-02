@@ -85,6 +85,10 @@ export interface TodayOnlySearchDescription {
   /** Set when the passed window is the activity's own time of day (the
    * engine applies it even for an Anytime request). */
   activityWindowPassed?: Exclude<TimePreference, 'ANYTIME' | 'WORK_HOURS'>;
+  /** For a passed explicit pick: whether switching to Anytime would still
+   * find time today. With an activity window, Anytime searches that window
+   * (engine rule), so it only helps if that window is still open. */
+  anytimeCanHelpToday?: boolean;
 }
 
 export function describeTodayOnlySearch(input: {
@@ -105,10 +109,12 @@ export function describeTodayOnlySearch(input: {
   const setByActivity = Boolean(activityDefault) && (!explicit || preference === 'ANYTIME');
   const effective = setByActivity ? (activityDefault as TimePreference) : preference;
   const passed = !noTimeLeftToday && effective !== 'ANYTIME' && !preferenceHasTimeLeftToday(effective, minuteOfDay, durationMinutes);
+  const anytimeWindow = activityDefault ?? 'ANYTIME';
   return {
     noTimeLeftToday,
     preferenceWindowPassedToday: passed,
     ...(passed && setByActivity && effective !== 'WORK_HOURS' ? { activityWindowPassed: effective as Exclude<TimePreference, 'ANYTIME' | 'WORK_HOURS'> } : {}),
+    ...(passed && !setByActivity ? { anytimeCanHelpToday: preferenceHasTimeLeftToday(anytimeWindow, minuteOfDay, durationMinutes) } : {}),
   };
 }
 

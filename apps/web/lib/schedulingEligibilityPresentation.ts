@@ -222,6 +222,9 @@ export interface FindATimeEmptyContext {
   preferenceWindowPassedToday?: boolean;
   /** The passed window was the activity's own time of day, not the user's pick. */
   activityWindowPassed?: 'MORNING' | 'AFTERNOON' | 'EVENING' | 'NIGHT';
+  /** Whether choosing Anytime would still find time today (false when the
+   * activity's own window, which Anytime searches, has also passed). */
+  anytimeCanHelpToday?: boolean;
 }
 
 const FIND_A_TIME_TRY_AGAIN = 'Try a shorter duration, a wider date range, or a different preferred time.';
@@ -248,7 +251,10 @@ export function presentFindATimeEmptyReason(reason: unknown, context?: FindATime
     return `Aura plans this activity for the ${part}, and today’s ${part} has already passed. Try Tomorrow.`;
   }
   if (context?.preferenceWindowPassedToday) {
-    return 'That part of the day has already passed today. Choose Anytime, or try Tomorrow.';
+    // Only offer Anytime when it can change the outcome today.
+    return context.anytimeCanHelpToday === false
+      ? 'That part of the day has already passed today. Try Tomorrow.'
+      : 'That part of the day has already passed today. Choose Anytime, or try Tomorrow.';
   }
   const availability = context?.constraints?.availability;
   const hasBlockingPlans = (context?.constraints?.blockedPlanCount ?? 0) > 0;

@@ -240,6 +240,51 @@ const OLD_MISLEADING = 'Aura could not find a time for this request';
     const reqCoffee = await findAndCapture(w3.container);
     check('W8. the request sends ANY for Anytime, range unchanged', reqCoffee?.timePreference === 'ANY' && reqCoffee?.horizon === 'TOMORROW');
     await w3.unmount();
+
+    // 55003 -- the three "Night" activities follow the catalog EVENING window.
+    const fresh = async () => { const m = await mount(React.createElement(PlanWithAuraView, { onTimingSearch, timezone: TZ })); await settle(); return m; };
+    const typeActivity = async (r: HTMLElement, title: string) => { await typeInto(r.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement, title); await settle(); };
+    const note = (r: HTMLElement) => r.querySelector('[data-testid="activity-window-note"]')?.textContent ?? '';
+
+    const m1 = await fresh();
+    await click(chip(m1.container, 'Movie Night')); await settle();
+    check('W9. Movie Night chip defaults to Evening from the catalog (not Night from the title)', pressedTile(m1.container) === 'Evening');
+    const rMovie = await findAndCapture(m1.container);
+    check('W10. Movie Night request sends EVENING with the requested range', rMovie?.timePreference === 'EVENING' && rMovie?.horizon === 'TODAY');
+    await m1.unmount();
+
+    for (const [label, title] of [['W11', 'Family Movie Night'], ['W12', 'Game Night']] as const) {
+      const m = await fresh();
+      await chooseHorizon(m.container, 'Tomorrow');
+      await typeActivity(m.container, title);
+      const req = await findAndCapture(m.container);
+      check(`${label}. ${title} defaults to Evening from the catalog and sends EVENING, range unchanged`, pressedTile(m.container) === 'Evening' && req?.timePreference === 'EVENING' && req?.horizon === 'TOMORROW');
+      await m.unmount();
+    }
+
+    const m2 = await fresh();
+    await click(tile(m2.container, 'Night')); await settle();
+    await click(chip(m2.container, 'Movie Night')); await settle();
+    const rNight = await findAndCapture(m2.container);
+    check('W13. explicit Night survives Movie Night and is sent as NIGHT', pressedTile(m2.container) === 'Night' && rNight?.timePreference === 'NIGHT');
+    await m2.unmount();
+
+    const m3 = await fresh();
+    await click(chip(m3.container, 'Movie Night')); await settle();
+    check('W14. no window note while the catalog window itself is shown', note(m3.container) === '');
+    await click(tile(m3.container, 'Anytime')); await settle();
+    check('W15. explicit Anytime on Movie Night says the engine still searches the evening', pressedTile(m3.container) === 'Anytime' && /Anytime still searches the evening/.test(note(m3.container)));
+    const rAny = await findAndCapture(m3.container);
+    check('W16. explicit Anytime is sent as ANY (engine applies the catalog evening)', rAny?.timePreference === 'ANY');
+    await m3.unmount();
+
+    const m4 = await fresh();
+    await typeActivity(m4.container, 'Family Dinner');
+    check('W17. Family Dinner still defaults to Evening', pressedTile(m4.container) === 'Evening');
+    await click(tile(m4.container, 'Anytime')); await settle();
+    await typeActivity(m4.container, 'Coffee / Tea');
+    check('W18. Anytime with an activity that has no catalog window shows no note', pressedTile(m4.container) === 'Anytime' && note(m4.container) === '');
+    await m4.unmount();
   }
 
   // ===================== structural guards =====================

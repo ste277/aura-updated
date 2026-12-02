@@ -676,7 +676,9 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   };
   const suggestTimePreference = (title: string, options?: { resetExplicitChoice?: boolean; horizon?: PlanningHorizon; durationMinutes?: number }) => {
     if (options?.resetExplicitChoice) timePreferenceChosenRef.current = false;
-    suggestedTimePreferenceRef.current = recommendedPreference(title);
+    // The catalog's own window is authoritative; the title heuristic is only
+    // for activities without one (never inferred over a catalog window).
+    suggestedTimePreferenceRef.current = activityDefaultTimePreference(getActivityDefinition(resolveActivitySelection(title).activityId ?? '')) ?? recommendedPreference(title);
     if (!timePreferenceChosenRef.current) setTimePreference(resolveTimePreference(suggestedTimePreferenceRef.current, options));
   };
   // Re-apply the automatic preference when the searched dates, duration or
@@ -2110,6 +2112,13 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
             <TimeTile key={item.value} item={item} active={timePreference === item.value} onClick={() => { timePreferenceChosenRef.current = true; setTimePreference(item.value); bumpRequestGeneration(); }} />
           ))}
         </div>
+        {/* AURA-UX-P0 -- Anytime with a catalog activity window: the engine
+            still searches that window, so say so instead of implying all day. */}
+        {timePreference === 'ANYTIME' && activityTimeOfDay && activityTimeOfDay !== 'ANYTIME' && (
+          <p data-testid="activity-window-note" style={{ margin: '8px 0 0', fontSize: 12, color: colors.textSecondary, lineHeight: 1.5 }}>
+            Aura plans this activity for the {activityTimeOfDay.toLowerCase()}, so Anytime still searches the {activityTimeOfDay.toLowerCase()}.
+          </p>
+        )}
         <button type="button" disabled={!canSubmit || isLoading} onClick={handleFindTime} style={{ ...ctaStyle, opacity: canSubmit ? 1 : 0.55 }}>
           {isLoading ? 'Finding...' : '✦ Find My Best Time'}
         </button>

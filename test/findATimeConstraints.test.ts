@@ -397,7 +397,31 @@ check('overlapPolicy unknown/garbage -> null (400)', parseOverlapPolicy('reject'
   const dinnerAuto = describeTodayOnlySearch({ preference: 'EVENING', activityDefault: 'EVENING', explicit: false, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
   check('UX-P0 automatic Evening from the activity at 22:00 -> activity window passed (not "choose Anytime")', dinnerAuto.activityWindowPassed === 'EVENING');
   const dinnerExplicitEvening = describeTodayOnlySearch({ preference: 'EVENING', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
-  check('UX-P0 explicit Evening at 22:00 -> the user\'s own window passed', dinnerExplicitEvening.preferenceWindowPassedToday && dinnerExplicitEvening.activityWindowPassed === undefined);
+  check('UX-P0 explicit Evening at 22:00 -> the user\'s own window passed, and Anytime cannot help (it searches the same evening)', dinnerExplicitEvening.preferenceWindowPassedToday && dinnerExplicitEvening.activityWindowPassed === undefined && dinnerExplicitEvening.anytimeCanHelpToday === false);
+  const evCopy = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 0 }, ...dinnerExplicitEvening }) ?? '';
+  check('UX-P0 copy: passed explicit window + passed activity window offers only Tomorrow (no Anytime)', /already passed today/.test(evCopy) && /Tomorrow/.test(evCopy) && !/Anytime/.test(evCopy));
+  const dinnerExplicitMorning = describeTodayOnlySearch({ preference: 'MORNING', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(19, 0), durationMinutes: 60 });
+  const mCopy = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 0 }, ...dinnerExplicitMorning }) ?? '';
+  check('UX-P0 explicit Morning at 19:00 for an Evening activity -> Anytime can help (evening still open) and is offered', dinnerExplicitMorning.anytimeCanHelpToday === true && /Choose Anytime/.test(mCopy));
+  const plainMorning = describeTodayOnlySearch({ preference: 'MORNING', explicit: true, todayOnly: true, minuteOfDay: at(19, 0), durationMinutes: 30 });
+  check('UX-P0 explicit Morning at 19:00 with no activity window -> Anytime can help', plainMorning.anytimeCanHelpToday === true);
+
+  // AURA-UX-P0 55003 -- the three "Night" activities follow the catalog (EVENING).
+  for (const id of ['movie-night', 'family-movie-night', 'game-night']) {
+    const def = activityDefaultTimePreference(getActivityDefinition(id));
+    check(`UX-P0 ${id}: catalog window is EVENING and is the automatic preference (today and future)`, def === 'EVENING' && resolveAutomaticTimePreference({ suggestion: def!, activityDefault: def, todayOnly: true, minuteOfDay: at(10, 0), durationMinutes: 120 }) === 'EVENING' && resolveAutomaticTimePreference({ suggestion: def!, activityDefault: def, todayOnly: false, minuteOfDay: at(23, 0), durationMinutes: 120 }) === 'EVENING');
+  }
+  {
+    // Engine (unchanged): Anytime -> catalog evening; explicit Night -> night window.
+    const nowMorning = localDateTimeToUTC('2026-11-18', '09:00', IST);
+    const hourOf = (c: TimingCandidate) => Number(localHHMM(c.start).slice(11, 13));
+    for (const id of ['movie-night', 'family-movie-night', 'game-night']) {
+      const anyR = runTimingSearch({ mode: 'FIND', activityId: id, durationMinutes: 60, timePreference: 'ANY', horizon: 'TOMORROW', limit: 3, context: ctx(nowMorning) } as TimingSearchRequest);
+      const nightR = runTimingSearch({ mode: 'FIND', activityId: id, durationMinutes: 60, timePreference: 'NIGHT', horizon: 'TOMORROW', limit: 3, context: ctx(nowMorning) } as TimingSearchRequest);
+      check(`UX-P0 engine ${id}: Anytime searches the catalog evening (17-21 starts)`, anyR.candidates.length > 0 && anyR.candidates.every((c) => hourOf(c) >= 17 && hourOf(c) < 21));
+      check(`UX-P0 engine ${id}: explicit Night searches the night window (21-05 starts)`, nightR.candidates.length > 0 && nightR.candidates.every((c) => hourOf(c) >= 21 || hourOf(c) < 5));
+    }
+  }
   const dinnerExplicitAnytime = describeTodayOnlySearch({ preference: 'ANYTIME', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
   check('UX-P0 explicit Anytime + activity Evening at 22:00 -> activity window passed (engine applies Evening)', dinnerExplicitAnytime.activityWindowPassed === 'EVENING');
   const dinnerExplicitNight = describeTodayOnlySearch({ preference: 'NIGHT', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
