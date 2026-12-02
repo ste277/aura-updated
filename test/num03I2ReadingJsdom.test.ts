@@ -20,6 +20,7 @@ import { SYNTHETIC_INTERPRETATIONS, SYNTHETIC_CONTENT_VERSION } from '../package
 const { NumerologyView, isNumerologyAvailable, PUBLISHED_NUMEROLOGY_CATALOG } = require('../apps/web/components/NumerologyView');
 const { UNAVAILABLE_TEXT } = require('../apps/web/components/NumerologyReading');
 const { buildReadingModel } = require('../apps/web/lib/numerologyReading');
+const { getInterpretation } = require('../packages/numerology/src');
 const { NUMEROLOGY_FIXED_COPY: COPY, fixedCopyStrings } = require('../apps/web/lib/numerologyProductCopy');
 
 let passed = 0;
@@ -56,7 +57,8 @@ for (const store of [window.localStorage, window.sessionStorage]) {
 }
 
 const preview = createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: SYNTHETIC_CONTENT_VERSION, mode: 'PREVIEW', nodeEnv: 'test' });
-const empty = PUBLISHED_NUMEROLOGY_CATALOG;
+// 53025: the shipped catalog now holds the 64 approved entries; empty states are tested with an explicit empty catalog.
+const empty = createInterpretationCatalog([], { version: 'NUM_CONTENT_EMPTY_TEST', mode: 'PUBLISHED' });
 const partial = createInterpretationCatalog(
   SYNTHETIC_INTERPRETATIONS.filter((e: InterpretationEntry) => e.methodId === 'NUM_INDIAN_PSYCHIC_V1'),
   { version: 'PARTIAL', mode: 'PREVIEW', nodeEnv: 'test' }
@@ -75,7 +77,7 @@ check('M3. Expression 7 and Vowel 7 share one meaning group; Life Path and Conso
 check('M4. Name 7 shares the Birth 7 description (Indian single-number meaning)', maya.nameSharesBirthMeaning === true);
 check('M5. overview = Birth, Destiny, Name, Life Path, Expression (no combined number)', maya.overview.map((p: any) => p.key).join() === 'BIRTH,DESTINY,NAME,LIFE_PATH,EXPRESSION');
 check('M6. three reflection prompts from Birth, Destiny and Life Path, all distinct', maya.reflections.length === 3 && maya.reflections.map((r: any) => r.from).join() === 'BIRTH,DESTINY,LIFE_PATH' && new Set(maya.reflections.map((r: any) => r.text)).size === 3);
-check('M7. availability FULL with complete fixtures, NONE with the published (empty) catalog, PARTIAL otherwise', maya.availability === 'FULL' && buildReadingModel(prof('1985-07-16', 'Maya Iyer'), empty, null).availability === 'NONE' && buildReadingModel(prof('1985-07-16', 'Maya Iyer'), partial, null).availability === 'PARTIAL');
+check('M7. availability FULL with complete fixtures, NONE with an empty catalog, PARTIAL otherwise', maya.availability === 'FULL' && buildReadingModel(prof('1985-07-16', 'Maya Iyer'), empty, null).availability === 'NONE' && buildReadingModel(prof('1985-07-16', 'Maya Iyer'), partial, null).availability === 'PARTIAL');
 const none = buildReadingModel(prof('1985-07-16', 'Maya Iyer'), empty, null);
 check('M8. with no content: every position has no entry, no reflections, no sources', [...none.indian, ...none.pythagorean].every((p: any) => p.entry === null) && none.reflections.length === 0 && none.sourceIds.length === 0);
 check('M9. unsupported (no entry) positions never borrow another position’s text', buildReadingModel(prof('1985-07-16', 'Maya Iyer'), partial, null).indian.find((p: any) => p.key === 'DESTINY').entry === null);
@@ -175,14 +177,14 @@ async function run() {
   await h2.unmount();
 
   // No content (the shipped published catalog)
-  const h3 = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW }));
+  const h3 = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW, catalog: empty }));
   await fill(h3.container, '16', '7', '1985', 'Maya Iyer');
   await submit(h3.container);
   const r3 = h3.container.querySelector('[data-testid="num-reading"]')!;
-  check('V23. default catalog is the published (empty) one: availability NONE', r3.getAttribute('data-availability') === 'NONE' && r3.getAttribute('data-content-version') === 'NUM_CONTENT_R9_PUBLISHED_0');
+  check('V23. with an empty catalog: availability NONE', r3.getAttribute('data-availability') === 'NONE' && r3.getAttribute('data-content-version') === 'NUM_CONTENT_EMPTY_TEST');
   check('V24. empty reading is not presented as complete: pending notice, no reflections, no sources list', !!r3.querySelector('[data-testid="num-reading-pending"]') && /isn’t a full reading yet/.test(text(r3)) && !r3.querySelector('section[aria-labelledby="num-reading-reflect"]') && !/Sources for these descriptions/.test(text(r3)));
   check('V25. every card (3 Indian + 4 Pythagorean, none merged without content) shows the neutral unavailable message, numbers still shown', r3.querySelectorAll('[data-unavailable]').length === 7 && text(r3).includes(UNAVAILABLE_TEXT) && r3.querySelector('[data-reading-position="BIRTH"]')!.getAttribute('data-value') === '7');
-  check('V26. no synthetic or draft text reaches the default view', !/Sample|SYNTHETIC|DRAFT/.test(text(h3.container)));
+  check('V26. no synthetic or draft text reaches the empty-catalog view', !/Sample|SYNTHETIC|DRAFT/.test(text(h3.container)));
   await h3.unmount();
 
   // Partial content
@@ -217,7 +219,7 @@ async function run() {
   // Single-quoted literals that read like sentences (words and spaces only, 5+ words); style values and code are excluded.
   const literalSentences = (viewText.match(/'[A-Za-z][A-Za-z ,.’]{20,}'/g) ?? []).filter((l) => l.split(/\s+/).length >= 5);
   check('D7. no long string literals in the component (fixed copy is centralised)', literalSentences.length === 0);
-  const h5 = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW }));
+  const h5 = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW, catalog: empty }));
   await fill(h5.container, '16', '7', '1985', 'Aia');
   await submit(h5.container);
   const r5 = h5.container.querySelector('[data-testid="num-reading"]')!;
@@ -226,7 +228,7 @@ async function run() {
   check('D10. a zero total shows the owner wording, and is not counted as pending', text(r5).includes(COPY.zeroTotal) && r5.querySelectorAll('[data-not-described]').length === 1);
   const rendered5 = text(r5);
   const residue = fixed.concat(Object.values(require('../apps/web/lib/numerologyReading').POSITION_LABELS), Object.values(require('../apps/web/lib/numerologyReading').POSITION_BASIS)).reduce((acc: string, t: string) => acc.split(t).join(' '), rendered5);
-  const leftover = residue.replace(/Your numbers at a glance|Indian tradition|Pythagorean tradition|Traditions side by side|Sources and limits|About planets in each tradition|Indian|Pythagorean|Number|Based on|Yours|Content version: NUM_CONTENT_R9_PUBLISHED_0|·|your|and|\d+|\s+/g, ' ').trim();
+  const leftover = residue.replace(/Your numbers at a glance|Indian tradition|Pythagorean tradition|Traditions side by side|Sources and limits|About planets in each tradition|Indian|Pythagorean|Number|Based on|Yours|Content version: NUM_CONTENT_EMPTY_TEST|·|your|and|\d+|\s+/g, ' ').trim();
   check('D11. with no approved content, every rendered word is fixed copy, a label or a number (no other path for interpretation text)', leftover === '');
   await h5.unmount();
   const r9p = process.env.AURA_C2_R9_PATH;
@@ -239,10 +241,42 @@ async function run() {
     check('D12. fixed copy shares no 6-word sequence with any R9 library text (independently authored)', shared.length === 0);
   }
 
+  // ================================================================ P. Shipped (approved R11) content, default catalog (53025)
+  const P = PUBLISHED_NUMEROLOGY_CATALOG;
+  check('P1. default catalog is the approved R11 module: 64 entries, version NUM_CONTENT_R11_PUBLISHED_64', P.entries.size === 64 && P.version === 'NUM_CONTENT_R11_PUBLISHED_64' && P.rejected.length === 0);
+  const hp = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW }));
+  await fill(hp.container, '22', '2', '1994', 'Priya Nair');
+  await submit(hp.container);
+  const rp = hp.container.querySelector('[data-testid="num-reading"]')!;
+  check('P2. a real profile gets a FULL reading from approved content (no pending notice)', rp.getAttribute('data-availability') === 'FULL' && !rp.querySelector('[data-testid="num-reading-pending"]') && !rp.querySelector('[data-unavailable]'));
+  check('P2b. no synthetic, sample or draft text in the shipped (default-catalog) reading (53025 R1)', !/Sample|SYNTHETIC|DRAFT/.test(text(hp.container)));
+  check('P3. Birth 4 shows Rahu (Indian table); no planet on Pythagorean cards', /^Rahu \(in the Indian numerology planet table\)/.test(text(rp.querySelector('[data-reading-position="BIRTH"] [data-planet-label]'))) && rp.querySelectorAll('section[aria-labelledby="num-reading-pythagorean"] [data-planet-label]').length === 0);
+  const birthEntry = getInterpretation(P, 'NUM_INDIAN_PSYCHIC_V1', 4)!;
+  check('P4. rendered Birth text is exactly the approved entry text', text(rp.querySelector('[data-reading-position="BIRTH"]')).includes(birthEntry.summary) && birthEntry.themes.every((t: string) => text(rp.querySelector('[data-reading-position="BIRTH"]')).includes(t)));
+  check('P5. Name 4 (same body as Birth 4) is shown once, with the shared-description note', !!rp.querySelector('[data-reading-position="NAME"][data-shared-with="BIRTH"]'));
+  check('P6. Pythagorean Life Path 2 and Vowel 2 share one card', !!rp.querySelector('[data-reading-group="LIFE_PATH VOWEL"]'));
+  check('P7. reflection prompts come from approved challenges (Birth, Destiny, Life Path)', rp.querySelectorAll('section[aria-labelledby="num-reading-reflect"] li').length === 3 && text(rp.querySelector('section[aria-labelledby="num-reading-reflect"]')).includes(birthEntry.challenges[0]));
+  check('P8. sources list attributes the approved sources (authors only in Sources)', /Cheiro/.test(text(rp.querySelector('section[aria-labelledby="num-reading-sources"]'))) && !AUTHORS.test(text(rp).replace(text(rp.querySelector('section[aria-labelledby="num-reading-sources"]')), '')));
+  check('P9. no banned predictive or scoring language in the approved reading (I1 list)', !/\b(lucky|unlucky|fortunate|misfortune|guarantee[sd]?|predict(s|ion|ed)?|will (be|bring|happen|face|find|achieve)|compatib\w*|score|remed(y|ies)|auspicious|inauspicious|you are (a|an|the)|destined|fate|karma|blessed|cursed|danger(ous)?)\b/i.test(text(rp).replace(/Consonant Number \(Personality\)/g, '')) && !/\d\s*%/.test(text(rp)));
+  check('P10. "discrimination" never appears; the revised "discernment" wording is the shipped one', !JSON.stringify([...P.entries.values()]).includes('discrimination') && getInterpretation(P, 'NUM_PYTHAGOREAN_LIFE_PATH_V1', 8)!.themes.includes('Tact, discernment and a sense of fairness'));
+  await hp.unmount();
+  const hz = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW }));
+  await fill(hz.container, '16', '7', '1985', 'Bryn Lynch');
+  await submit(hz.container);
+  const rz = hz.container.querySelector('[data-testid="num-reading"]')!;
+  check('P11. a name with no vowels shows the approved no-vowels notice and stays FULL', rz.getAttribute('data-availability') === 'FULL' && text(rz).includes(getInterpretation(P, 'NUM_PYTHAGOREAN_VOWEL_V1', 0)!.summary));
+  await hz.unmount();
+  const ha = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW }));
+  await fill(ha.container, '16', '7', '1985', 'Aia');
+  await submit(ha.container);
+  const ra = ha.container.querySelector('[data-testid="num-reading"]')!;
+  check('P12. an all-vowel name: Consonant 0 uses the fixed zero-total line and the reading stays FULL', ra.getAttribute('data-availability') === 'FULL' && text(ra).includes(COPY.zeroTotal));
+  await ha.unmount();
+
   // Gate and privacy
   check('G1. gate: PENDING + production -> unavailable; development -> available', isNumerologyAvailable('PENDING', 'production') === false && isNumerologyAvailable('PENDING', 'development') === true);
   const status = JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/numerology/src/review-status.json'), 'utf8'));
-  check('G2. shipped numerology review status stays PENDING', status.status === 'PENDING');
+  check('G2. shipped numerology review status is APPROVED (53027) and Personal Style stays PENDING', status.status === 'APPROVED' && JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/numerology/src/style-review-status.json'), 'utf8')).status === 'PENDING');
   check('G3. preview catalog cannot be built in production', (() => {
     try {
       createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: 'x', mode: 'PREVIEW', nodeEnv: 'production' });
