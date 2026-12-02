@@ -84,6 +84,23 @@ if (require.main === module) {
       process.exit(1);
     }
     console.log(`[numerology-bundle] OK: gate not APPROVED; none of ${content.length} approved-content sentinels bundled; withheld stand-in present.`);
+  } else {
+    // AURA-NUM-C3 (53027): gate APPROVED -> the approved module must actually ship (every entry's summary in the
+    // client bundle) and the withheld stand-in must be gone. Draft/synthetic exclusion above still applies.
+    const src = fs.readFileSync(PUBLISHED_PATH, 'utf8');
+    const start = src.indexOf('= [');
+    const entries = start >= 0 ? JSON.parse(src.slice(start + 2, src.lastIndexOf(']') + 1)) : [];
+    const staticText = [...walk(path.join(root, '.next/static'))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+    const missing = entries.filter((e) => !staticText.includes(JSON.stringify(e.summary).slice(1, -1)) && !staticText.includes(e.summary));
+    if (entries.length === 0 || missing.length > 0) {
+      console.error(`[numerology-bundle] FAIL: gate APPROVED but ${entries.length === 0 ? 'the published module is empty' : missing.length + ' approved entries are missing from the client bundle'} (e.g. ${missing.slice(0, 3).map((e) => e.id).join(', ')}).`);
+      process.exit(1);
+    }
+    if (staticText.includes(WITHHELD_MARKER)) {
+      console.error(`[numerology-bundle] FAIL: gate APPROVED but the withheld stand-in (${WITHHELD_MARKER}) is still in the client bundle.`);
+      process.exit(1);
+    }
+    console.log(`[numerology-bundle] OK: gate APPROVED; all ${entries.length} approved entries are in the client bundle; withheld stand-in absent.`);
   }
 }
 module.exports = { SENTINELS, SCAN_DIRS, scan, publishedContentSentinels, WITHHELD_MARKER };
