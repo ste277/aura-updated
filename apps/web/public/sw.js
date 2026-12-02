@@ -1,12 +1,23 @@
-const CACHE_NAME = 'aura-v2';
-const ASSETS = ['/manifest.json', '/favicon.ico'];
+const CACHE_NAME = 'aura-v3';
+// 39312: only public, account-independent files that exist in public/ (a guard test keeps this list true). The
+// earlier list named '/favicon.ico', which has never existed: cache.addAll rejected, so no install ever completed
+// and this worker (including the REL-04 bridge below) never ran. A missing optional file must never block
+// installation again, so each asset is cached on its own and a failure is ignored.
+// Nothing account-specific is ever written to Cache Storage: no API response, no HTML page.
+const ASSETS = ['/manifest.json', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) => Promise.all(ASSETS.map((asset) => cache.add(asset).catch(() => undefined))))
   );
   self.skipWaiting();
 });
+
+// 39312: offline fallbacks read ONLY the static asset cache (never the worker's own state entry), and API requests
+// and page navigations never fall back to any cache: offline they fail exactly as they would without a worker.
+function staticFallback(request) {
+  return caches.open(CACHE_NAME).then((cache) => cache.match(request)).then((hit) => hit || Response.error(), () => Response.error());
+}
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -172,7 +183,7 @@ async function recoverClient(clientId) {
 }
 
 self.addEventListener('fetch', (event) => {
-  // Network first fallback to cache strategy for API calls
+  // API calls: network only (39312: never answered from a cache, so no account-specific response is ever reused)
   if (event.request.url.includes('/api/')) {
     const url = new URL(event.request.url);
     const sameOrigin = url.origin === self.location.origin;
@@ -189,18 +200,18 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       },
-      () => caches.match(event.request)
+      () => Response.error()
     );
     event.respondWith(responded);
     return;
   }
 
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).catch(() => caches.match('/')));
+    event.respondWith(fetch(event.request).catch(() => Response.error()));
     return;
   }
 
-  event.respondWith(fetch(event.request).catch(() => caches.match(event.request)));
+  event.respondWith(fetch(event.request).catch(() => staticFallback(event.request)));
 });
 
 // Web Push V1 -- reuses this SAME existing service worker (brief section
