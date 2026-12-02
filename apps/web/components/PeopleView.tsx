@@ -148,6 +148,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // AURA-MG-03: Moments (loaded only once My Groups is effective).
   const [moments, setMoments] = useSessionState<MomentListView[] | null>(null);
   const [momentsError, setMomentsError] = useSessionState('');
+  /** 39310 (Android R26 F3 wording): Moments answered the server's actual disabled answer -- not loading, not empty, not failed. */
+  const [momentsUnavailable, setMomentsUnavailable] = useSessionState(false);
 
   // AURA-AUTH-SESSION-01-I2: each collection load applies only while it is the LATEST of its kind and
   // the view has not been torn down (StrictMode replay, unmount, overlapping refreshes): an abandoned
@@ -189,8 +191,11 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       try {
         const res = await viewFetch.scoped(() => current() && (!whileActive || activeListRef.current === 'MOMENTS'))('/api/moments');
         if (!current()) return false;
-        // Switched off on the server: a load failure, never an endless "Loading…".
-        if (res.status === 404) { setMoments(null); setMomentsError(momentRequestErrorMessage(500, null, 'load')); return false; }
+        // 39310: ONLY the server's actual disabled answer (404 + x-aura-my-groups: disabled) is "switched off": shown as
+        // unavailable in Android's accepted wording -- never an endless "Loading…", never empty or successful data. Any
+        // other 404 is a load failure with Try again.
+        if (res.status === 404 && res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) === myGroupsCapabilityHeaderValue(false)) { setMoments(null); setMomentsUnavailable(true); return true; }
+        if (res.status === 404) { setMoments(null); setMomentsUnavailable(false); setMomentsError(momentRequestErrorMessage(500, null, 'load')); return false; }
         if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return false; }
         let list: unknown;
         try {
@@ -202,6 +207,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         // A malformed or unreadable collection is a load failure (not "offline"), never a render.
         if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return false; }
         setMoments(list as MomentListView[]);
+        setMomentsUnavailable(false);
         return true;
       } catch (err) {
         // 40725: never sent because this view / load / destination ended first -- not a failure.
@@ -422,6 +428,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <MyMomentsList
           moments={moments}
           error={momentsError}
+          unavailable={momentsUnavailable}
           canCreate={(people?.length ?? 0) > 0}
           onNew={() => setMode({ kind: 'MOMENT_ADD' })}
           onOpen={(id) => setMode({ kind: 'MOMENT_DETAIL', momentId: id })}

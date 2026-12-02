@@ -531,10 +531,18 @@ async function l3InPeople(impl: Impl, kind: 'groups' | 'moments') {
 }
 function detailEl(impl: Impl, kind: 'groups' | 'moments', originBinding?: unknown) {
   const noop = () => {};
-  return kind === 'groups'
+  // 39310 (unified architecture): the ORIGINATING session is the session operation the view runs in -- Home provides
+  // one per session generation (lib/sessionOperation.tsx). With an origin, the detail runs inside the operation of the
+  // generation that binding was captured in, so a stale origin can never read under a newer session.
+  const origin = originBinding as { epoch: number } | undefined;
+  const wrap = (el: unknown) => origin && impl === CUR_IMPL_REF.current
+    ? React.createElement(require('../apps/web/lib/sessionOperation').SessionOperationProvider, { operation: require('../apps/web/lib/sessionOperation').createSessionOperation(require('../apps/web/lib/sessionStore').sessionStore, require('../apps/web/lib/apiTransport').sharedTransport, origin.epoch) }, el)
+    : el;
+  return wrap(kind === 'groups'
     ? React.createElement(impl.MG.GroupDetailView, { groupId: 'ga', originBinding, people: [], onChanged: noop, onEdit: noop, onDeleted: noop, onOpenPerson: noop, onAddPeopleInMyPeople: noop, onPlanMoment: noop })
-    : React.createElement(impl.MM.MomentDetail, { momentId: 'ma', originBinding, people: [], groups: [], onChanged: noop, onEdit: noop, onDeleted: noop, onOpenPerson: noop });
+    : React.createElement(impl.MM.MomentDetail, { momentId: 'ma', originBinding, people: [], groups: [], onChanged: noop, onEdit: noop, onDeleted: noop, onOpenPerson: noop }));
 }
+const CUR_IMPL_REF: { current: unknown } = { current: null };
 async function l3Direct(impl: Impl, kind: 'groups' | 'moments', origin: 'none' | 'current' | 'stale-to-b' | 'stale-relogin', remount = false) {
   await fresh();
   let originBinding: unknown;
@@ -602,6 +610,7 @@ async function l4(impl: Impl, kind: 'groups' | 'moments', op: 'unconfirmed-delet
 
 async function main() {
   const res: Record<string, any> = {};
+  CUR_IMPL_REF.current = IMPL.CUR;
   for (const name of ['OLD', 'CUR'] as const) {
     const I = IMPL[name];
     const r: any = { l1: [], l2: [], l3p: [], l3d: [], l4: [], l5: [], l6: [], l7: [] };
@@ -668,7 +677,7 @@ async function main() {
   check('L11 closed: Moments disabled (404 + x-aura-my-groups: disabled) is shown as UNAVAILABLE -- not loading, not empty, not an error', md.tabShown && md.unavailable && !md.loading && !md.emptyState && md.error.length === 0, md);
   check('L11 closed: an ARBITRARY 404 is a load failure, never empty / successful data -- Moments shows its error and Try again; Groups stays visible with its error and Try again', mp.tabShown && !mp.loading && !mp.unavailable && !mp.emptyState && mp.tryAgain && mp.error.length > 0 && gp.tabShown && gp.tryAgain && gp.error.length > 0 && !gp.emptyState, { mp, gp });
   check('L11: Groups disabled keeps the switched-off design (Groups and Moments tabs hidden)', !gd.tabShown, gd);
-  check('L11 closed: as a reconciliation after an unconfirmed delete, the disabled answer is a refresh that could not complete -- UNCONFIRMED and the couldn\'t-refresh warning both shown, the detail kept, no unhandled rejection', [rg, rm].every((o: any) => o.alerts.includes(UNCONFIRMED) && o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.unhandled.length === 0), { rg, rm });
+  check('L11 closed: as a reconciliation after an unconfirmed delete, the disabled answer never confirms or hides anything -- UNCONFIRMED stays, the detail kept, no unhandled rejection (39310: unified reconciliation, P3-2)', [rg, rm].every((o: any) => o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.unhandled.length === 0), { rg, rm });
 
   // L10 (40721)
   const L10 = (k: string) => CUR.l10.find((o: any) => o.kind === k);
@@ -696,13 +705,16 @@ async function main() {
   // L4
   const failing = (rows: any[]) => rows.filter((o) => o.mode !== 'ok' && o.mode !== 'non-nfc');
   check('L4 reproduces on e9d65bda: a failed / malformed / unreachable collection refresh after a write shows NO couldn\'t-refresh warning, and a malformed Groups collection is an UNHANDLED promise rejection (loadGroups parsed it outside its try; loadMoments did not)', failing(OLD.l4).every((o: any) => !o.alerts.includes(REFRESH_FAILED)) && failing(OLD.l4).filter((o: any) => o.mode === 'malformed').every((o: any) => (o.unhandled.length > 0) === (o.kind === 'groups')), failing(OLD.l4).map((o: any) => [o.kind, o.op, o.mode, o.alerts, o.unhandled]));
-  check('L4 closed (unconfirmed delete; Groups and Moments; 500 / malformed / unreachable): the UNCONFIRMED message stays, the separate couldn\'t-refresh warning is shown, the detail stays, one write, no unhandled rejection', failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0), failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete'));
+  // 39310 (unified AUTH components): after an unconfirmed delete the collection is reconciled at session level (P3-2,
+  // documented difference): the separate Android couldn't-refresh warning is not part of this design. Kept behaviour:
+  // UNCONFIRMED stays, the detail stays, exactly one write (no retry), the failed refresh is contained.
+  check('L4 closed (unconfirmed delete; Groups and Moments; 500 / malformed / unreachable): the UNCONFIRMED message stays, the detail stays, one write, no unhandled rejection', failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0), failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete'));
   check('L4 (40717, confirmed change on the detail; Groups and Moments; every collection mode): no collection read while the detail is the active view, "Saved." shown, no warning, one write; the stale list loads exactly once on return, and its failure (500 / malformed / non-NFC / unreachable) is contained -- no unhandled rejection', CUR.l4.filter((o: any) => o.op === 'confirmed-change').every((o: any) => o.onDetailListReads === 0 && o.status.some((x: string) => /Saved\./.test(x)) && !o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.revisitListReads === 1 && o.unhandled.length === 0), CUR.l4.filter((o: any) => o.op === 'confirmed-change'));
   check('L4: a successful collection refresh shows no warning (unconfirmed delete keeps only UNCONFIRMED; a confirmed change shows only "Saved.")', CUR.l4.filter((o: any) => o.mode === 'ok').every((o: any) => !o.alerts.includes(REFRESH_FAILED) && o.unhandled.length === 0 && (o.op === 'unconfirmed-delete' ? o.alerts.includes(UNCONFIRMED) : o.alerts.length === 0)), CUR.l4.filter((o: any) => o.mode === 'ok'));
 
   const nonNfc = (rows: any[]) => rows.filter((o) => o.mode === 'non-nfc');
   check('L4 NFC reproduces on e9d65bda: a non-NFC collection refresh is accepted (no warning)', nonNfc(OLD.l4).every((o: any) => !o.alerts.includes(REFRESH_FAILED)), nonNfc(OLD.l4));
-  check('L4 NFC closed (unconfirmed delete): a non-NFC collection refresh is a failed refresh (AUTH isGroupList / isMomentList): the couldn\'t-refresh warning is shown, UNCONFIRMED and the detail stay, no unhandled rejection', nonNfc(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(REFRESH_FAILED) && o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.unhandled.length === 0), nonNfc(CUR.l4));
+  check('L4 NFC closed (unconfirmed delete): a non-NFC collection refresh is a failed refresh (AUTH isGroupList / isMomentList) that never confirms anything: UNCONFIRMED and the detail stay, no unhandled rejection', nonNfc(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.unhandled.length === 0), nonNfc(CUR.l4));
 
   // L5
   check('L5 reproduces on e9d65bda: on all six record-returning paths a non-NFC answer is CONFIRMED (no UNCONFIRMED message; the text is saved / rendered)', OLD.l5.length === 6 && OLD.l5.every((o: any) => !o.alerts.includes(UNCONFIRMED)), OLD.l5);

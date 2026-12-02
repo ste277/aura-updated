@@ -106,9 +106,11 @@ export interface GroupOption { id: string; name: string; kind: string; memberCou
 
 // ---------------------------------------------------------------- list
 
-export function MyMomentsList({ moments, error, onNew, onOpen, onRetry, canCreate }: {
+export function MyMomentsList({ moments, error, onNew, onOpen, onRetry, canCreate, unavailable = false }: {
   moments: MomentListView[] | null;
   error: string;
+  /** 39310 (Android R26 F3): the server answered that Moments are switched off -- not loading, not empty, not failed. */
+  unavailable?: boolean;
   onNew: () => void;
   onOpen: (id: string) => void;
   onRetry: () => void;
@@ -123,6 +125,7 @@ export function MyMomentsList({ moments, error, onNew, onOpen, onRetry, canCreat
       </SurfaceCard>
     );
   }
+  if (unavailable) return <SurfaceCard><div data-testid="moments-unavailable" style={{ fontSize: 13, color: colors.textSecondary }}>Moments aren&apos;t available right now.</div></SurfaceCard>;
   if (moments === null) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>Loading…</div></SurfaceCard>;
   if (moments.length === 0) {
     return (
