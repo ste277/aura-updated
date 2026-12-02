@@ -22,7 +22,7 @@ import { Pool } from 'pg';
 import { NextRequest } from '../apps/web/node_modules/next/server';
 import { upsertUserByEmail, createAuthCode } from '../apps/web/lib/db';
 import { hashAuthCode } from '../apps/web/lib/auth';
-import { activeSessionCookieName, closeSessionPool, setSessionPoolForTesting } from '../apps/web/lib/session';
+import { activeSessionCookieName, closeSessionPool, issuedSessionAccount, setSessionPoolForTesting } from '../apps/web/lib/session';
 import { createSessionPool } from '../apps/web/lib/authSessionDb';
 import { POST as verifyCode } from '../apps/web/app/api/auth/verify-code/route';
 import { POST as logout } from '../apps/web/app/api/auth/logout/route';
@@ -88,7 +88,10 @@ async function signIn(email: string): Promise<string> {
   const sc = (res.headers as unknown as { getSetCookie(): string[] }).getSetCookie().find((c) => c.startsWith(NAME + '='))!;
   return decodeURIComponent(sc.slice(NAME.length + 1).split(';')[0]);
 }
-const doLogout = (token: string) => logout(new NextRequest('http://localhost/api/auth/logout', { method: 'POST', headers: { cookie: `${NAME}=${token}` } }));
+// 39310 (AUTH + Android convergence): logout is account-bound -- the client states the account it is signing out
+// (X-Aura-Expected-Account), here the account the token was issued to (as the signed-in client knows it).
+const accountOf = (token: string) => issuedSessionAccount(new NextRequest('http://localhost/', { headers: { cookie: `${NAME}=${token}` } })) ?? '~signed-out';
+const doLogout = (token: string) => logout(new NextRequest('http://localhost/api/auth/logout', { method: 'POST', headers: { cookie: `${NAME}=${token}`, 'x-aura-expected-account': accountOf(token) } }));
 const b64 = (b: Buffer) => b.toString('base64url');
 
 interface Pending {

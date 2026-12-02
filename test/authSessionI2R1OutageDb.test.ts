@@ -17,7 +17,7 @@ import { Pool } from 'pg';
 import { NextRequest } from '../apps/web/node_modules/next/server';
 import { upsertUserByEmail, createAuthCode } from '../apps/web/lib/db';
 import { hashAuthCode } from '../apps/web/lib/auth';
-import { activeSessionCookieName, closeSessionPool, setSessionPoolForTesting } from '../apps/web/lib/session';
+import { activeSessionCookieName, closeSessionPool, issuedSessionAccount, setSessionPoolForTesting } from '../apps/web/lib/session';
 import { createSessionPool } from '../apps/web/lib/authSessionDb';
 import { SessionVerificationUnavailableError } from '../apps/web/lib/sessionErrors';
 import { pageSessionOrUnavailable, safeReturnPath } from '../apps/web/lib/sessionPage';
@@ -129,7 +129,9 @@ async function main() {
 
   // O4 revoked session (a definitive answer) -> sign-in required (401), distinct from the outage.
   const revokedToken = await signIn(email);
-  await logout(new NextRequest('http://localhost/api/auth/logout', { method: 'POST', headers: { cookie: `${NAME}=${revokedToken}` } }));
+  // 39310: logout is account-bound -- the client states the account it is signing out (the token's own account).
+  const revokedAccount = issuedSessionAccount(new NextRequest('http://localhost/', { headers: { cookie: `${NAME}=${revokedToken}` } })) ?? '~signed-out';
+  await logout(new NextRequest('http://localhost/api/auth/logout', { method: 'POST', headers: { cookie: `${NAME}=${revokedToken}`, 'x-aura-expected-account': revokedAccount } }));
   const b4 = new Browser(origin);
   b4.jar.set(NAME, revokedToken);
   const revoked = await authorize(cluster, b4, { clientId: LOCAL_DEV_CLIENT_ID });

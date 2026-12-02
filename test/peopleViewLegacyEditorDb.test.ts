@@ -94,6 +94,11 @@ async function main() {
   const tag = `mp1r1ed-${Date.now()}`;
   const user = await db.upsertUserByEmail({ email: `${tag}@mp1.aura.local`, cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: 'Asia/Kolkata' });
   token = await createTestSessionToken(user.id, user.email);
+  // 39310 (root cause of the 39309 DayCon 083 failure): the request layer now states the client's verified account
+  // (X-Aura-Expected-Account) and this in-process double forwards request headers to the real routes, so the client
+  // session must be verified as THIS user -- otherwise the server correctly refuses the mismatched statement (401)
+  // and the People list is empty ("person card not found").
+  verifyClientSessionForTests(user.id);
 
   // Seed with My People ENABLED: three My People types with notes/interests/special days.
   setFlags(true, true);

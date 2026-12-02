@@ -88,7 +88,9 @@ const allUrls: string[] = [];
     url: u,
     method: String(init.method ?? 'GET'),
     body: typeof init.body === 'string' ? init.body : '',
-    contentType: String(init.headers?.['Content-Type'] ?? ''),
+    // 39310: the unified transport passes headers as a Headers instance (it adds the expected-account statement);
+    // read the header the way the server sees it.
+    contentType: String(new Headers(init.headers ?? {}).get('Content-Type') ?? ''),
     cache: String(init.cache ?? ''),
   });
   return Promise.resolve({ ok: false, status: 503, json: async () => ({ error: 'Location lookup is not available right now.', configured: false }) });
