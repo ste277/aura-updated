@@ -173,10 +173,39 @@ async function main() {
   const page = fs.readFileSync(path.join(WEB, 'app', 'page.tsx'), 'utf8');
   const mounts = (await import('child_process')).execFileSync('git', ['grep', '-n', '<PeopleView\\b', '--', 'apps/web'], { encoding: 'utf8' }).trim().split('\n');
   check('S1 PeopleView has exactly one mount path: DashboardPageInner in apps/web/app/page.tsx', mounts.length === 1 && /^apps\/web\/app\/page\.tsx:/.test(mounts[0]));
-  check('S2 DashboardPage keys DashboardPageInner on the account epoch (useSyncExternalStore(subscribeAccount, getAccountEpoch))', /export default function DashboardPage\(\) \{\s*const epoch = React\.useSyncExternalStore\(subscribeAccount, getAccountEpoch[^;]*;[\s\S]{0,120}return <DashboardPageInner key=\{epoch\} \/>;/.test(page));
-  const sess = fs.readFileSync(path.join(WEB, 'lib', 'accountSession.ts'), 'utf8');
-  const assigns = sess.split('\n').filter((l) => /state\.account = /.test(l)).map((l) => l.trim());
-  check('S3 accountSession: the account changes only through bumpEpoch (epoch advances) or from UNKNOWN to its first verified value (no instance held another account), apart from the test-only reset', assigns.length === 3 && assigns.includes('state.account = nextAccount;') && assigns.includes('state.account = account;') && assigns.includes('state.account = undefined;') && /if \(prev === undefined\) \{\s*state\.account = account;/.test(sess));
+  // 39310 (unified components): the account epoch IS the session store's generation; the dashboard shell (HomeApp, which
+  // renders DashboardPageInner's successor and the single PeopleView mount) is keyed on it.
+  check('S2 DashboardPage keys the dashboard shell on the session generation (useSyncExternalStore(sessionStore.subscribe, generation) -> <HomeApp key={generation} />)', /export default function DashboardPage\(\) \{\s*const generation = useSyncExternalStore\(sessionStore\.subscribe, \(\) => sessionStore\.generation[^;]*;[\s\S]{0,600}<HomeApp key=\{generation\} \/>/.test(page));
+  // S3 ported from a source-shape check to a BEHAVIOURAL property over the unified store: across a seeded random walk of
+  // every public transition, the identity the store holds changes only (a) together with a generation advance, (b) from
+  // UNKNOWN (undefined/null) to its first verified value, or (c) to UNKNOWN/null (never to another account in place).
+  const { SessionStore } = await import('../apps/web/lib/sessionStore');
+  let seed = 39310; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
+  const ids = ['acct-A', 'acct-B'], refs = ['r1', 'r2', undefined];
+  const violations: string[] = []; let changes = 0;
+  for (let walk = 0; walk < 200; walk++) {
+    const st: any = new SessionStore();
+    for (let i = 0; i < 40; i++) {
+      const before = { acc: st._account, gen: st.generation };
+      const k = Math.floor(rnd() * 8); let op = '';
+      if (k === 0) { op = 'confirmSignedIn'; st.confirmSignedIn({ account: ids[Math.floor(rnd() * 2)], ref: refs[Math.floor(rnd() * 3)] }); }
+      else if (k === 1) { op = 'confirmSignedOut'; st.confirmSignedOut(); }
+      else if (k === 2) { op = 'invalidate'; st.invalidate(); }
+      else if (k === 3) { op = 'startSignOut'; st.startSignOut(); }
+      else if (k === 4) { const o = (['signed_out', 'failed', 'resumed'] as const)[Math.floor(rnd() * 3)]; op = 'endSignOut:' + o; st.endSignOut(o); }
+      else if (k === 5) { op = 'verification'; const t = st.beginVerification(); const ans = (['signed_in', 'signed_out', 'unknown'] as const)[Math.floor(rnd() * 3)]; st.completeVerification(t, ans, ans === 'signed_in' ? { account: ids[Math.floor(rnd() * 2)], ref: refs[Math.floor(rnd() * 3)] } : undefined); }
+      else if (k === 6) { op = 'staleVerification'; const t = st.beginVerification(); st.invalidate(); st.completeVerification(t, 'signed_in', { account: ids[Math.floor(rnd() * 2)] }); }
+      else { op = 'poke'; st.poke(); }
+      const after = { acc: st._account, gen: st.generation };
+      if (after.acc === before.acc) continue;
+      changes++;
+      const fromUnknown = before.acc === undefined || before.acc === null;
+      const toUnknown = after.acc === undefined || after.acc === null;
+      if (!(after.gen !== before.gen || fromUnknown || toUnknown)) violations.push(`${op}: ${before.acc}@${before.gen} -> ${after.acc}@${after.gen}`);
+    }
+  }
+  check('S3 (behavioural, unified store) the session identity never changes from one account to another in place: every account change advances the generation, or starts from / ends at UNKNOWN (200 seeded walks x 40 transitions)', violations.length === 0 && changes > 100);
+  console.log('OBS S3 ' + JSON.stringify({ changes, violations: violations.slice(0, 5) }));
 
   // ---------------------------------------------------------------- D1-D7
   const R: Obs[] = [];

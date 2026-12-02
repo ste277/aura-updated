@@ -89,10 +89,46 @@ async function main() {
   check('G5: no asynchronous gap -- the final eligibility check and the transport call happen in the same synchronous turn', g3.sameTurn === true, g3);
   const src = fs.readFileSync(path.join(WEB, 'lib', 'accountBoundFetch.ts'), 'utf8');
   check('G5 (source): in boundFetch the eligibility check is immediately followed by the transport call, with no await between', /if \(options\.eligible && !options\.eligible\(\)\) throw new DispatchCanceledError\(\);\s*const res = await fetchImpl\(/.test(src));
+  // 39310 (unified components): Groups/Moments writes and session-bound reads no longer call boundFetch; they go
+  // through the view's operation-bound transport fetch (useViewFetch -> SessionOperation.fetchWhile ->
+  // transport.forGeneration(generation, eligible)). The same G1-G5 properties, proven BEHAVIOURALLY on that transport:
+  const { SessionStore } = require(path.join(WEB, 'lib', 'sessionStore'));
+  const { createTransport, isNotDispatchedError } = require(path.join(WEB, 'lib', 'apiTransport'));
+  const { createSessionOperation, classifyFetchWrite } = require(path.join(WEB, 'lib', 'sessionOperation'));
+  async function unified(opts: { endDuringWait?: 'view' | 'to-b' | 'relogin'; endAfterDispatch?: boolean }) {
+    const store = new SessionStore();
+    store.confirmSignedIn({ account: 'acct-a', ref: 'r1' });
+    let live = true, sent = 0, expected: string | null = null, checked = false, sameTurn: boolean | null = null;
+    const fetchImpl = async (_u: any, init: any) => { sent++; sameTurn = checked; expected = new Headers(init.headers).get('X-Aura-Expected-Account'); if (opts.endAfterDispatch) live = false; return new Response('{}', { status: 200 }); };
+    const transport = createTransport(store, fetchImpl, {
+      preflight: () => (async () => {
+        if (opts.endDuringWait === 'view') live = false;
+        if (opts.endDuringWait === 'to-b') store.confirmSignedIn({ account: 'acct-b', ref: 'r2' });
+        if (opts.endDuringWait === 'relogin') store.confirmSignedIn({ account: 'acct-a', ref: 'r9' });
+        return true;
+      })(),
+    });
+    const op = createSessionOperation(store, transport, store.generation);
+    const eligible = () => { checked = true; queueMicrotask(() => { checked = false; }); return live; };
+    let err: any = null, status: number | null = null;
+    try { status = (await op.fetchWhile(eligible)('/api/groups', { method: 'POST' })).status; } catch (e) { err = e; }
+    const outcome = (await classifyFetchWrite(async () => { if (err) throw err; return new Response('{}', { status: status ?? 200 }); }, '/api/groups')).kind;
+    return { sent, expected, sameTurn, status, notDispatched: isNotDispatchedError(err), reason: err?.reason ?? null, outcome };
+  }
+  const u1 = await unified({ endDuringWait: 'view' });
+  check('U-G1 (unified transport): the view ended during the cross-tab lock wait -> never sent (not_dispatched, view_ended); a write classifies as not_dispatched', u1.sent === 0 && u1.notDispatched && u1.reason === 'view_ended' && u1.outcome === 'not_dispatched', u1);
+  const u2b = await unified({ endDuringWait: 'to-b' }), u2r = await unified({ endDuringWait: 'relogin' });
+  check('U-G2 (unified transport): a switch to B / a same-account re-login during the wait -> never sent (the originating generation ended)', u2b.sent === 0 && u2b.notDispatched && u2r.sent === 0 && u2r.notDispatched, { u2b, u2r });
+  const u3 = await unified({});
+  check('U-G3 (unified transport): an eligible operation is sent exactly once, stating its account', u3.sent === 1 && u3.expected === 'acct-a' && u3.status === 200, u3);
+  const u4 = await unified({ endAfterDispatch: true });
+  check('U-G4 (unified transport): eligibility lost AFTER dispatch is not "not sent" -- the response is returned to the caller', u4.sent === 1 && u4.status === 200 && !u4.notDispatched, u4);
+  check('U-G5 (unified transport): the final eligibility check and the fetch call happen in the same synchronous turn', u3.sameTurn === true, u3);
   const funnels = ['MyGroups.tsx', 'MyMoments.tsx'].map((f) => fs.readFileSync(path.join(WEB, 'components', f), 'utf8'));
-  check('the Groups and Moments funnels pass their operation scope as the dispatch guard and classify a pre-dispatch cancel as `canceled` (never sent), distinct from stale / unconfirmed', funnels.every((s) => /boundFetch\(scope\.binding, url, init, undefined, \{ eligible: \(\) => scope\.isLive\(\) \}\)/.test(s) && /if \(e instanceof DispatchCanceledError\) throw outcome\('canceled'\);/.test(s)));
-  const sr = fs.readFileSync(path.join(WEB, 'lib', 'sessionRead.ts'), 'utf8');
-  check('session-bound reads (lib/sessionRead.ts) pass their scope as the dispatch guard', /boundFetch\(s\.binding, url, \{\}, undefined, \{ eligible: \(\) => s\.isLive\(\) \}\)/.test(sr));
+  check('the Groups and Moments funnels send through the view-bound fetch and classify a pre-dispatch refusal as not_dispatched (never sent), distinct from stale / unconfirmed', funnels.every((s) => /const apiFetch = viewFetch\.fetch;/.test(s) && /if \(isNotDispatchedError\(err\)\) throw new SessionWriteOutcomeError\('not_dispatched', NOT_SENT_MESSAGE\);/.test(s) && /isSessionFencedError\(err\) \? 'stale' : 'unconfirmed'/.test(s)));
+  const pv = fs.readFileSync(path.join(WEB, 'components', 'PeopleView.tsx'), 'utf8');
+  const reads = (pv.match(/viewFetch\.scoped\(/g) ?? []).length;
+  check('session-bound reads (People list/upcoming/Groups/Moments/detail; formerly lib/sessionRead.ts) pass their liveness as the dispatch-point eligibility (viewFetch.scoped)', reads >= 5 && !/(?<![.\w])fetch\(['`]\/api\/(people|groups|moments)/.test(pv), { reads });
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

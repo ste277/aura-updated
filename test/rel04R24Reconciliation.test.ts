@@ -49,8 +49,8 @@ const comp = (f: string) => path.join(WEB, 'components', f);
 const OLD_MG = compile(fx['MyGroups.tsx'], comp('MyGroups.f5a6e211.js'));
 const OLD_MM = compile(fx['MyMoments.tsx'], comp('MyMoments.f5a6e211.js'));
 const IMPL = {
-  CUR: { PV: require(comp('PeopleView')), MG: require(comp('MyGroups')), MM: require(comp('MyMoments')), WRAP: require(path.join(WEB, 'lib', 'accountBoundFetch')) },
-  OLD: { PV: compile(fx['PeopleView.tsx'], comp('PeopleView.f5a6e211.js'), { './MyGroups': OLD_MG, './MyMoments': OLD_MM }), MG: OLD_MG, MM: OLD_MM, WRAP: compile(fx['accountBoundFetch.ts'], path.join(WEB, 'lib', 'accountBoundFetch.f5a6e211.js')) },
+  CUR: { PV: require(comp('PeopleView')), MG: require(comp('MyGroups')), MM: require(comp('MyMoments')), WRAP: require(path.join(WEB, 'lib', 'accountBoundFetch')), API: require(path.join(WEB, 'lib', 'apiTransport')).sharedTransport.fetch as typeof fetch },
+  OLD: { PV: compile(fx['PeopleView.tsx'], comp('PeopleView.f5a6e211.js'), { './MyGroups': OLD_MG, './MyMoments': OLD_MM }), MG: OLD_MG, MM: OLD_MM, WRAP: compile(fx['accountBoundFetch.ts'], path.join(WEB, 'lib', 'accountBoundFetch.f5a6e211.js')), API: null as unknown as typeof fetch },
 };
 type Impl = typeof IMPL.CUR;
 
@@ -254,9 +254,12 @@ async function f2(impl: Impl, kind: 'groups' | 'moments', mode: typeof reconcile
     selected = !!arun?.checked;
   }
   const a = alerts(root);
+  // 39310: the unified components show the reconciliation failure as a status note (data-testid="refresh-note",
+  // REFRESH_FAILED_MESSAGE) ALONGSIDE the write's alert -- the same behaviour, a different live-region role.
+  const note = (root.querySelector('[data-testid="refresh-note"]')?.textContent ?? '').trim();
   const writes = after(i).filter((r) => r.method !== 'GET').length;
   await h.unmount().catch(() => undefined);
-  return { kind, mode, picker, selected, unconfirmed: a.includes(UNCONFIRMED), reconcileShown: a.some((x) => x !== UNCONFIRMED), alerts: a, writes };
+  return { kind, mode, picker, selected, unconfirmed: a.includes(UNCONFIRMED), reconcileShown: a.some((x) => x !== UNCONFIRMED) || /may be out of date/.test(note), alerts: a, note, writes };
 }
 
 // ---------------------------------------------------------------- F3
@@ -268,7 +271,9 @@ async function f3(impl: Impl, where: 'read' | 'write', attested: boolean, code: 
     const before = acct.getVerifiedAccount(), e0 = acct.getAccountEpoch();
     serverAccount = sessionIs; // what the designated session check will answer
     const i = log.length;
-    await (window as any).fetch('/api/groups').catch(() => null);
+    // 39310: the global wrapper is retired; on the unified tree every authenticated read goes through the shared
+    // transport (its response observer is where the F3 rule lives). OLD keeps its own production wrapper.
+    await (impl.API ?? (window as any).fetch)('/api/groups').catch(() => null);
     await settle(3);
     const sessionChecks = log.slice(i).filter((r) => r.path === '/api/auth/session').length;
     return { where, attested, code, sessionIs, invalidated: acct.getVerifiedAccount() !== before || acct.getAccountEpoch() !== e0, account: acct.getVerifiedAccount(), sessionChecks, upgrade: acct.isUpgradeRequired() };
