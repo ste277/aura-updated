@@ -33,7 +33,7 @@ function check(label: string, ok: boolean) { ok ? passed++ : failed++; console.l
 const freePort = () => new Promise<number>((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); }); });
 const FIXED = Date.parse('2026-11-27T06:35:00.000Z'); // 12:05 IST: a favourable Chennai window with a "Start now" card
 const UNVERIFIED = "Couldn't verify whether this activity was saved.";
-let lastProxyFetch = 0; const proxyInFlight = 0; let serverLogRef: () => string[] = () => [];
+const proxyGaps: Array<number | null> = []; let lastProxyFetch = 0; const proxyInFlight = 0; let serverLogRef: () => string[] = () => [];
 
 async function main() {
   if (!(process.env.REL04_SKIP_BUILD === '1' && fs.existsSync(path.join(WEB, '.next', 'BUILD_ID')))) {
@@ -51,7 +51,7 @@ async function main() {
   let browser: any = null;
   const users: string[] = [];
   try {
-    server = spawn('npx', ['next', 'start', '-p', String(port), '-H', '127.0.0.1'], { cwd: WEB, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn('npx', ['next', 'start', '-p', String(port), '-H', '127.0.0.1', '--keepAliveTimeout', '120000'] /* 39310: proxied route.fetch reuses idle sockets; Node's 5 s default races their reuse (R18 ECONNRESET evidence) */, { cwd: WEB, env, stdio: ['ignore', 'pipe', 'pipe'] });
     // drain the server's output: an unread pipe fills (~64 KB) and then blocks the server's writes -- and its requests
     serverLog = [];
     serverLogRef = () => serverLog;
@@ -128,7 +128,7 @@ async function main() {
       // from this test proxy. Record what the proxy saw before rethrowing, so a recurrence is attributable.
       const t0 = Date.now(), sinceLast = lastProxyFetch ? t0 - lastProxyFetch : null; lastProxyFetch = t0;
       let reply: any;
-      try { reply = await r.fetch(); } catch (e: any) {
+      try { reply = await r.fetch(); proxyGaps.push(sinceLast); } catch (e: any) {
         console.log('R18-DIAG proxy route.fetch failed ' + JSON.stringify({ message: String(e?.message ?? e).split('\n')[0], crid: b?.clientRequestId ?? null, msSincePreviousProxyFetch: sinceLast, msInFetch: Date.now() - t0, inFlight: proxyInFlight }));
         console.log('R18-DIAG server tail ' + JSON.stringify(serverLogRef().slice(-20)));
         throw e;
@@ -285,6 +285,7 @@ async function main() {
     console.log('FAIL unexpected error', e instanceof Error ? e.stack : e);
     failed++;
   } finally {
+    console.log("R18-DIAG successful proxy fetch idle gaps (ms) " + JSON.stringify(proxyGaps));
     if (browser) await browser.close().catch(() => undefined);
     if (server) server.kill('SIGTERM');
     if (users.length) { await pg.query('delete from "HabitLog" where "userId" = any($1)', [users]).catch(() => undefined); await prisma.user.deleteMany({ where: { id: { in: users } } }).catch(() => undefined); }
