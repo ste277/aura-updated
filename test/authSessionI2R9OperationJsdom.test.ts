@@ -23,6 +23,7 @@
  *   npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R9OperationJsdom.test.ts
  */
 import { React, mount, click, act } from './jsdomReactHarness';
+import { freshDeviceStoreForTests } from './clientSessionTestSupport';
 import { SessionStore, sessionStore, __resetSessionStoreForTests } from '../apps/web/lib/sessionStore';
 import { createTransport, ambientApiFetch } from '../apps/web/lib/apiTransport';
 import { createSessionOperation, classifyFetchWrite, useSessionState } from '../apps/web/lib/sessionOperation';
@@ -317,6 +318,7 @@ const text = (r: HTMLElement) => r.textContent ?? '';
 const btn = (r: HTMLElement, t: string) => [...r.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === t) as HTMLButtonElement | undefined;
 const btnHas = (r: HTMLElement, t: string) => [...r.querySelectorAll('button')].find((b) => (b.textContent ?? '').includes(t)) as HTMLButtonElement | undefined;
 async function freshPage(plans: unknown[] = []) {
+  await freshDeviceStoreForTests(); // 39310: one scenario's account-bound activity never leaks into the next
   defaults();
   handlers.set('GET /api/plans', () => ({ status: 200, body: plans }));
   calls.length = 0;
@@ -433,12 +435,17 @@ async function mounted() {
     await settle(10);
     await click(btn(root, '👤You')!);
     await settle();
+    const asked: string[] = [];
+    (window as any).confirm = (m: string) => { asked.push(m); return true; };
     await click(btn(root, 'Sign out')!);
     await settle(30);
     await act(async () => body.resolve({ id: 'srv-1' }));
     await act(async () => { await Promise.race([p, new Promise((r) => setTimeout(r, 4000))]); });
     const msg = outcome instanceof Error ? outcome.message : String(outcome);
-    check('W5 [W8] a confirmed habit-log write whose body settles after the logout is reported as logged (classified), not as a transport error', /^Logged\./.test(msg), msg);
+    // 39310 (Android R15 activity rule, selected contract): an activity write is confirmed only by a validated answer
+    // for THIS request; a 201 whose body cannot be read in its session is UNRESOLVED -- never "not logged", never a raw
+    // transport error, kept for an explicit Check again (which finds the server's row), never retried automatically.
+    check('W5 [W8] a habit-log write whose 201 body settles after the logout is unresolved (classified; never "not logged", never a transport error)', outcome === 'unresolved' && !/not logged/i.test(msg) && !/Failed to fetch|TypeError/.test(msg), { msg, asked });
     await h.unmount();
   }
   // classifyFetchWrite unit: never-sent vs unconfirmed.

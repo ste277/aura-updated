@@ -32,6 +32,7 @@
  *   npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R8TransportJsdom.test.ts
  */
 import { React, mount, click, typeInto, act } from './jsdomReactHarness';
+import { freshDeviceStoreForTests } from './clientSessionTestSupport';
 import { SessionStore, __resetSessionStoreForTests, sessionStore } from '../apps/web/lib/sessionStore';
 import { createTransport, isSessionFencedError, isNotDispatchedError, type ApiOutcome } from '../apps/web/lib/apiTransport';
 
@@ -293,7 +294,15 @@ function defaults() {
   handlers.set('POST /api/habit-logs', () => ({ status: 201, body: {} }));
   handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { loggedOut: true } })); // 39309: the real route's body
 }
-(global as any).fetch = async (input: string, init?: { method?: string; body?: string }) => {
+// 39310: like a browser, an aborted request rejects with AbortError (its server-side effect stays unknown).
+const abortable = <T>(p: Promise<T>, signal?: AbortSignal | null): Promise<T> => !signal ? p : new Promise<T>((resolve, reject) => {
+  const onAbort = () => { const e = new Error('The operation was aborted.'); e.name = 'AbortError'; reject(e); };
+  if (signal.aborted) return onAbort();
+  signal.addEventListener('abort', onAbort, { once: true });
+  p.then(resolve, reject);
+});
+(global as any).fetch = async (input: string, init?: { method?: string; body?: string; signal?: AbortSignal | null }) => abortable(fetchAnswer(input, init), init?.signal);
+const fetchAnswer = async (input: string, init?: { method?: string; body?: string }) => {
   const method = (init?.method ?? 'GET').toUpperCase();
   const url = String(input);
   calls.push({ method, url, at: ++seq, lifecycle: sessionStore.lifecycle });
@@ -362,6 +371,7 @@ const queue = () => {
   }
 };
 async function fresh() {
+  await freshDeviceStoreForTests();
   defaults();
   calls.length = 0;
   mem.clear();
@@ -391,6 +401,10 @@ async function mounted() {
     });
     await until(() => write.started());
     handlers.set('POST /api/auth/logout', logout.handler);
+    // 39310: sign-out waits for the in-flight write (aborted at the transition: unconfirmed) and then asks before
+    // discarding this account's unresolved activity; the user confirms.
+    const asked: string[] = [];
+    (window as any).confirm = (m: string) => { asked.push(m); return true; };
     await signOutVia(root);
     await until(() => logout.started());
     await act(async () => {
@@ -410,7 +424,9 @@ async function mounted() {
     const msg = outcome instanceof Error ? outcome.message : String(outcome);
     check(`M1 [${order}] no queue entry is created by the stale outcome`, !mem.has('offline_habit_queue'), queue());
     check(`M1 [${order}] the next (signed-out) tree holds nothing of it`, text(root).includes(SIGN_IN) && !treeState(root).includes(`R8 walk ${order}`));
-    check(`M1 [${order}] the dispatched write is never reported as "not logged" (unconfirmed)`, outcome instanceof Error && !/not logged/i.test(msg) && /may have been logged/i.test(msg), msg);
+    // 39310: the write was dispatched, so it is UNRESOLVED (kept for its own account, never retried automatically) --
+    // never "not logged"; sign-out asked before discarding it.
+    check(`M1 [${order}] the dispatched write is never reported as "not logged": it is unresolved, and sign-out asked before discarding it`, outcome === 'unresolved' && !/not logged/i.test(msg) && asked.length === 1, { msg, asked });
     await h.unmount();
   }
 
@@ -576,7 +592,9 @@ function guards() {
   // I2-R9: bound through the tree's session operation (sessionOp.run = runIfCurrent of its originating generation).
   const fenced = (page.match(/sessionOp\.run\(\(\) => \{[\s\S]*?\n\s*\}\);/g) ?? []).join('\n');
   const fencedWrites = fenced.split('\n').filter((l) => /localStorage\.(setItem|removeItem)\(\s*'offline_habit_queue'/.test(l)).length;
-  check('G5 every offline-queue write in Home happens inside sessionOp.run (bound to the originating generation)', writes > 0 && writes === fencedWrites, { writes, fencedWrites });
+  // 39310 offline contract: Home never writes (or replays) the shared legacy queue; activity is an account-bound
+  // operation (lib/activitySync.ts submitActivityLog, bound to the account the user acted under).
+  check('G5 (39310) Home writes the shared legacy offline queue nowhere; activity goes through the account-bound operation path', writes === 0 && fencedWrites === 0 && /submitActivityLog\(/.test(page) && !/localStorage\.getItem\(\s*'offline_habit_queue'/.test(page), { writes, fencedWrites });
   const transport = strip(fs.readFileSync(path.join(web, 'lib/apiTransport.ts'), 'utf8'));
   const core = transport.slice(transport.indexOf('export function createTransport'), transport.indexOf('const shared ='));
   check('G6 the transport dispatch/delivery path contains no await (the final check and the fetch call are one synchronous step)', core.length > 500 && !/\bawait\b/.test(core) && !/\basync\b/.test(core));

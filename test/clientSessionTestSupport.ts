@@ -19,3 +19,15 @@ export const TEST_CLIENT_ACCOUNT = 'synthetic-test-user';
 export function verifyClientSessionForTests(account: string = TEST_CLIENT_ACCOUNT): void {
   sessionStore.confirmSignedIn({ account });
 }
+
+/**
+ * 39310: a fresh device activity store (IndexedDB) for each mounted-page scenario -- the converged Home keeps
+ * account-bound operations there (lib/offlineHabitQueue.ts), so one scenario's unresolved activity must not leak into
+ * the next scenario's sign-out question.
+ */
+export async function freshDeviceStoreForTests(): Promise<void> {
+  const fidb = require('fake-indexeddb');
+  await require('../apps/web/lib/offlineHabitQueue').__resetQueueDbForTests();
+  (global as any).indexedDB = new fidb.IDBFactory();
+  (global as any).IDBKeyRange = fidb.IDBKeyRange;
+}
