@@ -372,6 +372,13 @@ check('E15. build exclusion is applied in production builds while the gate is PE
   prodPending.plugins[0].fn(r);
   return prodPending.plugins.length === 1 && r.request === excl.STUB_PATH && dev.plugins.length === 0 && prodApproved.plugins.length === 0 && excl.isNumerologyApproved() === false;
 })());
+check('E15b. after resolution, any import of published.ts (other folder, absolute path, query string) is swapped too (53025 R1)', (() => {
+  const viaOther: any = { request: '../../packages/numerology/src/interpretations/published', context: path.join(root, 'apps/web/components'), createData: { resource: excl.PUBLISHED_PATH } };
+  const withQuery: any = { createData: { resource: excl.PUBLISHED_PATH + '?x=1' } };
+  const unrelated: any = { createData: { resource: path.join(interpDir, 'catalog.ts') } };
+  excl.replacePublished(viaOther); excl.replacePublished(withQuery); excl.replacePublished(unrelated);
+  return viaOther.createData.resource === excl.STUB_PATH && withQuery.createData.resource === excl.STUB_PATH && unrelated.createData.resource.endsWith('catalog.ts') && excl.isResolvedPublishedModule({ createData: { resource: excl.PUBLISHED_PATH } }) && !excl.isResolvedPublishedModule({ createData: { resource: excl.STUB_PATH } });
+})());
 const stub = require('../packages/numerology/src/interpretations/published.unpublished');
 check('E16. the withheld stand-in is empty and carries the withheld marker', stub.PUBLISHED_INTERPRETATIONS.length === 0 && stub.PUBLISHED_CONTENT_VERSION === guard.WITHHELD_MARKER);
 check('E12. bundle-guard sentinels are real: fixture sentinels occur in the fixtures, the draft sentinel in no shipped module', BUNDLE_SENTINELS.slice(0, 3).every((s: string) => fixtureText.includes(s)) && BUNDLE_SENTINELS[3] === 'DRAFT_PENDING_HUMAN_REVIEW' && !publishedSrc.includes(BUNDLE_SENTINELS[3]));

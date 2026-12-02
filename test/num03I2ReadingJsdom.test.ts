@@ -184,7 +184,7 @@ async function run() {
   check('V23. with an empty catalog: availability NONE', r3.getAttribute('data-availability') === 'NONE' && r3.getAttribute('data-content-version') === 'NUM_CONTENT_EMPTY_TEST');
   check('V24. empty reading is not presented as complete: pending notice, no reflections, no sources list', !!r3.querySelector('[data-testid="num-reading-pending"]') && /isn’t a full reading yet/.test(text(r3)) && !r3.querySelector('section[aria-labelledby="num-reading-reflect"]') && !/Sources for these descriptions/.test(text(r3)));
   check('V25. every card (3 Indian + 4 Pythagorean, none merged without content) shows the neutral unavailable message, numbers still shown', r3.querySelectorAll('[data-unavailable]').length === 7 && text(r3).includes(UNAVAILABLE_TEXT) && r3.querySelector('[data-reading-position="BIRTH"]')!.getAttribute('data-value') === '7');
-  check('V26. no synthetic or draft text reaches the default view', !/Sample|SYNTHETIC|DRAFT/.test(text(h3.container)));
+  check('V26. no synthetic or draft text reaches the empty-catalog view', !/Sample|SYNTHETIC|DRAFT/.test(text(h3.container)));
   await h3.unmount();
 
   // Partial content
@@ -249,6 +249,7 @@ async function run() {
   await submit(hp.container);
   const rp = hp.container.querySelector('[data-testid="num-reading"]')!;
   check('P2. a real profile gets a FULL reading from approved content (no pending notice)', rp.getAttribute('data-availability') === 'FULL' && !rp.querySelector('[data-testid="num-reading-pending"]') && !rp.querySelector('[data-unavailable]'));
+  check('P2b. no synthetic, sample or draft text in the shipped (default-catalog) reading (53025 R1)', !/Sample|SYNTHETIC|DRAFT/.test(text(hp.container)));
   check('P3. Birth 4 shows Rahu (Indian table); no planet on Pythagorean cards', /^Rahu \(in the Indian numerology planet table\)/.test(text(rp.querySelector('[data-reading-position="BIRTH"] [data-planet-label]'))) && rp.querySelectorAll('section[aria-labelledby="num-reading-pythagorean"] [data-planet-label]').length === 0);
   const birthEntry = getInterpretation(P, 'NUM_INDIAN_PSYCHIC_V1', 4)!;
   check('P4. rendered Birth text is exactly the approved entry text', text(rp.querySelector('[data-reading-position="BIRTH"]')).includes(birthEntry.summary) && birthEntry.themes.every((t: string) => text(rp.querySelector('[data-reading-position="BIRTH"]')).includes(t)));
