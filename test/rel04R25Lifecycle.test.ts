@@ -436,6 +436,11 @@ async function l11(impl: Impl, list: 'groups' | 'moments', kind404: 'disabled' |
     await click(btn(root, list === 'groups' ? /^Yes, delete group$/ : /^Yes, delete Moment$/)!);
     await settle();
     out.alerts = alerts(root); out.view = screen(root);
+    // 39310: where the collection is shown (back on the list) the disabled / failed answer is visible
+    const back = btn(root, /^Back$/);
+    if (back) { await click(back); await settle(); }
+    const text = root.textContent ?? '';
+    out.onReturn = { view: screen(root), unavailable: /aren't available right now/.test(text), groupsTab: !!Array.from(root.querySelectorAll('[role="tab"]')).find((x) => x.textContent?.trim() === 'Groups'), tryAgain: !!btn(root, /^Try again$/), loading: /Loading…/.test(text) };
   }
   out.unhandled = [...unhandled];
   await h.unmount().catch(() => undefined);
@@ -597,13 +602,21 @@ async function l4(impl: Impl, kind: 'groups' | 'moments', op: 'unconfirmed-delet
   const onDetailListReads = reads(log.slice(i)).filter((r) => r.path === listPath).length;
   const view = screen(root);
   let revisitListReads = -1;
+  let onReturn: any = null;
+  if (op === 'unconfirmed-delete' && impl === CUR_IMPL_REF.current) { // 39310: the collection's state where it is shown
+    const j = log.length;
+    await click(btn(root, /^Back$/)!); await settle();
+    await new Promise((r) => setTimeout(r, 30));
+    const text = root.textContent ?? '';
+    onReturn = { reads: reads(log.slice(j)).filter((r) => r.path === listPath).length, tryAgain: !!btn(root, /^Try again$/), error: alerts(root), loading: /Loading…/.test(text), view: screen(root) };
+  }
   if (op === 'confirmed-change') { // 40717: the stale list loads once when the user returns to it
     const j = log.length;
     await click(btn(root, /^Back$/)!); await settle();
     await new Promise((r) => setTimeout(r, 30));
     revisitListReads = reads(log.slice(j)).filter((r) => r.path === listPath).length;
   }
-  const out = { kind, op, mode, view, alerts: a, status, onDetailListReads, revisitListReads, writes: log.slice(i).filter((r) => r.method !== 'GET').length, unhandled: [...unhandled] };
+  const out = { kind, op, mode, view, alerts: a, status, onDetailListReads, revisitListReads, onReturn, writes: log.slice(i).filter((r) => r.method !== 'GET').length, unhandled: [...unhandled] };
   await h.unmount().catch(() => undefined);
   return out;
 }
@@ -677,7 +690,9 @@ async function main() {
   check('L11 closed: Moments disabled (404 + x-aura-my-groups: disabled) is shown as UNAVAILABLE -- not loading, not empty, not an error', md.tabShown && md.unavailable && !md.loading && !md.emptyState && md.error.length === 0, md);
   check('L11 closed: an ARBITRARY 404 is a load failure, never empty / successful data -- Moments shows its error and Try again; Groups stays visible with its error and Try again', mp.tabShown && !mp.loading && !mp.unavailable && !mp.emptyState && mp.tryAgain && mp.error.length > 0 && gp.tabShown && gp.tryAgain && gp.error.length > 0 && !gp.emptyState, { mp, gp });
   check('L11: Groups disabled keeps the switched-off design (Groups and Moments tabs hidden)', !gd.tabShown, gd);
-  check('L11 closed: as a reconciliation after an unconfirmed delete, the disabled answer never confirms or hides anything -- UNCONFIRMED stays, the detail kept, no unhandled rejection (39310: unified reconciliation, P3-2)', [rg, rm].every((o: any) => o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.unhandled.length === 0), { rg, rm });
+  // 39310 (unified components): the collection is reconciled where it is SHOWN. On the detail the disabled answer never
+  // confirms or hides anything; back on the list it is visible -- Groups switched off (tab hidden), Moments "unavailable".
+  check('L11 closed: as a reconciliation after an unconfirmed delete, the disabled answer never confirms or hides anything on the detail (UNCONFIRMED stays, detail kept, no unhandled rejection) and is shown where the collection is shown (Groups hidden as switched off; Moments unavailable; never Loading)', [rg, rm].every((o: any) => o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.unhandled.length === 0 && !o.onReturn.loading) && !rg.onReturn.groupsTab && rm.onReturn.unavailable, { rg, rm });
 
   // L10 (40721)
   const L10 = (k: string) => CUR.l10.find((o: any) => o.kind === k);
@@ -705,16 +720,17 @@ async function main() {
   // L4
   const failing = (rows: any[]) => rows.filter((o) => o.mode !== 'ok' && o.mode !== 'non-nfc');
   check('L4 reproduces on e9d65bda: a failed / malformed / unreachable collection refresh after a write shows NO couldn\'t-refresh warning, and a malformed Groups collection is an UNHANDLED promise rejection (loadGroups parsed it outside its try; loadMoments did not)', failing(OLD.l4).every((o: any) => !o.alerts.includes(REFRESH_FAILED)) && failing(OLD.l4).filter((o: any) => o.mode === 'malformed').every((o: any) => (o.unhandled.length > 0) === (o.kind === 'groups')), failing(OLD.l4).map((o: any) => [o.kind, o.op, o.mode, o.alerts, o.unhandled]));
-  // 39310 (unified AUTH components): after an unconfirmed delete the collection is reconciled at session level (P3-2,
-  // documented difference): the separate Android couldn't-refresh warning is not part of this design. Kept behaviour:
-  // UNCONFIRMED stays, the detail stays, exactly one write (no retry), the failed refresh is contained.
-  check('L4 closed (unconfirmed delete; Groups and Moments; 500 / malformed / unreachable): the UNCONFIRMED message stays, the detail stays, one write, no unhandled rejection', failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0), failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete'));
+  // 39310 (unified AUTH components): after an unconfirmed delete the detail reconciles ITSELF (its reload; a failure shows
+  // the couldn't-refresh note -- rel04R24Reconciliation F2 / rel04WriteOutcomes) and the collection is marked out of date
+  // and reconciled where it is shown. Equivalent of Android's warning: on return the failed collection says so with
+  // Try again (never empty, never Loading, never "Nothing was changed"), loaded exactly once.
+  check('L4 closed (unconfirmed delete; Groups and Moments; 500 / malformed / unreachable): the UNCONFIRMED message stays, the detail stays, one write, no unhandled rejection; on return the failed collection shows its error with Try again (one load; never "Nothing was changed")', failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.writes === 1 && o.unhandled.length === 0 && o.onReturn && o.onReturn.reads === 1 && o.onReturn.tryAgain && o.onReturn.error.length > 0 && !o.onReturn.loading && !o.onReturn.error.some((e: string) => /Nothing was changed/.test(e))), failing(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete'));
   check('L4 (40717, confirmed change on the detail; Groups and Moments; every collection mode): no collection read while the detail is the active view, "Saved." shown, no warning, one write; the stale list loads exactly once on return, and its failure (500 / malformed / non-NFC / unreachable) is contained -- no unhandled rejection', CUR.l4.filter((o: any) => o.op === 'confirmed-change').every((o: any) => o.onDetailListReads === 0 && o.status.some((x: string) => /Saved\./.test(x)) && !o.alerts.includes(REFRESH_FAILED) && /detail$/.test(o.view) && o.writes === 1 && o.revisitListReads === 1 && o.unhandled.length === 0), CUR.l4.filter((o: any) => o.op === 'confirmed-change'));
   check('L4: a successful collection refresh shows no warning (unconfirmed delete keeps only UNCONFIRMED; a confirmed change shows only "Saved.")', CUR.l4.filter((o: any) => o.mode === 'ok').every((o: any) => !o.alerts.includes(REFRESH_FAILED) && o.unhandled.length === 0 && (o.op === 'unconfirmed-delete' ? o.alerts.includes(UNCONFIRMED) : o.alerts.length === 0)), CUR.l4.filter((o: any) => o.mode === 'ok'));
 
   const nonNfc = (rows: any[]) => rows.filter((o) => o.mode === 'non-nfc');
   check('L4 NFC reproduces on e9d65bda: a non-NFC collection refresh is accepted (no warning)', nonNfc(OLD.l4).every((o: any) => !o.alerts.includes(REFRESH_FAILED)), nonNfc(OLD.l4));
-  check('L4 NFC closed (unconfirmed delete): a non-NFC collection refresh is a failed refresh (AUTH isGroupList / isMomentList) that never confirms anything: UNCONFIRMED and the detail stay, no unhandled rejection', nonNfc(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.unhandled.length === 0), nonNfc(CUR.l4));
+  check('L4 NFC closed (unconfirmed delete): a non-NFC collection refresh is a failed refresh (AUTH isGroupList / isMomentList) that never confirms anything: UNCONFIRMED and the detail stay, no unhandled rejection; on return the collection shows its error with Try again', nonNfc(CUR.l4).filter((o: any) => o.op === 'unconfirmed-delete').every((o: any) => o.alerts.includes(UNCONFIRMED) && /detail$/.test(o.view) && o.unhandled.length === 0 && o.onReturn?.tryAgain && o.onReturn.error.length > 0), nonNfc(CUR.l4));
 
   // L5
   check('L5 reproduces on e9d65bda: on all six record-returning paths a non-NFC answer is CONFIRMED (no UNCONFIRMED message; the text is saved / rendered)', OLD.l5.length === 6 && OLD.l5.every((o: any) => !o.alerts.includes(UNCONFIRMED)), OLD.l5);
