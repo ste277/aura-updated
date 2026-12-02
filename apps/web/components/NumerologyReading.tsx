@@ -30,8 +30,10 @@ import {
   type ReadingPosition,
   type ReadingPositionKey,
 } from '../lib/numerologyReading';
+import { NUMEROLOGY_FIXED_COPY as COPY } from '../lib/numerologyProductCopy';
 
-export const UNAVAILABLE_TEXT = 'A description for this number isn’t available yet. It will appear here once it has been reviewed.';
+/** Fixed product copy (53019) lives in lib/numerologyProductCopy.ts; re-exported for tests. */
+export const UNAVAILABLE_TEXT = COPY.unavailable;
 
 const anchorId = (k: ReadingPositionKey) => `num-reading-${k.toLowerCase().replace('_', '-')}`;
 
@@ -50,7 +52,7 @@ export function NumerologyReading({ model, nameOptions, onSelectName }: Numerolo
 
       {nameOptions.length > 1 && model.nameIndex != null && (
         <div role="group" aria-label="Name used for name-based numbers" style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
-          <p style={{ ...typography.meta, width: '100%' }}>Name-based numbers use:</p>
+          <p style={{ ...typography.meta, width: '100%' }}>{COPY.nameSwitchLabel}</p>
           {nameOptions.map((o) => (
             <button
               key={o.index}
@@ -69,13 +71,11 @@ export function NumerologyReading({ model, nameOptions, onSelectName }: Numerolo
         <section aria-labelledby="num-reading-indian" style={sectionStyle}>
           <div>
             <h2 id="num-reading-indian" style={typography.sectionTitle}>Indian tradition</h2>
-            <p style={{ ...typography.meta, marginTop: 4 }}>
-              Three numbers, each read on its own: the Birth Number from the day you were born, the Destiny Number from your full birth date, and the Name Number from a name, using the Chaldean letter values.
-            </p>
+            <p style={{ ...typography.meta, marginTop: 4 }}>{COPY.indianIntro}</p>
           </div>
           {model.indian.map((p) =>
             p.key === 'NAME' && model.nameSharesBirthMeaning ? (
-              <SharedMeaningCard key={p.key} position={p} sharedWith="Birth Number" />
+              <SharedMeaningCard key={p.key} position={p} />
             ) : (
               <MeaningCard key={p.key} entryPosition={p} />
             )
@@ -87,9 +87,7 @@ export function NumerologyReading({ model, nameOptions, onSelectName }: Numerolo
         <section aria-labelledby="num-reading-pythagorean" style={sectionStyle}>
           <div>
             <h2 id="num-reading-pythagorean" style={typography.sectionTitle}>Pythagorean tradition</h2>
-            <p style={{ ...typography.meta, marginTop: 4 }}>
-              A separate, modern Western method with its own letter values. When several of your numbers share a meaning, it is shown once.
-            </p>
+            <p style={{ ...typography.meta, marginTop: 4 }}>{COPY.pythagoreanIntro}</p>
           </div>
           {model.pythagoreanGroups.map((g) => (
             <PythagoreanGroupCard key={g.positions.map((p) => p.key).join('-')} group={g} />
@@ -126,12 +124,12 @@ function Overview({ model }: { model: ReadingModel }) {
       <h2 id="num-reading-overview" style={typography.sectionTitle}>Your numbers at a glance</h2>
       {model.availability === 'NONE' && (
         <p data-testid="num-reading-pending" style={{ ...typography.body, color: theme.colors.textSecondary }}>
-          Descriptions of these numbers are still being reviewed, so this isn’t a full reading yet. Your numbers and how each was calculated are shown below.
+          {COPY.pendingAll}
         </p>
       )}
       {model.availability === 'PARTIAL' && (
         <p data-testid="num-reading-partial" style={typography.meta}>
-          Some descriptions are still being reviewed and aren’t shown yet.
+          {COPY.pendingSome}
         </p>
       )}
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 112px), 1fr))', gap: spacing.sm }}>
@@ -170,7 +168,7 @@ function MeaningCard({ entryPosition }: { entryPosition: ReadingPosition }) {
   );
 }
 
-function SharedMeaningCard({ position, sharedWith }: { position: ReadingPosition; sharedWith: string }) {
+function SharedMeaningCard({ position }: { position: ReadingPosition }) {
   return (
     <SurfaceCard>
       <div id={anchorId(position.key)} role="group" aria-label={`${position.label} ${position.value}`} data-reading-position={position.key} data-value={position.value} data-shared-with="BIRTH" style={cardInnerStyle}>
@@ -180,9 +178,7 @@ function SharedMeaningCard({ position, sharedWith }: { position: ReadingPosition
         </h3>
         {position.entry?.planetLabel && <p data-planet-label style={{ ...typography.meta, color: theme.colors.traditional }}>{position.entry.planetLabel}</p>}
         {position.entry && <p style={typography.body}>{position.entry.summary}</p>}
-        <p style={typography.meta}>
-          The tradition gives this the same description as your {sharedWith} {position.value}, shown above, so it isn’t repeated here.
-        </p>
+        <p style={typography.meta}>{COPY.sharedWithBirth(position.value)}</p>
       </div>
     </SurfaceCard>
   );
@@ -264,7 +260,7 @@ function EntryBody({ entry, hideSummary = false }: { entry: NonNullable<ReadingP
   );
 }
 
-export const NOT_DESCRIBED_TEXT = 'Traditions don’t describe a total of 0, so there is no description for this number.';
+export const NOT_DESCRIBED_TEXT = COPY.zeroTotal;
 
 function Unavailable({ describable = true }: { describable?: boolean }) {
   return describable ? (
@@ -288,7 +284,7 @@ function SideBySide({ model }: { model: ReadingModel }) {
         <div style={{ overflowX: 'auto', minWidth: 0 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <caption style={{ ...typography.meta, textAlign: 'left', paddingBottom: 8 }}>
-              Traditions calculate differently and can give different numbers. Aura shows each on its own terms and doesn’t combine them.
+              {COPY.compareCaption}
             </caption>
             <thead>
               <tr>
@@ -313,9 +309,7 @@ function SideBySide({ model }: { model: ReadingModel }) {
         </div>
         <details style={{ marginTop: spacing.sm }}>
           <summary style={summaryStyle}>About planets in each tradition</summary>
-          <p style={{ ...typography.body, marginTop: 8 }}>
-            Indian cards name a planet from the Indian numerology planet table, which links 4 with Rahu and 7 with Ketu. Western numerology links 4 and 7 with Uranus and Neptune instead. Aura keeps the two systems apart and doesn’t treat either as the basis of a description.
-          </p>
+          <p style={{ ...typography.body, marginTop: 8 }}>{COPY.planetsNote}</p>
         </details>
       </SurfaceCard>
     </section>
@@ -327,13 +321,18 @@ function SourcesAndLimits({ model }: { model: ReadingModel }) {
     <section aria-labelledby="num-reading-sources" style={sectionStyle}>
       <h2 id="num-reading-sources" style={typography.sectionTitle}>Sources and limits</h2>
       <SurfaceCard>
-        <p style={typography.body}>
-          Numerology is a traditional interpretive practice, not a scientific method. These are traditional associations to reflect on, not facts about you or forecasts. Please don’t use them for decisions about health, money, relationships or legal matters.
-        </p>
-        <p style={{ ...typography.meta, marginTop: 8 }}>Different names or spellings give different numbers; no name is more correct than another.</p>
+        {/* Fixed product copy (53019): always shown, including when no interpretation is approved. */}
+        <p data-fixed-copy="limits" style={typography.body}>{COPY.limits}</p>
+        <p data-fixed-copy="names" style={{ ...typography.meta, marginTop: 8 }}>{COPY.names}</p>
+        <p style={{ ...typography.bodyStrong, marginTop: 12 }}>{COPY.methodsHeading}</p>
+        <ul data-fixed-copy="methods" style={listStyle}>
+          {COPY.methods.map((m) => (
+            <li key={m} style={typography.meta}>{m}</li>
+          ))}
+        </ul>
         {model.sourceIds.length > 0 && (
           <details style={{ marginTop: spacing.sm }}>
-            <summary style={summaryStyle}>Sources for these descriptions</summary>
+            <summary style={summaryStyle}>{COPY.sourcesHeading}</summary>
             <ul style={listStyle}>
               {model.sourceIds.map((s) => (
                 <li key={s} style={typography.caption}>{SOURCE_LABELS[s] ?? s}</li>

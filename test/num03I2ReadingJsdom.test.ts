@@ -20,6 +20,7 @@ import { SYNTHETIC_INTERPRETATIONS, SYNTHETIC_CONTENT_VERSION } from '../package
 const { NumerologyView, isNumerologyAvailable, PUBLISHED_NUMEROLOGY_CATALOG } = require('../apps/web/components/NumerologyView');
 const { UNAVAILABLE_TEXT } = require('../apps/web/components/NumerologyReading');
 const { buildReadingModel } = require('../apps/web/lib/numerologyReading');
+const { NUMEROLOGY_FIXED_COPY: COPY, fixedCopyStrings } = require('../apps/web/lib/numerologyProductCopy');
 
 let passed = 0;
 let failed = 0;
@@ -141,7 +142,7 @@ async function run() {
   check('V11. author names only in Sources (R4)', !AUTHORS.test(mainText));
   check('V12. side-by-side table lists each tradition’s numbers separately (7 rows, no combined row)', reading.querySelectorAll('section[aria-labelledby="num-reading-compare"] tbody tr').length === 7 && !/combined|total of/i.test(text(reading.querySelector('section[aria-labelledby="num-reading-compare"] tbody'))));
   check('V13. three reflection prompts, each attributed', reading.querySelectorAll('section[aria-labelledby="num-reading-reflect"] li').length === 3 && /From your Birth Number/.test(text(reading)));
-  check('V14. limitations disclosure present', /not a scientific method/.test(text(reading)) && /health, money, relationships or legal matters/.test(text(reading)));
+  check('V14. limitations disclosure present (fixed product copy)', text(reading).includes(COPY.limits) && text(reading).includes(COPY.names));
   check('V15. calculation traces kept under "How each number was calculated"', /How each number was calculated/.test(text(c.querySelector('[data-testid="num-calculations"] summary'))) && c.querySelectorAll('[data-testid="num-calculations"] [data-method-id]').length > 0);
 
   // Input summary and recalculation
@@ -195,6 +196,48 @@ async function run() {
   check('V29. headings are h2 per section and h3 per card', h4.container.querySelectorAll('[data-testid="num-reading"] section > h2, [data-testid="num-reading"] section > div > h2').length === 6 && h4.container.querySelectorAll('[data-testid="num-reading"] h3').length >= 5);
   check('V30. sizes in the reading scale with text (em/inherit, no fixed px heights)', !/height: \d+px/.test(h4.container.querySelector('[data-testid="num-reading"]')!.innerHTML.replace(/min-height: \d+px/g, '')));
   await h4.unmount();
+
+  // ================================================================ D. Fixed product disclosures (53019)
+  const fixed: string[] = fixedCopyStrings();
+  const I1_BANNED = /\b(lucky|unlucky|fortunate|misfortune|guarantee[sd]?|predict(s|ion|ed)?|will (be|bring|happen|face|find|achieve)|compatib\w*|score|percent|remed(y|ies)|auspicious|inauspicious|personality|you are (a|an|the)|destined|fate|karma|blessed|cursed|danger(ous)?)\b/i;
+  check('D1. zero-total text is exactly the owner wording', COPY.zeroTotal === 'A total of 0 has no interpretation in the numerology methods currently supported by Aura.');
+  check('D2. fixed copy is neutral and non-deterministic (I1 banned list + no scores/percent)', fixed.every((t) => !I1_BANNED.test(t) && !/\d\s*%|\bpercent|\bconfidence\b/i.test(t)));
+  check('D3. fixed copy has no author names (R4)', fixed.every((t) => !AUTHORS.test(t)));
+  check('D4. fixed copy never describes a particular number (only calculation facts: 0, and 4/7 planet assignments)', fixed.every((t) => {
+    const digits = t.match(/\b\d+\b/g) ?? [];
+    return t === COPY.planetsNote ? digits.every((d) => d === '4' || d === '7') : digits.every((d) => d === '0');
+  }));
+  check('D5. fixed copy carries no interpretation vocabulary (themes, strengths, traits)', fixed.every((t) => !/\b(strength|weakness|trait|character|temperament|tend(s)? to be|associated with|linked with (?!Rahu|Ketu|Uranus))/i.test(t)));
+  const viewText = fs.readFileSync(path.join(__dirname, '../apps/web/components/NumerologyReading.tsx'), 'utf8');
+  const jsxText = (viewText.match(/>([^<>{}]*[A-Za-z][^<>{}]*)</g) ?? []).map((m) => m.slice(1, -1).trim()).filter(Boolean);
+  const ALLOWED_LABELS = ['Your numbers at a glance', 'Indian tradition', 'Pythagorean tradition', 'Traditions side by side', 'Things to reflect on', 'Sources and limits', 'Strengths', 'Strengths and things to reflect on', 'About planets in each tradition', 'Number', 'Based on', 'Yours', 'From your', '· your', 'Pythagorean tradition · '];
+  // JSX text nodes that are prose (not code fragments between braces/operators).
+  const stray = jsxText.filter((t) => !/[=&?'(){}]/.test(t) && t.split(/\s+/).length > 2 && !ALLOWED_LABELS.some((a) => t.startsWith(a) || a.startsWith(t)));
+  check('D6. the reading component renders no prose of its own: every sentence comes from the fixed-copy module or a gated entry', stray.length === 0);
+  // Single-quoted literals that read like sentences (words and spaces only, 5+ words); style values and code are excluded.
+  const literalSentences = (viewText.match(/'[A-Za-z][A-Za-z ,.’]{20,}'/g) ?? []).filter((l) => l.split(/\s+/).length >= 5);
+  check('D7. no long string literals in the component (fixed copy is centralised)', literalSentences.length === 0);
+  const h5 = await mount(React.createElement(NumerologyView, { onBack: () => {}, timezone: 'Asia/Kolkata', now: NOW }));
+  await fill(h5.container, '16', '7', '1985', 'Aia');
+  await submit(h5.container);
+  const r5 = h5.container.querySelector('[data-testid="num-reading"]')!;
+  check('D8. with no approved content, limits, names note and calculation methods are all shown', text(r5).includes(COPY.limits) && text(r5).includes(COPY.names) && COPY.methods.every((m: string) => text(r5).includes(m)));
+  check('D9. with no approved content, no interpretation lists render (no themes, strengths or reflections)', r5.querySelectorAll('ul[aria-label="Themes"]').length === 0 && !/Strengths and things to reflect on/.test(text(r5)) && !r5.querySelector('section[aria-labelledby="num-reading-reflect"]'));
+  check('D10. a zero total shows the owner wording, and is not counted as pending', text(r5).includes(COPY.zeroTotal) && r5.querySelectorAll('[data-not-described]').length === 1);
+  const rendered5 = text(r5);
+  const residue = fixed.concat(Object.values(require('../apps/web/lib/numerologyReading').POSITION_LABELS), Object.values(require('../apps/web/lib/numerologyReading').POSITION_BASIS)).reduce((acc: string, t: string) => acc.split(t).join(' '), rendered5);
+  const leftover = residue.replace(/Your numbers at a glance|Indian tradition|Pythagorean tradition|Traditions side by side|Sources and limits|About planets in each tradition|Indian|Pythagorean|Number|Based on|Yours|Content version: NUM_CONTENT_R9_PUBLISHED_0|·|your|and|\d+|\s+/g, ' ').trim();
+  check('D11. with no approved content, every rendered word is fixed copy, a label or a number (no other path for interpretation text)', leftover === '');
+  await h5.unmount();
+  const r9p = process.env.AURA_C2_R9_PATH;
+  if (r9p && fs.existsSync(r9p)) {
+    const r9 = JSON.parse(fs.readFileSync(r9p, 'utf8'));
+    const shingles = (t: string) => { const w = t.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean); const out: string[] = []; for (let i = 0; i + 6 <= w.length; i++) out.push(w.slice(i, i + 6).join(' ')); return out; };
+    const r9set = new Set<string>();
+    for (const e of r9.entries) for (const t of [e.title, e.summary, ...(e.themes ?? []), ...(e.strengths ?? []), ...(e.challenges ?? [])]) if (typeof t === 'string') shingles(t).forEach((x) => r9set.add(x));
+    const shared = fixed.flatMap(shingles).filter((x) => r9set.has(x));
+    check('D12. fixed copy shares no 6-word sequence with any R9 library text (independently authored)', shared.length === 0);
+  }
 
   // Gate and privacy
   check('G1. gate: PENDING + production -> unavailable; development -> available', isNumerologyAvailable('PENDING', 'production') === false && isNumerologyAvailable('PENDING', 'development') === true);
