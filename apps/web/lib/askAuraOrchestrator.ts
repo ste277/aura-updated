@@ -544,7 +544,7 @@ export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: Ask
   // UX-01 F1 -- a follow-up ("Why?", "Other times", "Plan it") after a
   // non-timing reply has no timing result to refer to: repeat the clear
   // non-timing answer instead of timing-result wording.
-  if (parsed.followUp && (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE')) return handleNonTimingQuestion(parsed);
+  if (parsed.followUp && (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE')) return handleNonTimingQuestion(parsed, deps);
   if (parsed.followUp === 'WHY') return handleWhy(parsed, deps);
   if (parsed.followUp === 'OTHER_TIMES') return handleOtherTimes(parsed, deps);
   if (parsed.followUp === 'PLAN_IT') return handlePlanIt(parsed);
