@@ -157,14 +157,22 @@ function stampAccount(store: SessionStore, input: RequestInfo | URL, init: Reque
   return next;
 }
 
+/** A request that can change server state (anything but GET/HEAD/OPTIONS). */
+function isWriteRequest(input: RequestInfo | URL, init: RequestInit | undefined): boolean {
+  const m = String(init?.method ?? (typeof input === 'object' && 'method' in (input as Request) ? (input as Request).method : 'GET')).toUpperCase();
+  return m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS';
+}
+
 export function createTransport(store: SessionStore, fetchImpl: FetchImpl, hooks: TransportHooks = {}): Transport {
   const dispatch: Transport['dispatch'] = (input, init, onOutcome, originGeneration, eligible) => {
     const generation = originGeneration ?? store.generation;
-    // 39311 (independent finding, MyGroupsBinding D): a request dispatched while this tab's account is UNKNOWN (after an
+    // 39311 (independent finding, MyGroupsBinding D): a WRITE dispatched while this tab's account is UNKNOWN (after an
     // invalidation) may wait for the designated session check -- but it is sent only if that check verifies the SAME
     // account the tab last knew. A different account (A -> unknown -> B) is a transition: never sent under B.
+    // Reads keep the B3 contract (verify first, then state the verified account): a view remounted for the new account
+    // must load that account's data (R3 B5).
     const knownAtDispatch = typeof store.account === 'string' ? store.account : null;
-    const priorAtDispatch = store.lastKnownAccount;
+    const priorAtDispatch = isWriteRequest(input, init) ? store.lastKnownAccount : null;
     let done = false;
     const finish = (o: ApiOutcome) => {
       if (done) return;
