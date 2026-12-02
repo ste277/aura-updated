@@ -362,7 +362,7 @@ check('E13. the bundle guard derives approved-content sentinels from the shipped
 const excl = require('../apps/web/numerology-build-exclusion.js');
 const interpDir = path.join(root, 'packages/numerology/src/interpretations');
 check('E14. build exclusion targets exactly the generated module request from interpretations/', excl.isPublishedModuleRequest({ request: './published', context: interpDir }) && excl.isPublishedModuleRequest({ request: './published.ts', context: interpDir }) && !excl.isPublishedModuleRequest({ request: './published', context: path.join(root, 'apps/web') }) && !excl.isPublishedModuleRequest({ request: './published.unpublished', context: interpDir }) && !excl.isPublishedModuleRequest({ request: './catalog', context: interpDir }));
-check('E15. build exclusion is applied in production builds while the gate is PENDING, never in dev or when APPROVED', (() => {
+check('E15. build exclusion applies in production builds only while the gate is not APPROVED (never in dev or when APPROVED); the shipped gate is now APPROVED', (() => {
   class P { constructor(public re: RegExp, public fn: any) {} }
   const wp = { NormalModuleReplacementPlugin: P };
   const prodPending = excl.applyNumerologyExclusion({ plugins: [] }, { dev: false, webpack: wp, approved: false });
@@ -370,7 +370,7 @@ check('E15. build exclusion is applied in production builds while the gate is PE
   const prodApproved = excl.applyNumerologyExclusion({ plugins: [] }, { dev: false, webpack: wp, approved: true });
   const r: any = { request: './published', context: interpDir };
   prodPending.plugins[0].fn(r);
-  return prodPending.plugins.length === 1 && r.request === excl.STUB_PATH && dev.plugins.length === 0 && prodApproved.plugins.length === 0 && excl.isNumerologyApproved() === false;
+  return prodPending.plugins.length === 1 && r.request === excl.STUB_PATH && dev.plugins.length === 0 && prodApproved.plugins.length === 0 && excl.isNumerologyApproved() === true; // 53027: gate APPROVED, so real builds keep the module
 })());
 check('E15b. after resolution, any import of published.ts (other folder, absolute path, query string) is swapped too (53025 R1)', (() => {
   const viaOther: any = { request: '../../packages/numerology/src/interpretations/published', context: path.join(root, 'apps/web/components'), createData: { resource: excl.PUBLISHED_PATH } };

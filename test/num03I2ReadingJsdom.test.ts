@@ -276,7 +276,7 @@ async function run() {
   // Gate and privacy
   check('G1. gate: PENDING + production -> unavailable; development -> available', isNumerologyAvailable('PENDING', 'production') === false && isNumerologyAvailable('PENDING', 'development') === true);
   const status = JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/numerology/src/review-status.json'), 'utf8'));
-  check('G2. shipped numerology review status stays PENDING', status.status === 'PENDING');
+  check('G2. shipped numerology review status is APPROVED (53027) and Personal Style stays PENDING', status.status === 'APPROVED' && JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/numerology/src/style-review-status.json'), 'utf8')).status === 'PENDING');
   check('G3. preview catalog cannot be built in production', (() => {
     try {
       createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: 'x', mode: 'PREVIEW', nodeEnv: 'production' });
