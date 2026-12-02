@@ -91,16 +91,20 @@ if (require.main === module) {
     const start = src.indexOf('= [');
     const entries = start >= 0 ? JSON.parse(src.slice(start + 2, src.lastIndexOf(']') + 1)) : [];
     const staticText = [...walk(path.join(root, '.next/static'))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
-    const missing = entries.filter((e) => !staticText.includes(JSON.stringify(e.summary).slice(1, -1)) && !staticText.includes(e.summary));
+    const has = (t) => staticText.includes(t) || staticText.includes(JSON.stringify(t).slice(1, -1));
+    // 53027 R1: every approved text (summary, themes, strengths, reflections), not just summaries.
+    const missing = entries.filter((e) => ![e.summary, ...(e.themes || []), ...(e.strengths || []), ...(e.challenges || [])].every(has));
     if (entries.length === 0 || missing.length > 0) {
       console.error(`[numerology-bundle] FAIL: gate APPROVED but ${entries.length === 0 ? 'the published module is empty' : missing.length + ' approved entries are missing from the client bundle'} (e.g. ${missing.slice(0, 3).map((e) => e.id).join(', ')}).`);
       process.exit(1);
     }
-    if (staticText.includes(WITHHELD_MARKER)) {
-      console.error(`[numerology-bundle] FAIL: gate APPROVED but the withheld stand-in (${WITHHELD_MARKER}) is still in the client bundle.`);
+    // 53027 R1: the stand-in must be gone from every build output (client, server, standalone).
+    const anyWithheld = SCAN_DIRS.some((rel) => [...walk(path.join(root, rel))].some((f) => fs.readFileSync(f, 'utf8').includes(WITHHELD_MARKER)));
+    if (anyWithheld) {
+      console.error(`[numerology-bundle] FAIL: gate APPROVED but the withheld stand-in (${WITHHELD_MARKER}) is still in the build output.`);
       process.exit(1);
     }
-    console.log(`[numerology-bundle] OK: gate APPROVED; all ${entries.length} approved entries are in the client bundle; withheld stand-in absent.`);
+    console.log(`[numerology-bundle] OK: gate APPROVED; all ${entries.length} approved entries (every text) are in the client bundle; withheld stand-in absent from all build output.`);
   }
 }
 module.exports = { SENTINELS, SCAN_DIRS, scan, publishedContentSentinels, WITHHELD_MARKER };
