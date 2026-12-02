@@ -33,6 +33,7 @@ function check(label: string, ok: boolean) { ok ? passed++ : failed++; console.l
 const freePort = () => new Promise<number>((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); }); });
 const FIXED = Date.parse('2026-11-27T06:35:00.000Z'); // 12:05 IST: a favourable Chennai window with a "Start now" card
 const UNVERIFIED = "Couldn't verify whether this activity was saved.";
+let lastProxyFetch = 0; const proxyInFlight = 0; let serverLogRef: () => string[] = () => [];
 
 async function main() {
   if (!(process.env.REL04_SKIP_BUILD === '1' && fs.existsSync(path.join(WEB, '.next', 'BUILD_ID')))) {
@@ -53,6 +54,7 @@ async function main() {
     server = spawn('npx', ['next', 'start', '-p', String(port), '-H', '127.0.0.1'], { cwd: WEB, env, stdio: ['ignore', 'pipe', 'pipe'] });
     // drain the server's output: an unread pipe fills (~64 KB) and then blocks the server's writes -- and its requests
     serverLog = [];
+    serverLogRef = () => serverLog;
     for (const st of [server.stdout, server.stderr]) st?.on('data', (c: Buffer) => { serverLog.push(c.toString()); if (serverLog.length > 400) serverLog.shift(); });
     let ready = false;
     for (let i = 0; i < 200 && !ready; i++) { await new Promise((r) => setTimeout(r, 150)); try { ready = (await fetch(`${origin}/api/health`)).status < 500; } catch { /* not yet */ } }
@@ -122,7 +124,15 @@ async function main() {
     const ambiguous = (unreadable: { on: boolean; id: string }) => async (r: any) => {
       if (r.request().method() !== 'POST') return r.continue();
       const b = r.request().postDataJSON();
-      const reply = await r.fetch();
+      // 39310 diagnostic (no retry, nothing masked): the 39309 run-to-run difference was a `route.fetch: read ECONNRESET`
+      // from this test proxy. Record what the proxy saw before rethrowing, so a recurrence is attributable.
+      const t0 = Date.now(), sinceLast = lastProxyFetch ? t0 - lastProxyFetch : null; lastProxyFetch = t0;
+      let reply: any;
+      try { reply = await r.fetch(); } catch (e: any) {
+        console.log('R18-DIAG proxy route.fetch failed ' + JSON.stringify({ message: String(e?.message ?? e).split('\n')[0], crid: b?.clientRequestId ?? null, msSincePreviousProxyFetch: sinceLast, msInFetch: Date.now() - t0, inFlight: proxyInFlight }));
+        console.log('R18-DIAG server tail ' + JSON.stringify(serverLogRef().slice(-20)));
+        throw e;
+      } finally { lastProxyFetch = Date.now(); }
       if (!unreadable.id) unreadable.id = b.clientRequestId;
       if (unreadable.on && b.clientRequestId === unreadable.id) return r.fulfill({ status: 200, contentType: 'text/html', body: '<html>Unreadable acknowledgement</html>' });
       return r.fulfill({ response: reply });
