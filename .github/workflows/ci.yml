@@ -1491,6 +1491,10 @@ jobs:
         env:
           REL04_SKIP_BUILD: '1'
         run: npx ts-node test/rel04R16HomeChromiumDb.test.ts
+      - name: Run REL-04 service worker install test (39312; production build, real Chromium with service workers, PostgreSQL; install, upgrade, bridge, privacy)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04ServiceWorkerInstallChromiumDb.test.ts
       - name: Run REL-04 R17 recovery-decision closure test (production build, real Chromium, PostgreSQL; conflicting marker, held startup, incomplete marker)
         env:
           REL04_SKIP_BUILD: '1'

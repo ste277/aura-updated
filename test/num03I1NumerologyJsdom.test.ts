@@ -222,7 +222,8 @@ async function run() {
   check('F2. PENDING + development -> available (internal review)', isNumerologyAvailable('PENDING', 'development') === true);
   check('F3. APPROVED + production -> available', isNumerologyAvailable('APPROVED', 'production') === true);
   const status = JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/numerology/src/review-status.json'), 'utf8'));
-  check('F4. shipped review status is PENDING', status.status === 'PENDING' && isNumerologyAvailable(status.status, 'production') === false);
+  // 53027: numerology is activated with the Product Owner record (not scholarly review, not legal clearance).
+  check('F4. shipped review status is APPROVED by the Product Owner with explicit non-claims', status.status === 'APPROVED' && isNumerologyAvailable(status.status, 'production') === true && status.approvedBy?.reviewer === 'Product Owner' && status.approvedBy?.role === 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW' && status.approvedBy?.licensingRole === 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE' && status.approvedBy?.independentScholarlyReview === false && status.approvedBy?.professionalLegalClearance === false && status.approvedBy?.contentVersion === 'NUM_CONTENT_R11_PUBLISHED_64' && status.approvedBy?.readingContentDigest === '646f51105c7fcf881b293fc3126e1fa13f0d5425d26aa17c80bf4bffdd587c87');
   const exploreProps = { timezone: 'Asia/Kolkata', onOpenPanchang() {}, onOpenMuhurtham() {}, onOpenMuhurthamWithActivity() {}, onOpenForwardPlanner() {}, onOpenPalmistry() {}, palmistryCard: PALMISTRY_EXPLORE_CARD };
   {
     let opened = 0;

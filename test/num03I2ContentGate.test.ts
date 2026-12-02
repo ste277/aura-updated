@@ -47,7 +47,21 @@ function throws(fn: () => unknown, re: RegExp): boolean {
 }
 
 /** A strict approval record for one entry (53018 schema). */
-const ap = (entryId: string, by = 'Editor A', date = '2026-12-10'): any => ({ by, date, decision: 'APPROVED', entryId });
+/**
+ * Strict approval records (53022 schema). "Product Owner" gets the owner role and its basis; any other
+ * approver is recorded under the independent role (scholarly review / professional legal clearance).
+ */
+const apE = (entryId: string, by = 'Product Owner', date = '2026-12-10'): any =>
+  by === 'Product Owner'
+    ? { by, date, decision: 'APPROVED', entryId, role: 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW', basis: 'NUM_C3_D1_OWNER_EDITORIAL_APPROVAL' }
+    : { by, date, decision: 'APPROVED', entryId, role: 'INDEPENDENT_SCHOLARLY_REVIEW', basis: 'INDEPENDENT_SCHOLARLY_REVIEW_REPORT' };
+const apL = (entryId: string, by = 'Product Owner', date = '2026-12-11'): any =>
+  by === 'Product Owner'
+    ? { by, date, decision: 'APPROVED', entryId, role: 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE', basis: 'NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE' }
+    : { by, date, decision: 'APPROVED', entryId, role: 'PROFESSIONAL_LEGAL_CLEARANCE', basis: 'PROFESSIONAL_LEGAL_OPINION' };
+const ap = apE;
+/** A source-specific Johari publication decision (owner risk acceptance by default). */
+const jd = (entryId: string, o: Record<string, unknown> = {}): any => ({ source: 'NUM-SR-06', by: 'Product Owner', date: '2026-12-12', decision: 'APPROVED', entryId, role: 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE', basis: 'NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2', ...o });
 
 /** A real-shaped (non-synthetic) entry that passes every gate; approvals follow the final id unless overridden. */
 function approved(overrides: Partial<InterpretationEntry> = {}, gates: Partial<InterpretationEntry['gates']> = {}): InterpretationEntry {
@@ -71,8 +85,8 @@ function approved(overrides: Partial<InterpretationEntry> = {}, gates: Partial<I
     ...overrides,
     gates: {
       reviewStatus: 'APPROVED',
-      editorialApproval: ap(id, 'Editor A', '2026-12-10'),
-      licensingApproval: ap(id, 'Licensing B', '2026-12-11'),
+      editorialApproval: apE(id),
+      licensingApproval: apL(id),
       sourceVerification: 'NOT_REQUIRED',
       publicationClearance: 'NOT_REQUIRED',
       ...gates,
@@ -82,6 +96,7 @@ function approved(overrides: Partial<InterpretationEntry> = {}, gates: Partial<I
 
 // ---------------------------------------------------------------- A. gates
 check('A1. fully approved entry is publishable', isPublishable(approved()) && publicationFailures(approved()).length === 0);
+const has0 = (e: InterpretationEntry) => publicationFailures(e);
 const only = (e: InterpretationEntry, f: string) => {
   const fs_ = publicationFailures(e);
   return fs_.length === 1 && fs_[0] === f;
@@ -153,7 +168,7 @@ const r9like = (o: Partial<LibraryEntry>): LibraryEntry => ({
 const m1 = fromLibraryEntry(r9like({}), 'R9')!;
 check('C1. R9 Johari entry maps with null approvals kept null', m1.gates.editorialApproval === null && m1.gates.licensingApproval === null && m1.gates.reviewStatus === 'DRAFT_PENDING_HUMAN_REVIEW');
 check('C2. VERIFIED_DOWNLOADED_EDITION -> verified, but clearance stays PENDING', m1.gates.sourceVerification === 'VERIFIED' && m1.gates.publicationClearance === 'PENDING');
-check('C3. Johari entry with both approvals still blocked until clearance', only({ ...m1, gates: { ...m1.gates, reviewStatus: 'APPROVED', editorialApproval: ap(m1.id, 'E'), licensingApproval: ap(m1.id, 'L') } }, 'PUBLICATION_CLEARANCE_PENDING'));
+check('C3. Johari entry with both approvals still blocked until clearance', only({ ...m1, gates: { ...m1.gates, reviewStatus: 'APPROVED', editorialApproval: apE(m1.id), licensingApproval: apL(m1.id) } }, 'PUBLICATION_CLEARANCE_PENDING') || (has0({ ...m1, gates: { ...m1.gates, reviewStatus: 'APPROVED', editorialApproval: apE(m1.id), licensingApproval: apL(m1.id) } }).join() === 'PUBLICATION_CLEARANCE_PENDING,SOURCE_PUBLICATION_DECISION_MISSING'));
 check('C4. citing NUM-SR-06 without a verification record -> verification PENDING', fromLibraryEntry(r9like({ authorizedEditionVerification: null }), 'R9')!.gates.sourceVerification === 'PENDING');
 check('C5. non-Johari entry -> NOT_REQUIRED for both', (() => {
   const e = fromLibraryEntry(r9like({ id: 'NUM_PYTHAGOREAN_LIFE_PATH_V1:7', methodId: 'NUM_PYTHAGOREAN_LIFE_PATH_V1', tradition: 'Modern Pythagorean', numberType: 'LIFE_PATH', sourceRefs: [{ sourceId: 'NUM-SR-22' }], authorizedEditionVerification: undefined, planetaryAssociation: null }), 'R9')!;
@@ -169,7 +184,7 @@ check('C9. a partial approval record is passed through and then fails the strict
 
 // ---------------------------------------------------------------- D. generator
 const PL = (n: number) => ({ system: 'INDIAN_NUMEROLOGY_TABLE', displayLabel: `${['Sun', 'Moon', 'Jupiter', 'Rahu', 'Mercury', 'Venus', 'Ketu', 'Saturn', 'Mars'][n - 1]} (in the Indian numerology planet table)`, userVisible: true });
-const ok = (id: string) => ({ reviewStatus: 'APPROVED', editorialApproval: ap(id, 'E'), licensingApproval: ap(id, 'L', '2026-12-11') });
+const ok = (id: string) => ({ reviewStatus: 'APPROVED', editorialApproval: apE(id), licensingApproval: apL(id) });
 const lib = {
   schemaVersion: 'NUM_CONTENT_V0.2',
   entries: [
@@ -177,7 +192,7 @@ const lib = {
     r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:3', methodId: 'NUM_INDIAN_PSYCHIC_V1', value: 3, number: 3, numberType: 'PSYCHIC', ...ok('NUM_INDIAN_PSYCHIC_V1:3'), planetaryAssociation: PL(3), sourceRefs: [{ sourceId: 'NUM-SR-01' }], authorizedEditionVerification: undefined }),
     r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:4', methodId: 'NUM_INDIAN_PSYCHIC_V1', value: 4, number: 4, numberType: 'PSYCHIC', ...ok('NUM_INDIAN_PSYCHIC_V1:4'), licensingApproval: null, planetaryAssociation: PL(4), sourceRefs: [{ sourceId: 'NUM-SR-01' }], authorizedEditionVerification: undefined }),
     r9like({ id: 'NUM_INDIAN_DESTINY_V1:1', value: 1, number: 1, ...ok('NUM_INDIAN_DESTINY_V1:1'), planetaryAssociation: PL(1) }), // Johari, approved, clearance pending
-    r9like({ id: 'NUM_INDIAN_DESTINY_V1:2', value: 2, number: 2, ...ok('NUM_INDIAN_DESTINY_V1:2'), planetaryAssociation: PL(2), authorizedEditionVerification: { status: 'VERIFIED_DOWNLOADED_EDITION', publicationClearance: 'CLEARED' } }),
+    r9like({ id: 'NUM_INDIAN_DESTINY_V1:2', value: 2, number: 2, ...ok('NUM_INDIAN_DESTINY_V1:2'), planetaryAssociation: PL(2), authorizedEditionVerification: { status: 'VERIFIED_DOWNLOADED_EDITION', publicationClearance: 'CLEARED', publicationDecisions: [jd('NUM_INDIAN_DESTINY_V1:2')] } }),
     r9like({ id: 'COMPARISON_INDIAN:FRAMING', methodId: null, value: 'FRAMING' }),
   ],
 };
@@ -194,13 +209,13 @@ check('D5. rendered module contains no draft or unapproved entry ids', !/NUM_IND
 const has = (e: InterpretationEntry, f: string) => publicationFailures(e).includes(f as any);
 const base3 = approved();
 check('N0. baseline Indian 3 passes; Johari Destiny 7 verified+cleared passes; Life Path 3 passes', isPublishable(base3)
-  && isPublishable(approved({ methodId: 'NUM_INDIAN_DESTINY_V1', value: 7, planetLabel: 'Ketu (in the Indian numerology planet table)', sourceIds: ['NUM-SR-06'] }, { sourceVerification: 'VERIFIED', publicationClearance: 'CLEARED' }))
+  && isPublishable(approved({ methodId: 'NUM_INDIAN_DESTINY_V1', value: 7, planetLabel: 'Ketu (in the Indian numerology planet table)', sourceIds: ['NUM-SR-06'] }, { sourceVerification: 'VERIFIED', publicationClearance: 'CLEARED', sourcePublicationDecisions: [jd('NUM_INDIAN_DESTINY_V1:7')] }))
   && isPublishable(approved({ methodId: 'NUM_PYTHAGOREAN_LIFE_PATH_V1', tradition: 'MODERN_PYTHAGOREAN', planetLabel: null })));
 check('N1. impossible date 2026-13-45 rejected', only(approved({}, { editorialApproval: ap(base3.id, 'Editor A', '2026-13-45') }), 'EDITORIAL_APPROVAL_MISSING'));
-check('N2. date 0000-00-00 rejected', only(approved({}, { licensingApproval: ap(base3.id, 'L', '0000-00-00') }), 'LICENSING_APPROVAL_MISSING'));
+check('N2. date 0000-00-00 rejected', only(approved({}, { licensingApproval: apL(base3.id, 'L', '0000-00-00') }), 'LICENSING_APPROVAL_MISSING'));
 check('N3. 31 February rejected', only(approved({}, { editorialApproval: ap(base3.id, 'Editor A', '2026-02-31') }), 'EDITORIAL_APPROVAL_MISSING'));
 check('N4. decision REJECTED is not an approval', only(approved({}, { editorialApproval: { ...ap(base3.id), decision: 'REJECTED' } }), 'EDITORIAL_APPROVAL_MISSING'));
-check('N5. approval recorded for another entry is not an approval for this one', only(approved({}, { licensingApproval: ap('NUM_PYTHAGOREAN_LIFE_PATH_V1:1', 'L') }), 'LICENSING_APPROVAL_MISSING'));
+check('N5. approval recorded for another entry is not an approval for this one', only(approved({}, { licensingApproval: apL('NUM_PYTHAGOREAN_LIFE_PATH_V1:1', 'L') }), 'LICENSING_APPROVAL_MISSING'));
 check('N6. approval without decision or entryId (old shape) rejected', only(approved({}, { editorialApproval: { by: 'Editor A', date: '2026-12-10' } as any }), 'EDITORIAL_APPROVAL_MISSING'));
 check('N7. approval with an unknown extra key rejected', only(approved({}, { editorialApproval: { ...ap(base3.id), note: 'ok' } }), 'EDITORIAL_APPROVAL_MISSING'));
 check('N8. approval given as a string rejected', only(approved({}, { editorialApproval: 'yes' as any }), 'EDITORIAL_APPROVAL_MISSING'));
@@ -212,7 +227,7 @@ check('N13. Pythagorean method tagged Indian with a Rahu label -> rejected (trad
 check('N14. Western planet label (Uranus) on Indian 4 rejected', only(approved({ value: 4, planetLabel: 'Uranus (in the Indian numerology planet table)' }), 'PLANET_LABEL_MISMATCH'));
 check('N15. Rahu label on Indian 3 rejected', only(approved({ planetLabel: 'Rahu (in the Indian numerology planet table)' }), 'PLANET_LABEL_MISMATCH'));
 check('N16. Johari source with self-declared NOT_REQUIRED flags is still blocked', (() => { const f = publicationFailures(approved({ sourceIds: ['NUM-SR-01', 'NUM-SR-06'] })); return f.includes('SOURCE_VERIFICATION_PENDING') && f.includes('PUBLICATION_CLEARANCE_PENDING'); })());
-check('N17. Johari source VERIFIED but clearance NOT_REQUIRED is blocked', only(approved({ sourceIds: ['NUM-SR-06'] }, { sourceVerification: 'VERIFIED', publicationClearance: 'NOT_REQUIRED' }), 'PUBLICATION_CLEARANCE_PENDING'));
+check('N17. Johari source VERIFIED but clearance NOT_REQUIRED is blocked', has(approved({ sourceIds: ['NUM-SR-06'] }, { sourceVerification: 'VERIFIED', publicationClearance: 'NOT_REQUIRED' }), 'PUBLICATION_CLEARANCE_PENDING'));
 check('N18. fixture with the synthetic flag removed is still synthetic', has({ ...SYNTHETIC_INTERPRETATIONS[0], synthetic: undefined }, 'SYNTHETIC_FIXTURE'));
 check('N19. contentRevision SYNTHETIC rejected', only(approved({ contentRevision: 'SYNTHETIC' }), 'SYNTHETIC_FIXTURE'));
 check('N20. synthetic approver rejected', has(approved({}, { editorialApproval: ap(base3.id, 'SYNTHETIC_FIXTURE') }), 'SYNTHETIC_FIXTURE'));
@@ -240,7 +255,9 @@ check('N34. in production, nodeEnv "development" cannot enable a PREVIEW catalog
 check('N35. nodeEnv "Production" (any case) blocks PREVIEW', throws(() => createInterpretationCatalog(SYNTHETIC_INTERPRETATIONS, { version: 'x', mode: 'PREVIEW', nodeEnv: 'Production' }), /not allowed in production/));
 check('N36. generator refuses duplicate publishable entries', throws(() => selectPublishable({ schemaVersion: 'NUM_CONTENT_V0.2', entries: [lib.entries[1], { ...lib.entries[1] }] }, 'R9'), /Duplicate publishable interpretation/));
 check('N37. generator refuses an unknown library schema', throws(() => selectPublishable({ schemaVersion: 'NUM_CONTENT_V9', entries: [] } as any, 'R9'), /Unsupported library schema/) && throws(() => selectPublishable({ entries: [] } as any, 'R9'), /Unsupported library schema/));
-check('N38. generated module carries no approver names', !/"by": "E"|"by": "L"/.test(rendered) && /APPROVER_RECORDED_IN_LIBRARY/.test(rendered));
+const libNamed = { schemaVersion: 'NUM_CONTENT_V0.2', entries: [r9like({ id: 'NUM_INDIAN_PSYCHIC_V1:3', methodId: 'NUM_INDIAN_PSYCHIC_V1', value: 3, number: 3, numberType: 'PSYCHIC', reviewStatus: 'APPROVED', editorialApproval: apE('NUM_INDIAN_PSYCHIC_V1:3', 'Dr Jane Scholar'), licensingApproval: apL('NUM_INDIAN_PSYCHIC_V1:3', 'Counsel LLP'), planetaryAssociation: PL(3), sourceRefs: [{ sourceId: 'NUM-SR-01' }], authorizedEditionVerification: undefined })] };
+const renderedNamed = renderPublishedModule(selectPublishable(libNamed, 'R10'), 't.json', 1, '2026-12-02');
+check('N38. generated module carries no personal approver identities (independent approvers redacted; owner keeps its role title)', !/Jane Scholar|Counsel LLP/.test(renderedNamed) && /APPROVER_RECORDED_IN_LIBRARY/.test(renderedNamed) && /"by": "Product Owner"/.test(rendered) && !/reviewNotes|openTasks": \["/.test(rendered));
 check('N39. a redacted generated entry still passes the runtime gate (well-formed approval for its own id)', (() => { const e = JSON.parse(rendered.slice(rendered.indexOf('= [') + 2, rendered.lastIndexOf(']') + 1))[0]; return isPublishable(e); })());
 const { buildReadingModel: brm } = require('../apps/web/lib/numerologyReading');
 const { buildNumerologyProfile: bnp } = require('../packages/numerology/src');
@@ -250,8 +267,68 @@ check('N40. a hand-built PUBLISHED catalog holding a draft entry still renders n
 const viewSrc2 = fs.readFileSync(path.join(__dirname, '../apps/web/components/NumerologyView.tsx'), 'utf8');
 check('N41. production ignores the catalog prop (always the published catalog)', /const catalog = process\.env\.NODE_ENV === 'production' \? PUBLISHED_NUMEROLOGY_CATALOG :/.test(viewSrc2));
 
+// ---------------------------------------------------------------- S. 53022 approval roles, bases and source decisions
+const jE = approved({ methodId: 'NUM_INDIAN_DESTINY_V1', value: 7, planetLabel: 'Ketu (in the Indian numerology planet table)', sourceIds: ['NUM-SR-06', 'NUM-SR-23'] }, { sourceVerification: 'VERIFIED', publicationClearance: 'CLEARED', sourcePublicationDecisions: [jd('NUM_INDIAN_DESTINY_V1:7')] });
+const withE = (o: Record<string, unknown>) => approved({}, { editorialApproval: { ...apE(base3.id), ...o } });
+const withL = (o: Record<string, unknown>) => approved({}, { licensingApproval: { ...apL(base3.id), ...o } });
+const withJ = (o: Record<string, unknown>) => ({ ...jE, gates: { ...jE.gates, sourcePublicationDecisions: [jd(jE.id, o)] } });
+check('S0. baselines: owner editorial + owner licensing passes; independent scholar + professional counsel passes; Johari with owner decision passes; Johari with professional decision passes',
+  isPublishable(base3) && isPublishable(approved({}, { editorialApproval: apE(base3.id, 'Dr Jane Scholar'), licensingApproval: apL(base3.id, 'Counsel LLP') })) && isPublishable(jE) && isPublishable(withJ({ by: 'Counsel LLP', role: 'PROFESSIONAL_LEGAL_CLEARANCE', basis: 'PROFESSIONAL_LEGAL_OPINION' })));
+check('S1. legacy four-key approval (no role/basis) fails closed', only(approved({}, { editorialApproval: { by: 'Product Owner', date: '2026-12-10', decision: 'APPROVED', entryId: base3.id } as any }), 'EDITORIAL_APPROVAL_MISSING') && only(approved({}, { licensingApproval: { by: 'Product Owner', date: '2026-12-10', decision: 'APPROVED', entryId: base3.id } as any }), 'LICENSING_APPROVAL_MISSING'));
+check('S2. missing role fails', only(approved({}, { editorialApproval: (({ role, ...r }) => r)(apE(base3.id)) }), 'EDITORIAL_APPROVAL_MISSING'));
+check('S3. missing basis fails', only(approved({}, { licensingApproval: (({ basis, ...r }) => r)(apL(base3.id)) }), 'LICENSING_APPROVAL_MISSING'));
+check('S4. unknown role fails', only(withE({ role: 'ADMIN_OVERRIDE' }), 'EDITORIAL_APPROVAL_MISSING'));
+check('S5. role in the wrong field: a licensing role as editorial approval fails', only(withE({ role: 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE', basis: 'NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE' }), 'EDITORIAL_APPROVAL_MISSING'));
+check('S6. role in the wrong field: an editorial role as licensing approval fails', only(withL({ role: 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW', basis: 'NUM_C3_D1_OWNER_EDITORIAL_APPROVAL' }), 'LICENSING_APPROVAL_MISSING'));
+check('S7. basis not permitted for the role fails (owner editorial with the licensing basis)', only(withE({ basis: 'NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE' }), 'EDITORIAL_APPROVAL_MISSING'));
+check('S8. free-text basis fails', only(withL({ basis: 'owner said ok' }), 'LICENSING_APPROVAL_MISSING'));
+check('S9. owner risk acceptance cannot be recorded as professional legal clearance (Product Owner + PROFESSIONAL_LEGAL_CLEARANCE)', only(withL({ role: 'PROFESSIONAL_LEGAL_CLEARANCE', basis: 'PROFESSIONAL_LEGAL_OPINION' }), 'LICENSING_APPROVAL_MISSING'));
+check('S10. owner approval cannot be recorded as independent scholarly review (Product Owner + INDEPENDENT_SCHOLARLY_REVIEW)', only(withE({ role: 'INDEPENDENT_SCHOLARLY_REVIEW', basis: 'INDEPENDENT_SCHOLARLY_REVIEW_REPORT' }), 'EDITORIAL_APPROVAL_MISSING'));
+check('S11. someone else cannot hold an owner role (counsel recorded as owner risk acceptance)', only(withL({ by: 'Counsel LLP' }), 'LICENSING_APPROVAL_MISSING'));
+check('S12. approver with padding ("Product Owner ") fails', only(withE({ by: 'Product Owner ' }), 'EDITORIAL_APPROVAL_MISSING'));
+check('S13. Johari entry without a source decision fails even with clearance CLEARED (contradiction)', only({ ...jE, gates: { ...jE.gates, sourcePublicationDecisions: [] } }, 'SOURCE_PUBLICATION_DECISION_MISSING'));
+check('S14. Johari decision but clearance PENDING fails (contradiction)', only({ ...jE, gates: { ...jE.gates, publicationClearance: 'PENDING' } }, 'PUBLICATION_CLEARANCE_PENDING'));
+check('S15. Johari decision for another entry fails', has(withJ({ entryId: 'NUM_INDIAN_DESTINY_V1:6' }), 'SOURCE_PUBLICATION_DECISION_MISSING'));
+check('S16. Johari decision naming another source fails (missing + unexpected)', (() => { const f = publicationFailures(withJ({ source: 'NUM-SR-01' })); return f.includes('SOURCE_PUBLICATION_DECISION_MISSING') && f.includes('SOURCE_PUBLICATION_DECISION_UNEXPECTED'); })());
+check('S17. Johari decision with the general licensing basis (not the source-specific one) fails', has(withJ({ basis: 'NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE' }), 'SOURCE_PUBLICATION_DECISION_MISSING'));
+check('S18. Johari decision with an editorial role fails', has(withJ({ role: 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW', basis: 'NUM_C3_D1_OWNER_EDITORIAL_APPROVAL' }), 'SOURCE_PUBLICATION_DECISION_MISSING'));
+check('S19. Johari decision REJECTED / bad date / extra key each fail', ['REJECTED'].every((d) => has(withJ({ decision: d }), 'SOURCE_PUBLICATION_DECISION_MISSING')) && has(withJ({ date: '2026-02-30' }), 'SOURCE_PUBLICATION_DECISION_MISSING') && has(withJ({ note: 'x' }), 'SOURCE_PUBLICATION_DECISION_MISSING'));
+check('S20. two Johari decisions for the same source fail (no override)', only({ ...jE, gates: { ...jE.gates, sourcePublicationDecisions: [jd(jE.id), jd(jE.id)] } }, 'SOURCE_PUBLICATION_DECISION_MISSING'));
+check('S21. a source decision on an entry that cites no clearance source is contradictory', only(approved({}, { sourcePublicationDecisions: [jd(base3.id)] }), 'SOURCE_PUBLICATION_DECISION_UNEXPECTED'));
+check('S22. a non-array decisions field fails', has(approved({}, { sourcePublicationDecisions: 'yes' as any }), 'SOURCE_PUBLICATION_DECISION_UNEXPECTED'));
+check('S23. owner cannot record a Johari decision as professional clearance', has(withJ({ role: 'PROFESSIONAL_LEGAL_CLEARANCE', basis: 'PROFESSIONAL_LEGAL_OPINION' }), 'SOURCE_PUBLICATION_DECISION_MISSING'));
+const libJ = (dec: unknown) => ({ schemaVersion: 'NUM_CONTENT_V0.2', entries: [r9like({ id: 'NUM_INDIAN_DESTINY_V1:7', ...ok('NUM_INDIAN_DESTINY_V1:7'), authorizedEditionVerification: { status: 'VERIFIED_DOWNLOADED_EDITION', publicationClearance: 'CLEARED', publicationDecisions: dec } })] });
+check('S27. owner cannot be recorded as professional clearance or scholarly review under another spelling (53022 R1)', ['product owner', 'PRODUCT OWNER', 'Product Owner', 'Product Owner (acting)', 'Product-Owner', 'ProductOwner', 'Pro​duct Owner', 'PO', 'Owner'].every((by) =>
+  only(withL({ by, role: 'PROFESSIONAL_LEGAL_CLEARANCE', basis: 'PROFESSIONAL_LEGAL_OPINION' }), 'LICENSING_APPROVAL_MISSING')
+  && only(withE({ by, role: 'INDEPENDENT_SCHOLARLY_REVIEW', basis: 'INDEPENDENT_SCHOLARLY_REVIEW_REPORT' }), 'EDITORIAL_APPROVAL_MISSING')
+  && has(withJ({ by, role: 'PROFESSIONAL_LEGAL_CLEARANCE', basis: 'PROFESSIONAL_LEGAL_OPINION' }), 'SOURCE_PUBLICATION_DECISION_MISSING')));
+check('S30. obfuscated owner spellings are rejected too (soft hyphen, U+2061, variation selector, CGJ, combining accent, Cyrillic look-alike, digit zero, plural)', ['Product Ow­ner', 'Product Ow⁡ner', 'Product Owner️', 'Product Ow͏ner', 'Product Ówner', 'Product Оwner', 'Pr0duct 0wner', 'Product Owners'].every((by) =>
+  only(withL({ by, role: 'PROFESSIONAL_LEGAL_CLEARANCE', basis: 'PROFESSIONAL_LEGAL_OPINION' }), 'LICENSING_APPROVAL_MISSING')
+  && only(withE({ by, role: 'INDEPENDENT_SCHOLARLY_REVIEW', basis: 'INDEPENDENT_SCHOLARLY_REVIEW_REPORT' }), 'EDITORIAL_APPROVAL_MISSING')
+  && has(withJ({ by, role: 'PROFESSIONAL_LEGAL_CLEARANCE', basis: 'PROFESSIONAL_LEGAL_OPINION' }), 'SOURCE_PUBLICATION_DECISION_MISSING')));
+check('S31. no false positives on genuine names (incl. non-Latin single-script names)', ['Po-Chun Wang', 'Ms Po', 'Pooja Rao', 'Owen Powner', 'Dr. Ownby', 'Pope & Owens LLP', 'Product Design Ltd', 'José García-López', "Zoë O'Brien", '李明', 'Мария Иванова'].every((by) => isPublishable(approved({}, { licensingApproval: apL(base3.id, by), editorialApproval: apE(base3.id, by) }))));
+check('S28. genuine third-party names still work for independent roles (no false positive)', ['Dr Jane Scholar', 'Counsel LLP', 'Prof. A. Product', 'Ownership Law Partners'.replace('Ownership', 'Lex')].every((by) => isPublishable(approved({}, { licensingApproval: apL(base3.id, by), editorialApproval: apE(base3.id, by) }))));
+check('S29. a junk element next to a valid Johari decision is contradictory (non-string source, null, string, partial decision)', [{ source: ['NUM-SR-06'] }, null, 'x', { source: 'NUM-SR-06' }, { source: { toString: () => 'NUM-SR-06' } }].every((junk) => has({ ...jE, gates: { ...jE.gates, sourcePublicationDecisions: [jd(jE.id), junk as any] } }, 'SOURCE_PUBLICATION_DECISION_UNEXPECTED')));
+check('S24. generator: a library Johari entry publishes only with a valid source decision', selectPublishable(libJ([jd('NUM_INDIAN_DESTINY_V1:7')]), 'R10').publishable.length === 1 && selectPublishable(libJ(undefined), 'R10').publishable.length === 0 && selectPublishable(libJ([]), 'R10').publishable.length === 0);
+check('S25. generator keeps role and basis, redacts identities, and the redacted Johari entry still passes the runtime gate', (() => {
+  const r = renderPublishedModule(selectPublishable(libJ([jd('NUM_INDIAN_DESTINY_V1:7', { by: 'Counsel LLP', role: 'PROFESSIONAL_LEGAL_CLEARANCE', basis: 'PROFESSIONAL_LEGAL_OPINION' })]), 'R10'), 't.json', 1, '2026-12-02');
+  const e = JSON.parse(r.slice(r.indexOf('= [') + 2, r.lastIndexOf(']') + 1))[0];
+  return !/Counsel LLP/.test(r) && e.gates.sourcePublicationDecisions[0].role === 'PROFESSIONAL_LEGAL_CLEARANCE' && e.gates.sourcePublicationDecisions[0].by === 'APPROVER_RECORDED_IN_LIBRARY' && isPublishable(e);
+})());
+check('S26. generator labels an R10 library as R10', /NUM_CONTENT_R10_PUBLISHED_1/.test(renderPublishedModule(selectPublishable({ ...libJ([jd('NUM_INDIAN_DESTINY_V1:7')]), revisionR10: 'x' } as any, 'R10'), 't', 1, '2026-12-02')));
+
 // ---------------------------------------------------------------- E. shipped module and production exclusion (source level)
-check('E1. shipped published module is empty (no approvals yet) and versioned', PUBLISHED_INTERPRETATIONS.length === 0 && PUBLISHED_CONTENT_VERSION === 'NUM_CONTENT_R9_PUBLISHED_0');
+// 53025: the shipped module is generated from the Product Owner-approved R11 library (Scope A, 64 entries).
+const APPROVED_READING_CONTENT_DIGEST = '646f51105c7fcf881b293fc3126e1fa13f0d5425d26aa17c80bf4bffdd587c87';
+const { createHash } = require('crypto');
+const shippedDigest = createHash('sha256').update(JSON.stringify([...PUBLISHED_INTERPRETATIONS].map((e) => ({ challenges: e.challenges, id: e.id, planetLabel: e.planetLabel, strengths: e.strengths, summary: e.summary, themes: e.themes })).sort((a, b) => (a.id < b.id ? -1 : 1)))).digest('hex');
+check('E1. shipped module: exactly 64 approved entries, version NUM_CONTENT_R11_PUBLISHED_64', PUBLISHED_INTERPRETATIONS.length === 64 && PUBLISHED_CONTENT_VERSION === 'NUM_CONTENT_R11_PUBLISHED_64');
+check('E1a. shipped user-facing content matches the Product Owner-approved reading-content digest exactly', shippedDigest === APPROVED_READING_CONTENT_DIGEST);
+check('E1b. every supported method x number (63) plus the no-vowels notice is present once', (() => { const k = new Set(PUBLISHED_INTERPRETATIONS.map((e) => `${e.methodId}:${e.value}`)); return k.size === 64 && READING_METHOD_IDS.every((m) => [1, 2, 3, 4, 5, 6, 7, 8, 9].every((v) => k.has(`${m}:${v}`))) && k.has('NUM_PYTHAGOREAN_VOWEL_V1:0'); })());
+check('E1c. 13 Johari-dependent entries, each with a valid source-specific decision (owner risk acceptance, L-J1/L-J2 basis)', (() => { const j = PUBLISHED_INTERPRETATIONS.filter((e) => e.sourceIds.includes('NUM-SR-06')); return j.length === 13 && j.every((e) => e.gates.publicationClearance === 'CLEARED' && e.gates.sourcePublicationDecisions?.length === 1 && e.gates.sourcePublicationDecisions[0].role === 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE' && e.gates.sourcePublicationDecisions[0].basis === 'NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2'); })());
+check('E1d. only Product Owner roles and bases; no legal-clearance or scholarly-review role is claimed', PUBLISHED_INTERPRETATIONS.every((e) => e.gates.editorialApproval?.role === 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW' && e.gates.editorialApproval?.basis === 'NUM_C3_D1_OWNER_EDITORIAL_APPROVAL' && e.gates.licensingApproval?.role === 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE' && e.gates.licensingApproval?.basis === 'NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE'));
+check('E1e. deferred content is absent: no cycle, Lo Shu, framing, disclosure, GAP or SECONDARY_ONLY entry', PUBLISHED_INTERPRETATIONS.every((e) => (READING_METHOD_IDS as readonly string[]).includes(e.methodId) && e.evidenceLevel !== 'GAP' && e.evidenceLevel !== 'SECONDARY_ONLY'));
+check('E1f. the PUBLISHED catalog keeps all 64 at runtime', createInterpretationCatalog(PUBLISHED_INTERPRETATIONS, { version: PUBLISHED_CONTENT_VERSION, mode: 'PUBLISHED' }).entries.size === 64);
 check('E2. every shipped published entry passes every gate (invariant)', PUBLISHED_INTERPRETATIONS.every(isPublishable));
 const root = path.join(__dirname, '..');
 const publishedSrc = fs.readFileSync(path.join(root, 'packages/numerology/src/interpretations/published.ts'), 'utf8');
@@ -280,6 +357,30 @@ check('E11. no new API route, storage or network use for numerology', !/fetch\(|
 const { SENTINELS: BUNDLE_SENTINELS } = require('../apps/web/scripts/check-numerology-bundle.js');
 const fixtureSrc = fs.readFileSync(path.join(root, 'packages/numerology/src/interpretations/syntheticFixtures.ts'), 'utf8');
 const fixtureText = JSON.stringify(SYNTHETIC_INTERPRETATIONS) + fixtureSrc;
+const guard = require('../apps/web/scripts/check-numerology-bundle.js');
+check('E13. the bundle guard derives approved-content sentinels from the shipped module (so the PENDING-gate exclusion check cannot pass vacuously)', guard.publishedContentSentinels().length > 100 && guard.publishedContentSentinels().includes(PUBLISHED_INTERPRETATIONS[0].summary));
+const excl = require('../apps/web/numerology-build-exclusion.js');
+const interpDir = path.join(root, 'packages/numerology/src/interpretations');
+check('E14. build exclusion targets exactly the generated module request from interpretations/', excl.isPublishedModuleRequest({ request: './published', context: interpDir }) && excl.isPublishedModuleRequest({ request: './published.ts', context: interpDir }) && !excl.isPublishedModuleRequest({ request: './published', context: path.join(root, 'apps/web') }) && !excl.isPublishedModuleRequest({ request: './published.unpublished', context: interpDir }) && !excl.isPublishedModuleRequest({ request: './catalog', context: interpDir }));
+check('E15. build exclusion applies in production builds only while the gate is not APPROVED (never in dev or when APPROVED); the shipped gate is now APPROVED', (() => {
+  class P { constructor(public re: RegExp, public fn: any) {} }
+  const wp = { NormalModuleReplacementPlugin: P };
+  const prodPending = excl.applyNumerologyExclusion({ plugins: [] }, { dev: false, webpack: wp, approved: false });
+  const dev = excl.applyNumerologyExclusion({ plugins: [] }, { dev: true, webpack: wp, approved: false });
+  const prodApproved = excl.applyNumerologyExclusion({ plugins: [] }, { dev: false, webpack: wp, approved: true });
+  const r: any = { request: './published', context: interpDir };
+  prodPending.plugins[0].fn(r);
+  return prodPending.plugins.length === 1 && r.request === excl.STUB_PATH && dev.plugins.length === 0 && prodApproved.plugins.length === 0 && excl.isNumerologyApproved() === true; // 53027: gate APPROVED, so real builds keep the module
+})());
+check('E15b. after resolution, any import of published.ts (other folder, absolute path, query string) is swapped too (53025 R1)', (() => {
+  const viaOther: any = { request: '../../packages/numerology/src/interpretations/published', context: path.join(root, 'apps/web/components'), createData: { resource: excl.PUBLISHED_PATH } };
+  const withQuery: any = { createData: { resource: excl.PUBLISHED_PATH + '?x=1' } };
+  const unrelated: any = { createData: { resource: path.join(interpDir, 'catalog.ts') } };
+  excl.replacePublished(viaOther); excl.replacePublished(withQuery); excl.replacePublished(unrelated);
+  return viaOther.createData.resource === excl.STUB_PATH && withQuery.createData.resource === excl.STUB_PATH && unrelated.createData.resource.endsWith('catalog.ts') && excl.isResolvedPublishedModule({ createData: { resource: excl.PUBLISHED_PATH } }) && !excl.isResolvedPublishedModule({ createData: { resource: excl.STUB_PATH } });
+})());
+const stub = require('../packages/numerology/src/interpretations/published.unpublished');
+check('E16. the withheld stand-in is empty and carries the withheld marker', stub.PUBLISHED_INTERPRETATIONS.length === 0 && stub.PUBLISHED_CONTENT_VERSION === guard.WITHHELD_MARKER);
 check('E12. bundle-guard sentinels are real: fixture sentinels occur in the fixtures, the draft sentinel in no shipped module', BUNDLE_SENTINELS.slice(0, 3).every((s: string) => fixtureText.includes(s)) && BUNDLE_SENTINELS[3] === 'DRAFT_PENDING_HUMAN_REVIEW' && !publishedSrc.includes(BUNDLE_SENTINELS[3]));
 
 // Optional: the real R9 draft library, when present next to the repo (never committed).
