@@ -21,6 +21,9 @@
  *   C6  rapid A -> B -> A: a request bound to the first A is never sent under the second A (different generation)
  *   C7  an ATTESTED 409 account_mismatch triggers the designated session check; an unattested 409 does not
  *   C8  there is no global fetch wrapper: window.fetch is the platform function
+ *   C10 (39310) a sign-out started while an account-bound write is in flight completes (never "busy"): the write is
+ *       aborted, reported unconfirmed (it may have been saved; sent exactly once, never retried), and the account-bound
+ *       logout is acknowledged
  *   C9  offline replay is bound to its account: an A-owned queued activity is never sent under B -- Retry under A's
  *       binding after the switch is refused before dispatch; automatic replay stays disabled (online-first); with the
  *       dormant replay enabled for test, B's replay sends nothing of A's; A's entry is kept (not discarded)
@@ -59,7 +62,15 @@ const platform = (async (input: any, init?: any) => {
     return Response.json(session.account ? { user: { id: session.account }, session: { ref: session.ref } } : { user: null });
   }
   sent.push({ method: (init?.method ?? 'GET').toUpperCase(), url, expected: new Headers(init?.headers).get('X-Aura-Expected-Account') });
-  return answer(url);
+  // Like a browser: an aborted request rejects with AbortError (its server-side effect stays unknown).
+  const signal: AbortSignal | undefined = init?.signal;
+  if (!signal) return answer(url);
+  return new Promise<Response>((resolve, reject) => {
+    const onAbort = () => { const e = new Error('The operation was aborted.'); e.name = 'AbortError'; reject(e); };
+    if (signal.aborted) return onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(answer(url)).then(resolve, reject);
+  });
 }) as any;
 platform[platformFetchMarker] = true;
 (window as any).fetch = platform; (globalThis as any).fetch = platform;
@@ -218,6 +229,25 @@ async function main() {
   check('C9 offline replay is account-bound: A\'s unsent activity is never sent under B (automatic replay disabled; Retry under A\'s binding refused before dispatch; B\'s dormant replay sends none of A\'s); A\'s entry is kept for A',
     owned.ok && owned.total >= 1 && auto.stoppedBecause === 'disabled' && (/AccountUnavailableError/.test(retryErr) || retry?.kind === 'account-changed') && sent.filter((s) => s.url.includes('/api/habit-logs') && s.method === 'POST').length === 0 && stillA.ok && stillA.total === owned.total,
     { first: first?.kind, ownedTotal: owned.total, auto: auto.stoppedBecause, retryErr, retry: retry?.kind, dormant: dormant.stoppedBecause, sent, stillA: stillA.total });
+
+  // C10
+  await fresh();
+  {
+    const so = require(path.join(WEB, 'lib', 'signOut'));
+    so.__resetSignOutForTests();
+    let releaseWrite!: () => void;
+    answer = (url) => url.includes('/api/auth/logout') ? Response.json({ loggedOut: true }) : new Promise<Response>((r) => { releaseWrite = () => r(Response.json({ ok: true })); });
+    const b10 = acct.captureAccountBinding();
+    let writeErr = '';
+    const w = ABF.boundFetch(b10, '/api/groups', { method: 'POST' }).catch((e: any) => { writeErr = errName(e); });
+    await settle();
+    const out = await so.performSignOut({ fetch: (i: any, n: any) => (globalThis as any).fetch(i, n), confirm: () => true, settleTimeoutMs: 3000 });
+    await w;
+    releaseWrite?.();
+    const writes = sent.filter((x) => x.url.includes('/api/groups')).length;
+    const logouts = sent.filter((x) => x.url.includes('/api/auth/logout'));
+    check('C10 sign-out with an account-bound write in flight completes (not busy); the write is unconfirmed and sent once; the logout is account-bound', out.outcome === 'signed-out' && writeErr === 'StaleAccountCompletionError' && writes === 1 && logouts.length === 1 && logouts[0].expected === 'acct-a', { out: out.outcome, writeErr, writes, logouts });
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

@@ -11,12 +11,16 @@
  *   H2  offline replay while logout is pending starts NO write; after the
  *       successful logout it still starts none, and the queued item is kept
  *       (not deleted, not replayed under the signed-out state);
- *   H3  failed logout (503, its one bounded retry, 503): signed-in state and
- *       the error message are kept; the deferred replay waits for the
- *       definitive session re-check and only then writes;
- *   H4  failed logout whose re-check is ALSO unavailable (503): nothing
- *       writes until a later re-check is definitive (the existing bounded
- *       session retry), then it resumes;
+ *   H3  39310 sign-out contract: a failed logout (503) is ONE account-bound
+ *       attempt (no automatic retry); its bounded read-only reconciliation
+ *       confirms the session is still valid, so the signed-in state and the
+ *       error are kept and Sign out can be retried manually. 39310 offline
+ *       contract: the shared legacy queue is never replayed -- before or after
+ *       the re-check -- and the item stays on the device (no silent loss);
+ *   H4  failed logout whose reconciliation is INCONCLUSIVE (503): uncertainty
+ *       is communicated, nothing writes while the session is unverified, and a
+ *       later definitive re-check restores the session -- still without any
+ *       replay of the legacy queue;
  *   H5  a successful logout clears the authenticated state (sign-in screen);
  *   H6  while a logout is pending no other view can be opened (so none of its
  *       own writes can start); navigation works again once it settles.
@@ -240,14 +244,14 @@ async function main() {
     await until(() => (root.textContent ?? '').includes("Couldn't sign out. Try again."), 6000);
     await until(() => recheck.started(), 4000);
     await settle(20);
-    check('H3 a failed logout (one bounded retry) keeps the signed-in state and shows the error', (root.textContent ?? '').includes("Couldn't sign out. Try again.") && !(root.textContent ?? '').includes('Sign in with your email') && attempts === 2, { attempts });
-    check('H3 while the post-failure session re-check is still pending, the replay still starts no write', recheck.started() && posts().length === 0, posts());
     await act(async () => recheck.release(signedIn));
     handlers.set('GET /api/auth/session', () => signedIn);
-    const resumed = await until(() => posts().length > 0, 4000);
-    check('H3 the replay resumes only after the re-check DEFINITIVELY confirmed the session', resumed, posts());
-    await settle(20);
-    check('H3 the confirmed replay removed the item from the queue (normal behaviour restored)', !store.has('offline_habit_queue'), store.get('offline_habit_queue'));
+    await settle(30);
+    check('H3 a failed logout is ONE account-bound attempt (no automatic retry); reconciled still-valid: signed-in state and the error kept', (root.textContent ?? '').includes("Couldn't sign out. Try again.") && !(root.textContent ?? '').includes('Sign in with your email') && attempts === 1, { attempts });
+    const replayed = await until(() => posts().length > 0, 2000);
+    check('H3 the shared legacy queue is never replayed (39310 offline contract), before or after the definitive re-check', !replayed && posts().length === 0, posts());
+    const q3 = JSON.parse(store.get('offline_habit_queue') ?? '[]');
+    check('H3 ...and the legacy item stays on the device, untouched (no silent loss)', Array.isArray(q3) && q3.length === 1 && q3[0].clientRequestId === 'q-h3', q3);
     await click(buttonByText(root, '🏠Home')!);
     await settle(10);
     check('H6 after the sign-out settled (failed), navigation works again', !signOutButton(root) && (root.textContent ?? '').includes('Good'));
@@ -271,12 +275,13 @@ async function main() {
     });
     handlers.set('GET /api/auth/session', () => ({ status: 503, body: {} }));
     await act(async () => logoutHeld.release({ status: 503, body: {} }));
-    await until(() => (root.textContent ?? '').includes("Couldn't sign out. Try again."), 6000);
+    const uncertain = await until(() => /couldn.t confirm whether you.re signed out/i.test(root.textContent ?? ''), 6000);
     await settle(40);
-    check('H4 failed logout with an UNAVAILABLE re-check (503): still signed in, no write started', posts().length === 0 && !(root.textContent ?? '').includes('Sign in with your email'), posts());
+    check('H4 an INCONCLUSIVE reconciliation communicates the uncertainty; never the sign-in screen; one attempt; no write', uncertain && attempts === 1 && posts().length === 0 && !(root.textContent ?? '').includes('Sign in with your email'), { attempts, posts: posts(), text: (root.textContent ?? '').slice(0, 160) });
     handlers.set('GET /api/auth/session', () => signedIn);
-    const resumed = await until(() => posts().length > 0, 8000);
-    check('H4 recovery: once a later re-check is definitive (signed in), the replay resumes', resumed, posts());
+    await until(() => !!buttonByText(root, '🏠Home'), 8000);
+    await settle(40);
+    check('H4 recovery: a later definitive re-check restores the session; the legacy queue is still never replayed and stays intact', posts().length === 0 && JSON.parse(store.get('offline_habit_queue') ?? '[]').length === 1, posts());
     await h.unmount();
   }
 }

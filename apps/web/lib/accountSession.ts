@@ -174,6 +174,15 @@ export function getVerifiedAccount(): VerifiedAccount {
   return undefined;
 }
 
+/**
+ * 39310 (sign-out contract): the account this tab's session last belonged to, even while it is UNVERIFIED after an
+ * inconclusive sign-out reconciliation. Used ONLY to bind a manual sign-out retry: the logout states it, so the server
+ * refuses (409) if the cookie now belongs to anyone else -- a replacement session is never cleared or revoked.
+ */
+export function getLastKnownAccount(): string | null {
+  return typeof sessionStore.account === 'string' ? sessionStore.account : null;
+}
+
 /** True while this tab (its own transition) or, with a fresh marker, another tab is signing in or out. Synchronous. */
 export function isTransitionActive(now = Date.now()): boolean {
   return sessionStore.signingOut || ownTransition !== null || foreignMarkerActive(now);

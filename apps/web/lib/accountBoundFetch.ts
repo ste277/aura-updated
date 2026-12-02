@@ -88,6 +88,8 @@ export async function boundFetch(binding: AccountBinding, input: string, init: R
         throw new AccountUnavailableError('stale');
       }
       if (isUnconfirmedError(e)) throw new StaleAccountCompletionError();
+      // Aborted because the account changed or a transition started after dispatch: sent, outcome unknown (39310).
+      if (e && typeof e === 'object' && (e as { name?: string }).name === 'AbortError' && !lease.isCurrent()) throw new StaleAccountCompletionError();
       throw e;
     }
     if (!lease.isCurrent()) throw new StaleAccountCompletionError();

@@ -167,7 +167,14 @@ export function createTransport(store: SessionStore, fetchImpl: FetchImpl, hooks
       onOutcome(o);
     };
     // Delivery: decided synchronously, held while signing out / unverified.
-    const deliver = (settled: { response: Response } | { error: unknown }) =>
+    const deliver = (settled: { response: Response } | { error: unknown }) => {
+      // 39310: a request its OWN caller aborted (an account-bound operation aborted because a sign-out / transition
+      // started) is unconfirmed at once -- it carries no response, so nothing can reach a session that is ending, and
+      // holding it would deadlock a sign-out that waits for in-flight account-bound work to settle.
+      if ('error' in settled && init?.signal?.aborted) {
+        finish({ kind: 'unconfirmed', generation, reason: 'aborted', error: settled.error });
+        return;
+      }
       whenSettled(store, () => {
         if (store.hasEnded(generation)) {
           finish({ kind: 'unconfirmed', generation, reason: 'session_ended' });
@@ -181,6 +188,7 @@ export function createTransport(store: SessionStore, fetchImpl: FetchImpl, hooks
         else finish({ kind: 'unconfirmed', generation, reason: isAbort(settled.error) ? 'aborted' : 'network', error: settled.error });
         return true;
       });
+    };
     // Dispatch: the final authorization and the fetch call are one synchronous step.
     let waiting = false;
     const finalStep = () => whenSettled(store, () => {

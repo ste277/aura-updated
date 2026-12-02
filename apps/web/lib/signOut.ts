@@ -45,6 +45,7 @@ import {
   beginTransition,
   boundedExchange,
   getTabId,
+  getLastKnownAccount,
   getVerifiedAccount,
   isJsonMediaType,
   readSessionAnswer,
@@ -259,8 +260,11 @@ export function performSignOut(deps: SignOutDeps): Promise<SignOutResult> {
 
 async function run(deps: SignOutDeps): Promise<SignOutResult> {
   const done = (outcome: SignOutOutcome): SignOutResult => ({ outcome });
-  const owner = getVerifiedAccount();
-  if (typeof owner !== 'string') return done(owner === undefined ? 'unverified' : 'failed');
+  // 39310: a verified account, or -- while UNVERIFIED after an inconclusive reconciliation -- the account this tab's
+  // session last belonged to (the logout is account-bound: the server refuses it for any other session).
+  const verified = getVerifiedAccount();
+  const owner = typeof verified === 'string' ? verified : verified === undefined ? getLastKnownAccount() : null;
+  if (typeof owner !== 'string') return done(verified === undefined ? 'unverified' : 'failed');
   const transition = beginTransition('signing-out');
   if (!transition) return done('busy');
 

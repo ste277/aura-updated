@@ -318,6 +318,8 @@ const signOutButton = (root: HTMLElement) => buttonByText(root, 'Sign out') ?? b
 const onYou = (root: HTMLElement) => !!signOutButton(root) && text(root).includes('Your profile and Aura preferences.');
 const SIGN_IN = 'Sign in with your email';
 const FAILED = "Couldn't sign out. Try again.";
+/** 39310: an inconclusive sign-out reconciliation (lib/signOut.ts SIGN_OUT_UNVERIFIED_MESSAGE). */
+const UNVERIFIED = "Aura couldn't confirm whether you're signed out.";
 const queueItem = (id: string) => ({ tempId: id, clientRequestId: id, activityTitle: `R6 queued ${id}`, loggedAt: new Date().toISOString(), source: 'MANUAL' });
 
 async function freshHome(opts: { queue?: any[]; session?: Handler } = {}) {
@@ -337,14 +339,17 @@ async function openYou(root: HTMLElement) {
 }
 const dashboardProps = (root: HTMLElement) => findFiber(root, (f) => typeof f.memoizedProps?.onLogActivity === 'function' && typeof f.memoizedProps?.onPlanCompleted === 'function')?.memoizedProps;
 
-/** Failed sign-out (503 + its one retry), leaving the post-failure re-check to `recheck`. */
+/**
+ * 39310 sign-out contract: a failed sign-out is ONE account-bound attempt (503, no automatic retry) followed by a
+ * bounded read-only reconciliation through `recheck`; the outcome is decided by that read.
+ */
 async function failSignOut(root: HTMLElement, recheck: Handler) {
   let attempts = 0;
   handlers.set('POST /api/auth/logout', () => (++attempts, { status: 503, body: {} }));
   handlers.set('GET /api/auth/session', recheck);
   await openYou(root);
   await click(signOutButton(root)!);
-  await until(() => text(root).includes(FAILED), 6000);
+  await until(() => attempts === 1, 6000);
   await settle(10);
   return () => attempts;
 }
@@ -369,11 +374,12 @@ async function mountedPage() {
     if (help) await click(help);
     await settle(5);
     check('N1 the You settings are inert while unverified (a settings panel does not open)', !!help && !text(root).includes('Do I need birth details?'), { help: !!help });
-    check('N1 the signed-in presentation and the error are preserved (no sign-in screen)', text(root).includes(FAILED) && !text(root).includes(SIGN_IN));
-    check('N1 the designated recovery path stays available: Sign out is enabled', !!buttonByText(root, 'Sign out') && !buttonByText(root, 'Sign out')!.disabled);
+    check('N1 while the reconciliation is pending the signed-in presentation is kept (no sign-in screen) and no second sign-out can start', !text(root).includes(SIGN_IN) && (!buttonByText(root, 'Sign out') || buttonByText(root, 'Sign out')!.disabled));
     await act(async () => recheck.release(signedIn));
     handlers.set('GET /api/auth/session', () => signedIn);
+    await until(() => text(root).includes(FAILED), 6000);
     await settle(20);
+    check('N1 reconciled still-valid: the error is shown and the manual retry path is available (Sign out enabled); one attempt only', text(root).includes(FAILED) && !text(root).includes(SIGN_IN) && !!buttonByText(root, 'Sign out') && !buttonByText(root, 'Sign out')!.disabled);
     const mark2 = seq;
     await click(buttonByText(root, '✨Plan')!);
     await settle(30);
@@ -385,18 +391,19 @@ async function mountedPage() {
   {
     const h = await freshHome();
     const root = h.container as HTMLElement;
-    await failSignOut(root, () => ({ status: 503, body: {} }));
+    const attemptsN3 = await failSignOut(root, () => ({ status: 503, body: {} }));
+    await until(() => text(root).includes(UNVERIFIED), 15000);
     await settle(40);
     const mark = seq;
     await click(buttonByText(root, '✨Plan')!);
     await settle(10);
     check('N3 repeated 503 re-checks: navigation stays locked and nothing is dispatched by a view', onYou(root) && since(mark).every((c) => c.url === '/api/auth/session'), since(mark).map((c) => c.url));
-    check('N3 ...the signed-in presentation is preserved', text(root).includes(FAILED) && !text(root).includes(SIGN_IN));
+    check('N3 an INCONCLUSIVE reconciliation communicates the uncertainty (never the sign-in screen); one attempt, no automatic retry', text(root).includes(UNVERIFIED) && !text(root).includes(SIGN_IN) && attemptsN3() === 1, { attempts: attemptsN3() });
     handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { loggedOut: true } })); // 39309: the real route's body
     const retry = buttonByText(root, 'Sign out');
     if (retry) await click(retry);
     await settle(40);
-    check('N3 recovery through the designated logout path: retrying Sign out completes the sign-out', text(root).includes(SIGN_IN));
+    check('N3 recovery through the designated logout path: a manual Sign out retry (bound to the last known account) completes the sign-out', text(root).includes(SIGN_IN));
     await h.unmount();
   }
 
@@ -445,6 +452,10 @@ async function mountedPage() {
     await until(() => write.started());
     await openYou(root);
     handlers.set('POST /api/habit-logs', () => ({ status: 201, body: {} }));
+    // 39310: sign-out waits for the in-flight write, then -- because this account now holds an unresolved activity --
+    // asks before discarding it (no silent data loss). The user confirms here.
+    const asked: string[] = [];
+    (window as any).confirm = (m: string) => { asked.push(m); return true; };
     await click(signOutButton(root)!);
     await settle(40);
     await act(async () => write.fail(new TypeError('Failed to fetch')));
@@ -452,8 +463,12 @@ async function mountedPage() {
       await Promise.race([logP, new Promise((r) => setTimeout(r, 8000))]);
     });
     await settle(20);
-    check('R1 a network rejection arriving AFTER the logout does not trigger the offline fallback (nothing queued)', !store.has('offline_habit_queue'), queue());
-    check('R1 ...the write is reported as not logged (not "pending"), and nothing of it stays in Home state', outcome instanceof Error && !homeState(root).includes('R6 late walk'), { outcome: String(outcome) });
+    await until(() => text(root).includes(SIGN_IN), 8000);
+    check('R1 sign-out asked before discarding the account\'s unresolved activity, then completed', asked.length === 1 && text(root).includes(SIGN_IN), asked);
+    check('R1 a network rejection arriving AFTER the logout does not touch the shared legacy queue (39310 offline contract)', !store.has('offline_habit_queue'), queue());
+    // 39310: the write was DISPATCHED, so its outcome is unconfirmed ('unresolved': kept for its own account, never
+    // retried automatically) -- never "not logged" (it may have been saved) and never a legacy "pending" entry.
+    check('R1 ...the dispatched write is unresolved (never "not logged", never "pending"), and nothing of it stays in the next tree\'s Home state', outcome === 'unresolved' && !homeState(root).includes('R6 late walk'), { outcome: String(outcome) });
     await h.unmount();
   }
 
@@ -468,40 +483,31 @@ async function mountedPage() {
       outcome = await Promise.resolve(props.onLogActivity('R6 offline run')).catch((e: unknown) => e);
     });
     await settle(10);
-    check('R2 control: a network rejection while signed in still uses the offline fallback (queued, pending)', outcome === 'pending' && queue().length === 1 && queue()[0].activityTitle === 'R6 offline run', { outcome: String(outcome), q: queue() });
+    check('R2 control (39310 offline contract): a network rejection while signed in is an account-bound UNRESOLVED operation -- never the shared legacy queue', outcome === 'unresolved' && queue().length === 0, { outcome: String(outcome), q: queue() });
     await h.unmount();
   }
 
-  // ---- Q1 concurrent additions during a replay ----------------------------------------------------
+  // ---- Q1 (39310 offline contract) the shared legacy queue is never replayed or rewritten ---------
   {
-    const replayA = held();
     defaults();
     calls.length = 0;
     store.clear();
     __resetSessionStoreForTests();
     store.set('offline_habit_queue', JSON.stringify([queueItem('q-a'), queueItem('q-b')]));
-    handlers.set('POST /api/habit-logs', (_m, _u, body) => {
-      if (body?.clientRequestId === 'q-a') return replayA.handler(_m, _u, body);
-      if (body?.clientRequestId === 'q-b') return { status: 201, body: {} };
-      return Promise.reject(new TypeError('Failed to fetch')); // the live write goes offline
-    });
+    handlers.set('POST /api/habit-logs', (_m, _u, body) => (body?.clientRequestId === 'q-a' || body?.clientRequestId === 'q-b' ? { status: 201, body: {} } : Promise.reject(new TypeError('Failed to fetch'))));
     const h = await mount(React.createElement(Page));
     const root = h.container as HTMLElement;
-    await until(() => replayA.started(), 5000);
-    await settle(10);
+    await settle(40);
     const props = dashboardProps(root);
     await act(async () => {
       await Promise.resolve(props.onLogActivity('R6 concurrent live')).catch(() => undefined);
     });
-    // Another writer (e.g. a second tab) adds its own record meanwhile.
-    const live = queue().find((i) => i.activityTitle === 'R6 concurrent live');
     store.set('offline_habit_queue', JSON.stringify([...queue(), queueItem('q-other')]));
-    await act(async () => replayA.release({ status: 201, body: {} }));
     await settle(40);
-    const ids = queuedIds();
-    check('Q1 the concurrent live offline record is preserved', !!live && ids.includes(live.clientRequestId), { live, ids });
-    check('Q1 the concurrent record from another writer is preserved', ids.includes('q-other'), ids);
-    check('Q1 only the records the replay settled (q-a, q-b) were removed, nothing else', !ids.includes('q-a') && !ids.includes('q-b') && ids.length === 2, ids);
+    const replayed = calls.filter((c) => c.method === 'POST' && c.url === '/api/habit-logs' && (c.body?.clientRequestId === 'q-a' || c.body?.clientRequestId === 'q-b'));
+    check('Q1 the shared legacy queue is never replayed (no POST of its entries)', replayed.length === 0, replayed);
+    check('Q1 ...every legacy entry, including another writer\'s, stays exactly as it was (no silent loss)', JSON.stringify(queuedIds()) === JSON.stringify(['q-a', 'q-b', 'q-other']), queuedIds());
+    check('Q1 a live offline activity never enters the shared legacy queue (it is an account-bound operation)', !queue().some((i) => i.activityTitle === 'R6 concurrent live'), queue());
     await h.unmount();
   }
 
@@ -516,8 +522,8 @@ async function mountedPage() {
     handlers.set('POST /api/habit-logs', replay.handler);
     const h = await mount(React.createElement(Page));
     const root = h.container as HTMLElement;
-    await until(() => replay.started(), 5000);
-    await settle(10);
+    await settle(40);
+    check('Q2 (39310) the legacy entry is never replayed', !replay.started());
     await openYou(root);
     await click(signOutButton(root)!);
     await settle(40);
@@ -539,12 +545,16 @@ function sourceGuards() {
   // I2-R8: the boundary moved to lib/apiTransport.ts; page.tsx keeps only the two designated raw paths.
   const designated = [
     /fetchSessionBootstrap<[^>]*>>?\(\(input, init\) => fetch\(input, init\)\)/,
-    /signOutDurably\(\(input, init\) => fetch\(input, init\)\)/,
+    // 39310: the ONE sign-out path (lib/signOut.ts performSignOut) -- account-bound logout + reconciling session read.
+    /fetch: \(url, init\) => fetch\(url, init\),/,
   ];
   const lines = code.split('\n').filter((l) => /(?<![\w.$])fetch\b/.test(l));
   check('G1 page.tsx: exactly two raw fetch uses, each a designated path (session check, logout); every request is authFetch = the tree operation\'s fetch', raw.length === 2 && lines.length === 2 && designated.every((d) => lines.some((l) => d.test(l))) && /const authFetch = sessionOp\.fetch;/.test(code), lines.map((l) => l.trim().slice(0, 120)));
   check('G1 page.tsx: no window/globalThis/self fetch alias', !/\b(?:window|globalThis|self|global)\s*\.\s*fetch\b|\[\s*['"]fetch['"]\s*\]/.test(code));
-  check('G2 page.tsx: no argument-free endSignOut(); the one completion passes the outcome', !/endSignOut\(\s*\)/.test(code) && (code.match(/endSignOut\(/g) ?? []).length === 1 && /endSignOut\(outcome\)/.test(code));
+  // 39310: the sign-out transition lives in lib/accountSession.ts beginTransition (performSignOut); page.tsx never ends it
+  // itself, and every completion there passes an explicit outcome.
+  const facade: string = fs.readFileSync(path.join(__dirname, '../apps/web/lib/accountSession.ts'), 'utf8');
+  check('G2 no argument-free endSignOut() anywhere; page.tsx does not end the sign-out itself; the transition passes its outcome on every path', !/endSignOut\(\s*\)/.test(code) && !/endSignOut\(/.test(code) && !/endSignOut\(\s*\)/.test(facade) && ['resumed', 'signed_out', 'failed'].every((o) => facade.includes(`endSignOut('${o}')`)));
   check('G2 sessionStore.ts: the contract REQUIRES the outcome (no optional / default parameter)', /endSignOut\(outcome: SignOutOutcome\): void \{/.test(lib) && !/endSignOut\(outcome\?/.test(lib) && !/endSignOut\(outcome[^)]*=/.test(lib));
   const setterUses = (code.match(/\bsetActiveTabState\b/g) ?? []).length;
   check('G3 page.tsx: the only tab setter is the lifecycle-locked wrapper', setterUses === 2 && /if \(!authFenceRef\.current\.usable\) return;\s*setActiveTabState\(next\);/.test(code), { setterUses });
