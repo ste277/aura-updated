@@ -423,13 +423,53 @@ function planPayloadFromCandidate(
 }
 
 // ============================================================
+// UX-01 F1 -- non-timing questions.
+// ============================================================
+
+/** Fixed, non-prescriptive replies. They never offer a timing window, a Plan action or a recommendation. */
+export const NON_TIMING_MESSAGES = {
+  STYLE_QUESTION:
+    "Aura doesn't offer clothing or colour suggestions yet, so I can't tell you what to wear. If you have an occasion coming up, I can help you find a good time for it — for example, “When is a good time for my interview on Thursday?”",
+  OUT_OF_SCOPE_COLOUR:
+    "Choosing colours for things you buy or decorate is outside what Aura can help with. I can help with timing instead — for example, “When should I buy a car?”",
+  OUT_OF_SCOPE_PURCHASE:
+    "Aura doesn't recommend products or what to buy. I can help you find a good time for a purchase — for example, “When should I buy a car?”",
+  OUT_OF_SCOPE_LUCKY:
+    "Aura doesn't label anything as lucky or unlucky. I can help you find a favourable time for something you're planning, or explain today's Panchang.",
+} as const;
+
+function handleNonTimingQuestion(parsed: ParsedAskAuraRequest): AskAuraResponse {
+  const message =
+    parsed.intent === 'STYLE_QUESTION'
+      ? NON_TIMING_MESSAGES.STYLE_QUESTION
+      : parsed.nonTimingTopic === 'LUCKY'
+        ? NON_TIMING_MESSAGES.OUT_OF_SCOPE_LUCKY
+        : parsed.nonTimingTopic === 'COLOUR_OF_OBJECT'
+          ? NON_TIMING_MESSAGES.OUT_OF_SCOPE_COLOUR
+          : NON_TIMING_MESSAGES.OUT_OF_SCOPE_PURCHASE;
+  return {
+    intent: parsed.intent,
+    message,
+    cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Ask about Panchang'] }],
+    context: parsed,
+  };
+}
+
+// ============================================================
 // The orchestrator entry point.
 // ============================================================
 
 export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestratorDeps): Promise<AskAuraResponse> {
+  // UX-01 F1 -- a follow-up ("Why?", "Other times", "Plan it") after a
+  // non-timing reply has no timing result to refer to: repeat the clear
+  // non-timing answer instead of timing-result wording.
+  if (parsed.followUp && (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE')) return handleNonTimingQuestion(parsed);
   if (parsed.followUp === 'WHY') return handleWhy(parsed, deps);
   if (parsed.followUp === 'OTHER_TIMES') return handleOtherTimes(parsed, deps);
   if (parsed.followUp === 'PLAN_IT') return handlePlanIt(parsed);
+
+  // UX-01 F1 -- clear, useful non-timing answers; never a timing window or Plan action.
+  if (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE') return handleNonTimingQuestion(parsed);
 
   if (parsed.confidence === 'LOW' || parsed.intent === 'UNKNOWN') {
     return {

@@ -155,6 +155,8 @@ jobs:
         run: npx ts-node test/marriageCandidateDiscoveryHardening.test.ts
       - name: Run Ask Aura Marriage routing test
         run: npx ts-node test/askAuraMarriageRouting.test.ts
+      - name: Run UX-01 F1 Ask Aura non-timing intent test
+        run: npx ts-node test/askAuraF1NonTimingIntent.test.ts
       - name: Run Personal Muhurtham test
         run: npx ts-node test/personalMuhurtham.test.ts
       - name: Run SavedPerson request validation test
