@@ -18,7 +18,8 @@ function check(label: string, condition: boolean) {
   console.log(`${condition ? 'OK  ' : 'FAIL'} ${label}`);
   if (!condition) allPassed = false;
 }
-const res = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+// 39309: real JSON responses (the converged /find session check reads the JSON media type strictly).
+const res = (status: number, body: unknown) => Response.json(body, { status });
 
 /** Auto-responding fetch: guest session (signed out), product events, and a canned guest search. */
 function installFetch(sessionUser: unknown) {

@@ -56,7 +56,7 @@ export async function GET(req: NextRequest) {
   // AUTH I2 (39309): the database-backed session, resolved ONCE; only its verified identity reaches the resolvers.
   // An outage is 503 (never signed out).
   const session = await getSessionFromRequest(req);
-  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse() as NextResponse;
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
   if (!session) return NOT_AUTHENTICATED();
   const verifySession = () => ({ userId: session.userId });
   const q = req.nextUrl.searchParams;

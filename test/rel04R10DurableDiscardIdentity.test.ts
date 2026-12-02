@@ -63,8 +63,8 @@ const lib = (n: string) => path.join(WEB, 'lib', n);
 let seq = 0;
 const producer = (dir: string) => compile(fx(dir, 'offlineHabitQueue.ts.txt'), lib(`offlineHabitQueue.${dir}.${seq++}.js`));
 
-const A = 'r10-account-a';
-const B = 'r10-account-b';
+const A = '437eafa9-b7af-4fdc-8f74-58e46c52b565' /* r10-account-a */;
+const B = 'd453aa6c-f100-41b6-87ff-6bb74620d668' /* r10-account-b */;
 addUser(A, 'r10-a@example.invalid');
 addUser(B, 'r10-b@example.invalid');
 const item = (ownerUserId: string, crid: string, title = 'same-payload') => ({ ...payload(title, crid), ownerUserId, tempId: 'temp' });

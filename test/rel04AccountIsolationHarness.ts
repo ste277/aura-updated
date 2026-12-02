@@ -17,8 +17,13 @@
  *  - each TAB is a separate instance of the real client modules
  *    (lib/accountSession, activitySync, signOut, offlineHabitQueue).
  *
- * Session tokens are minted with the real lib/auth.ts (dev secret), exactly
- * what POST /api/auth/verify-code issues.
+ * 39309 (AUTH + Android convergence): sessions are AUTH I2's REAL v2 tokens
+ * (lib/authSessionToken.ts, dev secret) in the `as_sid` cookie, backed by an
+ * in-memory AuthSession table that stands in for the database rows: the real
+ * lib/session.ts runs (claims, expiry, row match, the expected-account check,
+ * logout revocation and cookie clearing) over a stub of lib/authSessionStore's
+ * row functions. User ids are UUIDs (the v2 token's rule). Each tab has its own
+ * session store and transport (lib/sessionStore.ts, lib/apiTransport.ts).
  *
  * R2 additions:
  *  - the REAL apps/web/middleware.ts runs before every /api route;
@@ -154,8 +159,46 @@ export const logsOf = (userId: string) => store.logs.filter((l) => l.userId === 
 })();
 
 const auth = require(webPath('lib', 'auth'));
+const tokenLib = require(webPath('lib', 'authSessionToken'));
+// ---------------------------------------------------------------- AuthSession rows (in memory) behind the real lib/session.ts
+export const sessionRows = new Map<string, { userId: string; expiresAt: Date; revoked: boolean }>();
+(function installSessionRowStub() {
+  const rowsMod = require(webPath('lib', 'authSessionStore'));
+  rowsMod.lookupAuthSession = async (_pool: unknown, idHash: string, userId: string) => {
+    const r = sessionRows.get(idHash);
+    return r && !r.revoked && r.userId === userId && r.expiresAt.getTime() > Date.now() ? { userId: r.userId, expiresAt: r.expiresAt } : null;
+  };
+  rowsMod.lookupAuthSessionWithUser = async (pool: unknown, idHash: string, userId: string) => {
+    const live = await rowsMod.lookupAuthSession(pool, idHash, userId);
+    const user = live ? store.users.get(userId) : null;
+    return live && user ? { ...live, user: { ...user } } : null;
+  };
+  rowsMod.revokeAuthSession = async (_pool: unknown, idHash: string) => {
+    const r = sessionRows.get(idHash);
+    if (!r || r.revoked) return 'already_inactive';
+    r.revoked = true;
+    return 'revoked';
+  };
+})();
+/** Mints a live v2 session for `userId` (what POST /api/auth/verify-code issues): an AuthSession row + its token. */
+export function mintSession(userId: string): string {
+  const sid = tokenLib.generateSessionId();
+  const now = Date.now();
+  const expiresAt = new Date(now + 30 * 24 * 60 * 60 * 1000);
+  sessionRows.set(tokenLib.hashSessionId(sid), { userId, expiresAt, revoked: false });
+  return tokenLib.createSessionTokenV2(tokenLib.deriveSessionKey(auth.getAuthSecret()), { sid, uid: userId, iat: now, exp: expiresAt.getTime() });
+}
+/** The account a token's LIVE session belongs to (null: absent, invalid, expired or revoked). */
+export function liveSessionUser(token: string | null): string | null {
+  if (!token) return null;
+  const c = tokenLib.verifySessionTokenV2(tokenLib.deriveSessionKey(auth.getAuthSecret()), token);
+  const r = c ? sessionRows.get(tokenLib.hashSessionId(c.sid)) : undefined;
+  return c && r && !r.revoked && r.userId === c.uid ? c.uid : null;
+}
+export const SESSION_COOKIE = 'as_sid';
 const expectedAccount = require(webPath('lib', 'expectedAccount'));
 const sessionLib = require(webPath('lib', 'session'));
+sessionLib.setSessionPoolForTesting({ query: async () => { throw new Error('the harness has no database'); } });
 const middlewareMod = require(webPath('middleware'));
 const { NextRequest } = require(require.resolve('next/server', { paths: [webPath('app', 'api', 'habit-logs')] }));
 export type RouteHandler = (req: any) => Promise<Response>;
@@ -173,7 +216,8 @@ export const planStore = {
   handler: async (req: any): Promise<Response> => {
     const unbound = expectedAccount.refuseUnboundWrite(req);
     if (unbound) return unbound;
-    const session = sessionLib.getSessionFromRequest(req);
+    const session = await sessionLib.getSessionFromRequest(req, { enforceExpectedAccount: false });
+    if (session === sessionLib.SESSION_UNAVAILABLE) return sessionLib.sessionUnavailableResponse();
     if (!session) return Response.json({ error: 'Not authenticated.' }, { status: 401 });
     const mismatch = expectedAccount.refuseAccountMismatch(req, session.userId);
     if (mismatch) return mismatch;
@@ -231,8 +275,8 @@ export class Device {
   /** Responses for dashboard endpoints the harness does not route (path -> body or fn). */
   extra: Record<string, (sessionUser: string | null) => unknown> = {};
 
-  signIn(userId: string) { this.cookie = auth.createSessionToken(userId, store.users.get(userId)!.email); }
-  sessionUser(token = this.cookie): string | null { return token ? auth.verifySessionToken(token)?.userId ?? null : null; }
+  signIn(userId: string) { this.cookie = mintSession(userId); }
+  sessionUser(token = this.cookie): string | null { return liveSessionUser(token); }
 
   hold(method: string, pathname: string, phase: 'before' | 'after' = 'before') {
     let release!: () => void, markArrived!: () => void;
@@ -254,7 +298,7 @@ export class Device {
     const signal: AbortSignal | undefined = init.signal;
     const headers = new Headers(init.headers ?? {});
     const cookieAtSend = this.cookie;
-    if (cookieAtSend) headers.set('cookie', `as_session=${cookieAtSend}`);
+    if (cookieAtSend) headers.set('cookie', `${SESSION_COOKIE}=${cookieAtSend}`);
     const rec: CallRecord = { key, expected: headers.get('x-aura-expected-account'), sessionUser: this.sessionUser(cookieAtSend), status: 'pending', processed: false };
     this.calls.push(rec);
     if (signal?.aborted) { rec.status = 'aborted'; throw abortError(); }
@@ -295,8 +339,8 @@ export class Device {
       const uid = this.verifyAs[body.email];
       if (!uid) res = Response.json({ error: 'That code is not valid.' }, { status: 401 });
       else {
-        const token = auth.createSessionToken(uid, store.users.get(uid)!.email);
-        res = Response.json({ ok: true, userId: uid }, { status: 200, headers: { 'set-cookie': `as_session=${token}; Path=/; HttpOnly; SameSite=lax; Max-Age=2592000`, 'Cache-Control': 'no-store' } });
+        const token = mintSession(uid);
+        res = Response.json({ ok: true, userId: uid }, { status: 200, headers: { 'set-cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=lax; Max-Age=2592000`, 'Cache-Control': 'no-store' } });
       }
     } else if (routes[key]) res = await routes[key](req);
     else {
@@ -306,7 +350,7 @@ export class Device {
     rec.processed = true;
     rec.status = res.status;
     const sc = res.headers.get('set-cookie');
-    const m = sc ? /(?:^|,\s*)as_session=([^;]*)/.exec(sc) : null;
+    const m = sc ? /(?:^|,\s*)as_sid=([^;]*)/.exec(sc) : null;
     if (m) this.cookie = m[1] === '' || /Max-Age=0/i.test(sc!) ? null : m[1];
 
     const after = this.takeGate(key, 'after');
@@ -339,7 +383,7 @@ export class Device {
 }
 
 // ---------------------------------------------------------------- tabs (separate module instances)
-const LIB = ['accountSession', 'offlineHabitQueue', 'habitLogSyncPolicy', 'activitySync', 'signOut', 'accountBoundFetch', 'signInCode'].map((n) => require.resolve(webPath('lib', n)));
+const LIB = ['sessionStore', 'sessionClient', 'apiTransport', 'accountSession', 'offlineHabitQueue', 'habitLogSyncPolicy', 'activitySync', 'signOut', 'accountBoundFetch', 'signInCode'].map((n) => require.resolve(webPath('lib', n)));
 export interface Tab {
   id: string;
   acct: typeof import('../apps/web/lib/accountSession');
@@ -357,13 +401,14 @@ storage.onMutate.push((key, value) => {
 /** A fresh tab: new instances of the client modules sharing this device's storage. */
 export function openTab(id: string): Tab {
   for (const r of LIB) delete require.cache[r];
-  const acct = require(LIB[0]);
-  const q = require(LIB[1]);
-  require(LIB[2]);
-  const sync = require(LIB[3]);
-  const so = require(LIB[4]);
-  const bf = require(LIB[5]);
-  const si = require(LIB[6]);
+  require(LIB[0]); require(LIB[1]); require(LIB[2]);
+  const acct = require(LIB[3]);
+  const q = require(LIB[4]);
+  require(LIB[5]);
+  const sync = require(LIB[6]);
+  const so = require(LIB[7]);
+  const bf = require(LIB[8]);
+  const si = require(LIB[9]);
   acct.__resetAccountSessionForTests(id);
   const t: Tab = { id, acct, sync, so, q, bf, si };
   tabs.push(t);
@@ -372,7 +417,7 @@ export function openTab(id: string): Tab {
 export function closeAllTabs() { tabs.length = 0; }
 /** Registers the cached (page-imported) client modules as a tab for storage events (jsdom tests). */
 export function registerCurrentModulesAsTab(id: string) {
-  const acct = require(LIB[0]);
+  const acct = require(LIB[3]);
   tabs.push({ id, acct } as Tab);
 }
 /** recordIds queued for an owner (R4: IndexedDB records). */

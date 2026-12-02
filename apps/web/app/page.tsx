@@ -630,12 +630,14 @@ function HomeApp() {
       // Pending Activity Reload Visibility V1, now account-scoped: only the
       // verified account's own queued entries are reconstructed.
       const view = await readOfflineQueueView(identity.account);
+      if (!current()) return;
       if (accountIdRef.current !== identity.account) return;
       const queued = view ? view.items : null;
       setQueueUnavailable(queued === null);
       setPausedCount(view ? view.paused : 0);
       // R15: reattach the account's operations (ID-keyed projection) after refresh / remount / restart.
       const storedOps = await readOperationsFenced(identity.account);
+      if (!current()) return;
       if (accountIdRef.current !== identity.account) return;
       applyStoredOperations(identity.account, storedOps.stored, storedOps.stamp);
       if (queued && queued.length > 0) {

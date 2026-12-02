@@ -63,7 +63,7 @@ function patched(source: string, edits: Array<[string, string]>): string {
 }
 const lib = (n: string) => path.join(WEB, 'lib', n);
 let seq = 0;
-const A = 'r20-account-a';
+const A = '29eefcf3-4fb5-4de2-8bb5-8c1bf1fe2f76' /* r20-account-a */;
 addUser(A, 'r20a@example.invalid');
 const route = '/api/habit-logs';
 async function fresh() { resetStore(); storage.clear(); storage.fail = { get: false, set: false, remove: false }; idbFault.open = false; idbFault.read = false; idbFault.write = false; closeAllTabs(); await clearQueueDb(); }

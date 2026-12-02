@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { clearSessionCookies, getSessionFromRequest, revokeRequestSession, SESSION_UNAVAILABLE } from '../../../../lib/session';
+import { clearSessionCookies, getSessionFromRequest, revokeRequestSession, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../../lib/session';
 import { expectedAccountOf, accountMismatchResponse } from '../../../../lib/expectedAccount';
 
 const couldNotSignOut = () =>
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     );
   }
   const session = await getSessionFromRequest(req, { enforceExpectedAccount: false });
-  if (session === SESSION_UNAVAILABLE) return couldNotSignOut();
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse(); // 503: nothing revoked, cookie kept
   if (session && session.userId !== expected) return accountMismatchResponse();
   const result = await revokeRequestSession(req);
   if (result.kind === 'unavailable') return couldNotSignOut();

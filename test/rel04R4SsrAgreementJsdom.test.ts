@@ -23,8 +23,8 @@ import { React, mount, flush, act, click } from './jsdomReactHarness';
 import * as path from 'path';
 import { Device, WEB, addUser, check, finish } from './rel04AccountIsolationHarness';
 
-const A = 'synthetic-user-a';
-const B = 'synthetic-user-b';
+const A = '4f62136c-30f9-478c-8318-3dbaffeb50b6' /* synthetic-user-a */;
+const B = 'bd1e376c-c58e-421a-89b5-6874b55481ec' /* synthetic-user-b */;
 addUser(A, 'alicesynth@example.invalid');
 addUser(B, 'bobsynth@example.invalid');
 

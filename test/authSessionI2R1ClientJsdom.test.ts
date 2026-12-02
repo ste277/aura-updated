@@ -24,7 +24,8 @@ function check(label: string, ok: boolean, note: unknown = '') {
   if (ok) passes++;
   else failures++;
 }
-const res = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+// 39309: real JSON responses (the converged /find session check reads the JSON media type strictly).
+const res = (status: number, body: unknown) => Response.json(body, { status });
 function deferred<T>() {
   let resolve!: (v: T) => void;
   const promise = new Promise<T>((r) => (resolve = r));
@@ -173,14 +174,20 @@ async function f5() {
 
   // Source guard: app/page.tsx wires the same fence.
   const page = fs.readFileSync(path.join(__dirname, '../apps/web/app/page.tsx'), 'utf8');
-  const load = page.slice(page.indexOf('const loadUserDataAndLogs = useCallback'), page.indexOf('}, [applyConfirmedLogs]);'));
+  // 39309: the merged dependency list is longer (Android's operation reads) -- the function ends at its deps array.
+  const load = page.slice(page.indexOf('const loadUserDataAndLogs = useCallback'), page.indexOf('}, [applyConfirmedLogs'));
   const logoutAt = page.indexOf('const handleLogout = useCallback');
   const logout = page.slice(logoutAt, page.indexOf('}, [loadUserDataAndLogs]);', logoutAt));
   const awaits = (load.match(/\bawait\b/g) ?? []).length;
   const guards = (load.match(/if \(!current\(\)\) return;/g) ?? []).length;
   check('F5-6 app/page.tsx: Home refresh takes a fence ticket and re-checks it after every await', /authFenceRef\.current\.begin\(\)/.test(load) && /if \(ticket === null\) return;/.test(load) && guards >= awaits && awaits >= 4, { awaits, guards });
   // I2-R6 (39271): the outcome is mandatory -- an argument-free completion anywhere in the page is rejected.
-  check('F5-7 app/page.tsx: sign-out starts and (in finally) ends the fence WITH its outcome', /authFenceRef\.current\.startSignOut\(\)/.test(logout) && /finally\s*{\s*authFenceRef\.current\.endSignOut\(outcome\);/.test(logout) && !/endSignOut\(\s*\)/.test(page));
+  // 39309 (AUTH + Android convergence): ONE sign-out path -- handleLogout runs lib/signOut.ts performSignOut, whose
+  // transition (lib/accountSession.ts beginTransition) starts the store's sign-out and ends it on EVERY path with an
+  // explicit outcome ('resumed' | 'signed_out' | 'failed'); an argument-free completion is rejected anywhere.
+  const facade = fs.readFileSync(path.join(__dirname, '../apps/web/lib/accountSession.ts'), 'utf8');
+  const begin = facade.slice(facade.indexOf('export function beginTransition'), facade.indexOf('// ------------------------------------------------------------------ one-time wiring'));
+  check('F5-7 app/page.tsx: sign-out starts and ends the fence WITH its outcome (converged: performSignOut -> beginTransition)', /await performSignOut\(/.test(logout) && /sessionStore\.startSignOut\(\)/.test(begin) && ['resumed', 'signed_out', 'failed'].every((o) => begin.includes(`sessionStore.endSignOut('${o}')`)) && !/endSignOut\(\s*\)/.test(page) && !/endSignOut\(\s*\)/.test(facade));
 }
 
 // ---------------------------------------------------------------- F6 -------------------
@@ -240,7 +247,9 @@ async function f6() {
   const src = fs.readFileSync(path.join(__dirname, '../apps/web/app/find/GuestFindClient.tsx'), 'utf8');
   const save = src.slice(src.indexOf('const handleSaveClick = async'), src.indexOf('const performSave = async'));
   check('F6-6 the save path resolves the session state before guest signup / signed-in save', /await resolveAuthState\(\)/.test(save) && /if \(auth === null\) return;/.test(save) && save.indexOf('resolveAuthState') < save.indexOf("setPhase('SIGNUP')"));
-  check('F6-7 /find reads the session through the shared helper (503 = unknown), no direct res.ok guess', /fetchSessionBootstrap\(/.test(src) && !/fetch\('\/api\/auth\/session'\)/.test(src));
+  // 39309 (AUTH + Android convergence): /find uses THE designated session check (lib/accountSession.ts
+  // fetchVerifiedSession -> the one session store); its 'error' / 'stale' answers are UNKNOWN, never signed out.
+  check('F6-7 /find reads the session through the designated check (503 = unknown), no direct res.ok guess', /fetchVerifiedSession\(\)/.test(src) && /check\.status === 'error' \|\| check\.status === 'stale'/.test(src) && !/fetch\('\/api\/auth\/session'\)/.test(src));
 }
 
 (async () => {

@@ -10,7 +10,8 @@
  *   C1  the v1 session API (createSessionToken / verifySessionToken /
  *       SESSION_COOKIE_NAME / SessionPayload) appears nowhere in production;
  *   C2  the legacy cookie name 'as_session' appears only in lib/authSessionToken.ts;
- *   C3  the v2 cookie names ('as_sid' / '__Host-as_sid') appear only in lib/authSessionToken.ts;
+ *   C3  the v2 cookie names ('as_sid' / '__Host-as_sid') appear only in lib/sessionCookieNames.ts (39309; re-exported
+ *       by lib/authSessionToken.ts so the edge can share them);
  *   C4  no production file outside lib/session.ts reads a cookie -- no
  *       `cookies().get(...)`, `req.cookies.get(...)`, `.getAll()`, no use of
  *       `activeSessionCookieName` / `readSessionCookieFromHeader` -- not even a
@@ -124,7 +125,8 @@ function scan(root: string): Scan {
     if (v1) violations.push(`C1 ${rel}: v1 session API "${v1[1]}"`);
     // C2 / C3
     if (!isToken && /['"`]as_session['"`]/.test(src)) violations.push(`C2 ${rel}: legacy cookie name literal`);
-    if (!isToken && /['"`](__Host-)?as_sid['"`]/.test(src)) violations.push(`C3 ${rel}: v2 cookie name literal`);
+    // 39309: the single source moved to lib/sessionCookieNames.ts (edge-safe); lib/authSessionToken.ts re-exports it.
+    if (!is('lib/sessionCookieNames.ts') && /['"`](__Host-)?as_sid['"`]/.test(src)) violations.push(`C3 ${rel}: v2 cookie name literal`);
     // C4 (I2-R1: no presence-check exception -- any cookie value read outside lib/session.ts)
     if (!isSession) {
       for (const m of src.matchAll(/\bcookies(\(\))?\s*\.\s*(get|getAll|has)\s*\(/g)) violations.push(`C4 ${rel}: reads a cookie (${m[0]}) outside lib/session.ts`);

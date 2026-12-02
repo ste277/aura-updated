@@ -31,8 +31,8 @@ for (const k of ['NEXT_PUBLIC_AURA_MY_PEOPLE', 'NEXT_PUBLIC_AURA_MY_GROUPS']) pr
 import { React, mount, flush, act, click } from './jsdomReactHarness';
 import { Device, addUser, check, finish, routes, locks, WEB } from './rel04AccountIsolationHarness';
 
-const A = 'synthetic-user-a';
-const B = 'synthetic-user-b';
+const A = '4f62136c-30f9-478c-8318-3dbaffeb50b6' /* synthetic-user-a */;
+const B = 'bd1e376c-c58e-421a-89b5-6874b55481ec' /* synthetic-user-b */;
 addUser(A, 'alicesynth@example.invalid');
 addUser(B, 'bobsynth@example.invalid');
 
@@ -52,7 +52,7 @@ const tags = new Map<string, string>();
 const tagOf = (token: string) => { if (!tags.has(token)) tags.set(token, `s${tags.size + 1}`); return tags.get(token)!; };
 const H = { 'x-aura-my-people': 'enabled', 'x-aura-my-groups': 'enabled' };
 const who = (req: any): { user: string | null; tag: string } => {
-  const token = req.cookies?.get?.('as_session')?.value ?? null;
+  const token = req.cookies?.get?.('as_sid')?.value ?? null;
   return { user: token ? dev.sessionUser(token) : null, tag: token ? tagOf(token) : 'none' };
 };
 const nm = (user: string | null) => (user === A ? 'Alice' : user === B ? 'Bob' : 'Nobody');

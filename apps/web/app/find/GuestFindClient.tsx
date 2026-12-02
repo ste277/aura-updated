@@ -9,7 +9,7 @@ import type { PlanningHorizon } from '../../../../packages/recommendation/src/da
 import { RESULT_LABEL_TEXT, saveUpcomingPlanFromCandidate } from '../../components/PlanWithAuraView';
 import { CITY_OPTIONS } from '../../lib/cities';
 import { trackEvent } from '../../lib/trackEvent';
-import { fetchVerifiedSession, subscribeAccount, getAccountEpoch, startForegroundReverification } from '../../lib/accountSession';
+import { fetchVerifiedSession, subscribeAccount, getAccountEpoch, getVerifiedAccount, startForegroundReverification } from '../../lib/accountSession';
 import { captureAccountBinding, installAccountBoundFetch, StaleAccountCompletionError, type AccountBinding } from '../../lib/accountBoundFetch';
 import { requestSignInCode, verifySignInCode } from '../../lib/signInCode';
 import { SignInCodeActions } from '../../components/SignInCodeActions';
@@ -241,10 +241,15 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
   useEffect(() => {
     let active = true;
     let seenEpoch = getAccountEpoch();
+    let seenAccount = getVerifiedAccount();
     const unsubscribe = subscribeAccount(() => {
       const epoch = getAccountEpoch();
-      if (epoch === seenEpoch) return;
+      const account = getVerifiedAccount();
+      if (epoch === seenEpoch) { seenAccount = account; return; }
+      const firstVerification = seenAccount === undefined; // 39309: the session store's FIRST answer (not an account change)
       seenEpoch = epoch;
+      seenAccount = account;
+      if (firstVerification) return;
       if (ownSignInRef.current) { ownSignInChangesRef.current++; return; }
       retireFlow();
       setPhase((p) => (p === 'SAVING' || p === 'SAVED' || p === 'SAVE_ERROR' || p === 'SIGNUP' ? 'ACTIVITY' : p));

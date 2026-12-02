@@ -6,6 +6,7 @@ import { colors, spacing, typography } from '../../components/theme';
 import { PageHeader, SurfaceCard, PrimaryButton, SecondaryButton, TextButton, StatusBadge, FieldLabel, FieldError, TextInput } from '../../components/ui';
 import { isCaptureActionable, presentCaptureStateLabel, buildCapturePlanHref, type CaptureItem } from '../../lib/capturesPresentation';
 import { useAndroidBackToHome } from '../../lib/useAndroidBackToHome';
+import { useSessionFetch } from '../../lib/sessionOperation';
 
 /**
  * Quick Capture V1 PR B -- the smallest useful surface: a one-line composer
@@ -27,6 +28,9 @@ export function CapturesClient({ authenticated }: { authenticated: boolean }) {
 }
 
 function CapturesView() {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [state, setState] = useState<LoadState>({ status: 'LOADING' });
   const [title, setTitle] = useState('');
   const [adding, setAdding] = useState(false);
@@ -39,7 +43,7 @@ function CapturesView() {
 
   const load = async () => {
     try {
-      const res = await fetch('/api/captures');
+      const res = await sessionFetch('/api/captures');
       if (!res.ok) throw new Error('failed');
       const items = await res.json();
       if (!Array.isArray(items)) throw new Error('failed');
@@ -71,7 +75,7 @@ function CapturesView() {
     setAdding(true);
     setAddError(null);
     try {
-      const res = await fetch('/api/captures', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: trimmed }) });
+      const res = await sessionFetch('/api/captures', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: trimmed }) });
       const created = await res.json().catch(() => null);
       if (!res.ok || !created?.id) {
         setAddError(res.status === 400 ? (created?.error ?? 'Please check what you wrote.') : "Couldn't save that. Your words are still here -- try again.");
@@ -120,8 +124,8 @@ function CapturesView() {
     }
   };
 
-  const handleDone = (id: string) => withRowPending(id, async () => (await fetch(`/api/captures/${id}/complete`, { method: 'POST' })).ok, "Couldn't mark that done. Try again.");
-  const handleRemove = (id: string) => withRowPending(id, async () => (await fetch(`/api/captures/${id}`, { method: 'DELETE' })).ok, "Couldn't remove that. If it's planned, cancel the plan first.");
+  const handleDone = (id: string) => withRowPending(id, async () => (await sessionFetch(`/api/captures/${id}/complete`, { method: 'POST' })).ok, "Couldn't mark that done. Try again.");
+  const handleRemove = (id: string) => withRowPending(id, async () => (await sessionFetch(`/api/captures/${id}`, { method: 'DELETE' })).ok, "Couldn't remove that. If it's planned, cancel the plan first.");
 
   const toggleSelected = (id: string) =>
     setSelectedIds((current) => {

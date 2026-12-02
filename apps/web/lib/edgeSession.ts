@@ -22,8 +22,9 @@
  * comparison is repeated against the authenticated, database-validated session in lib/session.ts before any
  * account-scoped data access (defence in depth).
  */
-export const EDGE_SECURE_SESSION_COOKIE = '__Host-as_sid';
-export const EDGE_INSECURE_SESSION_COOKIE = 'as_sid';
+import { INSECURE_SESSION_COOKIE_NAME, SECURE_SESSION_COOKIE_NAME } from './sessionCookieNames';
+export const EDGE_SECURE_SESSION_COOKIE = SECURE_SESSION_COOKIE_NAME;
+export const EDGE_INSECURE_SESSION_COOKIE = INSECURE_SESSION_COOKIE_NAME;
 const MIN_SECRET_LENGTH = 32;
 const KEY_SALT = 'aura.session';
 const KEY_INFO = 'aura-session-v2';
@@ -90,15 +91,24 @@ export async function readEdgeSession(token: string | undefined | null, now: num
   if (parts.length !== 2) return { status: 'invalid' };
   const [body, sig] = parts;
   if (!BASE64URL.test(body) || !BASE64URL.test(sig)) return { status: 'invalid' };
+  // A signature that is not decodable base64url is a malformed token (invalid), not an edge failure.
+  let sigBytes: Uint8Array<ArrayBuffer>;
+  try {
+    if (sig.length % 4 === 1) return { status: 'invalid' };
+    sigBytes = b64urlToBytes(sig);
+  } catch {
+    return { status: 'invalid' };
+  }
   let ok: boolean;
   try {
-    ok = await crypto.subtle.verify('HMAC', await hmacKey(s), b64urlToBytes(sig), new TextEncoder().encode(body));
+    ok = await crypto.subtle.verify('HMAC', await hmacKey(s), sigBytes, new TextEncoder().encode(body));
   } catch {
-    return { status: 'unverifiable' };
+    return { status: 'unverifiable' }; // the key or Web Crypto failed: fail closed
   }
   if (!ok) return { status: 'invalid' };
   let p: Record<string, unknown>;
   try {
+    if (body.length % 4 === 1) return { status: 'invalid' };
     const parsed: unknown = JSON.parse(new TextDecoder().decode(b64urlToBytes(body)));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { status: 'invalid' };
     p = parsed as Record<string, unknown>;

@@ -20,7 +20,7 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { WEB, addUser, check, routes, store } from './rel04AccountIsolationHarness';
+import { WEB, addUser, check, routes, store, mintSession, liveSessionUser } from './rel04AccountIsolationHarness';
 
 const ts = require(require.resolve('typescript', { paths: [WEB] }));
 const { NextRequest } = require(require.resolve('next/server', { paths: [path.join(WEB, 'app', 'api', 'habit-logs')] }));
@@ -28,8 +28,8 @@ const auth = require(path.join(WEB, 'lib', 'auth'));
 const middlewareMod = require(path.join(WEB, 'middleware'));
 const Module = require('module');
 
-const A = 'synthetic-user-a';
-const B = 'synthetic-user-b';
+const A = '4f62136c-30f9-478c-8318-3dbaffeb50b6' /* synthetic-user-a */;
+const B = 'bd1e376c-c58e-421a-89b5-6874b55481ec' /* synthetic-user-b */;
 addUser(A, 'alicesynth@example.invalid');
 addUser(B, 'bobsynth@example.invalid');
 const EMAIL: Record<string, string> = { 'alicesynth@example.invalid': A, 'bobsynth@example.invalid': B };
@@ -127,7 +127,7 @@ const server = http.createServer(async (req, res) => {
   else if (key === 'POST /api/auth/verify-code') {
     const uid = EMAIL[JSON.parse(body ?? '{}').email];
     out = uid
-      ? Response.json({ ok: true, userId: uid }, { status: 200, headers: { 'set-cookie': `as_session=${auth.createSessionToken(uid, store.users.get(uid)!.email)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, 'Cache-Control': 'no-store' } })
+      ? Response.json({ ok: true, userId: uid }, { status: 200, headers: { 'set-cookie': `as_sid=${mintSession(uid)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, 'Cache-Control': 'no-store' } })
       : Response.json({ error: 'That code is not valid.' }, { status: 401 });
   } else if (key === 'POST /api/auth/logout-r2') out = await r2Logout.POST(nreq);
   else if (routes[key]) out = await routes[key](nreq);
@@ -164,8 +164,8 @@ async function main() {
         await p.close();
       };
       const cookieUser = async () => {
-        const c = (await context.cookies(origin)).find((x: any) => x.name === 'as_session');
-        return c ? auth.verifySessionToken(c.value)?.userId ?? null : null;
+        const c = (await context.cookies(origin)).find((x: any) => x.name === 'as_sid');
+        return c ? liveSessionUser(c.value) : null;
       };
       return { context, open, signIn, cookieUser };
     };

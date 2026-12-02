@@ -74,8 +74,15 @@ check('capacitor.config.ts no longer names Railway for production', !/railway/i.
 // ---------- 4. logout route ----------
 const logout = read('app/api/auth/logout/route.ts');
 const verifyCode = read('app/api/auth/verify-code/route.ts');
-check('logout clears with maxAge 0 and path /', /maxAge: 0/.test(logout) && /path: '\/'/.test(logout));
-check('logout uses the issuing attributes (httpOnly, secure in production, sameSite lax)', /httpOnly: true/.test(logout) && /secure: process\.env\.NODE_ENV === 'production'/.test(logout) && /sameSite: 'lax'/.test(logout) && /httpOnly: true/.test(verifyCode) && /sameSite: 'lax'/.test(verifyCode));
+// 39309 (AUTH + Android convergence): logout clears through AUTH's helpers -- lib/session.ts clearSessionCookies over
+// lib/authSessionToken.ts sessionCookieClearList (the v2 cookie(s) and the legacy one); sign-in sets them through
+// sessionCookieOptions. The attributes are checked there.
+const sessionLib = read('lib/session.ts');
+const tokenLib = read('lib/authSessionToken.ts');
+const clearList = tokenLib.slice(tokenLib.indexOf('export function sessionCookieClearList'), tokenLib.indexOf('export function sessionCookieClearList') + 500);
+const issueOpts = tokenLib.slice(tokenLib.indexOf('export function sessionCookieOptions'), tokenLib.indexOf('export function sessionCookieOptions') + 500);
+check('logout clears with maxAge 0 and path /', /clearSessionCookies\(response\)/.test(logout) && /sessionCookieClearList\(sessionCookieSecure\(\)\)/.test(sessionLib) && /maxAge: 0/.test(clearList) && /path: '\/'/.test(clearList));
+check('logout uses the issuing attributes (httpOnly, secure in production, sameSite lax)', /httpOnly: true/.test(clearList) && /secure,/.test(clearList) && /sameSite: 'lax'/.test(clearList) && /httpOnly: true, secure, sameSite: 'lax', path: '\/'/.test(issueOpts) && /return process\.env\.NODE_ENV === 'production';/.test(sessionLib) && /setSessionCookie\(response, signIn\.session\)/.test(verifyCode));
 check('logout response is not cacheable', /Cache-Control', 'no-store'/.test(logout));
 const page = read('app/page.tsx');
 check('Home sign-out goes through performSignOut (no unconditional setUser(null))', /performSignOut\(/.test(page) && !/await fetch\('\/api\/auth\/logout'/.test(page));

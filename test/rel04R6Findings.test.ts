@@ -27,7 +27,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vm from 'vm';
 import { execFileSync } from 'child_process';
-import { Device, WEB, addUser, check, clearQueueDb, closeAllTabs, finish, idbFault, logsOf, openTab, payload, queueDump, resetStore, storage, store } from './rel04AccountIsolationHarness';
+import { Device, WEB, addUser, check, clearQueueDb, closeAllTabs, finish, idbFault, logsOf, openTab, payload, queueDump, resetStore, storage, store, mintSession } from './rel04AccountIsolationHarness';
 
 const R5 = 'a3a02b816e35733739f428e85cf0810c4f17f50a';
 const FIX = path.join(__dirname, 'fixtures', 'rel04-r5-head');
@@ -58,8 +58,8 @@ function compile(source: string, fakeFile: string, overrides: Record<string, unk
 }
 const loadR5Queue = () => compile(fx('offlineHabitQueue.ts.txt'), path.join(WEB, 'lib', 'offlineHabitQueue.r5.js'));
 
-const A = 'review-account-a';
-const B = 'review-account-b';
+const A = '7bc226eb-67a0-4b68-83bc-90c643b902ee' /* review-account-a */;
+const B = 'b270d7df-afd8-446f-8f92-d3b35485a3fd' /* review-account-b */;
 addUser(A, 'queue-review-a@example.invalid');
 addUser(B, 'queue-review-b@example.invalid');
 const item = (ownerUserId: string, crid: string, title: string) => ({ ...payload(title, crid), ownerUserId, tempId: 'temp' });
@@ -246,16 +246,16 @@ async function main() {
   const r5Missing = await r5route.GET(reqTo(null));
   const r5MissingBody = await r5Missing.text();
   cookieHolder = { get: () => ({ value: 'not-a-valid-token' }) };
-  const r5Invalid = await r5route.GET(reqTo('as_session=not-a-valid-token'));
+  const r5Invalid = await r5route.GET(reqTo('as_sid=not-a-valid-token'));
   console.log('B1 R5:', r5Missing.status, r5MissingBody.slice(0, 80), '|', r5Invalid.status);
   check('B1 R5 HEAD reproduces the assessment: missing and invalid sessions get an empty 200', r5Missing.status === 200 && r5Invalid.status === 200 && /"timezone":null/.test(r5MissingBody));
   const route = require(path.join(WEB, 'app', 'api', 'plan-day', 'bootstrap', 'route'));
   const callsBefore = store.dbCalls.length;
   const m = await route.GET(reqTo(null));
-  const i = await route.GET(reqTo('as_session=not-a-valid-token'));
+  const i = await route.GET(reqTo('as_sid=not-a-valid-token'));
   const callsAfterUnauth = store.dbCalls.length;
-  const ghostToken = auth.createSessionToken('no-such-user', 'ghost@example.invalid');
-  const g = await route.GET(reqTo(`as_session=${ghostToken}`));
+  const ghostToken = mintSession('00000000-0000-4000-8000-00000000dead'); // a live session for a user that does not exist
+  const g = await route.GET(reqTo(`as_sid=${ghostToken}`));
   const mb = await m.json();
   check('B1 CORRECTED (real route): missing session -> 401 {"error":"Not authenticated."}, invalid -> 401, a session whose user no longer exists -> 401', m.status === 401 && mb.error === 'Not authenticated.' && i.status === 401 && g.status === 401 && m.headers.get('cache-control') === 'no-store');
   check('B1 the missing/invalid-session paths are refused before any data loader runs', callsAfterUnauth === callsBefore);

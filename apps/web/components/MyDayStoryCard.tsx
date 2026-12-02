@@ -17,6 +17,7 @@ import { trackEvent } from '../lib/trackEvent';
 import { colors, spacing, radius, typography } from './theme';
 import { PrimaryButton, SecondaryButton, TextButton, ActivityChip, StatusBadge, type StatusTone } from './ui';
 import { captureAccountBinding, type AccountBinding } from '../lib/accountBoundFetch';
+import { useSessionFetch } from '../lib/sessionOperation';
 
 /**
  * My Day V1 -- the Daily Story narrative card + inline intention-discovery
@@ -103,6 +104,9 @@ export function MyDayStoryCard({
    * an activity preselected) -- never creates a Plan itself. */
   onPlanTomorrow?: (activityTitle?: string) => void;
 }) {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [phase, setPhase] = useState<Phase>('STORY');
   const [broadChoice, setBroadChoice] = useState<DailyIntentionBroadChoice | null>(null);
   const [groupId, setGroupId] = useState<DailyIntentionGroupId | null>(null);
@@ -195,7 +199,7 @@ export function MyDayStoryCard({
     if (people === null) {
       setPeopleLoading(true);
       try {
-        const res = await fetch('/api/people');
+        const res = await sessionFetch('/api/people');
         const data = await res.json().catch(() => []);
         setPeople(res.ok && Array.isArray(data) ? data : []);
       } catch {
@@ -245,7 +249,7 @@ export function MyDayStoryCard({
 
     try {
       if (selectedPerson) {
-        const res = await fetch('/api/timing-search/shared', {
+        const res = await sessionFetch('/api/timing-search/shared', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ activityId: activity.activityId, durationMinutes, horizon: 'TODAY', savedPersonId: selectedPerson.id }),
@@ -257,7 +261,7 @@ export function MyDayStoryCard({
         }
         setCandidate({ kind: 'SHARED', shared: data.candidates[0] });
       } else {
-        const res = await fetch('/api/timing-search', {
+        const res = await sessionFetch('/api/timing-search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'FIND', activityId: activity.activityId, durationMinutes, horizon: 'TODAY', limit: 3 }),
@@ -346,7 +350,7 @@ export function MyDayStoryCard({
     if (!candidate?.shared || !selectedActivity || !selectedPerson) return;
     setPhase('CREATING');
     try {
-      const res = await fetch('/api/aura-moments', {
+      const res = await sessionFetch('/api/aura-moments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

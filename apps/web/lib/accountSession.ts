@@ -103,7 +103,7 @@ function abortAll() {
 
 /** Forget the verified session (it must be re-verified): ends the current generation. Cross-tab news only. */
 export function invalidateAccount() {
-  abortAll();
+  abortAll(); // includes in-flight session reads: none of them can be applied any more
   sessionStore.invalidate();
 }
 
@@ -273,30 +273,61 @@ export async function boundedExchange<T>(fetchImpl: typeof fetch, input: string,
 
 /**
  * GET /api/auth/session through the designated check (I1): bound to a store verification ticket, so an answer that
- * arrives after a sign-out started or ended, a generation change, or a newer applied check is 'stale' and never
- * applied. With `duringOwnTransition` (this tab's sign-out / sign-in decides its own outcome) the answer is only
- * returned -- the transition's `end(...)` applies it. Bounded.
+ * arrives after a sign-out started or ended, a generation change, or a newer applied check is never applied. A caller
+ * whose own answer went stale is not left without one: it follows the NEWEST check's answer, or re-checks, at most
+ * three times; 'stale' only when it still can't get a current answer (e.g. a transition is running). Each read is
+ * bounded and is ABORTED when a transition starts or the session is invalidated (it can never be applied after).
+ * With `duringOwnTransition` (this tab's sign-out / sign-in decides its own outcome) the answer is only returned --
+ * the transition's `end(...)` applies it.
  */
+let checkSeq = 0;
+let latestCheck: { seq: number; promise: Promise<SessionCheck> } | null = null;
+
+function oneCheck(fetchImpl: typeof fetch, duringOwnTransition: boolean): { seq: number; promise: Promise<SessionCheck> } {
+  const seq = ++checkSeq;
+  const promise = (async (): Promise<SessionCheck> => {
+    const ticket = duringOwnTransition ? null : sessionStore.beginVerification();
+    if (!duringOwnTransition && !ticket) return { status: 'stale' };
+    const controller = new AbortController();
+    controllers.add(controller);
+    let answer: SessionAnswer | null = null;
+    try {
+      const r = await boundedExchange(fetchImpl, '/api/auth/session', { cache: 'no-store', credentials: 'same-origin', redirect: 'error' }, SESSION_CHECK_TIMEOUT_MS, readSessionAnswer, controller.signal);
+      answer = r === DEADLINE ? null : r;
+    } catch {
+      answer = null;
+    } finally {
+      controllers.delete(controller);
+    }
+    if (controller.signal.aborted) return { status: 'stale' };
+    if (ticket && !sessionStore.isVerificationCurrent(ticket)) return { status: 'stale' };
+    if (!answer) return { status: 'error' };
+    if (answer.kind === 'user') {
+      if (ticket && !sessionStore.completeVerification(ticket, 'signed_in', { account: answer.id, ref: answer.ref })) return { status: 'stale' };
+      const user = (answer.payload as { user: { id: string } & Record<string, unknown> }).user;
+      return { status: 'current', user, payload: answer.payload };
+    }
+    if (ticket && !sessionStore.completeVerification(ticket, 'signed_out')) return { status: 'stale' };
+    return { status: 'signed-out', payload: answer.payload };
+  })();
+  const mine = { seq, promise };
+  if (!duringOwnTransition) latestCheck = mine;
+  return mine;
+}
+
 export async function fetchVerifiedSession(fetchImpl: typeof fetch = (i, n) => fetch(i, n), { duringOwnTransition = false } = {}): Promise<SessionCheck> {
-  if (!duringOwnTransition && isTransitionActive()) return { status: 'stale' };
-  const ticket = duringOwnTransition ? null : sessionStore.beginVerification();
-  if (!duringOwnTransition && !ticket) return { status: 'stale' };
-  let answer: SessionAnswer | null = null;
-  try {
-    const r = await boundedExchange(fetchImpl, '/api/auth/session', { cache: 'no-store', credentials: 'same-origin', redirect: 'error' }, SESSION_CHECK_TIMEOUT_MS, readSessionAnswer);
-    answer = r === DEADLINE ? null : r;
-  } catch {
-    answer = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!duringOwnTransition && isTransitionActive()) return { status: 'stale' };
+    const mine = oneCheck(fetchImpl, duringOwnTransition);
+    const r = await mine.promise;
+    if (r.status !== 'stale' || duringOwnTransition) return r;
+    // Superseded: follow a newer check if one was started after this one.
+    if (latestCheck && latestCheck.seq > mine.seq) {
+      const newer = await latestCheck.promise;
+      if (newer.status !== 'stale') return newer;
+    }
   }
-  if (ticket && !sessionStore.isVerificationCurrent(ticket)) return { status: 'stale' };
-  if (!answer) return { status: 'error' };
-  if (answer.kind === 'user') {
-    if (ticket && !sessionStore.completeVerification(ticket, 'signed_in', { account: answer.id, ref: answer.ref })) return { status: 'stale' };
-    const user = (answer.payload as { user: { id: string } & Record<string, unknown> }).user;
-    return { status: 'current', user, payload: answer.payload };
-  }
-  if (ticket && !sessionStore.completeVerification(ticket, 'signed_out')) return { status: 'stale' };
-  return { status: 'signed-out', payload: answer.payload };
+  return { status: 'stale' };
 }
 
 let ensureInFlight: Promise<VerifiedAccount> | null = null;
@@ -515,6 +546,8 @@ export function __resetAccountSessionForTests(newTabId?: string) {
   controllers.clear();
   storageListenerInstalled = false;
   ensureInFlight = null;
+  latestCheck = null;
+  checkSeq = 0;
   upgradeRequired = false;
   if (foreignWake) { clearTimeout(foreignWake); foreignWake = null; }
   if (newTabId) tabId = newTabId;

@@ -10,10 +10,10 @@
 import { React, mount, flush, act } from './jsdomReactHarness';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Device, WEB, addUser, check, finish, store } from './rel04AccountIsolationHarness';
+import { Device, WEB, addUser, check, finish, store, mintSession } from './rel04AccountIsolationHarness';
 
-const A = 'synthetic-user-a';
-const B = 'synthetic-user-b';
+const A = '4f62136c-30f9-478c-8318-3dbaffeb50b6' /* synthetic-user-a */;
+const B = 'bd1e376c-c58e-421a-89b5-6874b55481ec' /* synthetic-user-b */;
 addUser(A, 'alicesynth@example.invalid');
 addUser(B, 'bobsynth@example.invalid');
 
@@ -74,7 +74,7 @@ async function main() {
   // ---------------------------------------------------------------- B2 middleware policy
   const req = (method: string, url: string, cookieUser: string | null, headers: Record<string, string> = {}) => {
     const h = new Headers(headers);
-    if (cookieUser) h.set('cookie', `as_session=${auth.createSessionToken(cookieUser, store.users.get(cookieUser)!.email)}`);
+    if (cookieUser) h.set('cookie', `as_sid=${mintSession(cookieUser)}`);
     return new NextRequest(`http://localhost${url}`, { method, headers: h });
   };
   const passes = (r: Response) => r.headers.get('x-middleware-next') === '1';

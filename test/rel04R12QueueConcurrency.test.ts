@@ -48,8 +48,8 @@ function compile(source: string, fakeFile: string, overrides: Record<string, unk
 const lib = (n: string) => path.join(WEB, 'lib', n);
 let seq = 0;
 
-const A = 'r12-account-a';
-const B = 'r12-account-b';
+const A = 'e704dd68-261e-4e4f-876c-48329c49061e' /* r12-account-a */;
+const B = 'bedb258b-8f49-4d70-8142-bd42ebf29f6c' /* r12-account-b */;
 addUser(A, 'r12-a@example.invalid');
 addUser(B, 'r12-b@example.invalid');
 const route = '/api/habit-logs';

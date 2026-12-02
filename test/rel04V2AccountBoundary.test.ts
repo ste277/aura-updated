@@ -114,6 +114,8 @@ async function main() {
     ['bad signature', tA.slice(0, -2) + (tA.endsWith('AA') ? 'BB' : 'AA')],
     ['signed by another secret', (() => { const body = tA.split('.')[0]; return `${body}.${require('crypto').createHmac('sha256', 'z'.repeat(40)).update(body).digest('base64url')}`; })()],
     ['malformed', 'not-a-token'],
+    ['undecodable signature (bad base64url length)', 'forged.signature'],
+    ['undecodable body', 'a.' + tA.split('.')[1]],
     ['wrong typ', forge({ typ: 'aura.other', v: 2, sid: 'a'.repeat(43), uid: B, iat: now - 1000, exp: now + 3600_000 })],
     ['v1 shape in v2 cookie', forge({ userId: B, exp: now + 3600_000 })],
     ['future iat', forge({ typ: 'aura.session', v: 2, sid: 'a'.repeat(43), uid: B, iat: now + 3600_000, exp: now + 7200_000 })],

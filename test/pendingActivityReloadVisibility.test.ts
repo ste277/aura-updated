@@ -342,7 +342,7 @@ check('loadUserDataAndLogs calls mergeConfirmedLogEntries (no re-implemented inl
 check('the confirmed fetch propagates clientRequestId from the server row onto each entry', /clientRequestId: l\.clientRequestId \?\? undefined,/.test(pageSource));
 check('the reload-reconstruction effect calls selectQueueItemsToReconstruct (no re-implemented inline selection logic)', /const reconstructed = selectQueueItemsToReconstruct\(queued, prev\)\.map\(toPendingLoggedEntry\);/.test(pageSource));
 check('an empty queue is a no-op in the reconstruction (no unnecessary setLogEntries call)', /if \(queued && queued\.length > 0\) \{/.test(pageSource));
-check('AURA-ANDROID-REL-04: reconstruction reads only the verified account\'s queue (R4: awaited IndexedDB read, dropped if the account changed meanwhile; R8: view read with the paused count)', /const view = await readOfflineQueueView\(check\.user\.id\);\s*if \(accountIdRef\.current !== check\.user\.id\) return;\s*const queued = view \? view\.items : null;\s*setQueueUnavailable\(queued === null\);/.test(pageSource));
+check('AURA-ANDROID-REL-04: reconstruction reads only the verified account\'s queue (R4: awaited IndexedDB read, dropped if the account changed meanwhile; R8: view read with the paused count)', /const view = await readOfflineQueueView\((?:check\.user\.id|identity\.account)\);\s*(?:if \(!current\(\)\) return;\s*)?if \(accountIdRef\.current !== (?:check\.user\.id|identity\.account)\) return;\s*const queued = view \? view\.items : null;\s*setQueueUnavailable\(queued === null\);/.test(pageSource));
 
 check('handleLogActivity resolves to the shared ActivityLogResult (R15 adds \'unresolved\')', /\): Promise<ActivityLogResult> => \{/.test(pageSource));
 check(

@@ -53,7 +53,7 @@ function patched(source: string, edits: Array<[string, string]>): string {
 }
 const lib = (n: string) => path.join(WEB, 'lib', n);
 let seq = 0;
-const A = 'r18-account-a', B = 'r18-account-b';
+const A = '9f856651-6a20-4232-833c-027b079c57ac' /* r18-account-a */, B = '1c13a066-fc89-40cc-8f4c-1ce0204d21dd' /* r18-account-b */;
 addUser(A, 'r18a@example.invalid'); addUser(B, 'r18b@example.invalid');
 const route = '/api/habit-logs';
 const body = (id: string, title = 'Alpha') => payload(title, id);

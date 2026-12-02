@@ -66,8 +66,8 @@ const lib = (n: string) => path.join(WEB, 'lib', n);
 let seq = 0;
 const producer = (dir: string) => compile(fx(dir, 'offlineHabitQueue.ts.txt'), lib(`offlineHabitQueue.${dir}.${seq++}.js`));
 
-const A = 'r8-account-a';
-const B = 'r8-account-b';
+const A = '2589b36b-9e8b-4bb2-8ea4-a734bb8a1163' /* r8-account-a */;
+const B = '13aef099-e2f6-449c-87f9-5f8948d9823b' /* r8-account-b */;
 addUser(A, 'r8-a@example.invalid');
 addUser(B, 'r8-b@example.invalid');
 const item = (ownerUserId: string, crid: string, title = 'same-payload') => ({ ...payload(title, crid), ownerUserId, tempId: 'temp' });
@@ -265,7 +265,7 @@ async function main() {
   }
   check('D CORRECTED: the quarantined entry is NEVER presented as a pending entry; the presentation read reports it as paused (Home: "Sync paused")', cc.shownAsPending === 0 && cc.viewPaused === 1 && cc.replayed === 0 && cc.bRows === 0);
   const page = fs.readFileSync(path.join(WEB, 'app', 'page.tsx'), 'utf8');
-  check('D CORRECTED: Home reads the paused count with the pending items and shows "Sync paused — legacy activity could not be safely reconciled." with that count (data-queue-state="paused")', /const view = await readOfflineQueueView\(check\.user\.id\);/.test(page) && /setPausedCount\(view \? view\.paused : 0\);/.test(page) && /\{pausedCount > 0 && \(/.test(page) && /data-queue-state="paused"/.test(page) && /Sync paused — legacy activity could not be safely reconciled\./.test(page));
+  check('D CORRECTED: Home reads the paused count with the pending items and shows "Sync paused — legacy activity could not be safely reconciled." with that count (data-queue-state="paused")', /const view = await readOfflineQueueView\((?:check\.user\.id|identity\.account)\);/.test(page) && /setPausedCount\(view \? view\.paused : 0\);/.test(page) && /\{pausedCount > 0 && \(/.test(page) && /data-queue-state="paused"/.test(page) && /Sync paused — legacy activity could not be safely reconciled\./.test(page));
   check('D CORRECTED: sign-out asks about it as paused legacy activity, discards it, and reports the removal', /paused legacy activity that won't sync automatically/.test(cc.asked) && cc.removed === 1 && /1 unsynced activity log was removed/.test(cc.message) && lsKeys(`aura_q4:${B}:`).length === 0);
 
   // ================================================================ L the current lifecycle matrix

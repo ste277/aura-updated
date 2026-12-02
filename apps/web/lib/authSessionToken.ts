@@ -175,10 +175,9 @@ export function verifySessionTokenV2(key: SessionKey, token: unknown, now: numbe
 
 // --- Cookies -----------------------------------------------------------------
 
-/** Used whenever the cookie is Secure (every Vercel deployment). `__Host-` makes the browser require Secure, Path=/ and no Domain. */
-export const SECURE_SESSION_COOKIE_NAME = '__Host-as_sid';
-/** Local http development only (including the Android emulator over cleartext). */
-export const INSECURE_SESSION_COOKIE_NAME = 'as_sid';
+// 39309: the names live in lib/sessionCookieNames.ts (edge-safe, single source); re-exported unchanged.
+import { SECURE_SESSION_COOKIE_NAME, INSECURE_SESSION_COOKIE_NAME } from './sessionCookieNames';
+export { SECURE_SESSION_COOKIE_NAME, INSECURE_SESSION_COOKIE_NAME };
 /** The v1 cookie (lib/auth.ts SESSION_COOKIE_NAME). Only ever cleared from here, never read. */
 export const LEGACY_SESSION_COOKIE_NAME = 'as_session';
 
