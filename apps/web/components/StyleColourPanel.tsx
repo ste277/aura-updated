@@ -72,7 +72,7 @@ export function StyleColourPanel({ birthDate, today, userId }: { birthDate: Greg
         )}
         {userId && homeLineHidden && (
           <p style={{ ...typography.caption, marginTop: 10 }}>
-            The daily colour line on Home is hidden.{' '}
+            The daily colour line on Home is hidden on this device (this setting isn’t synced to your other devices).{' '}
             <button
               type="button"
               onClick={() => {

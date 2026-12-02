@@ -456,6 +456,10 @@ function addDays(d: GregorianDate, n: number): GregorianDate {
   return { year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() };
 }
 
+/** Gemstone question while the style content gate is closed (no Explore education to point to). */
+export const GEMSTONE_GATE_CLOSED_MESSAGE =
+  'Aura doesn’t recommend gemstones. In jyotiṣa practice a stone is chosen only from a full birth chart by a practitioner.';
+
 /** Resolves the single civil date a style question is about; undefined for ranges or no date. */
 export function resolveStyleTargetDate(parsed: ParsedAskAuraRequest, today: GregorianDate): GregorianDate | undefined {
   const day = parsed.styleDay;
@@ -470,6 +474,8 @@ export function resolveStyleTargetDate(parsed: ParsedAskAuraRequest, today: Greg
     }
   }
   if (day.kind === 'WEEKDAY') {
+    // styleDay can arrive from an echoed client context: accept only 0-6.
+    if (!Number.isInteger(day.weekday) || day.weekday < 0 || day.weekday > 6) return undefined;
     const todayWd = new Date(Date.UTC(today.year, today.month - 1, today.day)).getUTCDay();
     return addDays(today, (day.weekday - todayWd + 7) % 7);
   }
@@ -521,7 +527,9 @@ function handleStyleGuidance(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestr
 function handleNonTimingQuestion(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestratorDeps): AskAuraResponse {
   if (parsed.intent === 'STYLE_QUESTION' && isStyleGuidanceAvailable()) return handleStyleGuidance(parsed, deps);
   const message =
-    parsed.intent === 'STYLE_QUESTION'
+    parsed.intent === 'STYLE_QUESTION' && parsed.nonTimingTopic === 'GEMSTONE'
+      ? GEMSTONE_GATE_CLOSED_MESSAGE
+      : parsed.intent === 'STYLE_QUESTION'
       ? NON_TIMING_MESSAGES.STYLE_QUESTION
       : parsed.nonTimingTopic === 'LUCKY'
         ? NON_TIMING_MESSAGES.OUT_OF_SCOPE_LUCKY

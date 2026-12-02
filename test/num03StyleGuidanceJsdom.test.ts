@@ -96,6 +96,7 @@ async function run() {
     const m = await mount(React.createElement(StyleDailyLine, { userId: 'u1', localDate: '2026-12-07' }));
     check('B1. Monday line shown with Tradition tag', /Monday is Somavara, named for the Moon; the Phaladeepika gives the Moon a white garment\./.test(text(m.container)) && /Tradition/.test(text(m.container)));
     check('B2. line is text only: no link, image or icon; two small controls', m.container.querySelectorAll('a, img, svg').length === 0 && m.container.querySelectorAll('button').length === 2);
+    check('B2b. persistent hide discloses it applies to this device only', /Don’t show on this device/.test(text(m.container)));
     await click(m.container.querySelector('button[aria-label="Hide this line for today"]')!);
     check('B3. dismiss for today hides immediately and stores only the date', m.container.innerHTML === '' && localStorage.getItem('aura_style_line_dismissed_date_u1') === '2026-12-07');
     await m.unmount();
@@ -118,6 +119,7 @@ async function run() {
     const panel = await mount(React.createElement(StyleColourPanel, { birthDate: { year: 1988, month: 5, day: 24 }, today: { year: 2026, month: 12, day: 12 }, userId: 'u1' }));
     const restore = Array.from(panel.container.querySelectorAll('button')).find((b) => /Show it again on Home/.test(b.textContent ?? ''));
     check('B9. Explore offers "Show it again on Home" while hidden', !!restore);
+    check('B9b. Explore discloses the hide is per device and not synced', /hidden on this device/.test(text(panel.container)) && /isn’t synced/.test(text(panel.container)));
     await click(restore!);
     check('B10. restore clears the persistent hide', localStorage.getItem('aura_style_line_hidden_u1') === null && !/Show it again on Home/.test(text(panel.container)));
     await panel.unmount();

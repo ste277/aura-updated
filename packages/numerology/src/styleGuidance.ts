@@ -161,7 +161,7 @@ export interface StyleGuidance {
   basedOn: string;
   notUsed: string;
   civilMidnightNote: string | null;
-  practical: { heading: string; notes: string[]; sourceIds: string[]; closingLine: string; preferenceLine: string | null } | { absent: string } | null;
+  practical: { heading: string; notes: string[]; sourceIds: string[]; closingLine: string; preferenceLine: string | null } | { absent: string; preferenceLine: string | null } | null;
   occasionNote: string | null;
 }
 
@@ -253,21 +253,24 @@ export function buildStyleGuidance(input: StyleGuidanceInput): StyleGuidance {
     }
   }
 
-  const occasion = input.occasion;
+  // Only known occasions are used: values can arrive from an echoed client
+  // context, so anything else (e.g. "constructor") is ignored (verification 53010 minor 1).
+  const occasion = input.occasion && Object.prototype.hasOwnProperty.call(OCCASION_LABELS, input.occasion) ? input.occasion : undefined;
   if (occasion && occasion !== 'EVERYDAY') used.push(`"${OCCASION_LABELS[occasion]}"`);
 
   let practical: StyleGuidance['practical'] = null;
   if (occasion) {
     const entry = PRACTICAL_NOTES[occasion];
+    const preferenceLine = input.statedPreference ? NO_PREFERENCE_OVERRIDE_LINE : null;
     practical = entry
       ? {
           heading: PRACTICAL_HEADING,
           notes: entry.notes,
           sourceIds: entry.sourceIds,
           closingLine: PRACTICAL_CLOSING_LINE,
-          preferenceLine: input.statedPreference ? NO_PREFERENCE_OVERRIDE_LINE : null,
+          preferenceLine,
         }
-      : { absent: 'No practical notes are needed for an ordinary day. Wear what is comfortable and right for your plans.' };
+      : { absent: 'No practical notes are needed for an ordinary day. Wear what is comfortable and right for your plans.', preferenceLine };
   }
 
   return {

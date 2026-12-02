@@ -28,31 +28,34 @@ export function StyleDailyLine({ userId, localDate }: { userId?: string; localDa
   }
   if (!line || isStyleLineHidden(userId) || isStyleLineDismissedFor(userId, localDate)) return null;
   return (
-    <div data-style-row={line.id} data-source-ids={line.sourceIds.join(' ')} style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${theme.colors.borderSubtle}`, display: 'flex', gap: 8, alignItems: 'flex-start', fontFamily: 'sans-serif' }}>
-      <p style={{ ...typography.caption, margin: 0, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }} title={CIVIL_MIDNIGHT_NOTE}>
+    <div data-style-row={line.id} data-source-ids={line.sourceIds.join(' ')} style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${theme.colors.borderSubtle}`, display: 'flex', flexDirection: 'column', gap: 6, fontFamily: 'sans-serif' }}>
+      <p style={{ ...typography.caption, margin: 0, minWidth: 0, overflowWrap: 'anywhere' }} title={CIVIL_MIDNIGHT_NOTE}>
         {line.text} · <span style={{ color: theme.colors.traditional, fontWeight: 800 }}>Tradition</span>
       </p>
-      <button
-        type="button"
-        aria-label="Hide this line for today"
-        onClick={() => {
-          dismissStyleLineFor(userId, localDate);
-          setClosed(true);
-        }}
-        style={iconButtonStyle}
-      >
-        ×
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setStyleLineHidden(userId, true);
-          setClosed(true);
-        }}
-        style={{ ...theme.linkButtonStyle, fontSize: 11, padding: 0, minHeight: 0, whiteSpace: 'nowrap' }}
-      >
-        Don’t show
-      </button>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          aria-label="Hide this line for today"
+          onClick={() => {
+            dismissStyleLineFor(userId, localDate);
+            setClosed(true);
+          }}
+          style={iconButtonStyle}
+        >
+          ×
+        </button>
+        {/* Approved limitation, disclosed: the persistent hide is stored on this device only. */}
+        <button
+          type="button"
+          onClick={() => {
+            setStyleLineHidden(userId, true);
+            setClosed(true);
+          }}
+          style={{ ...theme.linkButtonStyle, fontSize: 11, padding: 0, minHeight: 32 }}
+        >
+          Don’t show on this device
+        </button>
+      </div>
     </div>
   );
 }

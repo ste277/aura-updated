@@ -26,7 +26,7 @@ import {
 } from '../packages/numerology/src';
 import { VARA_NAMES, getVara } from '../packages/vedic/src/panchangElements';
 import { parseAskAuraRequest, detectStyleDay, detectStyleOccasion, detectStatedPreference } from '../packages/recommendation/src/askAuraIntent';
-import { orchestrateAskAura, resolveStyleTargetDate, AskAuraOrchestratorDeps } from '../apps/web/lib/askAuraOrchestrator';
+import { orchestrateAskAura, resolveStyleTargetDate, AskAuraOrchestratorDeps, GEMSTONE_GATE_CLOSED_MESSAGE } from '../apps/web/lib/askAuraOrchestrator';
 import { User } from '../apps/web/lib/db';
 
 let allPassed = true;
@@ -220,6 +220,33 @@ async function main() {
   {
     const r = await orchestrateAskAura(parse('Which gemstone should I wear?'), deps(baseUser));
     check('gemstone question: education reply, no card, no personal row', r.message === GEMSTONE_QUESTION_REPLY && !r.cards);
+  }
+
+  // ------------------------------------------------------------
+  console.log('\n== Verification 53010 follow-ups ==');
+  {
+    // Minor 1: tampered echoed context values are ignored, never rendered.
+    const g = buildStyleGuidance({ today: TODAY, occasion: 'constructor' as never });
+    const g2 = buildStyleGuidance({ today: TODAY, occasion: 'BOGUS' as never });
+    check('unknown occasion values ("constructor", "BOGUS") are ignored', g.practical === null && g.occasionNote === null && g2.practical === null && !/undefined|function|native code/.test(JSON.stringify([g, g2])));
+    const p = parse('What should I wear on Thursday?');
+    check('out-of-range weekday hint is ignored', resolveStyleTargetDate({ ...p, styleDay: { kind: 'WEEKDAY', weekday: 9 } }, TODAY) === undefined && resolveStyleTargetDate({ ...p, styleDay: { kind: 'WEEKDAY', weekday: 1.5 } }, TODAY) === undefined);
+    const r = await orchestrateAskAura({ ...p, styleOccasion: 'constructor' as never, styleDay: { kind: 'WEEKDAY', weekday: -3 } }, deps(baseUser));
+    check('tampered follow-up context still returns a clean STYLE_GUIDANCE card', r.cards?.[0]?.type === 'STYLE_GUIDANCE' && !/undefined|function|native code/.test(JSON.stringify(r)));
+  }
+  {
+    // Minor 2: a stated preference is acknowledged on an ordinary day too.
+    const g = buildStyleGuidance({ today: TODAY, occasion: 'EVERYDAY', statedPreference: true });
+    check('ordinary day + stated preference: acknowledged', 'absent' in (g.practical ?? {}) && /don’t replace it/.test((g.practical as { preferenceLine: string | null }).preferenceLine ?? ''));
+  }
+  {
+    // Minor 3: gemstone question while the gate is closed gets gemstone wording, not clothing wording.
+    const env = process.env as Record<string, string | undefined>;
+    const prev = env.NODE_ENV;
+    env.NODE_ENV = 'production';
+    const r = await orchestrateAskAura(parse('What is my birthstone?'), deps(baseUser));
+    env.NODE_ENV = prev;
+    check('gate closed: gemstone question gets gemstone wording (no clothing copy, no style card)', r.message === GEMSTONE_GATE_CLOSED_MESSAGE && !/clothing|what to wear/i.test(r.message) && !(r.cards ?? []).some((c) => c.type === 'STYLE_GUIDANCE'));
   }
 
   console.log(`\n${count} checks`);

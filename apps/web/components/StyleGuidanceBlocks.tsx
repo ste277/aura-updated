@@ -38,7 +38,10 @@ export function StyleGuidanceBlocks({ guidance, compact = false }: { guidance: S
       {guidance.practical && (
         <section aria-label="Practical dress notes" style={blockStyle}>
           {'absent' in guidance.practical ? (
-            <p style={typography.body}>{guidance.practical.absent}</p>
+            <>
+              <p style={typography.body}>{guidance.practical.absent}</p>
+              {guidance.practical.preferenceLine && <p style={{ ...typography.meta, marginTop: 4 }}>{guidance.practical.preferenceLine}</p>}
+            </>
           ) : (
             <>
               <p style={headingStyle}>{guidance.practical.heading}</p>
