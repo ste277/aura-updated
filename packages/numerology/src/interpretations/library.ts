@@ -18,6 +18,7 @@ import {
   type PublicationClearance,
   type ReadingMethodId,
   type SourceVerification,
+  type SourcePublicationDecision,
 } from './types';
 
 export const LIBRARY_SCHEMA_VERSION = 'NUM_CONTENT_V0.2' as const;
@@ -42,7 +43,7 @@ export interface LibraryEntry {
   openTasks?: string[];
   planetaryAssociation?: { system?: string; displayLabel?: string | null; userVisible?: boolean } | null;
   sourceRefs?: { sourceId: string }[];
-  authorizedEditionVerification?: { status?: string; publicationClearance?: string } | null;
+  authorizedEditionVerification?: { status?: string; publicationClearance?: string; publicationDecisions?: unknown } | null;
 }
 
 /** Library tradition label and numberType for each reading method (R9). */
@@ -115,6 +116,12 @@ export function fromLibraryEntry(e: LibraryEntry, contentRevision: string): Inte
       licensingApproval: approval(e.licensingApproval),
       sourceVerification: sourceVerificationOf(e),
       publicationClearance: publicationClearanceOf(e),
+      // Passed through untouched for the strict per-source check in gates.ts (53022); never synthesised.
+      sourcePublicationDecisions: (Array.isArray(e.authorizedEditionVerification?.publicationDecisions)
+        ? (e.authorizedEditionVerification!.publicationDecisions as unknown[]).map((d) => (d && typeof d === 'object' ? { ...(d as object) } : d))
+        : e.authorizedEditionVerification?.publicationDecisions === undefined
+          ? []
+          : (e.authorizedEditionVerification.publicationDecisions as never)) as SourcePublicationDecision[],
     },
   };
 }

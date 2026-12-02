@@ -7,10 +7,45 @@ The personal reading under Explore → Numerology shows two kinds of text. They 
 This is what a number traditionally means: the summary, themes, strengths, reflections and Indian planet label. It comes only from this package's interpretation catalog. An entry is shown only when it passes **all five publication checks** in `gates.ts`:
 
 1. **Review status** is `APPROVED`.
-2. **Editorial approval** is a strict record for this exact entry: `{by, date, decision: 'APPROVED', entryId}`, with a real calendar date and no other keys.
-3. **Licensing approval** uses the same strict record.
+2. **Editorial approval** is a strict record for this exact entry (see "Approval records" below).
+3. **Licensing approval** is a strict record of the same shape.
 4. **Source verification** is required when the entry cites a source that needs it (today NUM-SR-06, Johari 1990). It is derived from the cited sources, never from the entry's own flags.
-5. **Publication clearance** is required on the same basis.
+5. **Publication clearance** is required on the same basis, together with a **source-specific publication decision** for each such source.
+
+### Approval records (53022, owner-led governance, Palmistry precedent)
+
+Each approval is exactly `{by, date, decision: 'APPROVED', entryId, role, basis}`. The role and basis lists are closed:
+
+| Record | Allowed roles | Basis allowed for that role | Approver |
+|---|---|---|---|
+| `editorialApproval` | `PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW` | `NUM_C3_D1_OWNER_EDITORIAL_APPROVAL` | `Product Owner` |
+| | `INDEPENDENT_SCHOLARLY_REVIEW` | `INDEPENDENT_SCHOLARLY_REVIEW_REPORT` | anyone except `Product Owner` |
+| `licensingApproval` | `PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE` | `NUM_C3_D2_OWNER_LICENSING_RISK_ACCEPTANCE` | `Product Owner` |
+| | `PROFESSIONAL_LEGAL_CLEARANCE` | `PROFESSIONAL_LEGAL_OPINION` | anyone except `Product Owner` |
+| `sourcePublicationDecisions[]` (one per clearance-required source; adds the key `source`) | `PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE` | NUM-SR-06: `NUM_C3_D2J_JOHARI_RISK_ACCEPTANCE_LJ1_LJ2` | `Product Owner` |
+| | `PROFESSIONAL_LEGAL_CLEARANCE` | NUM-SR-06: `PROFESSIONAL_LEGAL_OPINION` | anyone except `Product Owner` |
+
+**Why the roles are kept apart:** Product Owner risk acceptance can never be recorded as professional legal clearance, and owner editorial approval can never be recorded as independent scholarly review. The reverse holds too.
+
+**What fails closed:**
+- legacy four-key records, missing or unknown keys, and unknown roles;
+- a role used in the wrong field, a basis not allowed for its role, and an approver who doesn't match the role;
+- a missing, duplicate or mismatched source decision;
+- a decision recorded for a source the entry doesn't cite.
+
+There is no override.
+
+**Approver names.** An independent or professional approver must not name the Product Owner in any spelling: names are normalised (compatibility forms, invisible formatting characters, accents, case, digit zero, punctuation; Latin mixed with Cyrillic or Greek is rejected) and "product owner(s)", "owner(s)" or a bare "PO" are rejected for those roles. This fails safe: a genuine third party whose name contains the word "Owner" would need a different approver label (for example their firm name). No string check can stop the owner signing under a personal name, so recording an independent review or legal clearance stays a **procedural control**: it needs the actual report or opinion, referenced in the decision record.
+
+**`publicationClearance: "CLEARED"`** means "a source-specific publication decision is recorded". It does **not** mean legal clearance. Who decided, and on what basis, is the decision's `role` and `basis`.
+
+In the library (C2), a Johari entry records its decision under `authorizedEditionVerification.publicationDecisions`, next to `publicationClearance: "CLEARED"`.
+
+**In the production bundle:**
+- the generator keeps `role` and `basis`;
+- the approver of an owner role stays as the role title "Product Owner";
+- any other approver is replaced by `APPROVER_RECORDED_IN_LIBRARY`;
+- review notes are never mapped.
 
 The checks fail closed:
 - The id must be exactly `methodId:value`.
@@ -40,6 +75,6 @@ Fixed copy can't publish an interpretation. To add an interpretation, approve th
 
 ## Activation path
 
-1. Record review status, editorial approval, licensing approval and, for Johari-dependent entries, publication clearance in the C2 library.
+1. After the Product Owner's explicit decisions (AURA_NUM_C3_DECISION_RECORD.md), record review status, editorial approval, licensing approval and, for Johari-dependent entries, publication clearance plus the source decision in the C2 library (R10 candidate).
 2. Run `npx ts-node packages/numerology/tools/generatePublishedInterpretations.ts <library.json>`, then review the generated `published.ts` in a PR.
 3. Open the numerology launch gate (`../review-status.json`) separately, when approved.
