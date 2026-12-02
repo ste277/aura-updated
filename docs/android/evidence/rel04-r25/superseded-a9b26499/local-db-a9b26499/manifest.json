@@ -1,0 +1,355 @@
+{
+  "head": "a9b26499b2f49e73d2a3cda7bc1b1629860ebcbe",
+  "codeTreeClean": true,
+  "node": "v26.5.0",
+  "startedAt": "2026-12-01T14:08:47.894Z",
+  "jobs": [
+    "day-constructor-acceptance-db-tests"
+  ],
+  "extraEnvKeys": [
+    "DATABASE_URL"
+  ],
+  "commands": [
+    {
+      "n": 1,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Day Constructor acceptance persistence DB tests",
+      "run": "npx ts-node test/dayConstructorAcceptancePersistenceDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12547,
+      "log": "logs/001-test_dayConstructorAcceptancePersistenceDb.test.ts.log",
+      "logSha256": "55b8c10f220ce135098b14cae431bc0a9d863a9957804a671079178cf7862911"
+    },
+    {
+      "n": 2,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run plan goal-activity link DB test",
+      "run": "npx ts-node test/planGoalActivityLinkDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 2671,
+      "log": "logs/002-test_planGoalActivityLinkDb.test.ts.log",
+      "logSha256": "6411ee0a35a9630265506cb28fdcc2bfb5ae75249fb309f4958f9cfcb774c0ef"
+    },
+    {
+      "n": 3,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run plan goal-activity completion integrity DB test",
+      "run": "npx ts-node test/planGoalActivityCompletionIntegrityDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 3075,
+      "log": "logs/003-test_planGoalActivityCompletionIntegrityDb.test.ts.log",
+      "logSha256": "24c33a7173f164b20bf8f07daaa5cb35f38e0aae01d4bacfbaa3c19ed10d0608"
+    },
+    {
+      "n": 4,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run plan goal-activity archived lifecycle DB test",
+      "run": "npx ts-node test/planGoalActivityArchivedLifecycleDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 2649,
+      "log": "logs/004-test_planGoalActivityArchivedLifecycleDb.test.ts.log",
+      "logSha256": "bccbf720096d1f82a0e1c10b8842ede62a11a96e68130584ae102a8f5f09b187"
+    },
+    {
+      "n": 5,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run plan status preservation DB test",
+      "run": "npx ts-node test/planStatusPreservationDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 2798,
+      "log": "logs/005-test_planStatusPreservationDb.test.ts.log",
+      "logSha256": "fc607ba08923a115918748de289f783b79594c7c777e14ed5e9ec0eb0725edcd"
+    },
+    {
+      "n": 6,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run planned activity scheduling mode DB test",
+      "run": "npx ts-node test/plannedActivitySchedulingModeDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 3204,
+      "log": "logs/006-test_plannedActivitySchedulingModeDb.test.ts.log",
+      "logSha256": "5ff1845c82a8f020b1c8ec0bca69d5b27ec61b111b52e13e62c15bfe1e26b647"
+    },
+    {
+      "n": 7,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal demand candidates DB test",
+      "run": "npx ts-node test/goalDemandCandidatesDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12771,
+      "log": "logs/007-test_goalDemandCandidatesDb.test.ts.log",
+      "logSha256": "ed4f7e1f20561ff9c320432bc484295d6872bcafb6b0e6dc4c9c3affa3623a23"
+    },
+    {
+      "n": 8,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run HPG-FIX-01 daily occupancy DB test",
+      "run": "npx ts-node test/hpgFix01DailyOccupancyDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 2303,
+      "log": "logs/008-test_hpgFix01DailyOccupancyDb.test.ts.log",
+      "logSha256": "568f80e9d27306618c8c58e8804f8dcf8bbf3fe6887dfa1bc348683a7e860ac6"
+    },
+    {
+      "n": 9,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal Rhythm weekly acceptance DB test",
+      "run": "npx ts-node test/goalRhythmWeeklyAcceptanceDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12990,
+      "log": "logs/009-test_goalRhythmWeeklyAcceptanceDb.test.ts.log",
+      "logSha256": "2739a19d7097f09cce9c7238f55c5d137d72f373d4f686eea612683e0517dc78"
+    },
+    {
+      "n": 10,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Weekly plan review client DB test",
+      "run": "npx ts-node test/weeklyPlanReviewClientDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 16140,
+      "log": "logs/010-test_weeklyPlanReviewClientDb.test.ts.log",
+      "logSha256": "4727b5f8b6869da4ba628aa4e0de6590acdbabd45f01db1cc84b99bf20659f07"
+    },
+    {
+      "n": 11,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Automatic Goal demand bootstrap DB test",
+      "run": "npx ts-node test/automaticGoalDemandBootstrapDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 11615,
+      "log": "logs/011-test_automaticGoalDemandBootstrapDb.test.ts.log",
+      "logSha256": "da643115e973a4203787892aca24b177d6fb8bd0d94c55ce5ad8c74f679e69f6"
+    },
+    {
+      "n": 12,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal demand provenance authorization DB test",
+      "run": "npx ts-node test/goalDemandProvenanceAuthorizationDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12634,
+      "log": "logs/012-test_goalDemandProvenanceAuthorizationDb.test.ts.log",
+      "logSha256": "0857b934ae1c2ac85a9c0d939386b3fa1b3e3dccc005074145df92ded2a20aef"
+    },
+    {
+      "n": 13,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run automatic Goal lifecycle closure DB test",
+      "run": "npx ts-node test/automaticGoalLifecycleClosureDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12978,
+      "log": "logs/013-test_automaticGoalLifecycleClosureDb.test.ts.log",
+      "logSha256": "4dce8ba663fd11deaefa0702dc26eff171f790f690fb26138dace8578a1770a7"
+    },
+    {
+      "n": 14,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goals reviewed-create DB test",
+      "run": "npx ts-node test/goalsReviewedCreateDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 11637,
+      "log": "logs/014-test_goalsReviewedCreateDb.test.ts.log",
+      "logSha256": "f79030609f51514fa9bfba615b25b656b7e7469857f42dcb0e316fc4d7ddabc1"
+    },
+    {
+      "n": 15,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goals create idempotency DB test",
+      "run": "npx ts-node test/goalsCreateIdempotencyDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 11848,
+      "log": "logs/015-test_goalsCreateIdempotencyDb.test.ts.log",
+      "logSha256": "c440d276fcb520c552beec5419d7247599dd6358bf4dcfcc8e24214cce4f193f"
+    },
+    {
+      "n": 16,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goals DB test",
+      "run": "npx ts-node test/goalsDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12310,
+      "log": "logs/016-test_goalsDb.test.ts.log",
+      "logSha256": "913708fd6ecb2908fe3db1bc210d457e11f14e461685568af5d020663c09e72e"
+    },
+    {
+      "n": 17,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal planning handoff DB test",
+      "run": "npx ts-node test/goalPlanningHandoffDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12456,
+      "log": "logs/017-test_goalPlanningHandoffDb.test.ts.log",
+      "logSha256": "845c22aed437f02c483e5c93f29f27b6a3efcca58f50699da02e2295b4d7535f"
+    },
+    {
+      "n": 18,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal activity execution DB test",
+      "run": "npx ts-node test/goalActivityExecutionDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 11466,
+      "log": "logs/018-test_goalActivityExecutionDb.test.ts.log",
+      "logSha256": "a66345d11dfca33348680e4b64bbca3e82e9700ece3e04ff74cea6b709fe4f13"
+    },
+    {
+      "n": 19,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal activity execution completion DB test",
+      "run": "npx ts-node test/goalActivityExecutionCompletionDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 13063,
+      "log": "logs/019-test_goalActivityExecutionCompletionDb.test.ts.log",
+      "logSha256": "17b1158d3cc99afc4dd33185183fe4a402b21030d6d0e6afd8178197356ef243"
+    },
+    {
+      "n": 20,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal activity execution Move continuity DB test",
+      "run": "npx ts-node test/goalActivityExecutionMoveContinuityDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12281,
+      "log": "logs/020-test_goalActivityExecutionMoveContinuityDb.test.ts.log",
+      "logSha256": "0d3d92420b1b94fe1e5a23bea3cc83b6dd54f73482d4c67e9d9d8795f0c3d129"
+    },
+    {
+      "n": 21,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal activity occurrence DB test",
+      "run": "npx ts-node test/goalActivityOccurrenceDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12257,
+      "log": "logs/021-test_goalActivityOccurrenceDb.test.ts.log",
+      "logSha256": "c3f23bca7576eae7a0b628aca4537cdcfc93677e71eed510e660f27835c597d7"
+    },
+    {
+      "n": 22,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal activity rhythm DB test",
+      "run": "npx ts-node test/goalActivityRhythmDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 13157,
+      "log": "logs/022-test_goalActivityRhythmDb.test.ts.log",
+      "logSha256": "87e43ae5e9494609fabd7bc0d6459e7e172095bbecae3f8b8979b7fa03ae44fd"
+    },
+    {
+      "n": 23,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal activity rhythm materialization DB test",
+      "run": "npx ts-node test/goalActivityRhythmMaterializationDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12192,
+      "log": "logs/023-test_goalActivityRhythmMaterializationDb.test.ts.log",
+      "logSha256": "a53417edabde39d8c418ab77fb1e85626c1e5926de99863faea82d5cb92f06a5"
+    },
+    {
+      "n": 24,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal activity rhythm Goal Detail DB test",
+      "run": "npx ts-node test/goalActivityRhythmGoalDetailDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 11722,
+      "log": "logs/024-test_goalActivityRhythmGoalDetailDb.test.ts.log",
+      "logSha256": "27791b729389e22a57643ed1e7f2ce5401d4938587ade233d2f513032013419d"
+    },
+    {
+      "n": 25,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run Goal activity rhythm setup DB test",
+      "run": "npx ts-node test/goalActivityRhythmSetupDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 13472,
+      "log": "logs/025-test_goalActivityRhythmSetupDb.test.ts.log",
+      "logSha256": "066aa57be3f067ad29e08ad6def5c77abc126b8e7f079d011bfddb89a1665bd5"
+    },
+    {
+      "n": 26,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run My Rhythm foundation DB test",
+      "run": "npx ts-node test/myRhythmFoundationDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 2000,
+      "log": "logs/026-test_myRhythmFoundationDb.test.ts.log",
+      "logSha256": "bfd37b27a9708ca6960b8e704fa8ab526cb2c17a7b67e35ac67992d2900bae23"
+    },
+    {
+      "n": 27,
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Run My Rhythm scheduling DB test",
+      "run": "npx ts-node test/myRhythmSchedulingDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 4728,
+      "log": "logs/027-test_myRhythmSchedulingDb.test.ts.log",
+      "logSha256": "35f92af7403db7df33be56060564bad9a400139703bd78e1f773598ffbaa3b3e"
+    }
+  ],
+  "skipped": [
+    {
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Install root deps",
+      "run": "npm install"
+    },
+    {
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Install web deps",
+      "run": "npm install"
+    },
+    {
+      "job": "day-constructor-acceptance-db-tests",
+      "name": "Apply the complete migration chain to a fresh database",
+      "run": "npx prisma migrate deploy"
+    }
+  ]
+}

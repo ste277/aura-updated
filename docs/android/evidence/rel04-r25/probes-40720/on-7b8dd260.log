@@ -1,0 +1,4 @@
+{"afterGroupsRetry":["GET /api/groups"],"afterEnteringMoments":[],"momentsView":"←YouMy PeopleThe people who matter most.PeopleGroupsMomentsLoading…"}
+FAIL 40720: first visit after Groups recovery loads only Moments -- []
+FAIL 40720: Moments renders after Groups recovery -- "←YouMy PeopleThe people who matter most.PeopleGroupsMomentsLoading…"
+Groups/Moments lifecycle: 121 passed, 2 failed (unhandled rejections: 0, render errors: 0)

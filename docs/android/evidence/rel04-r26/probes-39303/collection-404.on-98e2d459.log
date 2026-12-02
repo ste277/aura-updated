@@ -1,0 +1,9 @@
+OK   fixture rel04-e9d65bda/MyGroups.tsx.txt == e9d65bda apps/web/components/MyGroups.tsx
+OK   fixture rel04-e9d65bda/MyMoments.tsx.txt == e9d65bda apps/web/components/MyMoments.tsx
+OK   fixture rel04-e9d65bda/PeopleView.tsx.txt == e9d65bda apps/web/components/PeopleView.tsx
+OK   fixture rel04-contract-b1d4a45e == e9d65bda apps/web/lib/writeOutcomeContract.ts
+(node:25752) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL collection 404 {"kind":"Moments","during":"initial","text":"←YouMy PeopleThe people who matter most.PeopleGroupsMomentsLoading…","alerts":[],"unhandled":[]}
+FAIL collection 404 {"kind":"Groups","during":"reconciliation","text":"←GroupsMy PeopleThe people who matter most.🏠A groupFamily · 1 personAdd or remove peoplePlan a Moment with A groupEditAura couldn't confirm whether this was saved. Check before trying again.PeopleAlice ARemoveDelete A group? The person in it stays in My People. Only the group is removed. This can't be undone.Yes, delete groupCancel","alerts":["Aura couldn't confirm whether this was saved. Check before trying again."],"unhandled":[]}
+FAIL collection 404 {"kind":"Moments","during":"reconciliation","text":"←MomentsMy PeopleThe people who matter most.✨A moment1 personPicking a time for this comes in a later update.Change peopleEditAura couldn't confirm whether this was saved. Check before trying again.PeopleAlice ADelete A moment? The people and groups in it stay in My People. Only the Moment is removed. This can't be undone.Yes, delete MomentCancel","alerts":["Aura couldn't confirm whether this was saved. Check before trying again."],"unhandled":[]}

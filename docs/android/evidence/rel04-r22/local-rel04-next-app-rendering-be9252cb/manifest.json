@@ -1,0 +1,192 @@
+{
+  "head": "be9252cb34f7650a28760e25d8e2626fe6724b55",
+  "codeTreeClean": true,
+  "node": "v26.5.0",
+  "startedAt": "2026-11-29T12:05:06.668Z",
+  "jobs": [
+    "rel04-next-app-rendering"
+  ],
+  "extraEnvKeys": [
+    "DATABASE_URL"
+  ],
+  "commands": [
+    {
+      "n": 1,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 Next.js app rendering test (builds the app)",
+      "run": "npx ts-node test/rel04R5NextAppRendering.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 28105,
+      "log": "logs/001-test_rel04R5NextAppRendering.test.ts.log",
+      "logSha256": "56acc4d3826e4bbe2c0e9246276d379ead75c1daf967918d1596aba87c9cae16"
+    },
+    {
+      "n": 2,
+      "job": "rel04-next-app-rendering",
+      "name": "Run HabitLog idempotency + R15 row-binding DB test",
+      "run": "npx ts-node test/habitLogIdempotencyDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 1545,
+      "log": "logs/002-test_habitLogIdempotencyDb.test.ts.log",
+      "logSha256": "8fe60f15fcca3ae57c9cd231c3d761aeea7eed90a890e75a6d68c45677839202"
+    },
+    {
+      "n": 3,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 R15 operation contract Home test (production build, two real Chromium tabs, PostgreSQL)",
+      "run": "npx ts-node test/rel04ActivityOperationHomeChromiumDb.test.ts",
+      "env": {
+        "REL04_SKIP_BUILD": "1"
+      },
+      "exit": 0,
+      "signal": null,
+      "ms": 13497,
+      "log": "logs/003-test_rel04ActivityOperationHomeChromiumDb.test.ts.log",
+      "logSha256": "ccc3df8094fbb06e0ea4caea926ebd74c2b6b8938894c4709b6eff6b46564fe8"
+    },
+    {
+      "n": 4,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 R16 closure test (production build, real Chromium, PostgreSQL; JSON 429, Calendar remount/restart, contradictory receipt)",
+      "run": "npx ts-node test/rel04R16HomeChromiumDb.test.ts",
+      "env": {
+        "REL04_SKIP_BUILD": "1"
+      },
+      "exit": 0,
+      "signal": null,
+      "ms": 17777,
+      "log": "logs/004-test_rel04R16HomeChromiumDb.test.ts.log",
+      "logSha256": "edd7bf1dbac0390ac7c174c119f6f61dbcc463da9480353426aed43aaa30671a"
+    },
+    {
+      "n": 5,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 R17 recovery-decision closure test (production build, real Chromium, PostgreSQL; conflicting marker, held startup, incomplete marker)",
+      "run": "npx ts-node test/rel04R17RecoveryChromiumDb.test.ts",
+      "env": {
+        "REL04_SKIP_BUILD": "1"
+      },
+      "exit": 0,
+      "signal": null,
+      "ms": 12605,
+      "log": "logs/005-test_rel04R17RecoveryChromiumDb.test.ts.log",
+      "logSha256": "2eb7215a171b271569c78c80d38f57ba70cd7ffdd54fa0c89a52f349f9e7c6ac"
+    },
+    {
+      "n": 6,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 R18 online-first closure test (production build, real Chromium, PostgreSQL; contradictory copy, receipt + conflict, offline, zero automatic POSTs, restart Retry, two tabs)",
+      "run": "npx ts-node test/rel04R18OnlineFirstChromiumDb.test.ts",
+      "env": {
+        "REL04_SKIP_BUILD": "1"
+      },
+      "exit": 0,
+      "signal": null,
+      "ms": 23351,
+      "log": "logs/006-test_rel04R18OnlineFirstChromiumDb.test.ts.log",
+      "logSha256": "83357e6d01e54df42702b040a55ed76302a35b6e54b73b432dbf89e62561aff1"
+    },
+    {
+      "n": 7,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 R19 retired-evidence closure test (production build, real Chromium, PostgreSQL; retired v2 arrays in every order, receipt / discard beside retired copies)",
+      "run": "npx ts-node test/rel04R19RetiredEvidenceChromiumDb.test.ts",
+      "env": {
+        "REL04_SKIP_BUILD": "1"
+      },
+      "exit": 0,
+      "signal": null,
+      "ms": 326569,
+      "log": "logs/007-test_rel04R19RetiredEvidenceChromiumDb.test.ts.log",
+      "logSha256": "c102aeaf0ff6fd1c521445739fa94bb07e0b53497a844d2dfbced8b1d0a5ce12"
+    },
+    {
+      "n": 8,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 R19 cross-account replay test (production build, real Chromium, PostgreSQL; unscoped REL-05 legacy queue + account A operation, account B in the same browser, server binding refusals, negative control)",
+      "run": "npx ts-node test/rel04R19CrossAccountReplayChromiumDb.test.ts",
+      "env": {
+        "REL04_SKIP_BUILD": "1"
+      },
+      "exit": 0,
+      "signal": null,
+      "ms": 8000,
+      "log": "logs/008-test_rel04R19CrossAccountReplayChromiumDb.test.ts.log",
+      "logSha256": "b5dd744d784d4b3842594e0f93edd2042c42bd04053d8f97843dfc8a68503a69"
+    },
+    {
+      "n": 9,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 R20 retired evidence identity test (production build, real Chromium, PostgreSQL; colliding retired entries in every order, identical copies, unrelated Save)",
+      "run": "npx ts-node test/rel04R20EvidenceIdentityChromiumDb.test.ts",
+      "env": {
+        "REL04_SKIP_BUILD": "1"
+      },
+      "exit": 0,
+      "signal": null,
+      "ms": 63230,
+      "log": "logs/009-test_rel04R20EvidenceIdentityChromiumDb.test.ts.log",
+      "logSha256": "b9589ae054a7580bb760b2f901deb851395882ed615e71bdd7dcca9c650c3f3a"
+    },
+    {
+      "n": 10,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 R21 conservative evidence test (production build, real Chromium, PostgreSQL; deeply nested retired entries in every order, identical deep copies, unrelated Save)",
+      "run": "npx ts-node test/rel04R21ConservativeEvidenceChromiumDb.test.ts",
+      "env": {
+        "REL04_SKIP_BUILD": "1"
+      },
+      "exit": 0,
+      "signal": null,
+      "ms": 30841,
+      "log": "logs/010-test_rel04R21ConservativeEvidenceChromiumDb.test.ts.log",
+      "logSha256": "27fef59bc919a37b8ab6c57d5b4d6e35dc9d54a65555f775ffc00473dbeba238"
+    },
+    {
+      "n": 11,
+      "job": "rel04-next-app-rendering",
+      "name": "Run REL-04 R22 bounded recovery test (production build, real Chromium, PostgreSQL; multibyte and wide retired entries in both orders, unrelated Save)",
+      "run": "npx ts-node test/rel04R22BoundedRecoveryChromiumDb.test.ts",
+      "env": {
+        "REL04_SKIP_BUILD": "1"
+      },
+      "exit": 0,
+      "signal": null,
+      "ms": 14622,
+      "log": "logs/011-test_rel04R22BoundedRecoveryChromiumDb.test.ts.log",
+      "logSha256": "f213649e9858a912a414ff60e0d68e2d4da6f5467c1b8987558bfd5d29558724"
+    }
+  ],
+  "skipped": [
+    {
+      "job": "rel04-next-app-rendering",
+      "name": "Install root deps",
+      "run": "npm install"
+    },
+    {
+      "job": "rel04-next-app-rendering",
+      "name": "Install web deps",
+      "run": "npm install"
+    },
+    {
+      "job": "rel04-next-app-rendering",
+      "name": "Apply the complete migration chain to a fresh database",
+      "run": "npx prisma migrate deploy"
+    },
+    {
+      "job": "rel04-next-app-rendering",
+      "name": "Install Chromium for Playwright",
+      "run": "npx playwright install --with-deps chromium"
+    }
+  ],
+  "finishedAt": "2026-11-29T12:14:06.815Z",
+  "summary": {
+    "run": 11,
+    "passed": 11,
+    "failed": []
+  }
+}

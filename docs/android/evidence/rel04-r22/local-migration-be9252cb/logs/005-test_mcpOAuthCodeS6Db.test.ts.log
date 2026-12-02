@@ -1,0 +1,34 @@
+$ npx ts-node test/mcpOAuthCodeS6Db.test.ts
+# job=db-migration-validation step=Run I2b-S6 authorization-code lifecycle DB test env={}
+OK   10 normal: code delivered in a redirect and stored active (no pending marker)
+OK   10 normal: redemption issues exactly one token pair
+OK   1 session fault: >= 400, code not exposed, not redeemable, no token
+OK   2 activation pre-COMMIT fault: 503, code not exposed, code stays PENDING (no write needed), not redeemable
+OK   3 ack lost: only possible after hand-off now -- delivered (303), audited unconfirmed, the code is issued (active) and redeems once
+OK   4 uncertain: only possible after hand-off now -- delivered, audited unconfirmed; the late COMMIT landed, so the code is issued and redeems once
+OK   5a revoke fails after a pre-COMMIT activation fault: 503, not exposed, code stays PENDING, not redeemable
+OK   5b ack lost (+ a failing DELETE path): delivered and issued; no revocation is attempted any more, so nothing can fail (no CodeRevocationFailed)
+OK   6 disconnect before activation: client-side abort, no code received, code stays PENDING, not redeemable
+OK   7 disconnect after the activation UPDATE: client-side abort, the activation is never committed (PENDING), not redeemable
+OK   8 concurrent: 4 delivered and 4 failed with 503 (faults hit only their own flow)
+OK   8 concurrent: every delivered code redeems to 200; no undelivered code leaked or redeems; tokens only for delivered codes
+OK   9 PKCE: an incorrect verifier is refused (400, no token)
+OK   9 PKCE: the correct verifier redeems (200 + token)
+
+S6 results:
+  {"case":"10 normal flow","outcome":"server 303","exposed":true,"dbBeforeRedeem":"active","redeemWithServerKnownCode":200,"tokenIssued":true,"tokensInDb":1,"audits":[]}
+  {"case":"1 session write fails after code","outcome":"server 503","exposed":false,"dbBeforeRedeem":"pending","redeemWithServerKnownCode":400,"tokenIssued":false,"tokensInDb":0,"audits":[]}
+  {"case":"2 activation fails before COMMIT","outcome":"server 503","exposed":false,"dbBeforeRedeem":"pending","redeemWithServerKnownCode":400,"tokenIssued":false,"tokensInDb":0,"audits":["CodeActivationFailed"]}
+  {"case":"3 activation COMMIT ack lost","outcome":"server 303","exposed":true,"dbBeforeRedeem":"active","redeemWithServerKnownCode":200,"tokenIssued":true,"tokensInDb":1,"audits":["CodeActivationUnconfirmed"]}
+  {"case":"4 activation outcome uncertain","outcome":"server 303","exposed":true,"dbBeforeRedeem":"active","redeemWithServerKnownCode":200,"tokenIssued":true,"tokensInDb":1,"audits":["CodeActivationUnconfirmed"]}
+  {"case":"5a pre-COMMIT fault + revoke fails","outcome":"server 503","exposed":false,"dbBeforeRedeem":"pending","redeemWithServerKnownCode":400,"tokenIssued":false,"tokensInDb":0,"audits":["CodeActivationFailed"]}
+  {"case":"5b ack lost + revoke fails (residual)","outcome":"server 303","exposed":true,"dbBeforeRedeem":"active","redeemWithServerKnownCode":200,"tokenIssued":true,"tokensInDb":1,"audits":["CodeActivationUnconfirmed"]}
+  {"case":"6 client disconnect before activation","outcome":"client aborted","exposed":false,"dbBeforeRedeem":"pending","redeemWithServerKnownCode":400,"tokenIssued":false,"tokensInDb":0,"audits":["CodeDeliveryAbandoned"]}
+  {"case":"7 disconnect after activation","outcome":"client aborted","exposed":false,"dbBeforeRedeem":"pending","redeemWithServerKnownCode":400,"tokenIssued":false,"tokensInDb":0,"audits":["CodeDeliveryAbandoned"]}
+  {"case":"8 concurrent (8 flows, 2 instances, every 2nd activation fails)","delivered":4,"failed503":4,"dbAfterFlows":"pending,pending,active,active,pending,active,active,pending","deliveredRedeemed200":4,"undeliveredRedeemed":"400,400,400,400","leaked":false,"tokensInDb":4}
+  {"case":"9 PKCE","wrongVerifier":400,"wrongToken":false,"rightVerifier":200,"rightToken":true}
+
+All 14 AURA-MCP-02-I2b-S6 authorization-code lifecycle DB checks passed.
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+
+# exit=0 signal=

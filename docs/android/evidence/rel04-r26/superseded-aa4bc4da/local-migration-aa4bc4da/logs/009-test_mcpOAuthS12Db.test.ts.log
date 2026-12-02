@@ -1,0 +1,34 @@
+$ npx ts-node test/mcpOAuthS12Db.test.ts
+# job=db-migration-validation step=Run I2b-S12 redirect integrity and audit cause DB test env={}
+OK   R-P2-1 code moved into the PATH: the hand-off differs from the validated redirect -> never committed, PENDING, refused on the other instance (server-known code + verifier), no token
+OK   R-P2-1 code also in the FRAGMENT: the hand-off differs from the validated redirect -> never committed, PENDING, refused on the other instance (server-known code + verifier), no token
+OK   R-P2-1 code also in an UNRELATED parameter: the hand-off differs from the validated redirect -> never committed, PENDING, refused on the other instance (server-known code + verifier), no token
+OK   R-P2-1 DUPLICATE code parameter: the hand-off differs from the validated redirect -> never committed, PENDING, refused on the other instance (server-known code + verifier), no token
+OK   R-P2-1 changed callback destination: the hand-off differs from the validated redirect -> never committed, PENDING, refused on the other instance (server-known code + verifier), no token
+OK   R-P2-1 changed state: the hand-off differs from the validated redirect -> never committed, PENDING, refused on the other instance (server-known code + verifier), no token
+OK   R-P2-1 same status, code kept only in a WRONG parameter: the hand-off differs from the validated redirect -> never committed, PENDING, refused on the other instance (server-known code + verifier), no token
+OK   R-P2-1 valid query-mode issuance: redirect to the registered callback, ACTIVE, redeemed once on the other instance (S256), reuse refused
+OK   R-P2-1 a registered callback's own query parameter is preserved and the issuance validates (ACTIVE, redeemed once)
+OK   R-P2-2 OAuth pre-auth limiter unavailable -> 503
+OK   R-P2-2 OAuth audit (sanitized application output) carries cause "checkout"
+OK   R-P2-2 MCP pre-auth limiter: 503 and the audit carries cause "checkout"
+OK   R-P2-2 MCP per-user limiter: an explicit COMMIT refusal -> 503 and the audit carries cause "commit_failed"
+OK   R-P2-2 the refused COMMIT counted nothing (conservative accounting, nothing landed)
+OK   R-P2-2 no raw database error, password, address, token or user id in any audit line
+
+S12 results:
+  {"case":"R-P2-1 code moved into the PATH","status":303,"state":"pending","redeemOtherInstance":400,"tokens":0}
+  {"case":"R-P2-1 code also in the FRAGMENT","status":303,"state":"pending","redeemOtherInstance":400,"tokens":0}
+  {"case":"R-P2-1 code also in an UNRELATED parameter","status":303,"state":"pending","redeemOtherInstance":400,"tokens":0}
+  {"case":"R-P2-1 DUPLICATE code parameter","status":303,"state":"pending","redeemOtherInstance":400,"tokens":0}
+  {"case":"R-P2-1 changed callback destination","status":303,"state":"pending","redeemOtherInstance":400,"tokens":0}
+  {"case":"R-P2-1 changed state","status":303,"state":"pending","redeemOtherInstance":400,"tokens":0}
+  {"case":"R-P2-1 same status, code kept only in a WRONG parameter","status":303,"state":"pending","redeemOtherInstance":400,"tokens":0}
+  {"case":"R-P2-1 valid query-mode issuance","status":303,"state":"active","redeem":200}
+  {"case":"R-P2-1 registered callback with a query parameter","finalLoc":"http://127.0.0.1:8976/cb-with-query?tenant=synthetic-a&code=<code>&state=st-s12&iss=http%3A%2F%2F127.0.0.1%3A65332","state":"active","redeem":200}
+  {"case":"R-P2-2 audit lines","lines":[{"ts":"2026-12-01T18:14:31.049Z","event":"oauth.throttled","outcome":"limiter_unavailable","limitedBy":"unavailable","cause":"checkout"},{"ts":"2026-12-01T18:14:31.050Z","event":"mcp.request","outcome":"limiter_unavailable","status":503,"limitedBy":"unavailable","cause":"checkout","latencyMs":1},{"ts":"2026-12-01T18:14:31.065Z","event":"mcp.request","outcome":"limiter_unavailable","status":503,"clientId":"synthetic-i2b-client","userRef":"53b149bdb640469f","limitedBy":"unavailable","cause":"commit_failed","latencyMs":13}]}
+
+All 15 AURA-MCP-02-I2b-S12 redirect integrity and audit cause DB checks passed.
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+
+# exit=0 signal=

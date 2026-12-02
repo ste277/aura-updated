@@ -1,0 +1,50 @@
+$ npx ts-node test/panchangPx1CalendarDay.test.ts
+# job=math-core-tests step=Run Panchang PX-1 calendar day + API test env={}
+OK   B1. buildPanchangCalendarDay never mutates the shared PanchangDay
+OK   B2. extras are a separate object (no windows[] / panchanga keys)
+OK   B3. basis is stated: local-noon snapshot, Lahiri
+OK   B4. solar noon lies between sunrise and sunset
+OK   B5. day length matches sunset - sunrise (within 2 min rounding)
+OK   B6. solar noon is the same value Abhijit is centred on (same ephemeris)
+OK   B7. location carries the profile city name
+OK   B8. blank city name is reported as null, never invented
+OK   R1. Makara Sankranti is shown on 2026-01-14 in Chennai
+OK   R2. Sun is still in Dhanu at noon on Sankranti day (Sankranti is after noon), so Kharmas is in effect at noon
+OK   R3. timezone correctness: the same Sankranti instant falls on 13 Jan in Honolulu, not 14 Jan
+OK   R4. an ordinary date has no Sankranti
+OK   R5. Sun/Moon Rashi names are real Rashi names
+OK   O1. Kharmas in effect on 2026-12-21 (Sun in Dhanu)
+OK   O2. Kharmas not in effect on 2026-06-21
+OK   O3. Chaturmas in effect on 2026-08-10
+OK   O4. Chaturmas not in effect on 2026-03-01
+OK   O5. 2026 Adhika month: in effect on 2026-06-01, not on 2026-09-01
+OK   P1. no birth profile -> NO_BIRTH_PROFILE (nothing fabricated)
+OK   P2. partial birth profile -> NO_BIRTH_PROFILE
+OK   P3. malformed birth time -> INVALID_BIRTH_PROFILE
+OK   P4. valid profile -> OK with Tara Bala, Chandra Bala (DB0 rule version) and Janma Nakshatra
+OK   P5. birth at the same noon instant -> Janma Nakshatra day, Janma Tara, Chandra Bala house 1
+OK   P6. civilBirthDateString reads the UTC-midnight surrogate back to the civil date
+OK   V1. all 12 reference cities x 5 dates build, solar noon on the selected local date (60 built)
+OK   E1. every explanation key has text
+OK   E2. no fear/fate wording or festival claims
+OK   E3. Brahma explanation documents the fixed 96/48-minute convention and that ranking uses it
+OK   E5. Muhurtham and caution interpretations are traditional associations, not established effects
+OK   E6. explanations use "daylight midpoint" and the single Yamagandam spelling
+OK   E4. basis explanation says values are a noon snapshot (not sunrise)
+OK   A1. day API 200 with a calendar object
+OK   A2. day API PanchangDay fields are byte-identical to getPanchangForDate
+OK   A3. day API is private, no-store
+OK   A4. missing birth profile -> personal NO_BIRTH_PROFILE
+OK   A5. stored birth profile -> personal OK
+OK   A6. invalid date -> 400
+OK   A7. polar day (no sunrise) -> structured 422, no fabricated sunrise
+OK   A8. no profile location -> 400 asking for a location
+OK   M1. month API 200 with 30 days
+OK   M2. unexpected month error -> 500 generic message, raw message NOT exposed
+OK   M3. solar no-event in the month -> structured 422 (same mapping as the day route)
+OK   M4. invalid month -> 400
+
+43 checks
+ALL PX-1 CALENDAR DAY CHECKS PASSED
+
+# exit=0 signal=

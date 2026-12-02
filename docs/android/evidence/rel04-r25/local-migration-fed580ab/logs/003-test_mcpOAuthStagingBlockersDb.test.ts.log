@@ -1,0 +1,46 @@
+$ npx ts-node test/mcpOAuthStagingBlockersDb.test.ts
+# job=db-migration-validation step=Run I2b-S2 staging-blocker DB test env={}
+OK   R-2 hung DB: 20 limiter decisions all deny "unavailable" within 2 s
+OK   R-2 hung DB: store read fails with StoreUnavailableError within 3.5 s (never "not found")
+OK   R-2 hung DB: pool.end() completes
+OK   R-2 lock held: 50 decisions all deny within 1.5 s, 0 admitted while the lock is held
+OK   R-2 lock held: every deny is bounded by the client deadline (fastest and slowest within 1.5 s)
+OK   R-2 lock held: abandoned server-side waits end within lock_timeout (no limiter backend still waiting on the held lock)
+OK   R-2 lock held: counters unchanged by the denied decisions
+OK   R-2 pool isolation: store reads succeed while the limiter pool is saturated
+OK   R-2 recovery: after the lock is released the next decision is admitted on a clean connection
+OK   R-2 hygiene: no limiter connection left idle in a transaction
+OK   timing: held-lock scenario finished promptly
+OK   R-2 terminated mid-update: every decision denies "unavailable" (fail closed)
+OK   R-2 terminated mid-update: no partial increment
+OK   R-2 terminated mid-update: the pool recovers (next decision admitted)
+OK   R-2 store hung: token request -> 503 within 3.5 s, no access or refresh token
+OK   R-2 store hung: authorization -> no code
+OK   R-2 store hung: no access token row written, even after the lock is released (late completion)
+OK   audit: store_unavailable recorded
+OK   R-2 store recovery: a fresh connection completes once the store answers
+OK   I2b-1 exactness: 300 concurrent decisions on 3 instances, one address limit 50 -> exactly 50
+OK   I2b-1 exactness: global shards counted exactly the admitted requests
+  I2b-1 scenario {"case":"healthy #1","envControlMs":180,"env":true,"A":{"ok":true,"reasons":[],"floodMs":324,"maxLatencyMs":307,"admitted":480,"counted":480,"outcomes":{"admitted":480,"preauth-mcp":1520}},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":1.99,"controlMedian":156,"trials":[{"before":154,"after":162,"limiterMs":310,"ratio":1.99,"correct":true},{"before":150,"after":155,"limiterMs":336,"ratio":2.15,"correct":true},{"before":168,"after":157,"limiterMs":375,"ratio":2.4,"correct":true}]}}
+OK   I2b-1 healthy #1: environment usable, A (safety + deadline) passes, C (performance) passes
+  I2b-1 healthy #1 decision-time evidence: {"decided":2000,"withEvidence":2000,"quota":1520,"quotaSawFull":1520,"admittedSawBelow":480}
+OK   I2b-1 healthy #1: live decision-time evidence for every decided request; every 429 saw its shard full (30), every admission saw it below 30
+  I2b-1 scenario {"case":"healthy #2","envControlMs":146,"env":true,"A":{"ok":true,"reasons":[],"floodMs":349,"maxLatencyMs":334,"admitted":480,"counted":480,"outcomes":{"admitted":480,"preauth-mcp":1520}},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":0.95,"controlMedian":415.5,"trials":[{"before":179,"after":2893,"limiterMs":396,"ratio":0.95,"correct":true},{"before":719,"after":375,"limiterMs":1289,"ratio":3.1,"correct":true},{"before":456,"after":264,"limiterMs":1071,"ratio":2.58,"correct":true}]}}
+OK   I2b-1 healthy #2: environment usable, A (safety + deadline) passes, C (performance) passes
+  I2b-1 healthy #2 decision-time evidence: {"decided":2000,"withEvidence":2000,"quota":1520,"quotaSawFull":1520,"admittedSawBelow":480}
+OK   I2b-1 healthy #2: live decision-time evidence for every decided request; every 429 saw its shard full (30), every admission saw it below 30
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+Error: timeout exceeded when trying to connect
+Error: timeout exceeded when trying to connect
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/node_modules/pg-pool/index.js:45:11
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:597:9)
+    at processTimers (node:internal/timers:571:7)
+    at async Object.connect (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/mcpOAuthStagingBlockersDb.test.ts:270:21)
+    at async /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/mcpOAuthStagingBlockersDb.test.ts:287:21
+    at async Promise.all (index 1816)
+    at async controlFlood (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/mcpOAuthStagingBlockersDb.test.ts:286:9)
+    at async scenario (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/mcpOAuthStagingBlockersDb.test.ts:466:23)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/mcpOAuthStagingBlockersDb.test.ts:495:22)
+
+# exit=1 signal=

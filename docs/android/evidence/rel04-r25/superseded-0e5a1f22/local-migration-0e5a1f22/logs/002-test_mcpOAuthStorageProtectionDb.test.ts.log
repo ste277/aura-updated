@@ -1,0 +1,6 @@
+$ npx ts-node test/mcpOAuthStorageProtectionDb.test.ts
+# job=db-migration-validation step=Run I2b-R1 OAuth storage protection test env={}
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+error: relation "McpOAuthPayload" does not exist
+
+# exit=1 signal=
