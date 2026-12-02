@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { clearSessionCookies, getSessionFromRequest, revokeRequestSession, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../../lib/session';
+import { clearSessionCookies, issuedSessionAccount, revokeRequestSession } from '../../../../lib/session';
 import { expectedAccountOf, accountMismatchResponse } from '../../../../lib/expectedAccount';
 
 const couldNotSignOut = () =>
@@ -20,9 +20,9 @@ const couldNotSignOut = () =>
  *     account it means, so it is refused (503 client_upgrade_required) and
  *     nothing is revoked or cleared -- an unbound logout must never end a
  *     replacement account's session;
- *   - the request's AUTHENTICATED session (database-validated, lib/session.ts)
- *     belongs to another account, or the client states "signed out" while a
- *     session is live: 409 account_mismatch, nothing revoked, cookie untouched.
+ *   - the session cookie was issued to another account (verified token
+ *     claims), or the client states "signed out" while a session cookie is
+ *     present: 409 account_mismatch, nothing revoked, cookie untouched.
  */
 export async function POST(req: NextRequest) {
   const expected = expectedAccountOf(req);
@@ -32,9 +32,11 @@ export async function POST(req: NextRequest) {
       { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '3600' } }
     );
   }
-  const session = await getSessionFromRequest(req, { enforceExpectedAccount: false });
-  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse(); // 503: nothing revoked, cookie kept
-  if (session && session.userId !== expected) return accountMismatchResponse();
+  // The account the session cookie was ISSUED to (verified signature and claims, no database read): enough to REFUSE
+  // a logout stated for another account, or a stated "signed out" with a session. Revocation (below) is the
+  // database-backed step; its outage answers 503 and keeps the cookie.
+  const issued = issuedSessionAccount(req);
+  if (issued && issued !== expected) return accountMismatchResponse();
   const result = await revokeRequestSession(req);
   if (result.kind === 'unavailable') return couldNotSignOut();
   const response = NextResponse.json({ loggedOut: true });

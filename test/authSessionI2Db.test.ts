@@ -8,7 +8,7 @@
  * Covers: sign-in issuance (transactional code consume + session, cookie
  * attributes, single use, concurrency), E3 bootstrap, E1 routes, account
  * isolation, tampering, v1 tokens (incl. signed with the CURRENT secret),
- * expiry by the database clock, token/row binding, logout D8 (durable,
+ * expiry by the database clock, token/row binding, logout D8 (39309: account-bound -- it states its account; durable,
  * idempotent, replay rejected, 503 keeps the cookie), B1 after logout, B3
  * share-lock ordering in both directions, E4 MCP consent helper, database
  * failure and timeout (503, never 401 / 200), production cookie contract,
@@ -176,15 +176,15 @@ async function main() {
 
   // --- Logout (D8) and B1 -------------------------------------------------------------------------
   const { token: tokL } = await signIn(email);
-  const out = await logout(req('/api/auth/logout', { method: 'POST', cookie: tokL }));
+  const out = await logout(req('/api/auth/logout', { method: 'POST', cookie: tokL, headers: { 'x-aura-expected-account': A.id } }));
   const rowL = (await q(`SELECT "revokedAt", "revokeReason" FROM "AuthSession" WHERE "idHash" = $1`, [hashSessionId(verifySessionTokenV2(key, tokL!)!.sid)]))[0];
   check('L1 logout: 200 only after the row is durably revoked (revokedAt set, reason logout)', out.status === 200 && rowL.revokedAt !== null && rowL.revokeReason === 'logout');
   check('L2 logout clears as_sid and legacy as_session (Max-Age=0, Path=/)', /max-age=0/.test(attrs(out, NAME)) && attrs(out, NAME).includes('path=/') && /max-age=0/.test(attrs(out, 'as_session')));
   const after = await Promise.all(Array.from({ length: 20 }, () => listCaptures(req('/api/captures', { cookie: tokL }))));
   check('L3 B1: every request after the revocation commit is 401 (20 concurrent replays)', after.every((r) => r.status === 401));
   check('L4 replayed cookie on /api/auth/session -> { user: null } (N3)', (await sessionUser(tokL)).body.user === null);
-  check('L5 logout is idempotent: a replayed logout is 200', (await logout(req('/api/auth/logout', { method: 'POST', cookie: tokL }))).status === 200);
-  check('L6 logout with no / garbage cookie is 200 (nothing to revoke) and clears cookies', (await logout(req('/api/auth/logout', { method: 'POST', cookie: 'junk' }))).status === 200);
+  check('L5 logout is idempotent: a replayed logout is 200', (await logout(req('/api/auth/logout', { method: 'POST', cookie: tokL, headers: { 'x-aura-expected-account': A.id } }))).status === 200);
+  check('L6 logout with no / garbage cookie is 200 (nothing to revoke) and clears cookies', (await logout(req('/api/auth/logout', { method: 'POST', cookie: 'junk', headers: { 'x-aura-expected-account': '~signed-out' } }))).status === 200);
   check('L7 other sessions survive one session\'s logout', (await sessionUser(tokA)).body.user?.id === A.id);
   const { token: tokN5 } = await signIn(email);
   check('L8 N5: signing in again after logout gives a new working session; the old stays rejected', (await sessionUser(tokN5)).body.user?.id === A.id && (await sessionUser(tokL)).body.user === null);
@@ -202,7 +202,7 @@ async function main() {
     return 'grant';
   });
   await new Promise((r) => setTimeout(r, 150));
-  const logoutDuring = logout(req('/api/auth/logout', { method: 'POST', cookie: tokS })).then((r) => {
+  const logoutDuring = logout(req('/api/auth/logout', { method: 'POST', cookie: tokS, headers: { 'x-aura-expected-account': A.id } })).then((r) => {
     order.push('logout-done');
     return r;
   });
@@ -231,7 +231,7 @@ async function main() {
     check('F1 DB unreachable: /api/auth/session -> 503 with Retry-After, no Set-Cookie', r1.status === 503 && !!r1.headers.get('retry-after') && setCookies(r1).length === 0);
     const r2 = await listCaptures(req('/api/captures', { cookie: tokA }));
     check('F2 DB unreachable: E1 route -> 503 (not 401)', r2.status === 503);
-    const r3 = await logout(req('/api/auth/logout', { method: 'POST', cookie: tokA }));
+    const r3 = await logout(req('/api/auth/logout', { method: 'POST', cookie: tokA, headers: { 'x-aura-expected-account': A.id } }));
     check('F3 D8: DB unreachable -> logout 503, the cookie is KEPT (no Set-Cookie), message "Couldn\'t sign out. Try again."', r3.status === 503 && setCookies(r3).length === 0 && (await r3.json()).error === "Couldn't sign out. Try again.");
     const fcode = await newCode('i2-b@example.test');
     const r4 = await verifyCode(req('/api/auth/verify-code', { method: 'POST', body: { email: 'i2-b@example.test', code: fcode } }));
@@ -262,7 +262,7 @@ async function main() {
     const rec = await listCaptures(req('/api/captures', { cookie: tokA }));
     check('F9 recovers on the next request without a restart', rec.status === 200);
     proxy.queue.push('drop-after-forward');
-    const lo = await logout(req('/api/auth/logout', { method: 'POST', cookie: tokN5 }));
+    const lo = await logout(req('/api/auth/logout', { method: 'POST', cookie: tokN5, headers: { 'x-aura-expected-account': A.id } }));
     check('F10 D8: an uncertain first revoke is retried once within the deadline -> 200 and the row is revoked', lo.status === 200 && (await sessionUser(tokN5)).body.user === null);
   } finally {
     setSessionPoolForTesting(null);

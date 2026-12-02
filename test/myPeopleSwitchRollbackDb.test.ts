@@ -42,7 +42,7 @@ function check(label: string, condition: boolean, detail?: unknown) {
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const sql = async (text: string, params: unknown[] = []) => (await pool.query(text, params)).rows;
-const fakeReq = (token: string, body?: unknown, url = 'http://localhost/api/people'): any => ({
+const fakeReq = (token: string, body?: unknown, url = 'http://localhost/api/people', headers: Headers = new Headers()): any => ({
   cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE ? { value: token } : undefined) },
   json: async () => body,
   headers,

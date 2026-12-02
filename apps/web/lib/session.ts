@@ -271,6 +271,19 @@ export async function getSessionFromCookieHeader(cookieHeader: string | null | u
 }
 
 /**
+ * 39309 (AUTH + Android convergence): the account the request's active session cookie was ISSUED to -- verified
+ * signature and claims only, no database read, never authorization. POST /api/auth/logout uses it to refuse a logout
+ * stated for another account before it revokes anything. null: no cookie, an invalid token, or no usable key.
+ */
+export function issuedSessionAccount(req: RequestWithCookies): string | null {
+  try {
+    return verifiedClaims(req.cookies.get(activeSessionCookieName())?.value)?.uid ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * AURA-AUTH-SESSION-01-I2-R2 (Rev 4 B3): the session row a Cookie header's
  * VERIFIED token names (signature and claims only; no database read), for a
  * caller that validates that row atomically itself -- MCP consent
