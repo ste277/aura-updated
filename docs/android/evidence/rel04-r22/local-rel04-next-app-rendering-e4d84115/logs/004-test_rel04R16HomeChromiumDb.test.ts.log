@@ -1,0 +1,27 @@
+$ npx ts-node test/rel04R16HomeChromiumDb.test.ts
+# job=rel04-next-app-rendering step=Run REL-04 R16 closure test (production build, real Chromium, PostgreSQL; JSON 429, Calendar remount/restart, contradictory receipt) env={"REL04_SKIP_BUILD":"1"}
+OK   S0 the production build serves (next start)
+versions {"chromium":"151.0.7922.34","node":"v26.5.0"}
+R16-G5 {"original":"85fc95c1-d3a4-4b81-9426-845a002233c2","posts":["85fc95c1-d3a4-4b81-9426-845a002233c2","85fc95c1-d3a4-4b81-9426-845a002233c2"],"rows":[{"id":"26e85962-bd9f-4a28-9199-0f53032ce3df","userId":"f4a3eeb1-5dca-4e11-ba82-69df96a29b30","clientRequestId":"85fc95c1-d3a4-4b81-9426-845a002233c2","activityTitle":"Workout","logTimestamp":"2026-11-27T06:35:00.000Z","durationMinutes":30,"logSource":"AURA_DO_NOW"}],"mid":{"records":1,"tomb":[]},"afterReplay":1}
+OK   G5 real Home: a JSON 429 that never reached the writer is shown UNRESOLVED; the copy is KEPT under the original id; no rejection is recorded (direct path)
+OK   G5 real Home: the replay path answered by the same 429 keeps the copy too (no rejection, no deletion)
+OK   G5 real Home: the explicit Retry reaches the writer with the ORIGINAL id and body (2 POSTs, 1 id) -> exactly 1 row; its validated v2 receipt names the row
+R16-G6-remount {"original":"a52aedfa-02fc-493f-b90e-627bd5ccbbba","noticeOnReturn":true,"blocked":true,"first":{"rows":1,"copies":1},"posts":["a52aedfa-02fc-493f-b90e-627bd5ccbbba","a52aedfa-02fc-493f-b90e-627bd5ccbbba"],"rows":[{"id":"20affc40-50c7-4307-8a02-68dd5ee3fce6","userId":"51de7b31-c936-4790-b526-a3881e69ef88","clientRequestId":"a52aedfa-02fc-493f-b90e-627bd5ccbbba","activityTitle":"Review same operation","logTimestamp":"2026-11-27T04:30:00.000Z","durationMinutes":30,"logSource":"MANUAL"}],"receipts":[["a52aedfa-02fc-493f-b90e-627bd5ccbbba",2,"accepted"]]}
+OK   G6 remount: the first save committed (1 row) but its acknowledgement was unverifiable -> UNRESOLVED, copy kept
+OK   G6 remount: after leaving and returning the identical re-entry is WITHHELD (no POST) with THAT operation's recovery offered; still 1 row (notice on return: true)
+OK   G6 remount: "Retry that entry" resumes the ORIGINAL id -> exactly 1 row, 1 id; every POST carried the original id (2)
+R16-G6-separate {"original":"7c2aac05-bfb1-4850-8f10-5dbc6482e1ab","noticeOnReturn":true,"blocked":true,"first":{"rows":1,"copies":1},"posts":["7c2aac05-bfb1-4850-8f10-5dbc6482e1ab","7d36cb77-13ad-478c-87e0-3a4b70fbf8e9"],"rows":[{"id":"5411a565-d134-4999-84b2-c265580e555a","userId":"2f830995-8ba4-47a8-bac1-1592d649763e","clientRequestId":"7d36cb77-13ad-478c-87e0-3a4b70fbf8e9","activityTitle":"Review same operation","logTimestamp":"2026-11-27T04:30:00.000Z","durationMinutes":30,"logSource":"MANUAL"},{"id":"d889a53c-8bdd-4177-8caa-20597fc5b54d","userId":"2f830995-8ba4-47a8-bac1-1592d649763e","clientRequestId":"7c2aac05-bfb1-4850-8f10-5dbc6482e1ab","activityTitle":"Review same operation","logTimestamp":"2026-11-27T04:30:00.000Z","durationMinutes":30,"logSource":"MANUAL"}],"receipts":[["7d36cb77-13ad-478c-87e0-3a4b70fbf8e9",2,"accepted"]]}
+OK   G6 separate: the first save committed (1 row) but its acknowledgement was unverifiable -> UNRESOLVED, copy kept
+OK   G6 separate: after leaving and returning the identical re-entry is WITHHELD (no POST) with THAT operation's recovery offered; still 1 row (notice on return: true)
+OK   G6 separate: "Save as a separate activity" deliberately creates a second activity with identical intent -> 2 rows, 2 ids (the original kept)
+R16-G6-restart {"original":"f023f784-7ec5-4964-92d1-4ac9870f5f7b","noticeOnReturn":true,"blocked":true,"first":{"rows":1,"copies":1},"posts":["f023f784-7ec5-4964-92d1-4ac9870f5f7b","f023f784-7ec5-4964-92d1-4ac9870f5f7b"],"rows":[{"id":"8183161d-ccb9-4207-89bb-30446d87a250","userId":"30dea2b3-33e1-4285-b817-3779e471e2ae","clientRequestId":"f023f784-7ec5-4964-92d1-4ac9870f5f7b","activityTitle":"Review same operation","logTimestamp":"2026-11-27T04:30:00.000Z","durationMinutes":30,"logSource":"MANUAL"}],"receipts":[["f023f784-7ec5-4964-92d1-4ac9870f5f7b",2,"accepted"]]}
+OK   G6 restart: the first save committed (1 row) but its acknowledgement was unverifiable -> UNRESOLVED, copy kept
+OK   G6 restart: after leaving and returning + a full reload the identical re-entry is WITHHELD (no POST) with THAT operation's recovery offered; still 1 row (notice on return: true)
+OK   G6 restart: "Retry that entry" resumes the ORIGINAL id -> exactly 1 row, 1 id; every POST carried the original id (2)
+R16-G4 {"seeded":"168627aa-4b82-4788-996e-9e433026022d","autoSent":0,"offered":true,"rows":[{"id":"e345e575-4eed-4536-96ea-90b693818ef0","userId":"68847aea-7a4a-4517-a37b-04e90a3a5eed","clientRequestId":"168627aa-4b82-4788-996e-9e433026022d","activityTitle":"Workout","logTimestamp":"2026-11-27T06:35:00.000Z","durationMinutes":30,"logSource":"AURA_DO_NOW"}],"final":[[2,"e345e575-4eed-4536-96ea-90b693818ef0"]]}
+OK   G4 real app: a v2 receipt whose row contradicts the intent (matching ids) beside the live copy -> never "Logged", shown unresolved with recovery; NOTHING sent automatically; the copy preserved
+OK   G4 real app: Retry sends the ORIGINAL id once -> exactly 1 row; the contradictory receipt is REPLACED by a valid v2 receipt naming that row
+
+15 passed, 0 failed
+
+# exit=0 signal=

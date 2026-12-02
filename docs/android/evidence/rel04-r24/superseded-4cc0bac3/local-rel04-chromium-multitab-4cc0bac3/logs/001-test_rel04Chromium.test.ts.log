@@ -1,0 +1,11 @@
+$ npx ts-node test/rel04Chromium.test.ts
+# job=rel04-chromium-multitab step=Run REL-04 Chromium multi-tab test env={}
+Chromium 151.0.7922.34 (headless) on http://127.0.0.1:62302
+page.waitForFunction: Timeout 30000ms exceeded.
+    at signIn (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04Chromium.test.ts:161:80)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04Chromium.test.ts:175:7) {
+  log: [],
+  name: 'TimeoutError'
+}
+
+# exit=1 signal=

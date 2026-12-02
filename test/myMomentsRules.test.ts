@@ -197,7 +197,7 @@ for (const rel of routes) {
   if (rel.includes('[momentId]')) check(`6b. ${rel}: malformed id answered right after the session check`, [...src.matchAll(/if \(!session\)[^\n]*\n([^\n]*)/g)].every((m) => /isCanonicalId\(params\.momentId\)/.test(m[1])));
 }
 const mm = read('apps/web/components/MyMoments.tsx');
-check('6c. MyMoments.tsx sends requests through ONE helper (momentsRequest) -- the single place #392 binds Moment writes', (mm.match(/fetch\(/g) ?? []).length === 1 && /async function momentsRequest/.test(mm) && (mm.match(/run\(async/g) ?? []).length >= 3 && /if \(busy\.current\) return;/.test(mm));
+check('6c. MyMoments.tsx sends requests through ONE helper (momentsRequest) -- the single place #392 binds Moment writes (#392 integration: one plain fetch for reads, one boundFetch for writes and reconciliation reads; R25: under the operation scope)', (mm.match(/(?<!bound)fetch\(/gi) ?? []).length === 1 && (mm.match(/boundFetch\(scope\.binding/g) ?? []).length === 1 && /async function momentsRequest/.test(mm) && (mm.match(/run\(async/g) ?? []).length >= 3 && /if \(busy\.current\) return;/.test(mm));
 check('6d. Moments UI has no time, plans, sharing or invitations (MG-4+)', !/\/api\/(plans|aura-moments|timing-search)|invite|rsvp/i.test(mm.replace(/\/\*[\s\S]*?\*\//g, '')));
 const dbSrc = read('apps/web/lib/db.ts');
 const mSec = dbSrc.slice(dbSrc.indexOf('AURA-MG-03-I1 (63014) -- Moments (migration 0060)'));

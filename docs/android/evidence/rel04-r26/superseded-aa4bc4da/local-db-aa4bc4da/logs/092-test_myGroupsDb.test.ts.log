@@ -1,0 +1,92 @@
+$ npx ts-node test/myGroupsDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run AURA-MG-01-I1 My Groups DB test env={}
+OK   0a. four foreign keys, all ON DELETE CASCADE
+OK   0b. PeopleGroup and PeopleGroupMember both reference "User" directly (account deletion)
+OK   0c. membership FKs are composite (x, ownerUserId) -> (id, ownerUserId)
+OK   0d. case-insensitive unique name index exists, on people_group_name_key(name) COLLATE "C"
+OK   0e. 0059_people_groups recorded as applied
+OK   1a. switched on: POST creates (201) with header enabled
+OK   1b. Groups off: every groups route (incl. unauthenticated) -> 404 {error:'Not found.'}, header disabled, no group data
+OK   1b. My People off (Groups requires it): every groups route (incl. unauthenticated) -> 404 {error:'Not found.'}, header disabled, no group data
+OK   1b. both off: every groups route (incl. unauthenticated) -> 404 {error:'Not found.'}, header disabled, no group data
+OK   1c. switched back on: the group, its name and members are unchanged (off wrote nothing)
+OK   1d. unauthenticated while on -> 401
+OK   2a. detail: allow-listed fields, members sorted by name, no ownerUserId
+OK   2b. name stored trimmed + collapsed; no members by default
+OK   2c. duplicate name, any case / spacing -> 409
+OK   2d. another owner may use the same name
+OK   2e. list: only this owner's groups, name order, counts, no members array
+OK   2f. PATCH kind only keeps the name
+OK   2g. PATCH name only keeps the kind
+OK   2h. an unchanged PATCH writes nothing (updatedAt unchanged); a real change moves it
+OK   2i. renaming a group to a different case of its OWN name is allowed
+OK   2j. PATCH to another group's name (any case) -> 409, nothing changed
+OK   2k. invalid PATCH bodies -> 400
+OK   2l. invalid POST bodies -> 400 and nothing created
+OK   2m. DELETE -> 200, then GET/DELETE -> 404
+OK   3a. another owner's group: GET / PATCH / DELETE / PUT members -> 404, same as an unknown id
+OK   3b. the other owner's group is untouched
+OK   3c. another owner's person / an unknown person in memberIds -> 400, identical message, nothing changed
+OK   3d. create with another owner's person -> 400, no group created
+OK   3e. SQL refuses a cross-account membership whichever ownerUserId the writer claims (composite FKs)
+OK   3f. SQL refuses an untrimmed / empty / 61-char name, an unknown kind and a case-duplicate name
+OK   4a. PUT replaces the whole set (Amma removed, Priya added, duplicates collapse)
+OK   4b. idempotent: the same set again changes nothing (rows and updatedAt kept)
+OK   4c. one person in several groups; My People detail lists them (name order) when Groups is on
+OK   4d. PUT [] empties a group; the people remain
+OK   4e. 51 members -> 400 at the API and refused by the database layer itself
+OK   5a. 8 concurrent creates at 47 groups: exactly 3 succeed, 5 get 409, total is exactly 50
+OK   5b. 4 concurrent creates of the same name: exactly one 201, three 409
+OK   5c. concurrent whole-set replacements serialize: the final set is exactly one requested set, never a mix, never > 50
+OK   6a. Groups off: My People detail has no `groups` key and no x-aura-my-groups header; otherwise identical to the on response
+OK   6b. the people LIST is byte-identical with Groups on and off
+OK   6c. deleting a person removes only their memberships; the group and other members stay
+OK   6d. person deletion still removes memberships while Groups is switched off
+OK   6e. deleting a group removes its memberships, never the people
+OK   7a. export (on): R1 F1 contract exactly {name, kind, members: [personName]} -- no ids, timestamps or member objects
+OK   7c. export (on): the My People section keeps its MP-1 shape (ids, occasions, no ownerUserId)
+OK   7b. export (on) holds only this owner's groups
+OK   7a. export (off): R1 F1 contract exactly {name, kind, members: [personName]} -- no ids, timestamps or member objects
+OK   7c. export (off): the My People section keeps its MP-1 shape (ids, occasions, no ownerUserId)
+OK   7b. export (off) holds only this owner's groups
+OK   8a. PEOPLE_GROUP_CREATED recorded with exactly {kind, memberCount}
+OK   8b. no group or person name in any group event
+OK   9a. replace-then-delete: delete waits on the person lock; replace commits; the cascade then removes the membership (no orphan)
+OK   9b. delete-then-replace: replace waits on the person, then finds them gone -> 400 and the group is unchanged (atomic, no orphan)
+OK   9c. replace-then-delete group: delete waits on the group lock; replace commits whole; delete then removes group and every membership
+OK   9d. delete-group-then-replace: replace waits on the group, then 404; no membership row survives for the deleted group
+OK   9e. create-then-delete person: delete waits; create commits with the member; the cascade then removes it (no orphan)
+OK   9f. delete-person-then-create: create waits on the person, then 400 and NO group is created (atomic)
+OK   9g. every observed My Groups / person-delete write ran at READ COMMITTED
+OK   9h. after all races: no orphaned and no cross-account membership anywhere
+OK   11a. every malformed POST / PATCH / PUT body -> 400 (never 500, never 2xx)
+OK   11b. a malformed group id in the path -> 404 Group not found (never 500)
+OK   11c. after all malformed requests every group and membership is unchanged
+OK   12a. Équipe then équipe / ÉQUIPE / éQUIPE / decomposed E+◌́QUIPE -> 409 each
+OK   12b. the display name is preserved exactly as first typed
+OK   12c. ASCII, Cyrillic, Greek and Turkish case variants collide (409)
+OK   12d. accents, ß/ss and full-width forms stay DISTINCT names (case-insensitive only, no broader equivalence)
+OK   12e. account-scoped: another owner may use équipe
+OK   12f. rename to another group's name in another case -> 409; changing the case of its own name -> 200, display kept as typed
+OK   12g. 5 concurrent creates of case variants: exactly one 201, four 409
+OK   12h. 2 concurrent renames of different groups to case variants: exactly one 200, one 409, the loser keeps its name
+OK   12i. SQL itself refuses a case duplicate and a non-NFC name (database-level, not app-only)
+OK   12j. the index expression is the folded key compared under COLLATE "C"
+OK   13a. 63005 witness B: Σ then ς then σ -> 201, 409, 409
+OK   13b. 63005 witness A and variants: Ομάδας / ΟμάδαΣ / ΟΜΆΔΑΣ / ομάδασ -> one name
+OK   13c. accent distinction kept in Greek (Ομαδας without tonos is a different name)
+OK   13d. simple folds collide: Straße/STRAẞE (S: ẞ→ß), Cherokee, Deseret (supplementary), titlecase Ǆ/ǆ, Greek ϐ/β
+OK   13e. no full or Turkic folds: Fußball and FUSSBALL distinct (ß/ss, as Straße/STRASSE in 12d); İ, ı and i distinct; ﬁ ligature and Cyrillic і not merged
+OK   13f. 5 concurrent creates of sigma case variants -> exactly one 201, four 409
+OK   13g. 2 concurrent renames to Σ/ς variants -> one 200, one 409
+OK   13h. direct SQL: ς INSERT and an UPDATE to ΣΊΓΜΑ are refused by the index (no client-supplied key exists)
+OK   13i. account-scoped: another owner may create ς
+OK   13j. display names are stored exactly as normalized input (ΟμάδαΣ was refused; Ομάδας kept with its final sigma)
+OK   10a. deleting the User removes every group, membership and person of that account in one statement
+OK   10b. other accounts' groups are untouched by that deletion
+OK   10c. every My Groups FK into User / SavedPerson / PeopleGroup is CASCADE (ACCOUNT-01 enumeration-test compatible)
+
+85 checks
+ALL MG-01-I1 MY GROUPS DB CHECKS PASSED
+
+# exit=0 signal=

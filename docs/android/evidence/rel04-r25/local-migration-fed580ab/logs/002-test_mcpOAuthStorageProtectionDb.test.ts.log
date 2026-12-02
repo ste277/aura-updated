@@ -1,0 +1,49 @@
+$ npx ts-node test/mcpOAuthStorageProtectionDb.test.ts
+# job=db-migration-validation step=Run I2b-R1 OAuth storage protection test env={}
+OK   flow: sign-in + consent page reached across instances
+OK   storage: the pending interaction row exists (keyed by hash)
+OK   I2b-R-1: no interaction uid, session id or provider cookie value in any stored row
+OK   I2b-R-1: Interaction payloads carry no session.cookie
+OK   I2b-R-1: Interaction returnTo is sealed (v1.*), not a URL
+OK   I2b-R-1: a store without the keys cannot open the interaction (no returnTo recovered)
+OK   storage: with the keys the provider reads it back
+OK   flow: interaction resume after consent yields a code (sealed returnTo opened)
+OK   flow: token issued for A, verifies on both instances
+OK   refresh intact: rotation works
+OK   refresh intact: replay of the old refresh token -> invalid_grant
+OK   F6 intact: code replay -> invalid_grant
+OK   session continuity: a second authorization in the same browser reuses the provider session
+OK   session expiry: an expired interaction shows the recovery page (no code, no 500)
+OK   tamper (tampered ciphertext): fails closed -- no code, no redirect to an attacker path, no 500
+OK   tamper (sealed value moved from another row): fails closed -- no code, no redirect to an attacker path, no 500
+OK   tamper (plaintext (unsealed) returnTo): fails closed -- no code, no redirect to an attacker path, no 500
+OK   F1 intact: account switch -> B consents and gets B's token
+OK   RR-1 setup: the library account-switch path is reached (resume form, no code issued)
+OK   RR-1: Session.state.postLogoutRedirectUri is sealed (v1.*), not a URL
+OK   RR-1: the live interaction uid is in no stored row after the real account switch
+OK   RR-1: Session.state.secret (real xsrf value) sealed, not in any row
+OK   RR-1: both sealed state fields restore exactly on the other instance
+OK   RR-1 rotation: [new, old] keys still open the switched Session state
+OK   RR-1 rotation: with the old key removed the switched Session reads as missing (fail closed)
+OK   RR-1: a sealed state field moved to another field fails closed (session reads as missing)
+OK   RR-1: a plaintext postLogoutRedirectUri fails closed
+OK   RR-1: the browser continues with no 500 and no attacker redirect after the tampered session
+OK   RR-2 (missing returnTo): confirm and interaction page show the recovery page (400), no code, no redirect, no 500
+OK   RR-2 (returnTo = null): confirm and interaction page show the recovery page (400), no code, no redirect, no 500
+OK   RR-2 (returnTo = number): confirm and interaction page show the recovery page (400), no code, no redirect, no 500
+OK   RR-2 (returnTo = object): confirm and interaction page show the recovery page (400), no code, no redirect, no 500
+OK   RR-2 (returnTo = empty string): confirm and interaction page show the recovery page (400), no code, no redirect, no 500
+OK   RR-2 (returnTo = truncated seal): confirm and interaction page show the recovery page (400), no code, no redirect, no 500
+OK   I2b-R-1: Session state.secret not stored in clear
+OK   storage: Session state.secret restored on read (by id and by uid)
+OK   disconnect intact: tokens dead on both instances after disconnect
+OK   I2b-R-1 (final scan): no collected identifier, code, token or cookie anywhere in McpOAuthPayload
+OK   logs: no identifier, code, token or cookie in console output
+OK   rotation: interaction sealed under the old key completes after rotation to [new, old]
+OK   rotation: after the old key is removed, an old in-flight interaction fails closed (no code, no 500)
+OK   keys: the durable store refuses to start without field keys, with short keys or duplicates
+
+All 42 AURA-MCP-02-I2b-R1 storage protection DB checks passed.
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+
+# exit=0 signal=

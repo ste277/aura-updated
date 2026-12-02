@@ -11,6 +11,7 @@
  * through the existing weekly suggestions, which the user still confirms.
  * Wording is factual: no scores, streaks or "you haven't".
  */
+import { readFor } from '../lib/sessionRead';
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
 import * as theme from './theme';
@@ -53,9 +54,10 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/people/${personId}/rhythms`)
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => { if (!cancelled) setRows(Array.isArray(data) ? data : []); })
+    // R26 (39304 F2): bound to this view's session and this effect run (lib/sessionRead.ts; dispatch-guarded).
+    readFor(`/api/people/${personId}/rhythms`, undefined, () => !cancelled)
+      .then((res) => (res === null ? null : res.ok ? res.json() : []))
+      .then((data) => { if (!cancelled && data !== null) setRows(Array.isArray(data) ? data : []); })
       .catch(() => { if (!cancelled) setRows([]); });
     return () => { cancelled = true; };
   }, [personId, reloadKey]);

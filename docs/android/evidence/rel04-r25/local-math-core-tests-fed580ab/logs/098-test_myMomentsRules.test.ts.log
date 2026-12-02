@@ -1,0 +1,69 @@
+$ npx ts-node test/myMomentsRules.test.ts
+# job=math-core-tests step=Run AURA-MG-03-I1 Moments rules test env={}
+OK   1a. title uses the approved display-text policy (same accept / reject as group names, own messages)
+OK   1b. title 80 code points max
+OK   1c. description optional (null / blank -> null), line breaks kept (CRLF -> LF, one blank line max), 500 max, same character policy
+OK   1d. activities: 21 canonical, non-ceremonial, social catalog ids (FAMILY / GROUP / PAIR + chosen everyday ones)
+OK   1d2. chip order: group / family first (Family Dinner first), couple-only last (Dating last); the same 21 ids; shortlist of 8
+OK   1e. create: closed shape (incl. "" and __proto__), canonical ids, at least one person, ids deduplicated and sorted
+OK   1f. create: 100 people / 10 groups max; unknown activity refused
+OK   1g. patch: partial, null clears description / activity, participants not editable here, empty refused
+OK   1h. participants PUT: personIds required, empty list allowed only with kept history, keepRemovedIds must be ids
+OK   2a. Family + Friends + Ravi chosen -> 4 people, Ravi ONCE (typed sources: group F, group R, individual)
+OK   2b. taking out Appa (came via a group) excludes him; the group stays selected
+OK   2c. choosing Appa again brings him back
+OK   2d. taking out a person chosen one by one un-chooses them (no exclusion needed)
+OK   2e. a person no longer in My People is not offered even if still chosen
+OK   2f. kept history appears last, marked removed; taking it out drops it from keepRemovedIds
+OK   2r1. independent witness: group named "chosen" is a GROUP source (by id), not the individual marker
+OK   2r2. independent witness: Take out removes the person (excluded, preview empty, create refused for no people)
+OK   2r3. "chosen" group + Cleo chosen: Take out Asha -> payload personIds ["p3"], group kept
+OK   2r4. "chosen" group + same person chosen: ONE row with group + individual sources; Take out un-chooses AND excludes
+OK   2r5. group named "chosen": Take out removes the member
+OK   2r5. group named "Chosen": Take out removes the member
+OK   2r5. group named "individual": Take out removes the member
+OK   2r5. group named "group": Take out removes the member
+OK   2r5. group named " chosen": Take out removes the member
+OK   2r5. group named "removed from My People": Take out removes the member
+OK   2r5. group named "": Take out removes the member
+OK   2r6. individual selection: Take out un-chooses (no exclusion), other person stays
+OK   2r7. three overlapping groups: Asha appears ONCE with three group sources
+OK   2r8. three overlapping groups: Take out Asha -> payload ["p2"], all three groups kept
+OK   2r9. Change people with a "chosen" group: Take out Asha -> PUT personIds ["p3"], detected as a change
+OK   2r10. Change people unchanged with a "chosen" group -> no change (frozen list preserved)
+OK   2r11. source guard: buildParticipantPreview / removeFromPreview decide by source kind + id, never by a name string
+OK   3a. create body = preview people (sorted ids) + selected groups; empty description omitted
+OK   3b. create refused with an empty preview, before any request
+OK   3c. patch body: only changes; clearing description sends null; unchanged -> null
+OK   3d. editing people starts from the frozen list (people chosen, live groups selected, history kept)
+OK   3e. saving without changes is detected as no change
+OK   4a. server messages shown for 400 / 409; calm lines otherwise
+OK   4b. delete confirmation says people and groups stay
+OK   4c. list line: groups first, else names with +N
+OK   5a. PLANNED_MOMENT_CREATED accepts counts + catalog activityId
+OK   5b. title / description / names / ids never allowed in any event
+OK   6a. apps/web/app/api/moments/route.ts: every handler's first statement is the My Groups server switch (Moments share it, MG-D8)
+OK   6a. apps/web/app/api/moments/[momentId]/route.ts: every handler's first statement is the My Groups server switch (Moments share it, MG-D8)
+OK   6b. apps/web/app/api/moments/[momentId]/route.ts: malformed id answered right after the session check
+OK   6a. apps/web/app/api/moments/[momentId]/participants/route.ts: every handler's first statement is the My Groups server switch (Moments share it, MG-D8)
+OK   6b. apps/web/app/api/moments/[momentId]/participants/route.ts: malformed id answered right after the session check
+OK   6c. MyMoments.tsx sends requests through ONE helper (momentsRequest) -- the single place #392 binds Moment writes (#392 integration: one plain fetch for reads, one boundFetch for writes and reconciliation reads; R25: under the operation scope)
+OK   6d. Moments UI has no time, plans, sharing or invitations (MG-4+)
+OK   6e. lock order PERSON -> GROUP -> MOMENT in participant updates; all Moment writes at explicit READ COMMITTED
+OK   6f. people are locked before groups, both FOR KEY SHARE in id order
+OK   6g. deleteSavedPerson unlinks Moment participations (keeps snapshots) BEFORE deleting the person
+OK   6h. deletePeopleGroup unlinks Moment groups (keeps snapshots) BEFORE deleting the group
+OK   6i. responses and export are allow-listed (no spread, no ownerUserId)
+OK   7a. the only new migration is 0060_planned_moments
+OK   7b. 0060 is additive (3 CREATE TABLE, no ALTER / DROP / UPDATE / DELETE / INSERT of anything)
+OK   7c. person / group links are composite and NO ACTION; moment and owner links CASCADE
+OK   7d. partial uniques deduplicate a person / group within a Moment
+OK   7e. test/availabilityPreferencesPref01.test.ts allow-list gains exactly 0060_planned_moments
+OK   7e. test/insightsAlignmentSafeguards.test.ts allow-list gains exactly 0060_planned_moments
+OK   7e. test/myRhythmPreferencesUi.test.ts allow-list gains exactly 0060_planned_moments
+OK   7f. no new dependency (same apps/web dependency names as MG-2)
+
+62 checks
+ALL MG-03 MOMENTS RULES CHECKS PASSED
+
+# exit=0 signal=

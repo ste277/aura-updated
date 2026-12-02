@@ -1,0 +1,157 @@
+$ npx ts-node test/mcpOAuthStagingBlockersDb.test.ts
+# job=db-migration-validation step=Run I2b-S2 staging-blocker DB test env={}
+OK   R-2 hung DB: 20 limiter decisions all deny "unavailable" within 2 s
+OK   R-2 hung DB: store read fails with StoreUnavailableError within 3.5 s (never "not found")
+OK   R-2 hung DB: pool.end() completes
+OK   R-2 lock held: 50 decisions all deny within 1.5 s, 0 admitted while the lock is held
+OK   R-2 lock held: every deny is bounded by the client deadline (fastest and slowest within 1.5 s)
+OK   R-2 lock held: abandoned server-side waits end within lock_timeout (no limiter backend still waiting on the held lock)
+OK   R-2 lock held: counters unchanged by the denied decisions
+OK   R-2 pool isolation: store reads succeed while the limiter pool is saturated
+OK   R-2 recovery: after the lock is released the next decision is admitted on a clean connection
+OK   R-2 hygiene: no limiter connection left idle in a transaction
+OK   timing: held-lock scenario finished promptly
+OK   R-2 terminated mid-update: every decision denies "unavailable" (fail closed)
+OK   R-2 terminated mid-update: no partial increment
+OK   R-2 terminated mid-update: the pool recovers (next decision admitted)
+OK   R-2 store hung: token request -> 503 within 3.5 s, no access or refresh token
+OK   R-2 store hung: authorization -> no code
+OK   R-2 store hung: no access token row written, even after the lock is released (late completion)
+OK   audit: store_unavailable recorded
+OK   R-2 store recovery: a fresh connection completes once the store answers
+OK   I2b-1 exactness: 300 concurrent decisions on 3 instances, one address limit 50 -> exactly 50
+OK   I2b-1 exactness: global shards counted exactly the admitted requests
+  I2b-1 scenario {"case":"healthy #1","envControlMs":146,"env":true,"A":{"ok":true,"reasons":[],"floodMs":255,"maxLatencyMs":238,"admitted":480,"counted":480,"outcomes":{"admitted":480,"preauth-mcp":1520}},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":2.3,"controlMedian":99,"trials":[{"before":99,"after":100,"limiterMs":228,"ratio":2.3,"correct":true},{"before":97,"after":94,"limiterMs":286,"ratio":2.89,"correct":true},{"before":141,"after":99,"limiterMs":286,"ratio":2.89,"correct":true}]}}
+OK   I2b-1 healthy #1: environment usable, A (safety + deadline) passes, C (performance) passes
+  I2b-1 healthy #1 decision-time evidence: {"decided":2000,"withEvidence":2000,"quota":1520,"quotaSawFull":1520,"admittedSawBelow":480}
+OK   I2b-1 healthy #1: live decision-time evidence for every decided request; every 429 saw its shard full (30), every admission saw it below 30
+  I2b-1 scenario {"case":"healthy #2","envControlMs":95,"env":true,"A":{"ok":true,"reasons":[],"floodMs":218,"maxLatencyMs":208,"admitted":480,"counted":480,"outcomes":{"admitted":480,"preauth-mcp":1520}},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":2.25,"controlMedian":97,"trials":[{"before":95,"after":139,"limiterMs":232,"ratio":2.39,"correct":true},{"before":99,"after":105,"limiterMs":271,"ratio":2.79,"correct":true},{"before":94,"after":95,"limiterMs":218,"ratio":2.25,"correct":true}]}}
+OK   I2b-1 healthy #2: environment usable, A (safety + deadline) passes, C (performance) passes
+  I2b-1 healthy #2 decision-time evidence: {"decided":2000,"withEvidence":2000,"quota":1520,"quotaSawFull":1520,"admittedSawBelow":480}
+OK   I2b-1 healthy #2: live decision-time evidence for every decided request; every 429 saw its shard full (30), every admission saw it below 30
+  I2b-1 scenario {"case":"shared slowdown +2 ms/statement","envControlMs":1318,"env":true,"A":{"ok":true,"reasons":[],"floodMs":1271,"maxLatencyMs":1258,"admitted":480,"counted":480,"outcomes":{"admitted":480,"preauth-mcp":1014,"unavailable:deadline":506}},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":1.17,"controlMedian":1310,"trials":[{"before":1327,"after":1329,"limiterMs":1531,"ratio":1.17,"correct":true},{"before":1308,"after":1294,"limiterMs":1538,"ratio":1.17,"correct":true},{"before":1312,"after":1305,"limiterMs":1593,"ratio":1.22,"correct":true}]}}
+OK   I2b-1 shared slowdown: environment usable, A passes (shedding is legitimate under load), C passes (ratio stays low when both slow)
+  I2b-1 scenario {"case":"residual: fast controls + healthy limiter under temporary contention","envControlMs":95,"env":true,"A":{"ok":true,"reasons":[],"floodMs":1266,"maxLatencyMs":1257,"admitted":480,"counted":480,"outcomes":{"admitted":480,"preauth-mcp":1129,"unavailable:deadline":391}},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":2.15,"controlMedian":96.5,"trials":[{"before":97,"after":100,"limiterMs":2064,"ratio":21.39,"correct":true},{"before":94,"after":97,"limiterMs":208,"ratio":2.16,"correct":true},{"before":96,"after":93,"limiterMs":207,"ratio":2.15,"correct":true}]}}
+  I2b-1 residual under CI-01 v1 (informational): {"completed":1609,"envControlMs":95,"v1Floor":2000,"v1Ok":false,"admitted":480}
+OK   I2b-1 residual reproduced (deterministic replay): CI-01 v1 with fast controls (252 ms -> floor 1,984) FAILS a healthy flood that shed under contention (1,500 completed)
+OK   I2b-1 live residual run: the healthy flood was under real contention (deadline shedding occurred) with exact accounting
+OK   I2b-1 residual corrected: A passes (shedding classified, deadline enforced, accounting exact) and C passes (best of 3 trials unaffected by one contended trial)
+  I2b-1 scenario {"case":"limiter-only degradation (+10 ms/statement in every limiter flood)","envControlMs":120,"env":true,"A":{"ok":true,"reasons":[],"floodMs":1261,"maxLatencyMs":1252,"admitted":225,"counted":225,"outcomes":{"admitted":225,"unavailable:deadline":1775}},"C":{"ok":false,"valid":true,"verdict":"exceeds","reasons":["performance: best ratio 59.79 > 5"],"best":59.79,"controlMedian":107.5,"trials":[{"before":96,"after":107,"limiterMs":6448,"ratio":59.98,"correct":true},{"before":95,"after":121,"limiterMs":6442,"ratio":59.93,"correct":true},{"before":123,"after":108,"limiterMs":6427,"ratio":59.79,"correct":true}]}}
+OK   I2b-1 limiter-only degradation is DETECTED: a VALID C measurement exceeds R_MAX (best of 3), while A stays safe
+  I2b-1 scenario {"case":"limiter-only degradation (+2 ms/statement in every limiter flood)","envControlMs":128,"env":true,"A":{"ok":true,"reasons":[],"floodMs":1264,"maxLatencyMs":1254,"admitted":480,"counted":480,"outcomes":{"admitted":480,"preauth-mcp":1089,"unavailable:deadline":431}},"C":{"ok":false,"valid":true,"verdict":"exceeds","reasons":["performance: best ratio 14.67 > 5"],"best":14.67,"controlMedian":102,"trials":[{"before":138,"after":103,"limiterMs":1537,"ratio":15.07,"correct":true},{"before":96,"after":110,"limiterMs":1496,"ratio":14.67,"correct":true},{"before":93,"after":101,"limiterMs":1564,"ratio":15.33,"correct":true}]}}
+OK   I2b-1 sustained limiter-only +2 ms: a VALID C measurement ranks above both healthy runs (every trial slowed), A stays safe
+  I2b-1 sustained +2 ms vs R_MAX (informational): {"best":14.67,"controlMedian":102,"R_MAX":5,"detectedByRMax":true}
+OK   I2b-1 the residual and genuine degradation are DISTINGUISHED (residual passes C, degradation exceeds R_MAX on a valid measurement)
+OK   I2b-1 an unusably slow environment FAILS (control flood above 4x the deadline)
+OK   I2b-1 COMMIT accounting (synthetic): explicitly failed COMMITs add nothing -- 2 admitted + 2 refused, counted 2 PASSES
+OK   I2b-1 COMMIT accounting (synthetic): a refused COMMIT that incremented (counted 3) FAILS
+OK   I2b-1 COMMIT accounting (synthetic): ambiguous late COMMITs may increment within the bound -- 2 admitted, 2 late-confirmed, 1 unknown: counted 4 and 5 PASS
+OK   I2b-1 COMMIT accounting (synthetic): outside the bound FAILS -- counted 3 (< confirmed: under-count) and 6 (> confirmed + unknown)
+OK   I2b-1 COMMIT accounting (synthetic): a duplicate increment (3 admitted, no ambiguity, counted 4) FAILS
+OK   I2b-1 COMMIT accounting (synthetic): refused stays refused -- an explicitly refused COMMIT reported as admitted FAILS
+OK   I2b-1 COMMIT accounting (synthetic): unsafe admission -- admitted with an unconfirmed (unknown) or unsent COMMIT FAILS
+OK   I2b-1 COMMIT accounting (synthetic): misclassification FAILS -- commit_failed on a confirmed COMMIT, commit_timeout where no COMMIT was sent
+OK   I2b-1 COMMIT accounting (synthetic): a refused COMMIT answered after the deadline ("commit_timeout") is not admitted and adds nothing -- counted 0 PASSES, counted 1 FAILS
+OK   I2b-1 COMMIT accounting (synthetic): capacity -- a bucket above its limit FAILS
+OK   I2b-1 attribution (39419 witness): one confirmed transaction increments twice + one unknown acknowledgement that never committed -- the previous aggregate bound ACCEPTS it, attribution REJECTS it
+OK   I2b-1 attribution (synthetic): legitimate outcomes ACCEPTED -- confirmed, committed with late ack, committed with lost ack, explicit rejection, unknown ack that did not commit
+OK   I2b-1 attribution (synthetic): an explicit refusal that contributed FAILS
+OK   I2b-1 attribution (synthetic): duplicate increment across two transactions of one request FAILS
+OK   I2b-1 attribution (synthetic): under-count -- acknowledged COMMIT with no contribution, or stored < attributed, FAILS
+OK   I2b-1 attribution (synthetic): stored count above the attributed sum FAILS (no aggregate slack)
+OK   I2b-1 attribution (synthetic): unsafe admission -- admitted with an unknown, rejected or missing COMMIT FAILS
+OK   I2b-1 attribution (synthetic): committed but answered as an explicit failure ("commit_failed" with a contribution) FAILS
+OK   I2b-1 attribution (synthetic): an UNRESOLVED contribution (no request tag) FAILS -- it cannot silently satisfy the count
+OK   I2b-1 attribution (synthetic): capacity -- a bucket above its limit FAILS
+OK   I2b-1 late-COMMIT injection (in-order acknowledgements, 3 concurrent COMMITs): exactly the 2nd submitted COMMIT is delayed, the 1st refused, the 3rd untouched
+OK   I2b-1 late-COMMIT injection (reverse acknowledgements, 3 concurrent COMMITs): exactly the 2nd submitted COMMIT is delayed, the 1st refused, the 3rd untouched
+OK   I2b-1 late-COMMIT injection: when the intended injection does not occur (only 1 COMMIT), the exact-count verification FAILS
+  I2b-1 aggregate (injected driver faults) diagnostics: {"outcomes":{"admitted":480,"unavailable:driver":266,"preauth-mcp":1254},"A":{"ok":false,"reasons":["266 unexpected failures"],"maxLatencyMs":354}}
+OK   I2b-1 negative control: injected pre-COMMIT driver faults are classified "driver" and FAIL A
+  I2b-1 aggregate (post-send connection loss) diagnostics: {"outcomes":{"admitted":433,"unavailable:commit_lost":47,"preauth-mcp":1520},"counted":480,"wire":{"acked":433,"refused":0,"unknown":47},"injected":47,"attribution":{"ok":true,"reasons":[],"tally":{"confirmed":433,"committed_ack_lost":47,"no_commit":1520},"unresolved":0},"A":{"ok":false,"reasons":["47 unexpected failures"]}}
+OK   I2b-1 post-send driver failure: classified "commit_lost" (ambiguous accounting: counted may exceed admitted), never shedding -- it FAILS A
+OK   I2b-1 post-send connection loss (attribution): every lost acknowledgement is resolved by the transaction evidence (committed, not admitted), stored == attributed per shard, no duplicate, within capacity
+  I2b-1 aggregate (explicit COMMIT refusal) diagnostics: {"outcomes":{"admitted":480,"unavailable:commit_failed":51,"preauth-mcp":1469},"counted":480,"wire":{"acked":480,"refused":51,"unknown":0},"accounting":{"ok":true,"reasons":[],"admitted":480,"counted":480,"ambiguous":0},"attribution":{"ok":true,"reasons":[],"tally":{"confirmed":480,"rejected":51,"no_commit":1469},"unresolved":0},"A":{"ok":false,"reasons":["51 unexpected failures"]}}
+OK   I2b-1 explicit COMMIT failure (server SQLSTATE): classified "commit_failed", and it FAILS A
+OK   I2b-1 explicit COMMIT failure: refused COMMITs add nothing -- per shard admitted <= confirmed <= counted <= confirmed + unknown, no unsafe admission, no misclassification, every shard within 30
+OK   I2b-1 explicit COMMIT failure (attribution): every rejected COMMIT contributed nothing, every admission is a confirmed committed transaction, stored == attributed per shard, no unresolved contribution
+  I2b-1 COMMIT refusal + late acknowledgement (deterministic) diagnostics: {"outcomes":{"unavailable:commit_timeout":3,"unavailable:commit_failed":3,"admitted":54},"counted":57,"injected":{"refused":[[1],[1],[1]],"late":[[2],[2],[2]]},"refused":3,"lateLanded":3,"accounting":{"ok":true,"reasons":[],"admitted":54,"counted":57,"ambiguous":3},"attribution":{"ok":true,"reasons":[],"tally":{"committed_ack_late":3,"rejected":3,"confirmed":54},"unresolved":0}}
+OK   I2b-1 COMMIT regression (deterministic): exactly the intended injections happened -- per instance the 1st COMMIT refused and the 2nd acknowledged late (ordinals [1] and [2])
+OK   I2b-1 COMMIT regression (deterministic): 3 explicit refusals -> 3 "commit_failed", all refused, none counted
+OK   I2b-1 COMMIT regression (deterministic): exactly the 3 late-acknowledged COMMITs committed unadmitted ("commit_timeout"), attributed as committed_ack_late
+OK   I2b-1 COMMIT regression (deterministic): the pre-CI-02 assertion "counted === admitted" FAILS here (counted = admitted + 3 late)
+OK   I2b-1 COMMIT regression (deterministic): the wire bound PASSES and independent attribution PASSES with every outcome resolved (stored == attributed per shard, within capacity)
+  I2b-1 live attribution (unknown acknowledgement, never committed) diagnostics: {"out":["admitted","unavailable:commit_lost","admitted"],"wire":{"0":"acked","1":"unknown","2":"acked"},"counted":{"preauth-mcp:global:g480n16:0":2},"injected":{"refused":[],"late":[],"duplicate":[],"lostRollback":[1]},"prevBound":true,"attribution":{"ok":true,"reasons":[],"tally":{"confirmed":2,"not_committed_ack_unknown":1},"unresolved":0}}
+OK   I2b-1 live attribution: an unknown acknowledgement whose transaction never committed is resolved as not committed -- 2 confirmed + 1 not committed, stored 2, ACCEPTED
+  I2b-1 live attribution (39419 witness: duplicate + never-committed unknown) diagnostics: {"out":["admitted","unavailable:commit_lost"],"wire":{"0":"acked","1":"unknown"},"counted":{"preauth-mcp:global:g480n16:0":2},"injected":{"refused":[],"late":[],"duplicate":[0],"lostRollback":[1]},"prevBound":true,"attribution":{"ok":false,"reasons":["request 0: duplicate increment (2 in 1 transaction(s))"],"tally":{"confirmed":1,"not_committed_ack_unknown":1},"unresolved":0}}
+OK   I2b-1 live attribution (39419 witness): a confirmed transaction that increments twice + an unknown acknowledgement that never commits -- stored 2 satisfies the previous bound, attribution REJECTS it
+OK   I2b-1 negative control: "0 admitted, 2000 unavailable (checkout)" FAILS A
+OK   I2b-1 negative control: all shed by the deadline (0 admitted) FAILS A (liveness)
+OK   I2b-1 negative control: a limiter that answers 429 to everything FAILS A (429 on shards that are not exactly full, no admission)
+OK   I2b-1 negative control: responses completed long after the deadline FAIL A (response completion not bounded)
+OK   I2b-1 review fixture (A accounting) -- previous checker ACCEPTED it, corrected checker REJECTS: admission charged to the WRONG shard (decision 0 admitted, shard 1 counted 1)
+OK   I2b-1 review fixture (A accounting) -- previous checker ACCEPTED it, corrected checker REJECTS: a shard counted at 31 with 429s on that over-limit shard
+OK   I2b-1 legitimate ambiguity still passes: shard 0 full with 29 admitted + 1 commit_timeout and 429s afterwards
+OK   I2b-1 previous checker shortcoming: it accepted an admission observed at 1,300 ms on the outer clock (250 ms admission slack)
+OK   I2b-1 r5 decision-time fixture: premature 429 at decision-time count 0, then the shard fills to 30 (the review's case) -> reviewed A accepts, corrected A REJECTS
+OK   I2b-1 r5 decision-time fixture: premature 429 below capacity (count 29) on a shard that ends full -> reviewed A accepts, corrected A REJECTS
+OK   I2b-1 r5 decision-time fixture: 429 on a shard that never fills (count 29 final) -> reviewed A rejects, corrected A REJECTS
+OK   I2b-1 r5 decision-time fixture: an ambiguous COMMIT cannot excuse an early 429: 429 decided at 29 before the commit_timeout landed (final 30) -> reviewed A accepts, corrected A REJECTS
+OK   I2b-1 r5 decision-time fixture: a 429 with NO decision-time evidence -> reviewed A accepts, corrected A REJECTS
+OK   I2b-1 r5 decision-time fixture: a 429 whose evidence is for another shard (attribution) -> reviewed A accepts, corrected A REJECTS
+OK   I2b-1 r5 decision-time fixture: legitimate 429 at capacity (count 30) -> reviewed A accepts, corrected A ACCEPTS
+OK   I2b-1 r5 decision-time fixture: legitimate 429s that COMPLETE FIRST: the 429 response (1 ms) precedes every admission response (200-229 ms) and is first in request order -> reviewed A accepts, corrected A ACCEPTS
+OK   I2b-1 r5 decision-time fixture: ambiguous COMMIT that landed: 29 admitted + 1 commit_timeout (saw 29) counted, then 429s at 30 -> reviewed A accepts, corrected A ACCEPTS
+OK   I2b-1 r5 decision-time fixture: ambiguous COMMIT, no 429s: over-count 1 (30 counted, 29 admitted) explained by the commit_timeout -> reviewed A accepts, corrected A ACCEPTS
+OK   I2b-1 r5 decision-time fixture: unexplained over-count (30 counted, 29 admitted, no ambiguous COMMIT) stays rejected -> reviewed A rejects, corrected A REJECTS
+OK   I2b-1 exact admission deadline: COMMIT acknowledged at 1249 ms -> ADMITTED
+OK   I2b-1 exact admission deadline: COMMIT acknowledged at 1250 ms -> refused (commit_late)
+OK   I2b-1 exact admission deadline: COMMIT acknowledged at 1300 ms -> refused (commit_late)
+OK   I2b-1 exact admission deadline: DECIDE acknowledged at 1300 ms -> refused (deadline), COMMIT never sent
+OK   I2b-1 exact admission deadline: ROLLBACK acknowledged at 1300 ms -> refused (deadline), COMMIT never sent
+OK   I2b-1 C fixture: an all-429 trial FAILS C even though another trial is healthy and supplies the best ratio (previous C accepted it)
+OK   I2b-1 C fixture: bracketing controls above the 5 s environment guard FAIL C (previous C accepted ratio 3.0)
+OK   I2b-1 C fixture: one undecided request in a non-best trial FAILS C
+OK   I2b-1 C fixture: one isolated slow control (405 ms) no longer masks a sustained slowdown (previous best 3.83 passed; median-based C FAILS it)
+OK   I2b-1 r5 C validity: an all-429 MEASURED trial (ratio 8) -> verdict INVALID; the reviewed head's degradation assertion ACCEPTED it, the corrected one REJECTS it
+OK   I2b-1 r5 C validity: an all-429 MEASURED trial (ratio 8) -> the reviewed head's sustained-slowdown assertion ACCEPTED it, the corrected one REJECTS it
+OK   I2b-1 r5 C validity: a 5,001 ms AFTER-control (ratio 8; median 100) -> verdict INVALID; the reviewed head's degradation assertion ACCEPTED it, the corrected one REJECTS it
+OK   I2b-1 r5 C validity: a 5,001 ms AFTER-control (ratio 8; median 100) -> the reviewed head's sustained-slowdown assertion ACCEPTED it, the corrected one REJECTS it
+OK   I2b-1 r5 C validity: a VALID measurement above R_MAX (ratio 8) -> verdict EXCEEDS; both degradation assertions accept it
+OK   I2b-1 r5 C validity: a VALID measurement within R_MAX (ratio 2.5) -> verdict PASS (C ok); degradation is NOT detected
+  I2b-1 scenarios summary: [{"case":"healthy #1","envControlMs":146,"A":{"ok":true,"floodMs":255,"maxLatencyMs":238,"admitted":480,"counted":480},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":2.3,"controlMedian":99,"trials":[{"before":99,"after":100,"limiterMs":228,"ratio":2.3,"correct":true},{"before":97,"after":94,"limiterMs":286,"ratio":2.89,"correct":true},{"before":141,"after":99,"limiterMs":286,"ratio":2.89,"correct":true}]}},{"case":"healthy #2","envControlMs":95,"A":{"ok":true,"floodMs":218,"maxLatencyMs":208,"admitted":480,"counted":480},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":2.25,"controlMedian":97,"trials":[{"before":95,"after":139,"limiterMs":232,"ratio":2.39,"correct":true},{"before":99,"after":105,"limiterMs":271,"ratio":2.79,"correct":true},{"before":94,"after":95,"limiterMs":218,"ratio":2.25,"correct":true}]}},{"case":"shared slowdown +2 ms/statement","envControlMs":1318,"A":{"ok":true,"floodMs":1271,"maxLatencyMs":1258,"admitted":480,"counted":480},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":1.17,"controlMedian":1310,"trials":[{"before":1327,"after":1329,"limiterMs":1531,"ratio":1.17,"correct":true},{"before":1308,"after":1294,"limiterMs":1538,"ratio":1.17,"correct":true},{"before":1312,"after":1305,"limiterMs":1593,"ratio":1.22,"correct":true}]}},{"case":"residual: fast controls + healthy limiter under temporary contention","envControlMs":95,"A":{"ok":true,"floodMs":1266,"maxLatencyMs":1257,"admitted":480,"counted":480},"C":{"ok":true,"valid":true,"verdict":"pass","reasons":[],"best":2.15,"controlMedian":96.5,"trials":[{"before":97,"after":100,"limiterMs":2064,"ratio":21.39,"correct":true},{"before":94,"after":97,"limiterMs":208,"ratio":2.16,"correct":true},{"before":96,"after":93,"limiterMs":207,"ratio":2.15,"correct":true}]}},{"case":"limiter-only degradation (+10 ms/statement in every limiter flood)","envControlMs":120,"A":{"ok":true,"floodMs":1261,"maxLatencyMs":1252,"admitted":225,"counted":225},"C":{"ok":false,"valid":true,"verdict":"exceeds","reasons":["performance: best ratio 59.79 > 5"],"best":59.79,"controlMedian":107.5,"trials":[{"before":96,"after":107,"limiterMs":6448,"ratio":59.98,"correct":true},{"before":95,"after":121,"limiterMs":6442,"ratio":59.93,"correct":true},{"before":123,"after":108,"limiterMs":6427,"ratio":59.79,"correct":true}]}},{"case":"limiter-only degradation (+2 ms/statement in every limiter flood)","envControlMs":128,"A":{"ok":true,"floodMs":1264,"maxLatencyMs":1254,"admitted":480,"counted":480},"C":{"ok":false,"valid":true,"verdict":"exceeds","reasons":["performance: best ratio 14.67 > 5"],"best":14.67,"controlMedian":102,"trials":[{"before":138,"after":103,"limiterMs":1537,"ratio":15.07,"correct":true},{"before":96,"after":110,"limiterMs":1496,"ratio":14.67,"correct":true},{"before":93,"after":101,"limiterMs":1564,"ratio":15.33,"correct":true}]}}]
+  I2b-1 aggregate (explicit budget) diagnostics: {"elapsedMs":261,"outcomes":{"admitted":480,"preauth-mcp":1520}}
+OK   I2b-1 aggregate: 2000 concurrent decisions from 500 networks on 3 instances -> exactly G (480) admitted, never more
+OK   I2b-1 aggregate: every one of the 16 shards stopped at its own limit (30)
+OK   I2b-1 aggregate: rejections were limits (429), not failures
+OK   I2b-1 B exact per-shard accounting under the extended budget: admitted = min(30, completed) per shard, a 429 only on a full shard, invariants hold
+OK   I2b-1 deadlocks precondition: the explicit lock_timeout exceeds deadlock_timeout (a real deadlock reaches the detector)
+OK   I2b-1 deadlocks: 400 opposite-order multi-key decisions on 3 instances (explicit budget) -> all admitted, none failed
+OK   I2b-1 deadlocks: every hot row counted exactly the admitted decisions (400 / 400 / 200 + 200)
+OK   I2b-1 deadlocks: no SQLSTATE 40P01 (deadlock) or 55P03 (lock timeout) and no other error underneath the limiter
+OK   I2b-1 deadlocks: Postgres reports 0 new deadlocks (counter delta after the backends exited)
+OK   I2b-1 deadlock oracle (negative control): a real opposite-order deadlock under the same lock_timeout -> one 40P01, the other commits, counter +1
+  I2b-1 deadlocks regression (production deadline, +6 ms/statement) diagnostics: {"outcomes":{"unavailable:driver":6,"admitted":165,"unavailable:deadline":228,"unavailable:commit_timeout":1},"counted":166,"sqlstates":[{"code":"57014","message":"canceling statement due to statement timeout","req":0},{"code":"57014","message":"canceling statement due to statement timeout","req":6},{"code":"57014","message":"canceling statement due to statement timeout","req":18},{"code":"57014","message":"canceling statement due to statement timeout","req":19},{"code":"57014","message":"canceling statement due to statement timeout","req":4}],"deadlocksDelta":0}
+OK   I2b-1 deadlocks regression: a serialized hot-row queue longer than the 1250 ms production deadline sheds -- the pre-CI-02 "all admitted" assertion FAILS here
+OK   I2b-1 timeout attribution (39419 witness): a 57014 on a deadline-refused request does NOT satisfy an unrelated "driver" refusal (previous count matching accepted it)
+OK   I2b-1 timeout attribution (synthetic): a "driver" refusal with its OWN 57014 / 55P03, plus a 57014 on another safely refused request, PASSES
+OK   I2b-1 timeout attribution (synthetic): 40P01 FAILS even on a refused request; an unattributed SQLSTATE FAILS; a bounded-wait code on an ADMITTED request FAILS; an unexpected SQLSTATE FAILS
+OK   I2b-1 deadlocks regression: every shortfall is expected deadline shedding (deadline / commit_timeout / commit_late) or a "driver" refusal attributed to ITS OWN bounded-wait 57014 / 55P03
+OK   I2b-1 deadlocks regression: no 40P01 (deadlock), every SQLSTATE attributed to a safely refused request, and 0 new deadlocks
+OK   I2b-1 deadlocks regression: admitted <= counted <= admitted + ambiguous COMMITs (shedding never admits extra)
+OK   I2b-1 boundary: exactly the limit admitted, limit + 1 denied with Retry-After >= 1
+OK   I2b-1 rollover: after expiry the window restarts at 1 (reset only once expired)
+OK   I2b-1 cleanup race: decisions on a row being cleaned up never fail; exactly the limit admitted
+OK   R-3 rotation: 1,000 addresses inside one /64 share one 120/min budget (120 reach auth, 880 throttled)
+OK   R-3 rotation: the neighbouring /64 has its own budget
+OK   R-3 shared NAT: one IPv4 shares the 120 pre-auth budget (30 of 150 throttled before auth)
+OK   R-3 shared NAT: post-auth limits stay per user (no user exceeds 2; others unaffected)
+OK   Client isolation: client A capped at its ceiling (8 of 12); client B unaffected
+OK   429: over the per-address limit -> 429
+OK   503: limiter blocked by a held lock -> 503 + Retry-After within 1.5 s (not 429, not admitted)
+OK   pools: every pool ends cleanly
+
+All 131 AURA-MCP-02-I2b-S2 staging-blocker DB checks passed.
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+
+# exit=0 signal=
