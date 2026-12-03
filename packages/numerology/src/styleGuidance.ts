@@ -40,7 +40,7 @@ export const STYLE_IDS = {
   CHEIRO_PRINCIPAL_COLOUR: 'NUM_STYLE_CHEIRO_PRINCIPAL_COLOUR_V2',
   INDIAN_TABLE_GARMENT: 'NUM_STYLE_INDIAN_TABLE_GARMENT_V2',
   VARA_LORD_CIVIL: 'NUM_STYLE_VARA_LORD_CIVIL_V1',
-  VARA_LORD_GARMENT: 'NUM_STYLE_VARA_LORD_GARMENT_V1',
+  VARA_LORD_GARMENT: 'NUM_STYLE_VARA_LORD_GARMENT_V2',
   PRACTICAL_OCCASION: 'NUM_STYLE_PRACTICAL_OCCASION_V2',
   EDU_GEMSTONE: 'NUM_STYLE_EDU_GEMSTONE_V2',
 } as const;
@@ -61,6 +61,11 @@ export interface StyleSource {
 export const STYLE_SOURCES: Readonly<Record<string, StyleSource>> = Object.freeze({
   'SR-13': { id: 'SR-13', status: 'RD', citation: "Cheiro, Cheiro's Book of Numbers (1926)" },
   'SR-15': { id: 'SR-15', status: 'RD', citation: 'Phaladeepika, ch. II (V. Subrahmanya Sastri trans., 1937)' },
+  'NUM-SR-06': {
+    id: 'NUM-SR-06',
+    status: 'RD',
+    citation: 'Harish Johari, Numerology: With Tantra, Ayurveda, and Astrology (1990): the Indian number-planet table only (same source and owner licensing-risk acceptance as the Numerology reading)',
+  },
   'SR-18': { id: 'SR-18', status: 'RD', citation: 'AstroMedha, "Which gemstone should I wear?" (practitioner page; cited for the full-chart caveat only)' },
   'SR-19': { id: 'SR-19', status: 'RS', citation: 'Other jyotiṣa practitioner and retail pages repeating the full-chart caveat (search snippets only)' },
   'GEN-VARA': {
@@ -269,7 +274,7 @@ export function buildStyleGuidance(input: StyleGuidanceInput): StyleGuidance {
         // D3 option B: the link is shown (as in the Numerology reading); the gap is explicit.
         rows.push({
           id: STYLE_IDS.INDIAN_TABLE_GARMENT,
-          sourceIds: ['SR-15'],
+          sourceIds: ['NUM-SR-06'],
           tradition: 'INDIAN_PLANET_TABLE',
           planet,
           text: `In the Indian planet table, ${birthNumber} is linked with ${planet}. Aura doesn’t show a garment colour for ${planet}.`,
@@ -279,7 +284,7 @@ export function buildStyleGuidance(input: StyleGuidanceInput): StyleGuidance {
         const garment = PHALADEEPIKA_GARMENT[planet];
         rows.push({
           id: STYLE_IDS.INDIAN_TABLE_GARMENT,
-          sourceIds: ['SR-15'],
+          sourceIds: ['NUM-SR-06', 'SR-15'],
           tradition: 'INDIAN_PLANET_TABLE',
           planet,
           text: garment
@@ -316,7 +321,7 @@ export function buildStyleGuidance(input: StyleGuidanceInput): StyleGuidance {
     traditions: rows,
     conflictSummary: summariseConflicts(rows),
     traditionsNote: 'Traditions link colours to days and birth numbers in different ways. Aura doesn’t choose between them.',
-    basedOn: used.length ? `Based on ${used.join(', ')}.` : 'Nothing personal was used: no birth date or date was available.',
+    basedOn: used.length ? `Based on ${used.join(', ')}.` : 'Nothing personal was used.',
     notUsed: 'Not used: destiny number, name number, today’s personal number.',
     civilMidnightNote: input.varaName ? CIVIL_MIDNIGHT_NOTE : null,
     practical,
@@ -328,34 +333,34 @@ export function buildStyleGuidance(input: StyleGuidanceInput): StyleGuidance {
  * Fixed templates only: states agreement, difference or missing information,
  * never which tradition is right (R7). Rows are counted as "rows", not
  * "traditions", because two rows can come from one text (the Phaladeepika).
- *  - same planet:      "Two rows here come from the same planet, Venus."
- *  - matching colours: "More than one row here mentions red."
- *  - different:        "These rows name different colours."
- *  - only one colour:  "Only one row here names a colour."
- *  - none:             "None of these rows names a colour."
- * followed, when any row has no colour, by "One row gives no colour." /
- * "Two rows give no colour." (omitted when no row names a colour).
+ * Every statement is about exactly the rows it names:
+ *  - same planet:        "Two rows here come from the same planet, Venus."
+ *                        (+ " One row gives no colour." / " Two rows give no colour.")
+ *  - matching:           "More than one row here mentions red." (+ "; one gives no colour.")
+ *  - different, all rows: "These rows name different colours."
+ *  - different, not all: "Two rows name different colours; one gives no colour."
+ *  - only one colour:    "Only one row here names a colour."
+ *  - none:               "None of these rows names a colour."
  */
 export function summariseConflicts(rows: StyleTraditionRow[]): string | null {
   if (rows.length < 2) return null;
   const withColour = rows.filter((r) => r.colourWords.length > 0);
   const missing = rows.length - withColour.length;
+  const missingTail = missing === 1 ? 'one gives no colour' : `${missing === 2 ? 'two' : 'three'} give no colour`;
   const planets = rows.map((r) => r.planet).filter((p): p is IndianTablePlanet => Boolean(p));
   const dupPlanet = planets.find((p, i) => planets.indexOf(p) !== i);
-  let head: string;
-  if (dupPlanet) head = `Two rows here come from the same planet, ${dupPlanet}.`;
-  else if (withColour.length === 0) return 'None of these rows names a colour.';
-  else if (withColour.length === 1) head = 'Only one row here names a colour.';
-  else {
-    const counts = new Map<string, number>();
-    for (const r of withColour) for (const w of new Set(r.colourWords)) counts.set(w, (counts.get(w) ?? 0) + 1);
-    const shared = [...counts.entries()].filter(([, n]) => n > 1).map(([w]) => w);
-    head = shared.length ? `More than one row here mentions ${shared[0]}.` : 'These rows name different colours.';
+  if (dupPlanet) {
+    const head = `Two rows here come from the same planet, ${dupPlanet}.`;
+    return missing === 0 ? head : `${head} ${missing === 1 ? 'One row gives' : `${missing === 2 ? 'Two' : 'Three'} rows give`} no colour.`;
   }
-  if (missing === 0 || withColour.length === 0) return head;
-  // "Only one row names a colour" already implies the others give none.
-  if (!dupPlanet && withColour.length === 1) return head;
-  return `${head} ${missing === 1 ? 'One row gives' : `${missing === 2 ? 'Two' : 'Three'} rows give`} no colour.`;
+  if (withColour.length === 0) return 'None of these rows names a colour.';
+  if (withColour.length === 1) return 'Only one row here names a colour.';
+  const counts = new Map<string, number>();
+  for (const r of withColour) for (const w of new Set(r.colourWords)) counts.set(w, (counts.get(w) ?? 0) + 1);
+  const shared = [...counts.entries()].filter(([, n]) => n > 1).map(([w]) => w);
+  if (shared.length) return missing === 0 ? `More than one row here mentions ${shared[0]}.` : `More than one row here mentions ${shared[0]}; ${missingTail}.`;
+  if (missing === 0) return 'These rows name different colours.';
+  return `${withColour.length === 2 ? 'Two' : 'Three'} rows name different colours; ${missingTail}.`;
 }
 
 /** Home line (A3 only). Null when there is nothing sourced to say (e.g. Thursday) or no valid vara. */

@@ -152,9 +152,11 @@ async function main() {
     let ok = true;
     for (let n = 1; n <= 9; n++) for (const v of VARA_ORDER) for (const o of ['INTERVIEW', 'BUSINESS_MEETING', 'WEDDING_GUEST', 'TRAVEL', 'EVERYDAY'] as const) {
       const g = buildStyleGuidance({ birthDate: d(1990, 1, n), today: TODAY, varaName: v, occasion: o, statedPreference: true });
-      if (BANNED.test(allText(g)) || g.traditions.some((r) => !r.sourceIds.every((s) => STYLE_SOURCES[s]) || !r.sourceIds.some((s) => STYLE_SOURCES[s].status === 'RD'))) ok = false;
+      // Every source on a tradition row is RD, except the weekday-name general reference GEN-VARA (R5), which never stands alone.
+      if (BANNED.test(allText(g)) || g.traditions.some((r) => !r.sourceIds.every((s) => STYLE_SOURCES[s] && (STYLE_SOURCES[s].status === 'RD' || s === 'GEN-VARA')) || !r.sourceIds.some((s) => STYLE_SOURCES[s].status === 'RD'))) ok = false;
     }
-    check('9 numbers x 7 weekdays x 5 occasions: no banned language; every tradition row cites known sources incl. at least one RD', ok);
+    check('9 numbers x 7 weekdays x 5 occasions: no banned language; tradition rows cite RD sources only (plus GEN-VARA beside SR-15)', ok);
+    check('verification minor 3: Indian-table rows cite the table source NUM-SR-06; Rahu/Ketu rows cite no Phaladeepika', [1, 2, 3, 5, 6, 8, 9].every((n) => eq(buildStyleGuidance({ birthDate: d(1990, 1, n), today: TODAY }).traditions[1].sourceIds, ['NUM-SR-06', 'SR-15'])) && [4, 7].every((n) => eq(buildStyleGuidance({ birthDate: d(1990, 1, n), today: TODAY }).traditions[1].sourceIds, ['NUM-SR-06'])));
   }
 
   // ------------------------------------------------------------
@@ -344,15 +346,24 @@ async function main() {
     check('R7 matching: Sunday + 9 (red in all three rows)', at(9, 'Ravivara') === 'More than one row here mentions red.');
     check('R7 missing: Thursday + 4 (Jupiter gap, Rahu gap)', at(4, 'Guruvara') === 'Only one row here names a colour.');
     check('R7 same planet + missing: Thursday + 3', at(3, 'Guruvara') === 'Two rows here come from the same planet, Jupiter. Two rows give no colour.');
-    check('R7 different + missing: Thursday + 6', at(6, 'Guruvara') === 'These rows name different colours. One row gives no colour.');
+    check('R7 different + missing: Thursday + 6 (verification 53029-R1 #1)', at(6, 'Guruvara') === 'Two rows name different colours; one gives no colour.');
+    check('R7 different + missing: Thursday + 1 and Monday + 4', at(1, 'Guruvara') === 'Two rows name different colours; one gives no colour.' && at(4, 'Somavara') === 'Two rows name different colours; one gives no colour.');
     check('R7 same planet: Friday + 6 unchanged', at(6, 'Shukravara') === 'Two rows here come from the same planet, Venus.');
     check('R7 never says "traditions" about rows from one text', !/tradition/i.test(String(at(9, 'Ravivara')) + String(at(6, 'Somavara'))));
     let ok = true;
     for (let n = 1; n <= 9; n++) for (const v of VARA_ORDER) {
       const sum = at(n, v) ?? '';
-      if (!/^(Two rows here come from the same planet, \w+\.|More than one row here mentions \w+\.|These rows name different colours\.|Only one row here names a colour\.)( (One row gives|Two rows give) no colour\.)?$/.test(sum)) ok = false;
+      const g = buildStyleGuidance({ birthDate: d(1990, 1, n), today: TODAY, varaName: v });
+      const coloured = g.traditions.filter((r) => r.colourWords.length > 0).length;
+      const none = g.traditions.length - coloured;
+      // Truth conditions: "These rows name different colours." only when every row names a colour;
+      // a "gives no colour" tail exactly when some row names none (except "Only one row..." which implies it).
+      if (sum === 'These rows name different colours.' && none > 0) ok = false;
+      if (/no colour/.test(sum) !== (none > 0 && sum !== 'Only one row here names a colour.')) ok = false;
+      if (sum === 'Only one row here names a colour.' && coloured !== 1) ok = false;
+      if (!/^(Two rows here come from the same planet, \w+\.( (One row gives|Two rows give) no colour\.)?|More than one row here mentions \w+(; one gives no colour)?\.|These rows name different colours\.|Two rows name different colours; one gives no colour\.|Only one row here names a colour\.)$/.test(sum)) ok = false;
     }
-    check('R7: every number x weekday summary is one of the fixed templates', ok);
+    check('R7: every number x weekday summary is a fixed template and true for the rows shown', ok);
   }
   {
     // All supported occasions.
@@ -367,8 +378,9 @@ async function main() {
   }
   {
     // R9.
-    check('R9: fallback wording', buildStyleGuidance({ today: TODAY }).basedOn === 'Nothing personal was used: no birth date or date was available.');
-    check('ids bumped where wording changed', STYLE_IDS.BUNDLE === 'NUM_STYLE_GUIDANCE_V2' && STYLE_IDS.CHEIRO_PRINCIPAL_COLOUR === 'NUM_STYLE_CHEIRO_PRINCIPAL_COLOUR_V2' && STYLE_IDS.INDIAN_TABLE_GARMENT === 'NUM_STYLE_INDIAN_TABLE_GARMENT_V2' && STYLE_IDS.PRACTICAL_OCCASION === 'NUM_STYLE_PRACTICAL_OCCASION_V2' && STYLE_IDS.EDU_GEMSTONE === 'NUM_STYLE_EDU_GEMSTONE_V2' && STYLE_IDS.VARA_LORD_GARMENT === 'NUM_STYLE_VARA_LORD_GARMENT_V1');
+    // Verification minor 2: no reason is stated, because an invalid time zone also drops a stored birth date.
+    check('R9: fallback wording states no (possibly false) reason', buildStyleGuidance({ today: TODAY }).basedOn === 'Nothing personal was used.');
+    check('ids bumped where wording changed', STYLE_IDS.BUNDLE === 'NUM_STYLE_GUIDANCE_V2' && STYLE_IDS.CHEIRO_PRINCIPAL_COLOUR === 'NUM_STYLE_CHEIRO_PRINCIPAL_COLOUR_V2' && STYLE_IDS.INDIAN_TABLE_GARMENT === 'NUM_STYLE_INDIAN_TABLE_GARMENT_V2' && STYLE_IDS.PRACTICAL_OCCASION === 'NUM_STYLE_PRACTICAL_OCCASION_V2' && STYLE_IDS.EDU_GEMSTONE === 'NUM_STYLE_EDU_GEMSTONE_V2' && STYLE_IDS.VARA_LORD_GARMENT === 'NUM_STYLE_VARA_LORD_GARMENT_V2');
   }
   {
     // D3: Rahu/Ketu consistent with the activated Numerology reading.
