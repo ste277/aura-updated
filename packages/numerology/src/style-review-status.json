@@ -1,5 +1,17 @@
 {
-  "status": "PENDING",
-  "scope": "Personal Style Guidance V1: traditional colour associations, practical dress notes, gemstone education. No content is approved.",
-  "approvedBy": null
+  "status": "APPROVED",
+  "scope": "Personal Style Guidance V2 (NUM_STYLE_GUIDANCE_V2): traditional colour associations (Cheiro, the Indian planet table with the Rahu/Ketu garment-colour gaps, weekday lords), general-practice occasion dress notes and gemstone education only (no personalised stones), as corrected in 53029-R1 (R1-R10, D3). No other content is approved.",
+  "approvedBy": {
+    "reviewer": "Product Owner",
+    "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+    "licensingRole": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+    "independentScholarlyReview": false,
+    "professionalLegalClearance": false,
+    "basis": "AURA_STYLE_OWNER_DECISION_PACKAGE.md section 4 owner decision record: Product Owner confirmation of D1-D7 (53029-R1, 2026-12-03); activation decisions A1-A3 (AURA-STYLE-ACTIVATION-01, 2026-12-03)",
+    "contentVersion": "NUM_STYLE_GUIDANCE_V2",
+    "approvedTextCount": 68,
+    "styleTextDigest": "4afb9156bfd99f1cec2d80075ac708cc743c71bb9b5b45bb588b0cd05468bef2",
+    "contentCommit": "6a2f5aea",
+    "date": "2026-12-03"
+  }
 }

@@ -161,4 +161,4 @@ if (require.main === module) {
   for (const l of res.lines) (res.ok ? console.log : console.error)(l);
   process.exit(res.ok ? 0 : 1);
 }
-module.exports = { checkStyleBundle, styleContentSentinels, analyseSentinels, ALLOWED_SHARED_TEXTS, styleApproved, scanBuild, variants, WITHHELD_MARKER, GATED_SOURCES, SCAN_DIRS, REVIEW_STATUS_PATH };
+module.exports = { checkStyleBundle, styleContentSentinels, analyseSentinels, literalsOf, ALLOWED_SHARED_TEXTS, styleApproved, scanBuild, variants, WITHHELD_MARKER, GATED_SOURCES, SCAN_DIRS, REVIEW_STATUS_PATH };
