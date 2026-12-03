@@ -11,6 +11,7 @@ import { orchestrateAskAura, NON_TIMING_MESSAGES, AskAuraOrchestratorDeps } from
 import { validateProductEvent } from '../apps/web/lib/productEvents';
 import { DailyAssistantContext } from '../packages/recommendation/src/dailyAssistant';
 import { User } from '../apps/web/lib/db';
+import { STYLE_REVIEW } from '../packages/numerology/src';
 
 let allPassed = true;
 let count = 0;
@@ -79,8 +80,11 @@ async function main() {
     // Style content gate CLOSED (production + PENDING): the fixed F1 reply.
     const env = process.env as Record<string, string | undefined>;
     const prevEnv = env.NODE_ENV;
+    const prevGate = STYLE_REVIEW.status;
     env.NODE_ENV = 'production';
+    STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate (the shipped gate is APPROVED since AURA-STYLE-ACTIVATION-01)
     const r = await orchestrateAskAura(parse('What should I wear to my interview on Thursday?'), deps);
+    STYLE_REVIEW.status = prevGate;
     env.NODE_ENV = prevEnv;
     check('style reply (gate closed): no clothing advice, offers timing help, no timing window', r.intent === 'STYLE_QUESTION' && r.message === NON_TIMING_MESSAGES.STYLE_QUESTION && !r.actions);
     // Gate OPEN (non-production): the three-layer style card, still no timing window or Plan action.

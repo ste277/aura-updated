@@ -14,7 +14,7 @@ const { NumerologyView } = require('../apps/web/components/NumerologyView');
 const { StyleDailyLine } = require('../apps/web/components/StyleDailyLine');
 const { StyleColourPanel } = require('../apps/web/components/StyleColourPanel');
 const { StyleGuidanceBlocks } = require('../apps/web/components/StyleGuidanceBlocks');
-const { buildStyleGuidance } = require('../packages/numerology/src');
+const { buildStyleGuidance, STYLE_REVIEW } = require('../packages/numerology/src');
 
 let passed = 0;
 let failed = 0;
@@ -84,9 +84,14 @@ async function run() {
   }
   {
     await setEnv('production');
+    STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate (the shipped gate is APPROVED since ACTIVATION-01)
     const m = await mount(React.createElement(StyleColourPanel, { birthDate: { year: 1988, month: 5, day: 24 }, today: { year: 2026, month: 9, day: 14 } }));
     check('A12. gate closed (production + PENDING): panel renders nothing', m.container.innerHTML === '');
     await m.unmount();
+    STYLE_REVIEW.status = 'APPROVED';
+    const open = await mount(React.createElement(StyleColourPanel, { birthDate: { year: 1988, month: 5, day: 24 }, today: { year: 2026, month: 9, day: 14 } }));
+    check('A12b. production + APPROVED (shipped gate): panel renders the reviewed rows', /Colour in tradition/.test(open.container.textContent ?? '') && !!open.container.querySelector('[data-style-id]'));
+    await open.unmount();
     await setEnv(undefined);
   }
   {
@@ -150,9 +155,14 @@ async function run() {
     check('B14. invalid local date: no line (never a fallback date)', bad.container.innerHTML === '');
     await bad.unmount();
     await setEnv('production');
+    STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate
     const gated = await mount(React.createElement(StyleDailyLine, { userId: 'u3', localDate: '2026-12-07' }));
     check('B15. gate closed: no line', gated.container.innerHTML === '');
     await gated.unmount();
+    STYLE_REVIEW.status = 'APPROVED';
+    const openLine = await mount(React.createElement(StyleDailyLine, { userId: 'u3', localDate: '2026-12-07' }));
+    check('B15b. production + APPROVED (shipped gate): the Home line renders', (openLine.container.textContent ?? '').length > 0);
+    await openLine.unmount();
     await setEnv(undefined);
   }
   {

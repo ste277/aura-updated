@@ -19,6 +19,7 @@ import {
   PRACTICAL_NOTES,
   STYLE_SOURCES,
   STYLE_IDS,
+  STYLE_REVIEW,
   GEMSTONE_EDUCATION,
   GEMSTONE_QUESTION_REPLY,
   GEMSTONE_CAVEAT,
@@ -185,8 +186,10 @@ async function main() {
   // ------------------------------------------------------------
   console.log('\n== Gate ==');
   const status = JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/numerology/src/style-review-status.json'), 'utf8'));
-  check('shipped style review status is PENDING', status.status === 'PENDING');
+  // AURA-STYLE-ACTIVATION-01: activated with the Product Owner record (not scholarly review, not legal clearance).
+  check('shipped style review status is APPROVED by the Product Owner with explicit non-claims', status.status === 'APPROVED' && isStyleGuidanceAvailable(status.status, 'production') === true && status.approvedBy?.reviewer === 'Product Owner' && status.approvedBy?.role === 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW' && status.approvedBy?.licensingRole === 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE' && status.approvedBy?.independentScholarlyReview === false && status.approvedBy?.professionalLegalClearance === false && status.approvedBy?.contentVersion === STYLE_IDS.BUNDLE && status.approvedBy?.approvedTextCount === 68);
   check('PENDING + production -> unavailable; development -> available; APPROVED -> available', !isStyleGuidanceAvailable('PENDING', 'production') && isStyleGuidanceAvailable('PENDING', 'development') && isStyleGuidanceAvailable('APPROVED', 'production'));
+  check('fail closed at runtime: unrecognised or lower-case status in production -> unavailable', !isStyleGuidanceAvailable('approved', 'production') && !isStyleGuidanceAvailable('', 'production') && !isStyleGuidanceAvailable('LIVE', 'production'));
 
   // ------------------------------------------------------------
   console.log('\n== Ask Aura parsing hints ==');
@@ -255,8 +258,11 @@ async function main() {
     // Minor 3: gemstone question while the gate is closed gets gemstone wording, not clothing wording.
     const env = process.env as Record<string, string | undefined>;
     const prev = env.NODE_ENV;
+    const prevGate = STYLE_REVIEW.status;
     env.NODE_ENV = 'production';
+    STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate (the shipped gate is APPROVED since ACTIVATION-01)
     const r = await orchestrateAskAura(parse('What is my birthstone?'), deps(baseUser));
+    STYLE_REVIEW.status = prevGate;
     env.NODE_ENV = prev;
     check('gate closed: gemstone question gets gemstone wording (no clothing copy, no style card)', r.message === GEMSTONE_GATE_CLOSED_MESSAGE && !/clothing|what to wear/i.test(r.message) && !(r.cards ?? []).some((c) => c.type === 'STYLE_GUIDANCE'));
   }
@@ -412,12 +418,22 @@ async function main() {
     // Ungated replies and production exclusion (gate PENDING + NODE_ENV=production).
     const env = process.env as Record<string, string | undefined>;
     const prev = env.NODE_ENV;
+    const prevGate = STYLE_REVIEW.status;
     env.NODE_ENV = 'production';
+    STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate (the shipped gate is APPROVED since ACTIVATION-01)
     const gem = await orchestrateAskAura(parse('Which gemstone should I wear?'), deps(baseUser));
     const wear = await orchestrateAskAura(parse('What colour should I wear today?'), deps(baseUser));
     const car = await orchestrateAskAura(parse('What colour car should I buy?'), deps(baseUser));
     const lucky = await orchestrateAskAura(parse('Is 7 my lucky number?'), deps(baseUser));
+    STYLE_REVIEW.status = prevGate;
+    // AURA-STYLE-ACTIVATION-01: with the shipped (APPROVED) gate, production serves the reviewed guidance.
+    const wearOpen = await orchestrateAskAura(parse('What colour should I wear today?'), deps(baseUser));
+    const gemOpen = await orchestrateAskAura(parse('Which gemstone should I wear?'), deps(baseUser));
+    const luckyOpen = await orchestrateAskAura(parse('Is 7 my lucky number?'), deps(baseUser));
     env.NODE_ENV = prev;
+    check('production + APPROVED: clothing question gets the reviewed Style card', (wearOpen.cards ?? []).some((c) => c.type === 'STYLE_GUIDANCE' && (c as unknown as { guidance: StyleGuidance }).guidance.id === STYLE_IDS.BUNDLE));
+    check('production + APPROVED: gemstone question gets caveat + Explore pointer, no stone, no card', gemOpen.message === GEMSTONE_QUESTION_REPLY && !(gemOpen.cards ?? []).some((c) => c.type === 'STYLE_GUIDANCE') && !/ruby|pearl|sapphire|emerald|diamond/i.test(gemOpen.message));
+    check('production + APPROVED: lucky question still gets the out-of-scope reply', luckyOpen.message === NON_TIMING_MESSAGES.OUT_OF_SCOPE_LUCKY);
     check('ungated gemstone reply = R3 caveat, no card, no stone, no Explore pointer', gem.message === GEMSTONE_CAVEAT && GEMSTONE_GATE_CLOSED_MESSAGE === GEMSTONE_CAVEAT && !(gem.cards ?? []).some((c) => c.type === 'STYLE_GUIDANCE') && !/ruby|pearl|sapphire|emerald|diamond|Explore/i.test(gem.message));
     check('production + PENDING: no style card or tradition text', wear.message === NON_TIMING_MESSAGES.STYLE_QUESTION && !(wear.cards ?? []).some((c) => c.type === 'STYLE_GUIDANCE') && !/Phaladeepika|Cheiro/.test(JSON.stringify(wear)));
     check('ungated colour-of-object reply unchanged', car.message === NON_TIMING_MESSAGES.OUT_OF_SCOPE_COLOUR && !(car.cards ?? []).some((c) => c.type === 'STYLE_GUIDANCE'));

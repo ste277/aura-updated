@@ -34,7 +34,7 @@ const writeTmp = (name: string, text: string) => { const p = path.join(tmp, name
 
 async function main() {
   console.log('== Gate state: fail closed ==');
-  check('S1. the shipped gate is PENDING and the build gate reads it as not approved', JSON.parse(fs.readFileSync(excl.REVIEW_STATUS_PATH, 'utf8')).status === 'PENDING' && excl.isStyleApproved() === false && guard.styleApproved() === false);
+  check('S1. the shipped gate is APPROVED (AURA-STYLE-ACTIVATION-01) and the build plugin and guard both read it as approved', JSON.parse(fs.readFileSync(excl.REVIEW_STATUS_PATH, 'utf8')).status === 'APPROVED' && excl.isStyleApproved() === true && guard.styleApproved() === true);
   const states: Array<[string, string | null, boolean]> = [
     ['exact APPROVED', '{"status":"APPROVED"}', true],
     ['PENDING', '{"status":"PENDING"}', false],
@@ -52,6 +52,21 @@ async function main() {
     const p = text === null ? path.join(tmp, 'does-not-exist.json') : writeTmp(`status-${count}.json`, text);
     check(`S2. ${label} -> ${want ? 'included' : 'excluded'} (build plugin and post-build guard agree)`, excl.isStyleApproved(p) === want && guard.styleApproved(p) === want);
   }
+
+
+  console.log('\n== Approved content fingerprint (AURA-STYLE-ACTIVATION-01) ==');
+  // The Product Owner approved exactly these texts (D1-D7, A1). Any change to the user-facing Personal Style text
+  // (styleContent.ts or the three Style components) changes this digest and fails here until re-approved.
+  const APPROVED_STYLE_TEXT_DIGEST = '4afb9156bfd99f1cec2d80075ac708cc743c71bb9b5b45bb588b0cd05468bef2';
+  const APPROVED_STYLE_TEXT_COUNT = 68;
+  const shipped = guard.analyseSentinels();
+  const shippedDigest = require('crypto').createHash('sha256').update(JSON.stringify([...shipped.sentinels].sort())).digest('hex');
+  const approvedBy = JSON.parse(fs.readFileSync(excl.REVIEW_STATUS_PATH, 'utf8')).approvedBy || {};
+  check('F1. shipped Personal Style text matches the approved fingerprint exactly (68 texts)', shippedDigest === APPROVED_STYLE_TEXT_DIGEST && shipped.sentinels.length === APPROVED_STYLE_TEXT_COUNT && shipped.sharedUnexpected.length === 0);
+  check('F2. the gate record names the same content version, text count and fingerprint', approvedBy.contentVersion === 'NUM_STYLE_GUIDANCE_V2' && approvedBy.approvedTextCount === APPROVED_STYLE_TEXT_COUNT && approvedBy.styleTextDigest === APPROVED_STYLE_TEXT_DIGEST && require(REAL_CONTENT).STYLE_IDS.BUNDLE === approvedBy.contentVersion);
+  check('F3. the record is the Product Owner\'s, with scholarly review and legal clearance explicitly not claimed', approvedBy.reviewer === 'Product Owner' && approvedBy.role === 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW' && approvedBy.licensingRole === 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE' && approvedBy.independentScholarlyReview === false && approvedBy.professionalLegalClearance === false);
+  const tampered = guard.analyseSentinels().sentinels.map((t: string, i: number) => (i === 0 ? t + '.' : t));
+  check('F4. negative control: a one-character change to one approved text changes the fingerprint', require('crypto').createHash('sha256').update(JSON.stringify([...tampered].sort())).digest('hex') !== APPROVED_STYLE_TEXT_DIGEST);
 
   console.log('\n== Webpack exclusion ==');
   class P { constructor(public re: RegExp, public fn: (r: any) => void) {} }
@@ -142,6 +157,8 @@ async function main() {
   env.NODE_ENV = 'production';
   try {
     const pkg = require('../packages/numerology/src');
+    // The stand-in only ships in a build whose gate is not APPROVED: simulate that gate in memory.
+    pkg.STYLE_REVIEW.status = 'PENDING';
     const orch = require('../apps/web/lib/askAuraOrchestrator');
     const { parseAskAuraRequest } = require('../packages/recommendation/src/askAuraIntent');
     const NOW = new Date('2026-12-01T06:00:00.000Z');
@@ -163,6 +180,7 @@ async function main() {
     check('S30. colour-of-object and lucky questions -> the corrected out-of-scope replies', car.message === orch.NON_TIMING_MESSAGES.OUT_OF_SCOPE_COLOUR && lucky.message === orch.NON_TIMING_MESSAGES.OUT_OF_SCOPE_LUCKY && /a good time for something you're planning/.test(lucky.message));
     check('S31. no reply contains any gated Personal Style text', [gem, wear, car, lucky].every((r) => !sentinels.some((s) => JSON.stringify(r).includes(s))));
   } finally {
+    try { require('../packages/numerology/src').STYLE_REVIEW.status = JSON.parse(fs.readFileSync(excl.REVIEW_STATUS_PATH, 'utf8')).status; } catch { /* restored below anyway */ }
     env.NODE_ENV = prevEnv;
     M._resolveFilename = origResolve;
   }
