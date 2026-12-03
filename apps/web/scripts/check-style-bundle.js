@@ -64,8 +64,25 @@ function* walk(dir, { sourceOnly = false } = {}) {
   }
 }
 
-/** Gated texts: string literals / JSX text of the gated modules that are Personal Style's own (not shared). */
-function styleContentSentinels() {
+/**
+ * Texts that occur in a gated module AND in some other app/package source. They are not counted as Personal Style
+ * content, but only when listed here: any other shared text fails the check, so Style copy duplicated into another
+ * file cannot silently drop out of the guard (independent review, finding 1).
+ */
+const ALLOWED_SHARED_TEXTS = new Set(['business meeting', 'is associated with']);
+
+function otherSourceTexts() {
+  const excluded = new Set([...GATED_SOURCES, ...GATED_SOURCES.map((f) => f.replace(/\.(tsx?)$/, '.unpublished.$1'))]);
+  return [...walk(path.join(REPO, 'apps/web'), { sourceOnly: true }), ...walk(path.join(REPO, 'packages'), { sourceOnly: true })]
+    .filter((f) => !excluded.has(f) && !f.includes(`${path.sep}scripts${path.sep}check-style-bundle.js`))
+    .map((f) => ({ file: path.relative(REPO, f), text: fs.readFileSync(f, 'utf8') }));
+}
+
+/**
+ * Gated texts: string literals / JSX text of the gated modules. Returns { sentinels, sharedUnexpected }: texts that
+ * also occur elsewhere are left out of the sentinels, and reported in sharedUnexpected unless allow-listed.
+ */
+function analyseSentinels(others = otherSourceTexts()) {
   const candidates = new Set();
   for (const f of GATED_SOURCES) {
     for (const t of literalsOf(f)) {
@@ -73,11 +90,18 @@ function styleContentSentinels() {
       if (s.length >= MIN_LENGTH && /[A-Za-z]{3,}.*\s.*[A-Za-z]{3,}/.test(s)) candidates.add(s);
     }
   }
-  const excluded = new Set([...GATED_SOURCES, ...GATED_SOURCES.map((f) => f.replace(/\.(tsx?)$/, '.unpublished.$1'))]);
-  const others = [...walk(path.join(REPO, 'apps/web'), { sourceOnly: true }), ...walk(path.join(REPO, 'packages'), { sourceOnly: true })]
-    .filter((f) => !excluded.has(f) && !f.includes(`${path.sep}scripts${path.sep}check-style-bundle.js`))
-    .map((f) => fs.readFileSync(f, 'utf8'));
-  return [...candidates].filter((s) => !others.some((text) => text.includes(s)));
+  const sentinels = [];
+  const sharedUnexpected = [];
+  for (const s of candidates) {
+    const where = others.find((o) => o.text.includes(s));
+    if (!where) sentinels.push(s);
+    else if (!ALLOWED_SHARED_TEXTS.has(s)) sharedUnexpected.push({ text: s, file: where.file });
+  }
+  return { sentinels, sharedUnexpected };
+}
+
+function styleContentSentinels() {
+  return analyseSentinels().sentinels;
 }
 
 /** A text as it may appear in a minified bundle or a rendered page. */
@@ -99,8 +123,14 @@ function scanBuild(root, sentinels, dirs = SCAN_DIRS) {
 }
 
 /** Returns { ok, lines } -- separated from the CLI so tests can run it on a fixture build directory. */
-function checkStyleBundle(root, { approved = styleApproved(), sentinels = styleContentSentinels() } = {}) {
+function checkStyleBundle(root, { approved = styleApproved(), sentinels, sharedUnexpected } = {}) {
+  if (sentinels === undefined) ({ sentinels, sharedUnexpected } = analyseSentinels());
   const lines = [];
+  if (sharedUnexpected && sharedUnexpected.length > 0) {
+    lines.push(`[style-bundle] FAIL: ${sharedUnexpected.length} gated Personal Style text(s) also appear outside the gated modules (not excluded by the build):`);
+    for (const h of sharedUnexpected.slice(0, 20)) lines.push(`  "${h.text.slice(0, 60)}"  ->  ${h.file}`);
+    return { ok: false, lines };
+  }
   if (!fs.existsSync(path.join(root, '.next/static'))) return { ok: false, lines: ['[style-bundle] no .next/static found -- run `next build` first.'] };
   if (sentinels.length === 0) return { ok: false, lines: ['[style-bundle] FAIL: no Personal Style sentinels derived -- the check would pass vacuously.'] };
   const { hits, marker } = scanBuild(root, sentinels);
@@ -131,4 +161,4 @@ if (require.main === module) {
   for (const l of res.lines) (res.ok ? console.log : console.error)(l);
   process.exit(res.ok ? 0 : 1);
 }
-module.exports = { checkStyleBundle, styleContentSentinels, styleApproved, scanBuild, variants, WITHHELD_MARKER, GATED_SOURCES, SCAN_DIRS, REVIEW_STATUS_PATH };
+module.exports = { checkStyleBundle, styleContentSentinels, analyseSentinels, ALLOWED_SHARED_TEXTS, styleApproved, scanBuild, variants, WITHHELD_MARKER, GATED_SOURCES, SCAN_DIRS, REVIEW_STATUS_PATH };

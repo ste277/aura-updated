@@ -98,6 +98,10 @@ async function main() {
   const stubSources = [STUB_CONTENT, ...COMPONENT_NAMES.map((c) => path.join(COMPONENTS, `${c}.unpublished.tsx`))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
   check('S17. the stand-ins are content-free (no sentinel occurs in them)', !sentinels.some((s) => stubSources.includes(s)));
 
+  const real0 = guard.analyseSentinels();
+  check('S17b. today no gated text is shared outside the gated modules except the allow-listed generic phrases', real0.sharedUnexpected.length === 0 && [...guard.ALLOWED_SHARED_TEXTS].length <= 2);
+  const dup = guard.analyseSentinels([{ file: 'apps/web/components/Other.tsx', text: '<h3>Weekdays and their lords</h3>' }]);
+  check('S17c. negative control: Style copy duplicated into another source is reported, not silently dropped', dup.sharedUnexpected.some((h: any) => h.text === 'Weekdays and their lords' && h.file === 'apps/web/components/Other.tsx') && !dup.sentinels.includes('Weekdays and their lords'));
   console.log('\n== Guard on fixture builds (negative controls) ==');
   const build = (name: string, files: Record<string, string>) => {
     const dir = path.join(tmp, name);
@@ -120,6 +124,7 @@ async function main() {
   check('S23. APPROVED: all reviewed texts present and no marker passes', guard.checkStyleBundle(build('approved', { '.next/static/chunks/a.js': all }), { approved: true }).ok === true);
   check('S24. APPROVED with one reviewed text missing fails', guard.checkStyleBundle(build('approved-missing', { '.next/static/chunks/a.js': sentinels.slice(1).map((s) => JSON.stringify(s)).join(';') }), { approved: true }).ok === false);
   check('S25. APPROVED but the stand-in still in the build fails', guard.checkStyleBundle(build('approved-marker', { '.next/static/chunks/a.js': all + marker }), { approved: true }).ok === false);
+  check('S26b. the guard fails when gated copy is duplicated outside the gated modules', (() => { const r = guard.checkStyleBundle(clean, { approved: false, sentinels: dup.sentinels, sharedUnexpected: dup.sharedUnexpected }); return r.ok === false && /also appear outside/.test(r.lines[0]); })());
   check('S26. no build output, or no sentinels, fails rather than passing vacuously', guard.checkStyleBundle(path.join(tmp, 'nothing'), { approved: false }).ok === false && guard.checkStyleBundle(clean, { approved: false, sentinels: [] }).ok === false);
 
   console.log('\n== Ungated Ask Aura replies with the production stand-in swapped in ==');
