@@ -11,6 +11,7 @@
 import React, { useState } from 'react';
 import {
   buildStyleGuidance,
+  CIVIL_MIDNIGHT_NOTE,
   GEMSTONE_EDUCATION,
   PHALADEEPIKA_GARMENT,
   VARA_LORDS,
@@ -49,6 +50,8 @@ export function StyleColourPanel({ birthDate, today, userId }: { birthDate: Greg
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
             <div>
               <p style={typography.bodyStrong}>Weekdays and their lords</p>
+              {/* R10: the civil-midnight explanation is visible text here; Home keeps only a compact line. */}
+              <p data-civil-midnight-note style={{ ...typography.caption, marginTop: 2 }}>{CIVIL_MIDNIGHT_NOTE}</p>
               <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
                 {VARA_ORDER.map((v) => {
                   const { weekday, lord } = VARA_LORDS[v];
