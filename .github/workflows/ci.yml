@@ -1063,6 +1063,8 @@ jobs:
       - name: Run REL-04 bound writes and /find flow test (IR-01/IR-03 R2; 39314-R1 completion-verified)
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        # 39314-R1 (independent F-3): a hang that starves the event loop beats the in-process watchdog; bound the step.
+        timeout-minutes: 10
         run: bash test/runCompleteSuite.sh rel04BoundWritesJsdom npx ts-node --project tsconfig.jsdom-tests.json test/rel04BoundWritesJsdom.test.ts
       - name: Run test execution integrity negative controls (39314-R1)
         run: npx ts-node test/suiteIntegrityControls.test.ts

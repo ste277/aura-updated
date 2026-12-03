@@ -32,10 +32,12 @@
  *     unhandled rejection fails, and CI (test/runCompleteSuite.sh) requires the completion sentinel and summary.
  */
 import { React, mount, flush, act, click, typeInto } from './jsdomReactHarness';
-import { Device, addUser, check, finish, planStore, plansOf, registerCurrentModulesAsTab, routes, storage, store } from './rel04AccountIsolationHarness';
+import { Device, addUser, check as harnessCheck, finish, planStore, plansOf, registerCurrentModulesAsTab, routes, storage, store } from './rel04AccountIsolationHarness';
 import { guardSuite } from './suiteIntegrity';
 
-const I = guardSuite('rel04BoundWritesJsdom', ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8b', 'P8a', 'P9', 'P9r', 'P10', 'P10r', 'F0', 'F4', 'F4b', 'F5', 'F6', 'F7']);
+const I = guardSuite('rel04BoundWritesJsdom', ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8b', 'P8a', 'P9', 'P9r', 'P10', 'P10r', 'F0', 'F4', 'F4b', 'F4c', 'F5', 'F6', 'F7']);
+/** Every check is attributed to the case named by its label's first word (each declared case needs >= 1 check). */
+const check = (label: string, ok: boolean) => { I.checked(label); harnessCheck(label, ok); };
 
 const A = '4f62136c-30f9-478c-8318-3dbaffeb50b6' /* synthetic-user-a */;
 const B = 'bd1e376c-c58e-421a-89b5-6874b55481ec' /* synthetic-user-b */;
@@ -61,6 +63,7 @@ const acct = require('../apps/web/lib/accountSession');
 const bf = require('../apps/web/lib/accountBoundFetch');
 const { performSignOut } = require('../apps/web/lib/signOut');
 const { apiFetch } = require('../apps/web/lib/apiTransport');
+const { sessionStore } = require('../apps/web/lib/sessionStore');
 const { saveUpcomingPlanFromCandidate, PlanOverlapSaveError } = require('../apps/web/components/PlanWithAuraView');
 const { GuestFindClient } = require('../apps/web/app/find/GuestFindClient'); // installs the account-bound fetch wrapper
 registerCurrentModulesAsTab('this-tab');
@@ -141,7 +144,7 @@ async function main() {
   const logouts = postsTo('/api/auth/logout').slice(logoutsBefore);
   check('P8b sign-out with an ambient write in flight: ONE logout, stating A', logouts.length === 1 && logouts[0].expected === A);
   check('P8b the in-flight write is reported UNCONFIRMED (never a success), sent exactly once, never retried', mutationOutcome === 'SessionOutcomeUnconfirmedError' && postsTo('/api/plans/p-1/skip').length === 1);
-  check('P8b the in-flight write was never processed for any account other than A', postsTo('/api/plans/p-1/skip').every((c) => !c.processed || c.sessionUser === A));
+  check('P8b the in-flight write was processed for NO account (fenced and aborted before the server handled it)', postsTo('/api/plans/p-1/skip').every((c) => !c.processed));
   check('P8b a write issued DURING the sign-out is never sent', lateOutcome.startsWith('SessionNotDispatchedError') && postsTo('/api/habits/h-2/complete').length === 0);
   check('P8 then signs out', signOutDone && r.outcome === 'signed-out');
 
@@ -191,7 +194,6 @@ async function main() {
   await act(async () => { await acct.fetchVerifiedSession(); });
   dev.verifyAs['alicesynth@example.invalid'] = A;
   async function driveToCode(): Promise<HTMLElement> {
-    I.ran('F6');
     const h = await mount(React.createElement(GuestFindClient, { initialSource: 'DIRECT', initialRestoreToken: null }));
     await settle();
     const c = h.container as HTMLElement;
@@ -259,6 +261,28 @@ async function main() {
     await (driveToCode as any).unmount();
   }
 
+  // ---------------------------------------------------------------- F4c (39314-R1) exactly ONE account change: the page's own
+  // Right after this page's own sign-in is confirmed, another tab signs out and back in as A (a replacement session for
+  // the same account): more than one account change during the code step. The page must not save under either -- it cannot
+  // tell which session its save would land in. (Negative control for GuestFindClient's "exactly one change" rule.)
+  {
+    dev.cookie = null;
+    await act(async () => { await acct.fetchVerifiedSession(); });
+    I.ran('F4c');
+    const c = await driveToCode();
+    const posts = postsTo('/api/plans').length;
+    const plansBefore = store.plans.length;
+    let armed = true;
+    const off = sessionStore.subscribe(() => {
+      // its own turn (a microtask -- still before the page's continuation captures its binding), as a real change would
+      if (armed && sessionStore.lifecycle === 'active' && sessionStore.account === A) { armed = false; queueMicrotask(() => { sessionStore.confirmSignedOut(); sessionStore.confirmSignedIn({ account: A, ref: 'replacement-session' }); }); }
+    });
+    await submitCode(c); await settle(8);
+    off();
+    check('F4c more than one account change during the code step (another tab signed out and back in as A): nothing is sent or stored, the user is told', !armed && postsTo('/api/plans').length === posts && store.plans.length === plansBefore && /Another sign-in happened/.test(text(c)));
+    await (driveToCode as any).unmount();
+  }
+
   // ---------------------------------------------------------------- F5 mounted /find: late save completion after an account change
   {
     dev.cookie = null;
@@ -282,6 +306,7 @@ async function main() {
 
   // ---------------------------------------------------------------- F6 request-code continuation retired by an account change
   {
+    I.ran('F6');
     dev.cookie = null;
     await act(async () => { await acct.fetchVerifiedSession(); });
     const h = await mount(React.createElement(GuestFindClient, { initialSource: 'DIRECT', initialRestoreToken: null }));
