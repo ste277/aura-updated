@@ -22,7 +22,7 @@ import { React, mount, click, act } from './jsdomReactHarness';
 import { freshDeviceStoreForTests } from './clientSessionTestSupport';
 import { guardSuite } from './suiteIntegrity';
 import { sessionStore, __resetSessionStoreForTests } from '../apps/web/lib/sessionStore';
-import { attested, planRecord } from './planRecordFixtures';
+import { attested, logBody, planRecord } from './planRecordFixtures';
 import { buildDailyAgenda } from '../apps/web/lib/dailyAgenda';
 import { getDatePartsInTimezone } from '../apps/web/lib/timezone';
 
@@ -34,7 +34,7 @@ Object.defineProperty((global as any).window, 'localStorage', { value: ls, confi
 let passes = 0;
 let failures = 0;
 // 39314-R1 suite integrity: every declared case must run and check; a drained event loop or early exit fails.
-const I = guardSuite('planWriteReconciliationJsdom', ['S1', 'P1', 'P2', 'P3', 'P4', 'P5', 'G1', 'H1', 'K1'], { timeoutMs: 480_000 });
+const I = guardSuite('planWriteReconciliationJsdom', ['S1', 'P1', 'P2', 'P3', 'P4', 'P5', 'G1', 'H1', 'K1', 'L1'], { timeoutMs: 480_000 });
 function check(label: string, ok: boolean, note: unknown = '') {
   I.ran(label.split(/\s+/, 1)[0]);
   I.checked(label);
@@ -308,6 +308,43 @@ async function askAura() {
   await h2.unmount();
 }
 
+async function lifecycle() {
+  // L1 -- AUTH 40717 rule (F6): a confirmed Plan write made on the Plan tab refreshes NO Home data while Home is
+  // inactive; returning to Home loads it ONCE (compared with a no-write control); a later return loads nothing more.
+  const homeDataReads = (from: number) => calls.slice(from).filter((c) => c.method === 'GET' && (c.url === '/api/habit-logs' || c.url === '/api/daily-assistant/guidance')).length;
+  const run = async (write: boolean) => {
+    let listed = [missed('l1')];
+    const { h, root } = await freshPage(() => ({ status: 200, body: listed }));
+    await openPlan(root);
+    const fields = { title: 'PW missed l1', plannedStartAt: hoursAgo(30), plannedEndAt: hoursAgo(29), durationMinutes: 60 };
+    handlers.set('POST /api/plans/:id/log', () => { listed = []; return new Response(logBody('l1', fields), { status: 200, headers: { 'content-type': 'application/json' } }); });
+    const mark = calls.length;
+    if (write) {
+      await click(btn(root, 'Log activity')!);
+      await settle(40);
+    }
+    const whileOnPlan = homeDataReads(mark);
+    const beforeHome = calls.length;
+    await click(btn(root, '🏠Home')!);
+    await settle(40);
+    const onReturn = homeDataReads(beforeHome);
+    await openPlan(root);
+    const beforeSecond = calls.length;
+    await click(btn(root, '🏠Home')!);
+    await settle(40);
+    const secondReturn = homeDataReads(beforeSecond);
+    const logged = calls.slice(mark).filter((c) => c.method === 'POST' && /\/log$/.test(c.url)).length;
+    await h.unmount();
+    return { whileOnPlan, onReturn, secondReturn, logged };
+  };
+  const control = await run(false);
+  const wrote = await run(true);
+  check('L1 setup: the Plan-tab Log was sent once and confirmed', wrote.logged === 1, wrote);
+  check('L1 a confirmed Plan write refreshes no Home data while Home is inactive', wrote.whileOnPlan === 0, wrote);
+  check('L1 returning to Home loads the stale Home data ONCE (beyond the no-write control)', wrote.onReturn === control.onReturn + 2, { control, wrote });
+  check('L1 a second return loads nothing more than the control', wrote.secondReturn === control.secondReturn, { control, wrote });
+}
+
 async function sharedClassifiers() {
   // AURA-PLAN-WRITE-01-I1: the shared AUTH classifiers keep their accepted semantics (no AUTH change), and no Plan
   // write uses them any more -- Plan writes classify through lib/planWriteOutcome.ts (attestation-aware).
@@ -327,6 +364,7 @@ async function sharedClassifiers() {
     await planTab();
     await home();
     await askAura();
+    await lifecycle();
   } catch (err) {
     console.log('FAIL EXCEPTION', err);
     failures++;
