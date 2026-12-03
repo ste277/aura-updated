@@ -1,6 +1,6 @@
 'use client';
 import { useSessionFetch, useSessionOperation, useSessionState, writeOutcomeMessage } from '../lib/sessionOperation';
-import { acceptLoggedPlan, acceptMovedPlan, acceptRemovedPlan, acceptSavedPlan, acceptSkippedPlan, newPlanRequestId, PLAN_CONFIRMED_NOT_SHOWN, PLAN_LIST_LOAD_FAILED, planRemovalUrl, planRequestRefusalMessage, PlanSaveIdentities, planWriteMessage, PlanWriteOutcomeError, readPlanList, sendPlanWrite, type PlanWriteResult } from '../lib/planWriteOutcome';
+import { acceptLoggedPlan, acceptMovedPlan, acceptRemovedPlan, acceptSkippedPlan, newPlanRequestId, PLAN_CONFIRMED_NOT_SHOWN, PLAN_LIST_LOAD_FAILED, planRemovalUrl, planRequestRefusalMessage, PlanSaveIdentities, planWriteMessage, PlanWriteOutcomeError, readPlanList, sendPlanSave, sendPlanWrite, type PlanWriteResult } from '../lib/planWriteOutcome';
 import { ambientApiFetch, isNotDispatchedError } from '../lib/apiTransport';
 
 import { describeFindATimePreferenceHint } from '../lib/preferenceLinks';
@@ -397,7 +397,7 @@ export async function saveUpcomingPlanFromCandidate(candidate: TimingCandidate, 
   const clientRequestId = options.clientRequestId ?? (guestConversionToken ? undefined : newPlanRequestId('plan-save'));
   const send = ((input: string, init: RequestInit) => (options.fetchImpl ? options.fetchImpl(input, init) : boundFetch(binding!, input, init))) as unknown as typeof fetch;
   const plan = planPayloadFromCandidate(candidate, durationMinutes, sharedWithName, eventLocation);
-  const outcome = await sendPlanWrite(send, '/api/plans', {
+  const outcome = await sendPlanSave(send, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -422,7 +422,7 @@ export async function saveUpcomingPlanFromCandidate(candidate: TimingCandidate, 
       ...(eventLocation ? { eventLocation } : {}),
       ...(overlapPolicy ? { overlapPolicy } : {}),
     }),
-  }, acceptSavedPlan);
+  });
   if (outcome.kind === 'success') return mapPlanRow(outcome.value as PlanApiRow);
   if (outcome.kind === 'rejected') {
     // AURA-HPG5-V2-I2 (R1-05) -- a refused REJECT_ACTIVE_OVERLAP save is a typed, overridable conflict.
@@ -1105,7 +1105,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     // a confirmed save ends it, so planning the same time again later is a new plan, never a replay.
     const saveAction = `${plan.title}|${plan.plannedStartAt}|${plan.plannedEndAt}|${activityId ?? ''}`;
     try {
-      const outcome = await sendPlanWrite(apiFetch, '/api/plans', {
+      const outcome = await sendPlanSave(apiFetch, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1145,7 +1145,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
           ...(options?.overlapPolicy ? { overlapPolicy: options.overlapPolicy } : {}),
           clientRequestId: saveIdentities.current.keyFor(saveAction),
         }),
-      }, acceptSavedPlan);
+      });
       if (outcome.kind === 'rejected') {
         // HPG3-A3b -- POST /api/plans returns `{error, code}` for every rejection. AURA-PLAN-WRITE-01 -- a
         // definite rejection ONLY when the route attested nothing was written.

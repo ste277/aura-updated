@@ -15,7 +15,7 @@
  * malformed 2xx as success (AURA_PLAN_WRITE_01_EVIDENCE/baseline/probe-ee9717a8.log); every such
  * case is asserted here with its corrected class.
  */
-import { acceptLoggedPlan, acceptMovedPlan, acceptRemovedPlan, acceptSavedPlan, acceptSkippedPlan, isPlanList, isPlanRecord, planRemovalUrl, planRequestRefusalMessage, PlanSaveIdentities, planSaveErrorMessage, planWriteMessage, PlanWriteOutcomeError, readPlanList, sendPlanWrite, type PlanRecordAccept } from '../apps/web/lib/planWriteOutcome';
+import { acceptLoggedPlan, acceptMovedPlan, acceptRemovedPlan, acceptSavedPlan, acceptSkippedPlan, isPlanList, isPlanRecord, planRemovalUrl, planRequestRefusalMessage, PlanSaveIdentities, planSaveErrorMessage, planWriteMessage, PlanWriteOutcomeError, readPlanList, sendPlanSave, sendPlanWrite, isAccountBindingOutcome, type PlanRecordAccept } from '../apps/web/lib/planWriteOutcome';
 import { createPlanWriteRefreshRule } from '../apps/web/lib/planWriteRefresh';
 import { guardSuite } from './suiteIntegrity';
 import { createPlanExecutor } from '../apps/web/lib/homeCompletion';
@@ -224,6 +224,22 @@ async function main() {
     check('identity: superseded copy names the status and never claims a new plan', /cancelled/.test(planRequestRefusalMessage('PLAN_REQUEST_SUPERSEDED', { planStatus: 'CANCELLED' })!) && /Nothing new was saved/.test(planRequestRefusalMessage('PLAN_REQUEST_SUPERSEDED', {})!));
     check('identity: save error helper uses the identity copy for an identity refusal', /already planned/.test(planSaveErrorMessage(new PlanWriteOutcomeError('rejected', 'x', 'PLAN_REQUEST_SUPERSEDED', 409, { planStatus: 'LOGGED' }), 'fallback')!) && /different details/.test(planSaveErrorMessage(new PlanWriteOutcomeError('rejected', 'x', 'PLAN_REQUEST_REUSED', 409), 'fallback')!));
     check('identity: a CANCELLED record is never accepted as a saved plan', acceptSavedPlan(base({ status: 'CANCELLED' }), 200) === null);
+    const saveInit = { method: 'POST' };
+    const up = await sendPlanSave(fetchOf(json(200, base())), saveInit);
+    check('save: a 200 UPCOMING plan is a confirmed save', up.kind === 'success' && (up as any).value.id === PLAN_ID);
+    for (const [label, rec, status] of [['cancelled', cancelled(), 'CANCELLED'], ['logged', logged(), 'LOGGED'], ['skipped', skipped(), 'SKIPPED'], ['moved', moved(), 'MOVED']] as const) {
+      const r = await sendPlanSave(fetchOf(json(200, rec)), saveInit);
+      check(`save: a 200 replay of a since-${label} plan is never a new plan: SUPERSEDED with its status (ends the identity, explained)`, r.kind === 'rejected' && r.code === 'PLAN_REQUEST_SUPERSEDED' && (r.body as any)?.planStatus === status && /already planned/.test(planRequestRefusalMessage(r.code, r.body)!), r);
+    }
+    const bad = await sendPlanSave(fetchOf(json(200, { ...base(), status: 'DONE' })), saveInit);
+    check('save: a 200 with an unusable record stays unconfirmed (never success, never superseded)', bad.kind === 'unconfirmed');
+    for (const name of ['AccountUnavailableError', 'DispatchCanceledError', 'StaleAccountCompletionError']) {
+      const e = Object.assign(new Error(`${name} copy`), { name, reason: 'stale' });
+      const thrown = await sendPlanSave(fetchOf(throws(e)), saveInit).then(() => null, (x) => x);
+      check(`save: REL-04 ${name} passes through unchanged (its own classification and copy)`, thrown === e && isAccountBindingOutcome(e) && planSaveErrorMessage(e, 'fallback') === `${name} copy`);
+    }
+    const unattested = await sendPlanSave(fetchOf(json(409, { code: 'PLAN_OVERLAP' })), saveInit);
+    check('save: an unattested 409 stays unconfirmed', unattested.kind === 'unconfirmed');
   }
 
   // ---- list (F5)

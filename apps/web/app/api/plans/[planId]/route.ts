@@ -14,7 +14,8 @@ import { markNotApplied } from '../../../../lib/writeOutcomeContract';
  * There is NO fallback from one to the other: a cancel never turns into a hard delete, whatever
  * happened (a repeat, a concurrent cancel, a lost database answer). Refusals that changed nothing
  * (PlanNotChangedError) are attested not-applied (lib/writeOutcomeContract.ts): 404 not found,
- * 409 wrong state (code INVALID_STATE / REMOVE_INTENT_REQUIRED). Any other error may follow a
+ * 400 INVALID_STATE (the documented V1 answer for e.g. a SKIPPED plan, skipPlannedActivityDb #25),
+ * 409 REMOVE_INTENT_REQUIRED (a LOGGED plan without ?intent=remove). Any other error may follow a
  * committed change: an unattested 500.
  */
 const PLAN_REMOVE_INTENT = 'remove'; // lib/planWriteOutcome.ts planRemoveUrl sends it
@@ -31,7 +32,7 @@ function intentOf(req: NextRequest): 'cancel' | 'remove' | null {
 }
 
 function refusal(err: PlanNotChangedError) {
-  const status = err.code === 'NOT_FOUND' ? 404 : 409;
+  const status = err.code === 'NOT_FOUND' ? 404 : err.code === 'INVALID_STATE' ? 400 : 409;
   return markNotApplied(NextResponse.json({ error: err.message, code: err.code }, { status }));
 }
 

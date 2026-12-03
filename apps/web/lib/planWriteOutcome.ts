@@ -26,6 +26,17 @@ export type PlanWriteResult<T> =
   | { readonly kind: 'confirmed_not_shown' }
   | { readonly kind: 'success'; readonly value: T };
 
+/**
+ * The Android account-binding outcomes of lib/accountBoundFetch.ts (REL-04): AccountUnavailableError and
+ * DispatchCanceledError (never sent), StaleAccountCompletionError (sent, the account changed: check the original
+ * account). They are already classified, with their own established copy and caller handling, so a Plan write
+ * passes them through UNCHANGED instead of re-classifying them. Matched by name: no dependency on that module.
+ */
+const ACCOUNT_BINDING_OUTCOMES = new Set(['AccountUnavailableError', 'DispatchCanceledError', 'StaleAccountCompletionError']);
+export function isAccountBindingOutcome(err: unknown): err is Error {
+  return err instanceof Error && ACCOUNT_BINDING_OUTCOMES.has(err.name);
+}
+
 /** Validates a 2xx answer for one operation; null = not a valid record (the write is then UNCONFIRMED). */
 export type PlanRecordAccept<T> = (body: unknown, status: number) => T | null;
 
@@ -34,6 +45,7 @@ export async function sendPlanWrite<T>(fetchImpl: typeof fetch, url: string, ini
   try {
     res = await fetchImpl(url, init);
   } catch (err) {
+    if (isAccountBindingOutcome(err)) throw err;
     if (isNotDispatchedError(err)) return { kind: 'not_dispatched' };
     if (isSessionFencedError(err)) return { kind: 'stale' };
     return { kind: 'unconfirmed' };
@@ -136,6 +148,19 @@ const planWith = (v: unknown, status: PlanRecordStatus, id?: string): Json | nul
 /** POST /api/plans: the NEW plan, UPCOMING. */
 export const acceptSavedPlan: PlanRecordAccept<Json> = (body) => planWith(body, 'UPCOMING');
 
+/**
+ * POST /api/plans, classified. A replay of an earlier save answers 200 with THAT plan in its current persisted
+ * status (planStatusPreservationDb). A plan that is no longer UPCOMING (cancelled, completed, skipped, moved
+ * since) is never reported as newly scheduled: it is a confirmed no-op, returned as the identity refusal
+ * PLAN_REQUEST_SUPERSEDED (status 200, body { planStatus }), which ends the action's identity (a tap again
+ * is an explicit re-plan with a new one).
+ */
+export async function sendPlanSave(fetchImpl: typeof fetch, init: RequestInit): Promise<PlanWriteResult<Json>> {
+  const outcome = await sendPlanWrite<Json>(fetchImpl, '/api/plans', init, (body) => (isPlanRecord(body) ? body : null));
+  if (outcome.kind !== 'success' || outcome.value.status === 'UPCOMING') return outcome;
+  return { kind: 'rejected', status: 200, error: null, code: PLAN_REQUEST_SUPERSEDED, body: { planStatus: outcome.value.status } };
+}
+
 /** POST /api/plans/:id/log: { plan: LOGGED (this id), habitLog } with plan.habitLogId === habitLog.id. */
 export function acceptLoggedPlan(planId: string): PlanRecordAccept<Json> {
   return (body) => {
@@ -196,6 +221,7 @@ export function planSaveErrorMessage(err: unknown, rejected: string): string | n
     if (err.outcome === 'rejected') return planRequestRefusalMessage(err.code, err.body) ?? rejected;
     return planWriteMessage(err.outcome, 'saved', rejected);
   }
+  if (isAccountBindingOutcome(err)) return err.message; // REL-04's own copy (e.g. "Your account changed. Nothing was saved for the new account.")
   if (isNotDispatchedError(err)) return planWriteMessage('not_dispatched', 'saved', rejected);
   if (isSessionFencedError(err)) return null;
   return rejected; // a pre-save step (e.g. the CHECK re-resolve) failed: nothing was sent to POST /api/plans
@@ -234,7 +260,7 @@ export function planRemovalUrl(planId: string, intent: 'cancel' | 'remove'): str
 
 // ---------------------------------------------------------------- save identity (F3 / F4)
 
-/** POST /api/plans refusals of a request identity (attested, nothing changed). */
+/** Refusals of a request identity, nothing changed: REUSED (server 409, attested), SUPERSEDED (sendPlanSave). */
 export const PLAN_REQUEST_SUPERSEDED = 'PLAN_REQUEST_SUPERSEDED';
 export const PLAN_REQUEST_REUSED = 'PLAN_REQUEST_REUSED';
 

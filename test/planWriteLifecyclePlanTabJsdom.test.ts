@@ -199,11 +199,11 @@ async function main() {
     check('P6 the manual retry re-sends the SAME identity (the server replays it, no second plan)', posts().length === 2 && posts()[1].body.clientRequestId === first.clientRequestId);
     check('P6 ... the replayed save is confirmed: the card is Planned and no error remains', byText(root, 'button', 'Planned').length === 1 && !alerts(root).some((t) => t.includes("couldn't confirm")), { planned: byText(root, 'button', 'Planned').length, alerts: alerts(root) });
     // A later save of the same time after the plan was cancelled elsewhere: a NEW identity (explicit re-plan).
-    routes['POST /api/plans'] = () => ({ status: 409, body: { error: 'x', code: 'PLAN_REQUEST_SUPERSEDED', planStatus: 'CANCELLED' } });
     await h.unmount();
   }
   {
-    // Superseded: the attested refusal of an identity explains itself, and the next tap is a new identity.
+    // Superseded: a replay answered 200 with the plan as it is now (CANCELLED since) explains itself -- never
+    // "Planned" -- and the next tap is a new identity.
     const { h, root } = await open(() => ({ status: 200, body: [] }));
     await typeInto(root.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement, 'Study');
     await settle();
@@ -214,17 +214,18 @@ async function main() {
     routes['POST /api/plans'] = () => ({ status: 502, body: {} });
     await click(use()[0]);
     await settle();
-    const attestedHeaders = new Headers({ 'X-Aura-Write-Outcome': 'not-applied' });
     (global as any).fetch = ((orig) => (url: string, opts?: any) => {
       if (url === '/api/plans' && opts?.method === 'POST' && posts().length === 1) {
         calls.push({ method: 'POST', url, body: JSON.parse(opts.body) });
-        return Promise.resolve({ ok: false, status: 409, headers: attestedHeaders, json: async () => ({ error: 'x', code: 'PLAN_REQUEST_SUPERSEDED', planStatus: 'CANCELLED' }) });
+        const sent = JSON.parse(opts.body);
+        const replayed = planRecord('p-replayed', 'CANCELLED', { title: sent.title, activityType: sent.title, plannedStartAt: sent.plannedStartAt, plannedEndAt: sent.plannedEndAt, durationMinutes: sent.durationMinutes });
+        return Promise.resolve({ ok: true, status: 200, headers: new Headers(), json: async () => replayed });
       }
       return orig(url, opts);
     })((global as any).fetch);
     await click(use()[0]);
     await settle();
-    check('P6 a superseded identity is explained (already planned, cancelled since; nothing new saved)', alerts(root).some((t) => /already planned this and it was cancelled since/.test(t) && /Nothing new was saved/.test(t)), alerts(root));
+    check('P6 a 200 replay of a since-cancelled plan is explained (already planned, cancelled since; nothing new saved), never Planned', byText(root, 'button', 'Planned').length === 0 && alerts(root).some((t) => /already planned this and it was cancelled since/.test(t) && /Nothing new was saved/.test(t)), alerts(root));
     routes['POST /api/plans'] = () => ({ status: 502, body: {} });
     await click(use()[0]);
     await settle();

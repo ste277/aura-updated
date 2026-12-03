@@ -8,7 +8,7 @@ import { PageHeader, TextButton, SecondaryButton, StatusBadge } from './ui';
 import { trackEvent } from '../lib/trackEvent';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
-import { acceptSavedPlan, planSaveErrorMessage, PlanSaveIdentities, PlanWriteOutcomeError, sendPlanWrite } from '../lib/planWriteOutcome';
+import { planSaveErrorMessage, PlanSaveIdentities, PlanWriteOutcomeError, sendPlanSave } from '../lib/planWriteOutcome';
 import { RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import type { TimingCandidateLabel, TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
 import { shouldConsumeAskAuraHandoff, isResponseCurrent, type AskAuraHandoffRequest } from '../lib/homeAskAuraHandoff';
@@ -272,12 +272,12 @@ export function AskAuraView({
     try {
       if (action.type === 'PLAN_THIS' && action.planPayload) {
         // AURA-PLAN-WRITE-01 -- the same classification and record validation as every other Plan save.
-        const outcome = await sendPlanWrite(apiFetch, '/api/plans', {
+        const outcome = await sendPlanSave(apiFetch, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           // AURA-PLAN-WRITE-01 (F3) -- this action's save identity: a manual retry is recognised as a replay.
           body: JSON.stringify({ ...action.planPayload, clientRequestId: saveIdentities.current.keyFor(saveAction) }),
-        }, acceptSavedPlan);
+        });
         if (outcome.kind === 'rejected') throw new PlanWriteOutcomeError('rejected', outcome.error ?? 'Unable to save plan.', outcome.code, outcome.status, outcome.body);
         if (outcome.kind !== 'success') throw new PlanWriteOutcomeError(outcome.kind, '');
         onPlanLogged?.();

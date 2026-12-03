@@ -183,7 +183,7 @@ async function main() {
     { label: 'cancel unauthenticated', status: 401, run: () => del(null, live) },
     { label: 'cancel unknown plan', status: 404, run: () => del(token, unknownId) },
     { label: "cancel another account's plan", status: 404, run: () => del(otherToken, live) },
-    { label: 'cancel a SKIPPED plan', status: 409, run: () => del(token, s3.body.id) },
+    { label: 'cancel a SKIPPED plan (documented V1 400)', status: 400, run: () => del(token, s3.body.id) },
     { label: 'cancel with an unknown intent', status: 400, run: () => del(token, live, 'purge') },
     { label: 'move unknown plan (inside the move transaction)', status: 404, run: () => call(moveRoute.POST(req(token, { newStartAt: dest }), p(unknownId))) },
     { label: 'move a LOGGED plan', status: 409, run: () => call(moveRoute.POST(req(token, { newStartAt: nextSlot().plannedStartAt }), p(s1.body.id))) },
@@ -240,7 +240,7 @@ async function main() {
     check('X remove repeated after it succeeded: 404 attested (nothing changed)', again.status === 404 && attested(again));
     const upcoming = await save(token, { title: 'X upcoming' });
     const removeUpcoming = await del(token, upcoming.body.id, 'remove');
-    check('X explicit remove of an UPCOMING plan: 409 attested, still UPCOMING', removeUpcoming.status === 409 && attested(removeUpcoming) && (await statusOf(upcoming.body.id)) === 'UPCOMING', removeUpcoming);
+    check('X explicit remove of an UPCOMING plan: 400 INVALID_STATE attested, still UPCOMING', removeUpcoming.status === 400 && removeUpcoming.body.code === 'INVALID_STATE' && attested(removeUpcoming) && (await statusOf(upcoming.body.id)) === 'UPCOMING', removeUpcoming);
     const removeCancelled = await del(token, linked.body.id, 'remove');
     check('X explicit remove of a CANCELLED plan: 204', removeCancelled.status === 204 && (await statusOf(linked.body.id)) === null);
   }
@@ -260,7 +260,8 @@ async function main() {
     check('R the same identity with another title: 409 PLAN_REQUEST_REUSED, nothing created', changedTitle.status === 409 && changedTitle.body.code === 'PLAN_REQUEST_REUSED' && (await rowsOf('R other title')).length === 0);
     await del(token, first.body.id);
     const old = await call(plansRoute.POST(req(token, body)));
-    check('R old replay after Cancel: 409 PLAN_REQUEST_SUPERSEDED attested (planStatus CANCELLED), never recreated or reported', old.status === 409 && attested(old) && old.body.code === 'PLAN_REQUEST_SUPERSEDED' && old.body.planStatus === 'CANCELLED' && (await rowsOf('R replay')).every((r: any) => r.status === 'CANCELLED') && (await rowsOf('R replay')).length === 1, old);
+    check('R old replay after Cancel: 200 the SAME plan, still CANCELLED (planStatusPreservation contract), never recreated', old.status === 200 && old.body.id === first.body.id && old.body.status === 'CANCELLED' && (await rowsOf('R replay')).every((r: any) => r.status === 'CANCELLED') && (await rowsOf('R replay')).length === 1, old);
+    check('R ... the client never accepts it as a newly scheduled plan', acceptSavedPlan(old.body, 200) === null);
     const replan = await call(plansRoute.POST(req(token, { ...body, clientRequestId: `${tag}-r1-replan` })));
     check('R explicit re-plan with a NEW identity: a new UPCOMING plan', replan.status === 200 && replan.body.id !== first.body.id && replan.body.status === 'UPCOMING' && (await rowsOf('R replay')).length === 2, replan);
     const ga = await goalActivity('Replay-goal');
@@ -271,11 +272,12 @@ async function main() {
     const gk1 = planBody({ title: 'R goal keyless', goalActivityId: (await goalActivity('Keyless-goal')).id });
     const k1 = await call(plansRoute.POST(req(token, gk1)));
     const k2 = await call(plansRoute.POST(req(token, gk1)));
-    check('R keyless goal-linked exact retry: 200 the SAME plan', k1.status === 200 && k2.status === 200 && k2.body.id === k1.body.id, [k1.status, k2.status, k2.body?.code]);
+    // Keyless saves keep the established path (every client save now carries an identity; the keyed replay is above).
+    check('R keyless goal-linked exact retry: established behaviour unchanged (attested refusal, one plan, nothing written)', k1.status === 200 && k2.status >= 400 && k2.status < 500 && attested(k2) && (await rowsOf('R goal keyless')).length === 1, [k1.status, k2.status, k2.body?.code]);
     const kb = planBody({ title: 'R keyless', overlapPolicy: 'REJECT_ACTIVE_OVERLAP' });
     const kb1 = await call(plansRoute.POST(req(token, kb)));
     const kb2 = await call(plansRoute.POST(req(token, kb)));
-    check('R keyless exact retry of "Use this time": 200 the SAME plan (exact-payload dedup preserved, no self-overlap)', kb1.status === 200 && kb2.status === 200 && kb2.body.id === kb1.body.id && (await rowsOf('R keyless')).length === 1, [kb1.status, kb2.status]);
+    check('R keyless exact retry of "Use this time": unchanged established behaviour (409 PLAN_OVERLAP attested, HPG5-V2 T20), one plan', kb1.status === 200 && kb2.status === 409 && attested(kb2) && kb2.body.code === 'PLAN_OVERLAP' && (await rowsOf('R keyless')).length === 1, [kb1.status, kb2.status]);
     const kb3 = await call(plansRoute.POST(req(token, { ...kb, overlapPolicy: 'ALLOW' })));
     check('R keyless "Save anyway" of the same payload: the SAME plan (dedup preserved)', kb3.status === 200 && kb3.body.id === kb1.body.id && (await rowsOf('R keyless')).length === 1);
     // Verifier finding 2: an identical upcoming plan exists that is NOT this request (another catalog activity);

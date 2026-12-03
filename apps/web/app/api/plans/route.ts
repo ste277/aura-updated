@@ -324,7 +324,7 @@ export async function POST(req: NextRequest) {
   // refuses, writes nothing: it is decided inside the transaction (after the lock), COMMITted (nothing to
   // commit) and answered only after the transaction has ended, like every other outcome.
   let replayOf: Awaited<ReturnType<typeof createPlannedActivity>> | null = null;
-  let identityRefusal: { code: 'PLAN_REQUEST_REUSED' | 'PLAN_REQUEST_SUPERSEDED'; error: string; planStatus?: string } | null = null;
+  let identityRefusal: { code: 'PLAN_REQUEST_REUSED'; error: string } | null = null;
   let discard: Error | undefined;
   try {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`day-constructor-accept:${session.userId}`]);
@@ -343,10 +343,10 @@ export async function POST(req: NextRequest) {
       const prior = claim?.plannedActivityId ? await getPlannedActivityForOwner(session.userId, claim.plannedActivityId, client) : null;
       if (prior && !(await sameRequestAs(prior))) {
         identityRefusal = { code: 'PLAN_REQUEST_REUSED', error: 'This save was already used for a different plan. Nothing was changed.' };
-      } else if (prior && prior.status !== 'UPCOMING') {
-        // Never recreated, and never reported as newly scheduled, once it is no longer upcoming.
-        identityRefusal = { code: 'PLAN_REQUEST_SUPERSEDED', error: 'This plan was already saved and has since changed. Nothing was changed.', planStatus: prior.status };
       } else if (prior) {
+        // The established replay contract (planStatusPreservationDb): the SAME plan, in its CURRENT persisted
+        // status -- a cancelled / skipped / completed / moved plan is never recreated or changed. The client
+        // (lib/planWriteOutcome.ts sendPlanSave) never reports a non-UPCOMING replay as newly scheduled.
         replayOf = prior;
       } else {
         // No claim yet (or a legacy unfilled one): this request claims it in THIS transaction.
@@ -354,14 +354,12 @@ export async function POST(req: NextRequest) {
         claimToFill = true;
       }
     }
-    // The existing exact-payload soft-dedup: an identical upcoming plan WITH the same goal link is the same
-    // save (keyless legacy callers, or a new identity for a plan that already exists), recognised before the
-    // overlap / goal-link checks. Its identity is bound to that plan.
-    const identical = !replayOf && !identityRefusal ? await findIdenticalUpcomingPlan(session.userId, title, plannedStartAt, plannedEndAt, client) : null;
-    if (identical && (await sameRequestAs(identical))) {
-      replayOf = identical;
-      if (claimToFill) await fillPlanCreationClaim(session.userId, clientRequestId!, identical.id, client);
-    } else if (!replayOf && !identityRefusal) {
+    // Only a replay of THIS identity skips the overlap / goal-link checks. A keyless save, or a new identity,
+    // takes the established path unchanged: the overlap check first (an identical upcoming plan blocks it under
+    // REJECT_ACTIVE_OVERLAP), then createPlannedActivity's exact-payload soft-dedup. `identical` is looked up
+    // only to tell whether that soft-dedup returned ANOTHER request's plan (see below).
+    const identical = claimToFill ? await findIdenticalUpcomingPlan(session.userId, title, plannedStartAt, plannedEndAt, client) : null;
+    if (!replayOf && !identityRefusal) {
       if (overlapPolicy === 'REJECT_ACTIVE_OVERLAP') {
         const overlapNow = new Date();
         if (await findBlockingPlanForRange(client, session.userId, [], plannedStartAt, plannedEndAt, overlapNow)) {
@@ -486,7 +484,7 @@ export async function POST(req: NextRequest) {
     client.release(discard);
   }
   if (identityRefusal) {
-    return rejectBeforeWrite(NextResponse.json({ error: identityRefusal.error, code: identityRefusal.code, ...(identityRefusal.planStatus ? { planStatus: identityRefusal.planStatus } : {}) }, { status: 409 }));
+    return rejectBeforeWrite(NextResponse.json({ error: identityRefusal.error, code: identityRefusal.code }, { status: 409 }));
   }
   if (replayOf) plan = replayOf;
 
