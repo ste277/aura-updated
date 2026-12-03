@@ -1070,6 +1070,18 @@ jobs:
         run: bash test/runCompleteSuite.sh rel04BoundWritesJsdom npx ts-node --project tsconfig.jsdom-tests.json test/rel04BoundWritesJsdom.test.ts
       - name: Run test execution integrity negative controls (39314-R1)
         run: npx ts-node test/suiteIntegrityControls.test.ts
+      # AURA-PLAN-WRITE-01-I1 -- Plan write outcomes (every operation x every response class, save identities, list
+      # validation, the 40717 refresh rule), the mounted Plan tab lifecycle, and the real page across Plan / Home /
+      # Ask Aura / account change. Guarded suites: the completion wrapper requires every declared case to run.
+      - name: Run Plan write outcome test (PLAN-WRITE-01-I1)
+        timeout-minutes: 10
+        run: bash test/runCompleteSuite.sh planWriteOutcome npx ts-node --transpile-only test/planWriteOutcome.test.ts
+      - name: Run Plan tab write lifecycle jsdom test (PLAN-WRITE-01-I1)
+        timeout-minutes: 10
+        run: bash test/runCompleteSuite.sh planWriteLifecyclePlanTabJsdom npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/planWriteLifecyclePlanTabJsdom.test.ts
+      - name: Run Plan write reconciliation jsdom test (PLAN-WRITE-01-I1)
+        timeout-minutes: 12
+        run: bash test/runCompleteSuite.sh planWriteReconciliationJsdom npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/planWriteReconciliationJsdom.test.ts
       # R2 -- the delta review's findings reproduce with the R1 head's code
       # (d09449b, vendored verbatim) and are prevented by the corrected head,
       # including the pre-REL-04 client against both routes (mixed-version).
@@ -2239,6 +2251,11 @@ jobs:
         run: npx ts-node test/missedRecoveryDb.test.ts
       - name: Run Skip planned activity DB test
         run: npx ts-node test/skipPlannedActivityDb.test.ts
+      # AURA-PLAN-WRITE-01-I1 -- the Plan write routes against this job's Postgres: attested refusals (rollback-gated),
+      # idempotent cancel / explicit remove, save identity replay, lost-answer and failed-ROLLBACK fault injection.
+      - name: Run Plan write lifecycle DB test (PLAN-WRITE-01-I1)
+        timeout-minutes: 10
+        run: bash test/runCompleteSuite.sh planWriteLifecycleDb npx ts-node --transpile-only test/planWriteLifecycleDb.test.ts
       # HPG3-A4b -- live-DB proof that Recomposition acceptance preserves a
       # genuine scheduling-eligibility conflict's typed code rather than
       # collapsing it into a bare, codeless SAVE_FAILED.
