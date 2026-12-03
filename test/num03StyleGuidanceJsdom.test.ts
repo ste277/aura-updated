@@ -14,7 +14,7 @@ const { NumerologyView } = require('../apps/web/components/NumerologyView');
 const { StyleDailyLine } = require('../apps/web/components/StyleDailyLine');
 const { StyleColourPanel } = require('../apps/web/components/StyleColourPanel');
 const { StyleGuidanceBlocks } = require('../apps/web/components/StyleGuidanceBlocks');
-const { buildStyleGuidance } = require('../packages/numerology/src');
+const { buildStyleGuidance, STYLE_REVIEW } = require('../packages/numerology/src');
 
 let passed = 0;
 let failed = 0;
@@ -65,15 +65,18 @@ async function run() {
     const panel = m.container.querySelector('section[aria-labelledby="num-style"]') as HTMLElement | null;
     check('A1. "Colour in tradition" panel shown after results (gate open)', !!panel && /Colour in tradition/.test(text(panel)));
     const rows = Array.from(panel!.querySelectorAll('[data-style-row]')).map((e) => e.getAttribute('data-style-row'));
-    check('A2. Explore shows A1 + A2 only (no weekday row)', JSON.stringify(rows) === JSON.stringify(['NUM_STYLE_CHEIRO_PRINCIPAL_COLOUR_V1', 'NUM_STYLE_INDIAN_TABLE_GARMENT_V1']));
-    check('A3. rows carry source ids', panel!.querySelector('[data-style-row="NUM_STYLE_CHEIRO_PRINCIPAL_COLOUR_V1"]')?.getAttribute('data-source-ids') === 'SR-13');
-    check('A4. Cheiro 6 blues + Indian table Venus variegated, different colours, Aura does not choose', /shades of blue/.test(text(panel!)) && /linked with Venus/.test(text(panel!)) && /These traditions describe different colours\. Aura doesn’t choose between traditions\./.test(text(panel!)));
+    check('A2. Explore shows A1 + A2 only (no weekday row)', JSON.stringify(rows) === JSON.stringify(['NUM_STYLE_CHEIRO_PRINCIPAL_COLOUR_V2', 'NUM_STYLE_INDIAN_TABLE_GARMENT_V2']));
+    check('A3. rows carry source ids', panel!.querySelector('[data-style-row="NUM_STYLE_CHEIRO_PRINCIPAL_COLOUR_V2"]')?.getAttribute('data-source-ids') === 'SR-13');
+    check('A4. Cheiro 6 blues + Indian table Venus variegated, different colours, Aura does not choose', /shades of blue/.test(text(panel!)) && /linked with Venus/.test(text(panel!)) && /These rows name different colours\. Aura doesn’t choose between traditions\./.test(text(panel!)));
     check('A5. based on birth number 6; destiny/name not used', /Based on your birth date \(birth number 6\)\./.test(text(panel!)) && /Not used: destiny number, name number/.test(text(panel!)));
     check('A6. no practical block on Explore', !panel!.querySelector('section[aria-label="Practical dress notes"]'));
     const toggle = Array.from(panel!.querySelectorAll('button')).find((b) => /Learn how traditions differ/.test(b.textContent ?? ''))!;
     check('A7. education collapsed by default', toggle.getAttribute('aria-expanded') === 'false' && !/Stones in tradition/.test(text(panel!)));
     await click(toggle);
-    check('A8. education: 7 weekday lords (Thursday gap stated) + gemstone education with practitioner caveat', panel!.querySelectorAll('li').length >= 7 + 2 && /Thursday \(Guruvara\) is named for Jupiter\. The Phaladeepika gives no garment colour for it\./.test(text(panel!)) && /full birth chart by a practitioner/.test(text(panel!)));
+    check('A8. education: 7 weekday lords (Thursday gap stated) + gemstone education with practitioner caveat', panel!.querySelectorAll('li').length >= 7 + 2 && /Thursday \(Guruvara\) is named for Jupiter\. The Phaladeepika gives no garment colour for it\./.test(text(panel!)) && /Some Jyotiṣa practitioners recommend considering the full birth chart before choosing a gemstone\. Aura does not recommend personalised gemstones\./.test(text(panel!)));
+    const note = panel!.querySelector('[data-civil-midnight-note]');
+    check('A8b. R10: civil-midnight explanation is visible text in Explore (no tooltip needed)', !!note && /Weekday by calendar date \(midnight to midnight\)\. The Panchang vāra traditionally begins at sunrise, so before sunrise it may differ\./.test(note.textContent ?? '') && !note.hasAttribute('title') && !note.closest('[title]'));
+    check('A8c. education stones card lists no stone names', !/ruby|pearl|sapphire|emerald|diamond|topaz|amethyst|coral/i.test(text(panel!)));
     check('A9. no banned language in the panel', !BANNED.test(text(panel!)));
     check('A10. NUM-03 calculation traces unaffected (panel adds no data-method-id or <details>)', !panel!.querySelector('[data-method-id]') && !panel!.querySelector('details'));
     check('A11. no network', fetchCalls.length === 0);
@@ -81,10 +84,24 @@ async function run() {
   }
   {
     await setEnv('production');
+    STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate (the shipped gate is APPROVED since ACTIVATION-01)
     const m = await mount(React.createElement(StyleColourPanel, { birthDate: { year: 1988, month: 5, day: 24 }, today: { year: 2026, month: 9, day: 14 } }));
     check('A12. gate closed (production + PENDING): panel renders nothing', m.container.innerHTML === '');
     await m.unmount();
+    STYLE_REVIEW.status = 'APPROVED';
+    const open = await mount(React.createElement(StyleColourPanel, { birthDate: { year: 1988, month: 5, day: 24 }, today: { year: 2026, month: 9, day: 14 } }));
+    check('A12b. production + APPROVED (shipped gate): panel renders the reviewed rows', /Colour in tradition/.test(open.container.textContent ?? '') && !!open.container.querySelector('[data-style-id]'));
+    await open.unmount();
     await setEnv(undefined);
+  }
+  {
+    // D3: birth numbers 4 and 7 show the Rahu/Ketu link with an explicit gap (as the Numerology reading names them).
+    for (const [day, planet] of [[4, 'Rahu'], [7, 'Ketu']] as const) {
+      const m = await mount(React.createElement(StyleColourPanel, { birthDate: { year: 1990, month: 1, day }, today: { year: 2026, month: 9, day: 14 } }));
+      const t = text(m.container);
+      check(`A13. birth number ${day}: ${planet} link + gap; "Only one row here names a colour."`, t.includes(`In the Indian planet table, ${day} is linked with ${planet}. Aura doesn’t show a garment colour for ${planet}.`) && /Only one row here names a colour\. Aura doesn’t choose between traditions\./.test(t) && !/old garment|smoky/i.test(t));
+      await m.unmount();
+    }
   }
 
   // ============================================================
@@ -138,9 +155,14 @@ async function run() {
     check('B14. invalid local date: no line (never a fallback date)', bad.container.innerHTML === '');
     await bad.unmount();
     await setEnv('production');
+    STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate
     const gated = await mount(React.createElement(StyleDailyLine, { userId: 'u3', localDate: '2026-12-07' }));
     check('B15. gate closed: no line', gated.container.innerHTML === '');
     await gated.unmount();
+    STYLE_REVIEW.status = 'APPROVED';
+    const openLine = await mount(React.createElement(StyleDailyLine, { userId: 'u3', localDate: '2026-12-07' }));
+    check('B15b. production + APPROVED (shipped gate): the Home line renders', (openLine.container.textContent ?? '').length > 0);
+    await openLine.unmount();
     await setEnv(undefined);
   }
   {
