@@ -80,6 +80,12 @@ export class SessionStore {
   // 39311: the last account verified in this tab -- kept across an invalidation (UNKNOWN), cleared by a confirmed sign-out.
   private _lastKnownAccount: string | null = null;
   private _lifecycleBeforeSignOut: AuthLifecycle = 'unverified';
+  /**
+   * 39314-R1: true from the moment the store is definitively signed out until the next confirmed sign-in. Any account
+   * confirmed after that is a NEW session (new generation) -- also when the sign-in's own transition passed through
+   * `unverified` (lib/signInCode.ts ends it with `switchedTo`), where `_lifecycle` is no longer `signed_out`.
+   */
+  private _noSessionSinceEnd = false;
   private externalHold: () => boolean = () => false;
 
   /** The verified account of the current generation: string while known, null after a confirmed sign-out, undefined while never verified. */
@@ -209,7 +215,8 @@ export class SessionStore {
    */
   confirmSignedIn(identity?: SessionIdentity): void {
     if (this._signingOut) return;
-    let replaced = this._lifecycle === 'signed_out';
+    let replaced = this._lifecycle === 'signed_out' || this._noSessionSinceEnd;
+    this._noSessionSinceEnd = false;
     if (identity) {
       const knownAccount = typeof this._account === 'string' ? this._account : null;
       if (knownAccount !== null && knownAccount !== identity.account) replaced = true;
@@ -301,6 +308,7 @@ export class SessionStore {
     if (next === this._lifecycle && !newGeneration && !unknownAnswer && !force) return;
     const ended = newGeneration || (next === 'signed_out' && this._lifecycle !== 'signed_out');
     this._lifecycle = next;
+    if (next === 'signed_out') this._noSessionSinceEnd = true;
     if (newGeneration) this._generation++;
     if (ended) {
       const old = this.controller;
@@ -329,5 +337,6 @@ export function __resetSessionStoreForTests(): void {
   s._lastKnownAccount = null;
   s._ref = null;
   s._lifecycleBeforeSignOut = 'unverified';
+  s._noSessionSinceEnd = false;
   s.controller = new AbortController();
 }

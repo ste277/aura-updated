@@ -241,14 +241,17 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
   useEffect(() => {
     let active = true;
     let seenEpoch = getAccountEpoch();
-    let seenAccount = getVerifiedAccount();
+    // 39309: the session store's FIRST definitive answer is not an account change. 39314-R1: "first" means no answer
+    // was EVER seen -- a sign-in transition passes through `unverified` (account undefined), and the account it then
+    // confirms is a real change (this page's own sign-in, counted below), not a first answer.
+    let answered = getVerifiedAccount() !== undefined;
     const unsubscribe = subscribeAccount(() => {
       const epoch = getAccountEpoch();
       const account = getVerifiedAccount();
-      if (epoch === seenEpoch) { seenAccount = account; return; }
-      const firstVerification = seenAccount === undefined; // 39309: the session store's FIRST answer (not an account change)
+      const firstVerification = !answered;
+      if (account !== undefined) answered = true;
+      if (epoch === seenEpoch) return;
       seenEpoch = epoch;
-      seenAccount = account;
       if (firstVerification) return;
       if (ownSignInRef.current) { ownSignInChangesRef.current++; return; }
       retireFlow();

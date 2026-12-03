@@ -1058,10 +1058,14 @@ jobs:
       # R2 -- plan creation and existing mutations through the real callers
       # (shared helper, overlap override, fetch wrapper) and the real mounted /find
       # sign-in-and-save flow, incl. competing sign-in and late completion.
-      - name: Run REL-04 bound writes and /find flow test (IR-01/IR-03 R2)
+      # 39314-R1 (M-39314-1): the step verifies COMPLETION, not only the exit code -- test/runCompleteSuite.sh requires
+      # exit 0, the suite's completion sentinel (every declared case ran), a "N passed, 0 failed" summary and no FAIL line.
+      - name: Run REL-04 bound writes and /find flow test (IR-01/IR-03 R2; 39314-R1 completion-verified)
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
-        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04BoundWritesJsdom.test.ts
+        run: bash test/runCompleteSuite.sh rel04BoundWritesJsdom npx ts-node --project tsconfig.jsdom-tests.json test/rel04BoundWritesJsdom.test.ts
+      - name: Run test execution integrity negative controls (39314-R1)
+        run: npx ts-node test/suiteIntegrityControls.test.ts
       # R2 -- the delta review's findings reproduce with the R1 head's code
       # (d09449b, vendored verbatim) and are prevented by the corrected head,
       # including the pre-REL-04 client against both routes (mixed-version).
