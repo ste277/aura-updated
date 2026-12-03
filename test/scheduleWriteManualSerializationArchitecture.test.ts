@@ -153,7 +153,8 @@ function catchOnlyReturnsAllowlistedRejections(catchBlock: string, schedulingEli
   if (overlapBranches === 0 && literalStatuses.length > 0) return false;
   if (overlapBranches === 1) {
     if (literalStatuses.length !== 1 || literalStatuses[0] !== 'status: 409') return false;
-    if (!/err instanceof PlanOverlapRejection\) \{\s*return NextResponse\.json\(\{ error: 'That time overlaps another plan\.', code: PLAN_OVERLAP_CODE[^;]*\{ status: 409 \}\);\s*\}/.test(catchBlock)) return false;
+    // AURA-PLAN-WRITE-01-I1: the same response, optionally wrapped by the rollback-gated not-applied attestation.
+    if (!/err instanceof PlanOverlapRejection\) \{\s*return (attest\()?NextResponse\.json\(\{ error: 'That time overlaps another plan\.', code: PLAN_OVERLAP_CODE[^;]*\{ status: 409 \}\)\)?;\s*\}/.test(catchBlock)) return false;
   }
   const codeKeys = [...schedulingEligibilityErrorSrc.matchAll(/^\s*([A-Z_]+):\s*\d+,?$/gm)].map((m) => m[1]);
   return codeKeys.length === SCHEDULING_ELIGIBILITY_CODES.length && SCHEDULING_ELIGIBILITY_CODES.every((c) => codeKeys.includes(c));
@@ -204,7 +205,7 @@ function allNonTransactionScopedChecksPrecedeBeginTransaction(post: string, catc
 
 // ---- transaction, lock, order, client ----
 const catchBlock = braceBlock(post, '} catch (err) {');
-check('TRANSACTION: the plan insert runs inside a transaction (one beginTransaction in POST, COMMIT on success, a rollback-first catch block, release in finally)', count(/await beginTransaction\(\)/g, post) === 1 && /await client\.query\('COMMIT'\);/.test(post) && rollbackIsFirstInCatch(catchBlock) && /finally \{\s*client\.release\(\);/.test(post));
+check('TRANSACTION: the plan insert runs inside a transaction (one beginTransaction in POST, COMMIT on success, a rollback-first catch block, release in finally)', count(/await beginTransaction\(\)/g, post) === 1 && /await client\.query\('COMMIT'\);/.test(post) && rollbackIsFirstInCatch(catchBlock) && /finally \{\s*client\.release\((discard)?\);/.test(post)); // AURA-PLAN-WRITE-01-I1: release(discard) destroys a connection whose ROLLBACK failed (AUTH TransactionRollbackError rule)
 check('ROLLBACK ALWAYS PRECEDES EVERY EXIT FROM THE CATCH BLOCK: no return or re-throw -- typed or not -- can happen before the transaction is rolled back', rollbackPrecedesEveryExit(catchBlock));
 check('THE CATCH BLOCK ONLY EVER TYPES THE CLOSED SET OF TRANSACTION-SCOPED BUSINESS-RULE REJECTIONS (now a single typed SchedulingEligibilityError branch over its own closed 5-code map) -- a new, undeclared status branch here fails this check rather than being silently permitted', catchOnlyReturnsAllowlistedRejections(catchBlock, schedulingEligibilityErrorSrc));
 check('AN UNCLASSIFIED ERROR ALWAYS PROPAGATES: the catch block\'s last statement is `throw err;` -- nothing is ever silently swallowed into an unintended response', catchEndsWithRethrow(catchBlock));
@@ -221,7 +222,10 @@ check(
   'PRE-TRANSACTION validation and authentication (cheap, input-shape checks) stay BEFORE the transaction; the only checks that legitimately follow beginTransaction are the allowlisted, locked-state business-rule rejections proven above -- arbitrary validation cannot move into the transaction unnoticed',
   allNonTransactionScopedChecksPrecedeBeginTransaction(post, catchBlock)
 );
-check('idempotency claims stay outside the transaction (before it) and the claim fills stay after it: unchanged behavior', post.indexOf('claimPlanCreation(') < beginAt && post.indexOf('fillPlanCreationClaim(') > post.indexOf("client.query('COMMIT')"));
+// AURA-PLAN-WRITE-01-I1 (F3/F4, owner-authorized): the clientRequestId claim moved INSIDE the save transaction, after the
+// per-user lock, so a refusal rolls it back (and may be attested) and a concurrent duplicate waits for the first; it is
+// filled before COMMIT. The guest-conversion claim (a separate, signed token) is unchanged: before the transaction.
+check('idempotency: the clientRequestId claim and its fill run inside the transaction after the lock and before COMMIT; the guest claim stays before it', post.indexOf('claimPlanCreation(') > lockAt && post.indexOf('claimPlanCreation(') < commitAt && post.indexOf('fillPlanCreationClaim(') > lockAt && post.lastIndexOf('fillPlanCreationClaim(') < commitAt && post.indexOf('claimGuestConversionToken(') < beginAt && post.indexOf('fillGuestConversionRedemption(') > commitAt);
 
 // ============================================================
 // Mutation proofs: each of the five concrete regressions this correction
@@ -402,7 +406,7 @@ check('LOCK ORDER: the manual writer takes no other lock (no FOR UPDATE / FOR SH
   const insertIdx = post.indexOf('plan = await createPlannedActivity(');
   check('NO OVERLAP VALIDATION BY DEFAULT: outside the single opt-in block the manual path has no overlap/blocker query, no conflict logic and no 409 decision', !!optInBlock && !/listPlannedActivitiesOverlappingRange|listPlannedActivitiesForDay|findBlockingPlanForRange\(|intervalsOverlap|isActivePlanBlocker|CONFLICT|OVERLAPS|describeFirstBlockingPlanForRange\(/.test(outsideOptIn));
   check('OPT-IN ONLY (AURA-HPG5-V2-I1): exactly one overlap check, gated on overlapPolicy REJECT_ACTIVE_OVERLAP, using the existing findBlockingPlanForRange on the transaction client, after the lock and before the insert', count(/findBlockingPlanForRange\(/g, route) === 1 && /findBlockingPlanForRange\(client, session\.userId, \[\], plannedStartAt, plannedEndAt, /.test(optInBlock) && lockIdx > 0 && optInIdx > lockIdx && insertIdx > optInIdx);
-  check('OPT-IN ONLY: an absent overlapPolicy resolves to ALLOW (S2 default unchanged) and only one 409 exists in the route', /const overlapPolicy = parseOverlapPolicy\(body\?\.overlapPolicy\);/.test(post) && count(/status: 409/g, route) === 1);
+  check('OPT-IN ONLY: an absent overlapPolicy resolves to ALLOW (S2 default unchanged) and only one 409 exists in the route', /const overlapPolicy = parseOverlapPolicy\(body\?\.overlapPolicy\);/.test(post) && count(/status: 409/g, route) === 2 && /if \(identityRefusal\) \{\s*return rejectBeforeWrite\(NextResponse\.json\([^;]*\{ status: 409 \}\)\);/.test(post)); // AURA-PLAN-WRITE-01-I1: + the attested request-identity refusal (409), answered after the transaction
 }
 check('the transaction client is used ONLY for the lock, COMMIT and ROLLBACK: POST runs no other query of its own (so no overlap/blocker SQL can be added unnoticed), and the route holds no PlannedActivity SQL', count(/client\.query\(/g, post) === 3 && !/FROM "PlannedActivity"|"plannedStartAt"|"plannedEndAt"|SELECT /.test(route.replace("'SELECT pg_advisory_xact_lock(hashtext($1))'", '')));
 check('no availability or lifecycle check was added to manual creation', !/availability|loadFreshBlockers|resolveAvailability/i.test(post));

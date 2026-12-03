@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../lib/session';
 import { refuseUnboundWrite, refuseAccountMismatch } from '../../../lib/expectedAccount';
 import { DIRECT_PLAN_SCHEDULING_MODE } from '../../../lib/plannedActivitySchedulingMode';
-import { beginTransaction, carryGoalActivityPersonToPlan, createPlannedActivity, listPlannedActivities, getPlannedActivityForOwner, getGuestConversionRedemption, claimGuestConversionToken, fillGuestConversionRedemption, getPlanCreationClaim, claimPlanCreation, fillPlanCreationClaim, linkGoalActivityToPlannedActivity, linkedGoalActivityIdsForPlan, findIdenticalUpcomingPlan, rollbackOrDiscard, lockGoalParentLifecycleForPlanning, lockLinkedPeopleForGoalActivities, materializeGoalActivityRhythmOccurrence, getUserById, getSavedPersonForOwner } from '../../../lib/db';
+import { beginTransaction, carryGoalActivityPersonToPlan, createPlannedActivity, listPlannedActivities, getPlannedActivityForOwner, getGuestConversionRedemption, claimGuestConversionToken, fillGuestConversionRedemption, getPlanCreationClaim, claimPlanCreation, fillPlanCreationClaim, linkGoalActivityToPlannedActivity, linkedGoalActivityIdsForPlan, findIdenticalUpcomingPlan, releasePlanCreationClaim, TransactionRollbackError, lockGoalParentLifecycleForPlanning, lockLinkedPeopleForGoalActivities, materializeGoalActivityRhythmOccurrence, getUserById, getSavedPersonForOwner } from '../../../lib/db';
 import { isMyPeopleServerEnabled } from '../../../lib/myPeopleGate';
 import { parseJsonObject } from '../../../lib/request';
 import { verifyGuestStateToken, hashGuestConversionToken } from '../../../lib/guestState';
@@ -11,7 +11,7 @@ import { getActivityProfileById } from '../../../../../packages/recommendation/s
 import { getDatePartsInTimezone } from '../../../lib/timezone';
 import { findBlockingPlanForRange } from '../../../lib/planMove';
 import { describeFirstBlockingPlanForRange, parseOverlapPolicy, PLAN_OVERLAP_CODE, type PlanOverlapConflict } from '../../../lib/findATimeConstraints';
-import { markNotApplied, NOT_APPLIED_STATUSES } from '../../../lib/writeOutcomeContract';
+import { markNotApplied } from '../../../lib/writeOutcomeContract';
 import { SchedulingEligibilityError, SCHEDULING_ELIGIBILITY_STATUS_BY_CODE, materializeFailureToSchedulingEligibilityError, goalActivityNotAvailableError, goalNotActiveError } from '../../../lib/schedulingEligibilityError';
 
 const MIN_PLAN_DURATION_MINUTES = 15;
@@ -111,17 +111,6 @@ class PlanOverlapRejection extends Error {
   }
 }
 
-/** AURA-PLAN-WRITE-01 (F3/F4) -- internal control flow inside the save transaction (rolled back, then answered). */
-class PlanReplay extends Error {
-  constructor(readonly plan: Awaited<ReturnType<typeof createPlannedActivity>>) {
-    super('replay');
-  }
-}
-class PlanRequestRefusal extends Error {
-  constructor(readonly code: 'PLAN_REQUEST_REUSED' | 'PLAN_REQUEST_SUPERSEDED', message: string, readonly planStatus?: string) {
-    super(message);
-  }
-}
 export async function POST(req: NextRequest) {
   // AURA-ANDROID-REL-04 IR-01 (R2) -- plan creation REQUIRES the account the
   // user acted under: unbound (out-of-date client) -> retryable 503 before
@@ -135,12 +124,11 @@ export async function POST(req: NextRequest) {
   const accountMismatch = refuseAccountMismatch(req, session.userId); // attested by accountMismatchResponse
   if (accountMismatch) return accountMismatch;
 
-  // AURA-PLAN-WRITE-01 -- a rejection answered before the save transaction is attested not-applied
-  // (lib/writeOutcomeContract.ts) only while THIS request has written nothing: claiming an idempotency key
-  // (guest conversion / clientRequestId) is a write, so a later rejection is left unattested (UNCONFIRMED).
-  // Refusals inside the save transaction (409 overlap, scheduling eligibility) are not attested yet: the
-  // catch below swallows a failed ROLLBACK, and attestation must never follow an unestablished rollback.
-  // They wait for the AUTH-owned transaction mechanism (TransactionRollbackError, AUTH #407 correction).
+  // AURA-PLAN-WRITE-01 -- a refusal is attested not-applied (lib/writeOutcomeContract.ts) only while THIS request
+  // has written nothing. The guest-conversion claim is the one write made BEFORE the save transaction
+  // (autocommit): once it is written, no later refusal of this request is attested. The clientRequestId
+  // claim is made INSIDE the save transaction, so a refusal there rolls it back with everything else; those
+  // refusals are attested only after a SUCCESSFUL rollback (TransactionRollbackError otherwise).
   let claimWritten = false;
   const rejectBeforeWrite = (res: NextResponse) => (claimWritten ? res : markNotApplied(res));
 
@@ -331,14 +319,17 @@ export async function POST(req: NextRequest) {
   // SERIALIZES writers: no overlap check is added here, and an explicit manual overlap stays allowed. The lock identity is
   // the authenticated session's user, never anything the request supplies; it is released automatically at COMMIT/ROLLBACK.
   const client = await beginTransaction();
-  let plan: Awaited<ReturnType<typeof createPlannedActivity>> | undefined;
-  let committedReplay: Awaited<ReturnType<typeof createPlannedActivity>> | null = null;
+  let plan!: Awaited<ReturnType<typeof createPlannedActivity>>;
+  // AURA-PLAN-WRITE-01 (F3/F4) -- a save that is a REPLAY of an earlier one, or that this request identity
+  // refuses, writes nothing: it is decided inside the transaction (after the lock), COMMITted (nothing to
+  // commit) and answered only after the transaction has ended, like every other outcome.
+  let replayOf: Awaited<ReturnType<typeof createPlannedActivity>> | null = null;
+  let identityRefusal: { code: 'PLAN_REQUEST_REUSED' | 'PLAN_REQUEST_SUPERSEDED'; error: string; planStatus?: string } | null = null;
   let discard: Error | undefined;
   try {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`day-constructor-accept:${session.userId}`]);
-    // AURA-PLAN-WRITE-01 (F3/F4) -- a REPLAY of a save is recognised BEFORE the overlap and goal-link
-    // checks (its own plan would otherwise conflict with it). Same request = same title, start, end,
-    // catalog activity and goal link as the plan it produced.
+    // A replay is recognised BEFORE the overlap and goal-link checks (its own plan would otherwise conflict
+    // with it). Same request = same title, start, end, catalog activity and goal link as the plan it produced.
     const sameRequestAs = async (existing: { id: string; title: string; plannedStartAt: Date | string; plannedEndAt: Date | string; activityId?: string | null }) => {
       if (existing.title.toLowerCase() !== title.toLowerCase()) return false;
       if (new Date(existing.plannedStartAt).getTime() !== plannedStartAt.getTime() || new Date(existing.plannedEndAt).getTime() !== plannedEndAt.getTime()) return false;
@@ -350,171 +341,158 @@ export async function POST(req: NextRequest) {
     if (clientRequestId) {
       const claim = await getPlanCreationClaim(session.userId, clientRequestId, client);
       const prior = claim?.plannedActivityId ? await getPlannedActivityForOwner(session.userId, claim.plannedActivityId, client) : null;
-      if (prior) {
-        if (!(await sameRequestAs(prior))) throw new PlanRequestRefusal('PLAN_REQUEST_REUSED', 'This save was already used for a different plan. Nothing was changed.');
+      if (prior && !(await sameRequestAs(prior))) {
+        identityRefusal = { code: 'PLAN_REQUEST_REUSED', error: 'This save was already used for a different plan. Nothing was changed.' };
+      } else if (prior && prior.status !== 'UPCOMING') {
         // Never recreated, and never reported as newly scheduled, once it is no longer upcoming.
-        if (prior.status !== 'UPCOMING') throw new PlanRequestRefusal('PLAN_REQUEST_SUPERSEDED', 'This plan was already saved and has since changed. Nothing was changed.', prior.status);
-        throw new PlanReplay(prior);
+        identityRefusal = { code: 'PLAN_REQUEST_SUPERSEDED', error: 'This plan was already saved and has since changed. Nothing was changed.', planStatus: prior.status };
+      } else if (prior) {
+        replayOf = prior;
+      } else {
+        // No claim yet (or a legacy unfilled one): this request claims it in THIS transaction.
+        if (!claim) await claimPlanCreation(session.userId, clientRequestId, client);
+        claimToFill = true;
       }
-      // No claim yet (or a legacy unfilled one): this request claims it in THIS transaction.
-      if (!claim) await claimPlanCreation(session.userId, clientRequestId, client);
-      claimToFill = true;
     }
-    // Keyless (legacy) callers: an identical upcoming plan WITH the same goal link is the same save --
-    // the existing exact-payload soft-dedup, recognised before the overlap / goal-link checks.
-    const identical = await findIdenticalUpcomingPlan(session.userId, title, plannedStartAt, plannedEndAt, client);
+    // The existing exact-payload soft-dedup: an identical upcoming plan WITH the same goal link is the same
+    // save (keyless legacy callers, or a new identity for a plan that already exists), recognised before the
+    // overlap / goal-link checks. Its identity is bound to that plan.
+    const identical = !replayOf && !identityRefusal ? await findIdenticalUpcomingPlan(session.userId, title, plannedStartAt, plannedEndAt, client) : null;
     if (identical && (await sameRequestAs(identical))) {
+      replayOf = identical;
       if (claimToFill) await fillPlanCreationClaim(session.userId, clientRequestId!, identical.id, client);
-      await client.query('COMMIT');
-      committedReplay = identical;
+    } else if (!replayOf && !identityRefusal) {
+      if (overlapPolicy === 'REJECT_ACTIVE_OVERLAP') {
+        const overlapNow = new Date();
+        if (await findBlockingPlanForRange(client, session.userId, [], plannedStartAt, plannedEndAt, overlapNow)) {
+          const conflict = await describeFirstBlockingPlanForRange(client, session.userId, plannedStartAt, plannedEndAt, overlapNow);
+          throw new PlanOverlapRejection(conflict);
+        }
+      }
+      plan = await createPlannedActivity({
+        userId: session.userId,
+        title,
+        activityType,
+        icon,
+        plannedStartAt,
+        plannedEndAt,
+        durationMinutes,
+        windowType,
+        windowLabel,
+        matchLabel,
+        score,
+        recommendation,
+        calendarUrl,
+        eventTimezone: eventLocationSnapshot.eventTimezone,
+        eventLocationName: eventLocationSnapshot.eventLocationName,
+        activityId: validatedActivityId,
+        savedPersonId,
+        // F1: a direct plan is an explicit exact-time choice made outside the Constructor's flexible-placement flow.
+        // Server constant, never read from the request body -- a client cannot grant recomposition permission.
+        schedulingMode: DIRECT_PLAN_SCHEDULING_MODE,
+      }, client);
+      // HPG2 -- same transaction, same client, immediately after the Plan
+      // insert that just happened: the exact pattern Day Constructor
+      // acceptance already uses (dayConstructorAcceptancePersistence.ts).
+      // AURA-MP-4 -- the linked rhythm's person is locked first (person -> rhythm
+      // -> plan, the order a person DELETE uses); a no-op without a Goal link.
+      await lockLinkedPeopleForGoalActivities(session.userId, goalActivityId ? [goalActivityId] : [], client);
+      if (goalActivityId) {
+        // HPG2 P0 fix -- Goal LIFECYCLE authorization, the same boundary Day
+        // Constructor acceptance already enforces (dayConstructorAcceptancePersistence.ts,
+        // lockGoalParentLifecycleForPlanning's own doc comment, db.ts): archiving
+        // a Goal revokes its authority to produce NEW Goal-derived planning
+        // state, so this must be checked -- on the SAME transaction client,
+        // taking the SAME `FOR SHARE OF g` lock -- before the link write below,
+        // not just left to linkGoalActivityToPlannedActivity's own WHERE clause
+        // (which only ever looks at the GoalActivity row, never its parent
+        // Goal). A GoalActivity this user doesn't own is simply absent from
+        // `owned` -- unaffected, falls through to the existing fail-closed
+        // ownership rejection at the link call below, exactly as before.
+        const lifecycle = await lockGoalParentLifecycleForPlanning(session.userId, [goalActivityId], client);
+        if (lifecycle.owned.has(goalActivityId) && !lifecycle.active.has(goalActivityId)) {
+          throw goalNotActiveError();
+        }
+        // HPG3-A2 -- tried FIRST, the EXACT SAME ordering pattern
+        // dayConstructorAcceptancePersistence.ts's own write loop already
+        // established: a pure, side-effect-free read (`NOT_RHYTHM_ELIGIBLE`)
+        // for any GoalActivity whose rhythmKind isn't N_PER_WEEK -- the
+        // common, finite case, where this falls straight through to the
+        // EXISTING, UNMODIFIED linkGoalActivityToPlannedActivity below,
+        // which alone still owns every NONE/first-link/CANCELLED-or-
+        // SKIPPED-relink case exactly as before A2 (the finite "once ever"
+        // legacy path, and its completion/progress contract, are untouched
+        // -- this is what keeps a finite GoalActivity finite, never
+        // silently made indefinitely repeatable). For an N_PER_WEEK
+        // GoalActivity this is also what applies the new daily cap (when
+        // its own dailyFrequencyKind resolves to ONCE_PER_DAY) alongside
+        // the existing weekly one -- both gates live inside this one
+        // function, never duplicated here.
+        const planningLocalDate = getDatePartsInTimezone(user!.timezone, plannedStartAt).dateStr;
+        const materialized = await materializeGoalActivityRhythmOccurrence(session.userId, goalActivityId, plan.id, plannedStartAt, planningLocalDate, user!.timezone, client);
+        if (!materialized.ok && materialized.reason !== 'NOT_RHYTHM_ELIGIBLE') {
+          // A genuine Rhythm-specific refusal (live UPCOMING commitment,
+          // weekly capacity exhausted, daily cap already met, or an
+          // unresolved legacy attribution conflict) -- never fall through
+          // to the legacy link below, which would refuse for the exact same
+          // underlying reason anyway. Same all-or-nothing contract as every
+          // other link failure in this route: the outer catch below ROLLBACKs
+          // the whole transaction (this Plan insert included).
+          // HPG3-A3a -- a typed, specific SchedulingEligibilityError instead
+          // of a flat 'GOAL_ACTIVITY_LINK_FAILED' string, so the caller can
+          // finally tell daily/weekly/legacy-attribution refusals apart.
+          throw materializeFailureToSchedulingEligibilityError(materialized.reason);
+        }
+        if (!materialized.ok) {
+          // NOT_RHYTHM_ELIGIBLE -- finite (NONE) or no Rhythm policy at all.
+          // linkGoalActivityToPlannedActivity itself enforces ownership
+          // (userId), non-DISMISSED, and the established eligibility rule
+          // (currently unlinked, or linked only to a CANCELLED/SKIPPED
+          // plan) -- one atomic conditional UPDATE, no separate
+          // check-then-act. `false` means the id doesn't exist, isn't this
+          // user's, is DISMISSED, or already retains a live link to a
+          // DIFFERENT plan -- fails the WHOLE request closed (no orphan,
+          // unlinked PlannedActivity silently created instead of the
+          // Goal-linked one the caller explicitly asked for).
+          const linked = await linkGoalActivityToPlannedActivity(session.userId, goalActivityId, plan.id, client);
+          if (!linked) throw goalActivityNotAvailableError();
+        }
+        // AURA-MP-4 -- a plan for a person-linked rhythm keeps that person.
+        const carried = await carryGoalActivityPersonToPlan(session.userId, goalActivityId, plan.id, client);
+        if (carried) plan = carried; // AURA-MP-4-R1 (F2): respond with the persisted association
+      }
+      // createPlannedActivity's soft-dedup may still return an identical plan that is NOT this request (another
+      // goal link / activity): the identity is then not bound to it (released), so an exact retry of this
+      // request takes this same path again instead of being refused as a different request.
+      if (claimToFill && identical && plan.id === identical.id) await releasePlanCreationClaim(session.userId, clientRequestId!, client);
+      else if (claimToFill) await fillPlanCreationClaim(session.userId, clientRequestId!, plan.id, client);
     }
-    // AURA-HPG5-V2-I1 -- checked AFTER the per-user lock and BEFORE the
-    // insert, on this same transaction client: every locking writer (Plan My
-    // Day acceptance, Move, Recomposition, other manual saves) is serialized
-    // with this decision, so it cannot race them. The decision is the
-    // existing findBlockingPlanForRange (Move/Recomposition's own rule:
-    // half-open, isActivePlanBlocker); the description only names it.
-    if (!committedReplay) {
-    if (overlapPolicy === 'REJECT_ACTIVE_OVERLAP') {
-      const overlapNow = new Date();
-      if (await findBlockingPlanForRange(client, session.userId, [], plannedStartAt, plannedEndAt, overlapNow)) {
-        const conflict = await describeFirstBlockingPlanForRange(client, session.userId, plannedStartAt, plannedEndAt, overlapNow);
-        throw new PlanOverlapRejection(conflict);
-      }
-    }
-    plan = await createPlannedActivity({
-      userId: session.userId,
-      title,
-      activityType,
-      icon,
-      plannedStartAt,
-      plannedEndAt,
-      durationMinutes,
-      windowType,
-      windowLabel,
-      matchLabel,
-      score,
-      recommendation,
-      calendarUrl,
-      eventTimezone: eventLocationSnapshot.eventTimezone,
-      eventLocationName: eventLocationSnapshot.eventLocationName,
-      activityId: validatedActivityId,
-      savedPersonId,
-      // F1: a direct plan is an explicit exact-time choice made outside the Constructor's flexible-placement flow.
-      // Server constant, never read from the request body -- a client cannot grant recomposition permission.
-      schedulingMode: DIRECT_PLAN_SCHEDULING_MODE,
-    }, client);
-    // HPG2 -- same transaction, same client, immediately after the Plan
-    // insert that just happened: the exact pattern Day Constructor
-    // acceptance already uses (dayConstructorAcceptancePersistence.ts).
-    // AURA-MP-4 -- the linked rhythm's person is locked first (person -> rhythm
-    // -> plan, the order a person DELETE uses); a no-op without a Goal link.
-    await lockLinkedPeopleForGoalActivities(session.userId, goalActivityId ? [goalActivityId] : [], client);
-    if (goalActivityId) {
-      // HPG2 P0 fix -- Goal LIFECYCLE authorization, the same boundary Day
-      // Constructor acceptance already enforces (dayConstructorAcceptancePersistence.ts,
-      // lockGoalParentLifecycleForPlanning's own doc comment, db.ts): archiving
-      // a Goal revokes its authority to produce NEW Goal-derived planning
-      // state, so this must be checked -- on the SAME transaction client,
-      // taking the SAME `FOR SHARE OF g` lock -- before the link write below,
-      // not just left to linkGoalActivityToPlannedActivity's own WHERE clause
-      // (which only ever looks at the GoalActivity row, never its parent
-      // Goal). A GoalActivity this user doesn't own is simply absent from
-      // `owned` -- unaffected, falls through to the existing fail-closed
-      // ownership rejection at the link call below, exactly as before.
-      const lifecycle = await lockGoalParentLifecycleForPlanning(session.userId, [goalActivityId], client);
-      if (lifecycle.owned.has(goalActivityId) && !lifecycle.active.has(goalActivityId)) {
-        throw goalNotActiveError();
-      }
-      // HPG3-A2 -- tried FIRST, the EXACT SAME ordering pattern
-      // dayConstructorAcceptancePersistence.ts's own write loop already
-      // established: a pure, side-effect-free read (`NOT_RHYTHM_ELIGIBLE`)
-      // for any GoalActivity whose rhythmKind isn't N_PER_WEEK -- the
-      // common, finite case, where this falls straight through to the
-      // EXISTING, UNMODIFIED linkGoalActivityToPlannedActivity below,
-      // which alone still owns every NONE/first-link/CANCELLED-or-
-      // SKIPPED-relink case exactly as before A2 (the finite "once ever"
-      // legacy path, and its completion/progress contract, are untouched
-      // -- this is what keeps a finite GoalActivity finite, never
-      // silently made indefinitely repeatable). For an N_PER_WEEK
-      // GoalActivity this is also what applies the new daily cap (when
-      // its own dailyFrequencyKind resolves to ONCE_PER_DAY) alongside
-      // the existing weekly one -- both gates live inside this one
-      // function, never duplicated here.
-      const planningLocalDate = getDatePartsInTimezone(user!.timezone, plannedStartAt).dateStr;
-      const materialized = await materializeGoalActivityRhythmOccurrence(session.userId, goalActivityId, plan.id, plannedStartAt, planningLocalDate, user!.timezone, client);
-      if (!materialized.ok && materialized.reason !== 'NOT_RHYTHM_ELIGIBLE') {
-        // A genuine Rhythm-specific refusal (live UPCOMING commitment,
-        // weekly capacity exhausted, daily cap already met, or an
-        // unresolved legacy attribution conflict) -- never fall through
-        // to the legacy link below, which would refuse for the exact same
-        // underlying reason anyway. Same all-or-nothing contract as every
-        // other link failure in this route: the outer catch below ROLLBACKs
-        // the whole transaction (this Plan insert included).
-        // HPG3-A3a -- a typed, specific SchedulingEligibilityError instead
-        // of a flat 'GOAL_ACTIVITY_LINK_FAILED' string, so the caller can
-        // finally tell daily/weekly/legacy-attribution refusals apart.
-        throw materializeFailureToSchedulingEligibilityError(materialized.reason);
-      }
-      if (!materialized.ok) {
-        // NOT_RHYTHM_ELIGIBLE -- finite (NONE) or no Rhythm policy at all.
-        // linkGoalActivityToPlannedActivity itself enforces ownership
-        // (userId), non-DISMISSED, and the established eligibility rule
-        // (currently unlinked, or linked only to a CANCELLED/SKIPPED
-        // plan) -- one atomic conditional UPDATE, no separate
-        // check-then-act. `false` means the id doesn't exist, isn't this
-        // user's, is DISMISSED, or already retains a live link to a
-        // DIFFERENT plan -- fails the WHOLE request closed (no orphan,
-        // unlinked PlannedActivity silently created instead of the
-        // Goal-linked one the caller explicitly asked for).
-        const linked = await linkGoalActivityToPlannedActivity(session.userId, goalActivityId, plan.id, client);
-        if (!linked) throw goalActivityNotAvailableError();
-      }
-      // AURA-MP-4 -- a plan for a person-linked rhythm keeps that person.
-      const carried = await carryGoalActivityPersonToPlan(session.userId, goalActivityId, plan.id, client);
-      if (carried) plan = carried; // AURA-MP-4-R1 (F2): respond with the persisted association
-    }
-    if (claimToFill) await fillPlanCreationClaim(session.userId, clientRequestId!, plan.id, client);
     await client.query('COMMIT');
-    }
   } catch (err) {
-    // AURA-PLAN-WRITE-01 -- every refusal below is answered only after a SUCCESSFUL rollback (the claim
-    // included), and only then attested not-applied. A failed ROLLBACK is a TransactionRollbackError:
-    // unattested 500, the connection discarded.
-    discard = await rollbackOrDiscard(client, err);
+    await client.query('ROLLBACK').catch((rollbackErr: unknown) => { discard = new TransactionRollbackError(err, rollbackErr); });
+    // AURA-PLAN-WRITE-01 -- a refusal is answered only after a SUCCESSFUL rollback (the claim included), and is
+    // attested not-applied only then -- and only while this request wrote nothing before the transaction (a
+    // guest-conversion claim). A failed ROLLBACK is a TransactionRollbackError: unattested 500, connection discarded.
     if (discard) throw discard;
-    if (err instanceof PlanReplay) return NextResponse.json(err.plan);
-    if (err instanceof PlanRequestRefusal) {
-      return markNotApplied(NextResponse.json({ error: err.message, code: err.code, ...(err.planStatus ? { planStatus: err.planStatus } : {}) }, { status: 409 }));
-    }
-    // HPG3-A3a -- one typed branch instead of two message-string
-    // comparisons; GOAL_NOT_ACTIVE and GOAL_ACTIVITY_NOT_AVAILABLE keep
-    // their exact pre-A3a message/status (400), while CAPACITY_EXCEEDED/
-    // DAILY_CAPACITY_EXCEEDED/DAILY_ATTRIBUTION_UNRESOLVED -- previously
-    // indistinguishable from each other or from the generic case -- now
-    // surface as genuine scheduling conflicts (409), matching Move's own
-    // established convention for these same three codes.
+    const attest = (res: NextResponse) => (claimWritten ? res : markNotApplied(res));
     if (err instanceof PlanOverlapRejection) {
-      return markNotApplied(NextResponse.json({ error: 'That time overlaps another plan.', code: PLAN_OVERLAP_CODE, ...(err.conflict ? { conflict: err.conflict } : {}) }, { status: 409 }));
+      return attest(NextResponse.json({ error: 'That time overlaps another plan.', code: PLAN_OVERLAP_CODE, ...(err.conflict ? { conflict: err.conflict } : {}) }, { status: 409 }));
     }
     if (err instanceof SchedulingEligibilityError) {
-      const status = SCHEDULING_ELIGIBILITY_STATUS_BY_CODE[err.code];
-      const res = NextResponse.json({ error: err.message, code: err.code }, { status });
-      return NOT_APPLIED_STATUSES.has(status) ? markNotApplied(res) : res;
+      return attest(NextResponse.json({ error: err.message, code: err.code }, { status: SCHEDULING_ELIGIBILITY_STATUS_BY_CODE[err.code] }));
     }
-    // Schedule write consistency S2 -- an unclassified error always
-    // propagates (never silently swallowed into an unintended response);
-    // this is the general "Plan creation failure" bucket and it is
-    // UNCHANGED by HPG3-A3a.
     throw err;
   } finally {
     client.release(discard);
   }
-  if (committedReplay) plan = committedReplay;
+  if (identityRefusal) {
+    return rejectBeforeWrite(NextResponse.json({ error: identityRefusal.error, code: identityRefusal.code, ...(identityRefusal.planStatus ? { planStatus: identityRefusal.planStatus } : {}) }, { status: 409 }));
+  }
+  if (replayOf) plan = replayOf;
 
   if (guestConversionTokenHash) {
-    await fillGuestConversionRedemption(guestConversionTokenHash, plan!.id);
+    await fillGuestConversionRedemption(guestConversionTokenHash, plan.id);
   }
 
-  return NextResponse.json(plan!);
+  return NextResponse.json(plan);
 }

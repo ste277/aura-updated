@@ -61,7 +61,7 @@ import {
 // agnostic succeeded/failed tally helper (pure string-outcome counting only;
 // Plan's own eligibility derivation and its own fetch/skip transport stay
 // fully independent of Home's, unchanged from the original HPG4-2 PR).
-import { summarizeSkipAllOutcome, collectSkipAllOutcomes } from '../lib/homeMissedRecovery';
+import { summarizeSkipAllOutcome, collectSkipAllOutcomes, skipAllUnresolvedText } from '../lib/homeMissedRecovery';
 import { boundFetch, captureAccountBinding, type AccountBinding } from '../lib/accountBoundFetch';
 
 export type { PlanEventLocation };
@@ -380,18 +380,6 @@ function getHorizonHelper(horizon: PlanningHorizon, timezone?: string): string {
  * what each option does.
  */
 
-/**
- * I2-R9 (39280): the bulk-skip notice when some items are UNCONFIRMED (sent, no definitive answer) or
- * NOT SENT -- never reported as failed. Null when every outcome is definitive (the existing texts apply).
- */
-function skipAllUnresolvedText(n: { succeeded: number; failed: number; unconfirmed?: number; notSent?: number }): string | null {
-  if (!n.unconfirmed && !n.notSent) return null;
-  const parts = [`Skipped ${n.succeeded}.`];
-  if (n.unconfirmed) parts.push(`Couldn't confirm ${n.unconfirmed}; check before trying again.`);
-  if (n.notSent) parts.push(`${n.notSent} not sent.`);
-  if (n.failed) parts.push(`${n.failed} failed.`);
-  return parts.join(' ');
-}
 
 
 export async function saveUpcomingPlanFromCandidate(candidate: TimingCandidate, durationMinutes: number, options: SaveUpcomingPlanOptions = {}): Promise<UpcomingPlan> {
@@ -1295,7 +1283,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
 
   /** AURA-PLAN-WRITE-01 -- a non-success single-plan write: message (none when stale) and, when unconfirmed, a read-only reconciliation. */
   const reportPlanWrite = (outcome: Exclude<PlanWriteResult<unknown>, { kind: 'success' }>, action: string, rejected: string) => {
-    const message = planWriteMessage(outcome.kind, action, outcome.kind === 'rejected' ? outcome.error || rejected : rejected);
+    // An ATTESTED refusal keeps the established definite lead ('Unable to skip this activity.') plus the route's reason.
+    const message = planWriteMessage(outcome.kind, action, outcome.kind === 'rejected' && outcome.error ? `${rejected} ${outcome.error}` : rejected);
     if (message) setError(message);
     if (outcome.kind !== 'stale' && outcome.kind !== 'confirmed_not_shown') triggerHaptic('warning');
     if (outcome.kind === 'unconfirmed') void reconcilePlans();

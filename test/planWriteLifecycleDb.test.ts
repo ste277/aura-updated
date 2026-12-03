@@ -202,6 +202,19 @@ async function main() {
   const anyway = await save(token, { plannedStartAt: blocker.plannedStartAt, plannedEndAt: blocker.plannedEndAt, overlapPolicy: 'ALLOW', clientRequestId: `${tag}-overlap` });
   check('A "Save anyway" with the SAME identity after the refusal saves (one new plan)', anyway.status === 200 && anyway.body.id !== blocker.id, anyway);
 
+  {
+    // Verifier finding 6: once this request wrote its guest-conversion claim (before the transaction), a later
+    // refusal inside the transaction is NOT attested (a write occurred).
+    const { createGuestStateToken } = require('../apps/web/lib/guestState');
+    const guestToken = typeof createGuestStateToken === 'function' ? createGuestStateToken({ activityId: 'workout', horizon: 'TODAY', timePreference: 'MORNING', durationMinutes: 60, cityName: 'Test', candidateStart: blocker.plannedStartAt, candidateEnd: blocker.plannedEndAt, source: 'DIRECT' } as any) : null;
+    if (guestToken) {
+      const r = await save(token, { plannedStartAt: blocker.plannedStartAt, plannedEndAt: blocker.plannedEndAt, overlapPolicy: 'REJECT_ACTIVE_OVERLAP', title: 'A guest refused', guestConversionToken: guestToken });
+      check('A a refusal after this request wrote its guest-conversion claim: not attested (a write occurred)', r.status === 409 && !attested(r), { status: r.status, header: r.headers.get(WRITE_OUTCOME_HEADER) });
+    } else {
+      check('A guest-conversion attestation: guest token helper unavailable (see report)', false, Object.keys(require('../apps/web/lib/guestState')));
+    }
+  }
+
   // ---- X: F1 -------------------------------------------------------------------------------------
   I.ran('X');
   {
@@ -265,6 +278,23 @@ async function main() {
     check('R keyless exact retry of "Use this time": 200 the SAME plan (exact-payload dedup preserved, no self-overlap)', kb1.status === 200 && kb2.status === 200 && kb2.body.id === kb1.body.id && (await rowsOf('R keyless')).length === 1, [kb1.status, kb2.status]);
     const kb3 = await call(plansRoute.POST(req(token, { ...kb, overlapPolicy: 'ALLOW' })));
     check('R keyless "Save anyway" of the same payload: the SAME plan (dedup preserved)', kb3.status === 200 && kb3.body.id === kb1.body.id && (await rowsOf('R keyless')).length === 1);
+    // Verifier finding 2: an identical upcoming plan exists that is NOT this request (another catalog activity);
+    // createPlannedActivity's soft-dedup returns it -- the identity must not be bound to it, so an exact retry
+    // takes the same path again (200 the same plan), never a 409 "already used with different details".
+    const sd = planBody({ title: 'R softdedup' });
+    const sd0 = await call(plansRoute.POST(req(token, sd)));
+    const sdKeyed = { ...sd, activityId: 'workout', clientRequestId: `${tag}-sd` };
+    const sd1 = await call(plansRoute.POST(req(token, sdKeyed)));
+    const sd2 = await call(plansRoute.POST(req(token, sdKeyed)));
+    const sdClaim = await q(`SELECT "plannedActivityId" FROM "PlanCreationIdempotency" WHERE "userId" = $1 AND "clientRequestId" = $2`, [user.id, `${tag}-sd`]);
+    check('R a keyed save soft-deduped onto ANOTHER request\'s identical plan: 200, and its exact retry is 200 too (never PLAN_REQUEST_REUSED)', sd0.status === 200 && sd1.status === 200 && sd2.status === 200 && sd2.body.id === sd1.body.id && sdClaim.rows.length === 0, [sd1.status, sd2.status, sd2.body?.code, sdClaim.rows]);
+    const sdGa = await goalActivity('Softdedup-goal');
+    const sg = planBody({ title: 'R softdedup goal', goalActivityId: sdGa.id });
+    await call(plansRoute.POST(req(token, sg)));
+    const sgKeyed = { ...sg, goalActivityId: undefined, clientRequestId: `${tag}-sg` };
+    const sg1 = await call(plansRoute.POST(req(token, sgKeyed)));
+    const sg2 = await call(plansRoute.POST(req(token, sgKeyed)));
+    check('R ... the same with a goal-linked identical plan and a keyed save without a goal: exact retry not refused as reused', sg1.status === sg2.status && sg2.body?.code !== 'PLAN_REQUEST_REUSED', [sg1.status, sg2.status, sg2.body?.code]);
     const cKey = `${tag}-conc`;
     const cBody = planBody({ title: 'R concurrent', clientRequestId: cKey });
     const conc = await Promise.all([1, 2, 3, 4].map(() => call(plansRoute.POST(req(token, cBody)))));
@@ -345,7 +375,7 @@ async function main() {
       const name = `${f} ${h.split('(')[0]}`;
       const bad = h.split('\n').filter((l) => /\breturn\b/.test(l) && /status: (\d{3}|status)\b/.test(l)).filter((l) => {
         if (/status: 500/.test(l)) return /markNotApplied/.test(l);
-        if (/markNotApplied\(|rejectBeforeWrite\(/.test(l)) return false;
+        if (/markNotApplied\(|rejectBeforeWrite\(|\battest\(/.test(l)) return false;
         if (/status: 204/.test(l)) return false;
         return true;
       });
@@ -360,7 +390,7 @@ async function main() {
   const moveSrc = readFileSync(join(__dirname, '../apps/web/lib/planMove.ts'), 'utf8');
   check('C movePlannedActivity rolls back through rollbackOrDiscard', /rollbackOrDiscard\(client, err\)/.test(moveSrc) && !/ROLLBACK'\)\.catch/.test(moveSrc));
   const postSrc = readFileSync(join(__dirname, '../apps/web/app/api/plans/route.ts'), 'utf8');
-  check('C POST /api/plans rolls back through rollbackOrDiscard', /rollbackOrDiscard\(client, err\)/.test(postSrc) && !/ROLLBACK'\)\.catch/.test(postSrc));
+  check('C POST /api/plans: a failed ROLLBACK becomes TransactionRollbackError and is thrown before any answer; the connection is released with it', /await client\.query\('ROLLBACK'\)\.catch\(\(rollbackErr: unknown\) => \{ discard = new TransactionRollbackError\(err, rollbackErr\); \}\);\s*[\s\S]{0,600}?if \(discard\) throw discard;/.test(postSrc) && /client\.release\(discard\)/.test(postSrc));
 }
 
 main()

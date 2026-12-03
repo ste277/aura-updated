@@ -120,7 +120,7 @@ async function homeTimeline() {
   await settle();
   const refused = posts[0];
   check('HT CHECK re-evaluated the exact displayed instant', checks.length === 1 && checks[0].mode === 'CHECK' && checks[0].candidateStart === OPP_START);
-  check('HT save opts in to REJECT_ACTIVE_OVERLAP, keeps activityId and the idempotency key', refused.overlapPolicy === 'REJECT_ACTIVE_OVERLAP' && refused.activityId === 'meditation' && refused.clientRequestId === 'home-opportunity:guidance:s1');
+  check('HT save opts in to REJECT_ACTIVE_OVERLAP, keeps activityId and the idempotency key', refused.overlapPolicy === 'REJECT_ACTIVE_OVERLAP' && refused.activityId === 'meditation' && /^home-opportunity:[0-9a-f-]{36}$/.test(refused.clientRequestId)); // AURA-PLAN-WRITE-01-I1: one identity per planning ACTION (kept for its retries / Save anyway; a re-plan after a confirmed save is a new one)
   check('HT save carries the exact proposed instants', refused.plannedStartAt === OPP_START && refused.plannedEndAt === OPP_END);
   check('HT 409 shows the conflict panel, nothing marked saved, no generic error', !!panel() && changed === 0 && byTextIncludes(root, 'div', 'Could not plan this').length === 0);
   // beside the refused action: the panel lives in the same timeline row as the tapped button
@@ -271,7 +271,7 @@ async function dayBuilder() {
   await click(addBtn());
   await settle();
   const refused = posts[postsStart];
-  check('DB Add opts in to REJECT_ACTIVE_OVERLAP with its stable clientRequestId and activityId', refused.overlapPolicy === 'REJECT_ACTIVE_OVERLAP' && refused.clientRequestId === `daybuilder:sugg-1:${localDate}` && refused.activityId === 'workout');
+  check('DB Add opts in to REJECT_ACTIVE_OVERLAP with its stable clientRequestId and activityId', refused.overlapPolicy === 'REJECT_ACTIVE_OVERLAP' && /^daybuilder:[0-9a-f-]{36}$/.test(refused.clientRequestId) && refused.activityId === 'workout'); // AURA-PLAN-WRITE-01-I1: per-ACTION identity
   check('DB Add carries the selected chip\'s exact instants', refused.plannedStartAt === found[0].start && refused.plannedEndAt === found[0].end);
   const card = root.querySelector('[data-testid="day-builder-suggestion"]') as HTMLElement;
   check('DB conflict panel renders inside the refused suggestion card', !!panel() && card.contains(panel()));

@@ -25,7 +25,9 @@ const D1 = addDaysToDateStr(getDatePartsInTimezone(TZ, now).dateStr, 1);
 const posts: Array<{ body: any; account: string | null }> = [];
 const postQueue: Array<() => any> = [];
 let myDayCandidate: any = null;
-const json = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, headers: new Headers({ 'content-type': 'application/json' }), json: async () => body, clone() { return this; } });
+const json = (status: number, body: unknown, extra: Record<string, string> = {}) => ({ ok: status >= 200 && status < 300, status, headers: new Headers({ 'content-type': 'application/json', ...extra }), json: async () => body, clone() { return this; } });
+/** AURA-PLAN-WRITE-01-I1: POST /api/plans attests its overlap refusal (rolled back, nothing written). */
+const refused409 = (body: unknown) => json(409, body, { 'X-Aura-Write-Outcome': 'not-applied' });
 (global as any).fetch = (url: string, opts?: any) => {
   const method = (opts?.method ?? 'GET').toUpperCase();
   if (url === '/api/plans' && method === 'POST') {
@@ -59,7 +61,7 @@ async function planWithAura() {
   await settle();
   await click(byIncl(root, 'button', 'Find My Best Time')[0]);
   await settle();
-  postQueue.push(() => json(409, conflict(D1, '19:30', '20:00')));
+  postQueue.push(() => refused409(conflict(D1, '19:30', '20:00')));
   await click(byText(root, 'button', 'Use this time')[0]);
   await settle();
   const panel = () => root.querySelector('[data-testid="plan-overlap-conflict"]') as HTMLElement | null;
@@ -91,7 +93,7 @@ async function myDay() {
   await settle();
   await click(byIncl(root, 'button', 'Me time')[0]); await settle();
   await click(byIncl(root, 'button', 'Workout')[0]); await settle();
-  postQueue.push(() => json(409, conflict(D1, '18:15', '19:00')));
+  postQueue.push(() => refused409(conflict(D1, '18:15', '19:00')));
   await click(byText(root, 'button', 'Add to my day')[0]);
   await settle();
   const panel = () => root.querySelector('[data-testid="my-day-overlap-conflict"]') as HTMLElement | null;
@@ -114,7 +116,7 @@ async function myDay() {
   await settle();
   await click(byIncl(r2, 'button', 'Me time')[0]); await settle();
   await click(byIncl(r2, 'button', 'Workout')[0]); await settle();
-  postQueue.push(() => json(409, conflict(D1, '18:15', '19:00')));
+  postQueue.push(() => refused409(conflict(D1, '18:15', '19:00')));
   await click(byText(r2, 'button', 'Add to my day')[0]);
   await settle();
   postQueue.push(() => json(200, { id: 'p1', title: 'Workout', activityType: 'Workout', plannedStartAt: start, plannedEndAt: end, status: 'UPCOMING' }));

@@ -160,8 +160,9 @@ const CONFIRMED_LOG_SESSION_ENDED_MESSAGE = 'Logged. You were signed out before 
  * on it is Android's account-epoch remount: no account-scoped state, ref or
  * in-component cache survives an account change.
  */
-/** AURA-PLAN-WRITE-01 (F6) -- the views that show what a Plan write changes (today's agenda, guidance, logs). */
-const PLAN_WRITE_DESTINATION_TABS: ReadonlySet<string> = new Set(['home', 'timeline']);
+/** AURA-PLAN-WRITE-01 (F6) -- the views that show what a Plan write changes: Home (today's agenda, guidance, rhythm)
+ * and every view rendering the activity logs a completion adds (timeline, insights, activity calendar, chart, people). */
+const PLAN_WRITE_DESTINATION_TABS: ReadonlySet<string> = new Set(['home', 'timeline', 'insights', 'activity', 'chart', 'people']);
 
 export default function DashboardPage() {
   const generation = useSyncExternalStore(sessionStore.subscribe, () => sessionStore.generation, () => 0);

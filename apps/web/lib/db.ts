@@ -1518,6 +1518,11 @@ export async function fillPlanCreationClaim(userId: string, clientRequestId: str
   );
 }
 
+/** AURA-PLAN-WRITE-01 (F3) -- removes a claim made in the SAME transaction that did not produce its own plan. */
+export async function releasePlanCreationClaim(userId: string, clientRequestId: string, executor: QueryExecutor = pool): Promise<void> {
+  await executor.query(`DELETE FROM "PlanCreationIdempotency" WHERE "userId" = $1 AND "clientRequestId" = $2 AND "plannedActivityId" IS NULL`, [userId, clientRequestId]);
+}
+
 // ── Day Builder dismissals ("Not today", migration 0026) ─────────────────
 // See that migration's own doc comment for why personId is a '' sentinel
 // rather than nullable.

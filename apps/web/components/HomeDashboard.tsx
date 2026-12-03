@@ -45,7 +45,7 @@ import { planSaveErrorMessage, planWriteMessage, PlanSaveIdentities } from '../l
 import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId, overlayExecutionFacts, agendaWithoutResolvedNext, visibleCompletionError, type CompletionError, type ExecutionOutcome } from '../lib/homeCompletion';
 import { selectVisibleStartingSoonReminder } from '../lib/reminderConsistency';
 import { createSuccessorFocusController, successorOnAgendaDay, type SuccessorFocusController } from '../lib/homeSuccessorFocus';
-import { missedRecoveryPlanId, overlayElapsedMissed, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes } from '../lib/homeMissedRecovery';
+import { missedRecoveryPlanId, overlayElapsedMissed, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes, skipAllUnresolvedText } from '../lib/homeMissedRecovery';
 import { applyConfirmedSuccessors, hideMovedTimelineItems, defaultMoveSelection, resolveMoveDestination, moveDestinationMessage, moveFailureMessage, formatMoveTime, type MoveSelection } from '../lib/homeMove';
 import type { PlannedActivity } from '../lib/db';
 import { RecompositionCard } from './RecompositionCard';
@@ -736,7 +736,7 @@ export function HomeDashboard({
   // not catch; the paired state value only drives the button's own label.
   const skipAllMissedRunningRef = useRef(false);
   const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
-  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number } | null>(null);
+  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
   // same execution-fact map (so Right Now, the reminder filter and the next-item filter
   // treat A as resolved) PLUS the confirmed successor B, so the day is right even if
@@ -1315,9 +1315,13 @@ export function HomeDashboard({
       skipAllMissedRunningRef.current = false;
       setSkipAllMissedBusy(false);
     }
-    const { succeeded, failed } = summarizeSkipAllOutcome(outcomes);
-    setSkipAllMissedNotice({ succeeded, failed });
-    if (succeeded > 0) {
+    // AURA-PLAN-WRITE-01-I1 -- the full tally: an unconfirmed or never-sent skip is never reported as failed
+    // (shared copy with the Plan tab), and an unconfirmed one is reconciled by the read-only refresh below.
+    const summary = summarizeSkipAllOutcome(outcomes);
+    const { succeeded } = summary;
+    if (outcomes.length > 0 && outcomes.every((o) => o === 'STALE')) return; // the originating session ended: nothing
+    setSkipAllMissedNotice(summary);
+    if (succeeded > 0 || summary.unconfirmed) {
       recompositionStore.invalidate();
       try {
         await onPlanCompleted?.();
@@ -2081,12 +2085,12 @@ export function HomeDashboard({
             // outcome (zero successes, matching DayPlanPreview.tsx's own
             // alert-vs-status convention); success and partial-success
             // stay role="status", unchanged.
-            <span role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: colors.textMuted }}>
-              {skipAllMissedNotice.failed === 0
+            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: colors.textMuted }}>
+              {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
                 ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
                 : skipAllMissedNotice.succeeded === 0
                   ? "Couldn't skip those. Try again."
-                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`}
+                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
             </span>
           )}
         </div>

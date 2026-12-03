@@ -34,7 +34,7 @@ Object.defineProperty((global as any).window, 'localStorage', { value: ls, confi
 let passes = 0;
 let failures = 0;
 // 39314-R1 suite integrity: every declared case must run and check; a drained event loop or early exit fails.
-const I = guardSuite('planWriteReconciliationJsdom', ['S1', 'P1', 'P2', 'P3', 'P4', 'P5', 'G1', 'H1', 'K1', 'L1'], { timeoutMs: 480_000 });
+const I = guardSuite('planWriteReconciliationJsdom', ['S1', 'P1', 'P2', 'P3', 'P4', 'P5', 'G1', 'H1', 'H2', 'K1', 'L1'], { timeoutMs: 480_000 });
 function check(label: string, ok: boolean, note: unknown = '') {
   I.ran(label.split(/\s+/, 1)[0]);
   I.checked(label);
@@ -253,6 +253,29 @@ async function home() {
     check(`H1 (${refresh}) the reconciliation refresh runs in the originating generation`, reconciles.length >= 1 && reconciles.every((c) => c.generation === gen), reconciles);
     check(`H1 (${refresh}) exactly one log POST (no automatic retry)`, calls.slice(mark).filter((c) => c.method === 'POST' && /\/log$/.test(c.url)).length === 1);
     if (refresh === 'fails') check('H1 (fails) a failed refresh keeps the unconfirmed message and the plan actionable', text(root).includes("couldn't confirm whether this was marked done") && text(root).includes('PW active h1'));
+    await h.unmount();
+  }  // H2 -- Home "Skip all missed", gateway 502 on every item: the tally says "couldn't confirm" (shared copy with the
+  // Plan tab), never "Couldn't skip those" / "Skipped 0 missed activities."; the read-only refresh reconciles.
+  {
+    const missedToday = (id: string, h0: number) => planRecord(id, 'UPCOMING', { title: `PW today missed ${id}`, plannedStartAt: hoursAgo(h0), plannedEndAt: hoursAgo(h0 - 0.5), durationMinutes: 30 });
+    const plans = () => [missedToday('m1', 3), missedToday('m2', 2)];
+    const agenda = () => {
+      const now = new Date();
+      return buildDailyAgenda({ now, localDate: getDatePartsInTimezone('Asia/Kolkata', now).dateStr, timezone: 'Asia/Kolkata', plans: plans().map((p) => ({ ...p, plannedStartAt: new Date(p.plannedStartAt as string), plannedEndAt: new Date(p.plannedEndAt as string) })) as any, moments: [], momentIdsWithSuccessor: new Set(), habitLogs: [] });
+    };
+    defaults();
+    const { h, root } = await freshPageWith({ 'GET /api/plans': () => ({ status: 200, body: plans() }), 'GET /api/my-day': () => ({ status: 200, body: { agenda: agenda(), story: null, reflection: null, tomorrowPreview: null } }) });
+    const skipAll = btn(root, 'Skip all missed');
+    check('H2 setup: Home offers Skip all missed for two missed plans', !!skipAll);
+    if (skipAll) {
+      handlers.set('POST /api/plans/:id/skip', () => json(502, { error: 'Bad gateway' }));
+      const mark = calls.length;
+      await click(skipAll);
+      await settle(60);
+      const notice = (root.querySelector('[data-testid="home-skip-all-notice"]')?.textContent ?? '').trim();
+      check('H2 gateway 502 on every item: "Couldn\'t confirm 2; check before trying again", never a failure or "Skipped 0 missed"', /Couldn't confirm 2; check before trying again\./.test(notice) && !/Couldn't skip those|Skipped 0 missed/.test(notice), notice);
+      check('H2 the read-only reconciliation refresh ran; exactly two skip POSTs (no automatic retry)', planGets(mark).length >= 1 && calls.slice(mark).filter((c) => c.method === 'POST' && /\/skip$/.test(c.url)).length === 2);
+    }
     await h.unmount();
   }
 }
