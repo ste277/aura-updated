@@ -83,8 +83,8 @@ async function main() {
     const prevGate = STYLE_REVIEW.status;
     env.NODE_ENV = 'production';
     STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate (the shipped gate is APPROVED since AURA-STYLE-ACTIVATION-01)
-    const r = await orchestrateAskAura(parse('What should I wear to my interview on Thursday?'), deps);
-    STYLE_REVIEW.status = prevGate;
+    let r: Awaited<ReturnType<typeof orchestrateAskAura>>;
+    try { r = await orchestrateAskAura(parse('What should I wear to my interview on Thursday?'), deps); } finally { STYLE_REVIEW.status = prevGate; }
     env.NODE_ENV = prevEnv;
     check('style reply (gate closed): no clothing advice, offers timing help, no timing window', r.intent === 'STYLE_QUESTION' && r.message === NON_TIMING_MESSAGES.STYLE_QUESTION && !r.actions);
     // Gate OPEN (non-production): the three-layer style card, still no timing window or Plan action.

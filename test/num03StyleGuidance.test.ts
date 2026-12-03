@@ -261,8 +261,8 @@ async function main() {
     const prevGate = STYLE_REVIEW.status;
     env.NODE_ENV = 'production';
     STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate (the shipped gate is APPROVED since ACTIVATION-01)
-    const r = await orchestrateAskAura(parse('What is my birthstone?'), deps(baseUser));
-    STYLE_REVIEW.status = prevGate;
+    let r: Awaited<ReturnType<typeof orchestrateAskAura>>;
+    try { r = await orchestrateAskAura(parse('What is my birthstone?'), deps(baseUser)); } finally { STYLE_REVIEW.status = prevGate; }
     env.NODE_ENV = prev;
     check('gate closed: gemstone question gets gemstone wording (no clothing copy, no style card)', r.message === GEMSTONE_GATE_CLOSED_MESSAGE && !/clothing|what to wear/i.test(r.message) && !(r.cards ?? []).some((c) => c.type === 'STYLE_GUIDANCE'));
   }
@@ -421,11 +421,16 @@ async function main() {
     const prevGate = STYLE_REVIEW.status;
     env.NODE_ENV = 'production';
     STYLE_REVIEW.status = 'PENDING'; // simulate a closed gate (the shipped gate is APPROVED since ACTIVATION-01)
-    const gem = await orchestrateAskAura(parse('Which gemstone should I wear?'), deps(baseUser));
-    const wear = await orchestrateAskAura(parse('What colour should I wear today?'), deps(baseUser));
-    const car = await orchestrateAskAura(parse('What colour car should I buy?'), deps(baseUser));
-    const lucky = await orchestrateAskAura(parse('Is 7 my lucky number?'), deps(baseUser));
-    STYLE_REVIEW.status = prevGate;
+    type Reply = Awaited<ReturnType<typeof orchestrateAskAura>>;
+    let gem: Reply, wear: Reply, car: Reply, lucky: Reply;
+    try {
+      gem = await orchestrateAskAura(parse('Which gemstone should I wear?'), deps(baseUser));
+      wear = await orchestrateAskAura(parse('What colour should I wear today?'), deps(baseUser));
+      car = await orchestrateAskAura(parse('What colour car should I buy?'), deps(baseUser));
+      lucky = await orchestrateAskAura(parse('Is 7 my lucky number?'), deps(baseUser));
+    } finally {
+      STYLE_REVIEW.status = prevGate;
+    }
     // AURA-STYLE-ACTIVATION-01: with the shipped (APPROVED) gate, production serves the reviewed guidance.
     const wearOpen = await orchestrateAskAura(parse('What colour should I wear today?'), deps(baseUser));
     const gemOpen = await orchestrateAskAura(parse('Which gemstone should I wear?'), deps(baseUser));

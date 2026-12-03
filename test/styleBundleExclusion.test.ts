@@ -55,8 +55,9 @@ async function main() {
 
 
   console.log('\n== Approved content fingerprint (AURA-STYLE-ACTIVATION-01) ==');
-  // The Product Owner approved exactly these texts (D1-D7, A1). Any change to the user-facing Personal Style text
-  // (styleContent.ts or the three Style components) changes this digest and fails here until re-approved.
+  // The Product Owner approved these 68 texts (owner decisions D1-D7; activation decision A1): the gated texts the
+  // bundle guard reads (>= 16 characters, two or more words, not shared). Shorter strings (labels, colour and planet
+  // values, template fragments) are not in this digest; F5 below covers every literal in the gated files.
   const APPROVED_STYLE_TEXT_DIGEST = '4afb9156bfd99f1cec2d80075ac708cc743c71bb9b5b45bb588b0cd05468bef2';
   const APPROVED_STYLE_TEXT_COUNT = 68;
   const shipped = guard.analyseSentinels();
@@ -65,6 +66,13 @@ async function main() {
   check('F1. shipped Personal Style text matches the approved fingerprint exactly (68 texts)', shippedDigest === APPROVED_STYLE_TEXT_DIGEST && shipped.sentinels.length === APPROVED_STYLE_TEXT_COUNT && shipped.sharedUnexpected.length === 0);
   check('F2. the gate record names the same content version, text count and fingerprint', approvedBy.contentVersion === 'NUM_STYLE_GUIDANCE_V2' && approvedBy.approvedTextCount === APPROVED_STYLE_TEXT_COUNT && approvedBy.styleTextDigest === APPROVED_STYLE_TEXT_DIGEST && require(REAL_CONTENT).STYLE_IDS.BUNDLE === approvedBy.contentVersion);
   check('F3. the record is the Product Owner\'s, with scholarly review and legal clearance explicitly not claimed', approvedBy.reviewer === 'Product Owner' && approvedBy.role === 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW' && approvedBy.licensingRole === 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE' && approvedBy.independentScholarlyReview === false && approvedBy.professionalLegalClearance === false);
+  // F5: integrity of EVERY string literal and JSX text in the gated files (labels, values, fragments included), so no
+  // user-visible wording can change silently. A content change needs a new owner approval; a non-content change
+  // (e.g. a style value) must update this digest in the same PR with that reason stated.
+  const STYLE_SOURCE_LITERALS_DIGEST = '9f810d7d87d4ac053f0602eb08beb4579cd226d29432ee7a56ae7f0ffeb66c8e';
+  const literals = guard.GATED_SOURCES.flatMap((f: string) => guard.literalsOf(f).map((t: string) => `${path.basename(f)}|${t.replace(/\s+/g, ' ').trim()}`).filter((t: string) => !t.endsWith('|'))).sort();
+  check('F5. every string literal and JSX text in the gated Personal Style files matches the approved state (294 literals)', literals.length === 294 && require('crypto').createHash('sha256').update(JSON.stringify(literals)).digest('hex') === STYLE_SOURCE_LITERALS_DIGEST);
+  check('F6. negative control: renaming one short label ("What was used") changes the full-literal digest', require('crypto').createHash('sha256').update(JSON.stringify(literals.map((t: string) => t.replace('|What was used', '|What we used')))).digest('hex') !== STYLE_SOURCE_LITERALS_DIGEST && literals.some((t: string) => t.endsWith('|What was used')));
   const tampered = guard.analyseSentinels().sentinels.map((t: string, i: number) => (i === 0 ? t + '.' : t));
   check('F4. negative control: a one-character change to one approved text changes the fingerprint', require('crypto').createHash('sha256').update(JSON.stringify([...tampered].sort())).digest('hex') !== APPROVED_STYLE_TEXT_DIGEST);
 

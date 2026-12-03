@@ -1511,7 +1511,7 @@ jobs:
       # no gated Personal Style text may be in the build (style-build-exclusion.js swaps in content-free
       # stand-ins); when APPROVED, every reviewed text must be. Sentinels are derived from the gated sources and
       # the negative controls are in test/styleBundleExclusion.test.ts.
-      - name: Verify gated Personal Style content is excluded from the build while not approved
+      - name: Verify Personal Style build content matches its review gate (excluded unless APPROVED; complete when APPROVED)
         working-directory: apps/web
         run: node scripts/check-style-bundle.js
       # AURA-PALM-03-E1 -- the personalised interpretation engine and its unreviewed
