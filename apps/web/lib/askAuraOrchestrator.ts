@@ -46,6 +46,7 @@ import {
   buildStyleGuidance,
   calendarDateInTimeZone,
   GEMSTONE_QUESTION_REPLY,
+  GEMSTONE_CAVEAT,
   isStyleGuidanceAvailable,
   parseIsoDate,
   varaNameForCivilDate,
@@ -445,7 +446,7 @@ export const NON_TIMING_MESSAGES = {
   OUT_OF_SCOPE_PURCHASE:
     "Aura doesn't recommend products or what to buy. I can help you find a good time for a purchase — for example, “When should I buy a car?”",
   OUT_OF_SCOPE_LUCKY:
-    "Aura doesn't label anything as lucky or unlucky. I can help you find a favourable time for something you're planning, or explain today's Panchang.",
+    "Aura doesn't label anything as lucky or unlucky. I can help you find a good time for something you're planning, or explain today's Panchang.",
 } as const;
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -456,9 +457,8 @@ function addDays(d: GregorianDate, n: number): GregorianDate {
   return { year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() };
 }
 
-/** Gemstone question while the style content gate is closed (no Explore education to point to). */
-export const GEMSTONE_GATE_CLOSED_MESSAGE =
-  'Aura doesn’t recommend gemstones. In jyotiṣa practice a stone is chosen only from a full birth chart by a practitioner.';
+/** Gemstone question while the style content gate is closed (no Explore education to point to). Ungated copy (R3). */
+export const GEMSTONE_GATE_CLOSED_MESSAGE = GEMSTONE_CAVEAT;
 
 /** Resolves the single civil date a style question is about; undefined for ranges or no date. */
 export function resolveStyleTargetDate(parsed: ParsedAskAuraRequest, today: GregorianDate): GregorianDate | undefined {
