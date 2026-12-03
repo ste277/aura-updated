@@ -1,0 +1,3 @@
+FAIL 40717 active Groups: only the active list is requested -- ["GET /api/groups","GET /api/moments"]
+FAIL 40717 deferred Groups: no cascade into the inactive Moments list -- ["GET /api/groups","GET /api/moments"]
+Groups/Moments lifecycle: 89 passed, 2 failed (unhandled rejections: 0, render errors: 0)

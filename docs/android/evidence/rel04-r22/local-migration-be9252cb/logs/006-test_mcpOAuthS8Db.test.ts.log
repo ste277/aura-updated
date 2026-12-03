@@ -1,0 +1,47 @@
+$ npx ts-node test/mcpOAuthS8Db.test.ts
+# job=db-migration-validation step=Run I2b-S8 security DB test env={}
+OK   S5 COMMIT answered ROLLBACK: reported as failure, nothing written
+OK   S5 COMMIT slower than commitDeadlineMs: answered as failure (timeout) within ~0.3 s, never success
+OK   S5 ...and the connection was destroyed before the delayed COMMIT was sent, so nothing landed
+OK   S5 lost COMMIT acknowledgement: reported as failure even though the row landed (unverified outcome is never a success)
+OK   S5 limiter: a COMMIT answered ROLLBACK is a deny "unavailable", never an admit
+OK   S3-8 the server ended the frozen session (idle_in_transaction_session_timeout) and released the shard lock
+OK   S3-8 the next decision on that shard is admitted (not a 503 after lock_timeout)
+OK   S3-8 set only transaction-locally (the server default is untouched)
+OK   S3-6 no client address in any stored limiter key
+OK   S3-6 address rows are keyed hashes
+OK   S3-7 global rows name G and N
+[
+ {
+  "case": "S5 COMMIT slower than its deadline",
+  "answeredMs": 302,
+  "error": "StoreUnavailableError",
+  "reason": "timeout",
+  "rowLandedLater": false
+ },
+ {
+  "case": "S5 lost COMMIT acknowledgement",
+  "error": "StoreUnavailableError",
+  "rowLanded": true
+ },
+ {
+  "case": "S3-8 frozen process holding a shard lock",
+  "otherDecision": "admitted",
+  "otherDecisionMs": 302,
+  "frozenSessionsLeft": 0
+ },
+ {
+  "case": "S3-6/S3-7 stored limiter keys",
+  "rows": [
+   "preauth-mcp:addr:h:e4697c88d0b89abc62269d719b456793",
+   "preauth-mcp:addr:h:fa7a88907ebe6c733dbd8d89e9829833",
+   "preauth-mcp:global:g6000n16:10",
+   "preauth-mcp:global:g6000n16:2"
+  ]
+ }
+]
+
+All 11 AURA-MCP-02-I2b-S8 DB security checks passed.
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+
+# exit=0 signal=

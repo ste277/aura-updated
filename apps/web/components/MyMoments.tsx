@@ -44,19 +44,89 @@ import {
   type ParticipantSelection,
   type PreviewRow,
 } from '../lib/myMomentsUi';
+import { boundFetch, DispatchCanceledError, StaleAccountCompletionError, type AccountBinding } from '../lib/accountBoundFetch';
+import { ordinaryReadScope } from '../lib/sessionRead';
+import { AccountUnavailableError, isBindingCurrent } from '../lib/accountSession';
+import { reconcileCollection, scopeFromBinding, useLiveness, useOperationHost, type OperationScope } from '../lib/operationScope';
+import { NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } from '../lib/writeOutcomeMessages';
+import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
 
 type Action = 'create' | 'update' | 'participants' | 'delete' | 'load';
 
-/** The one place Moments requests are sent. Throws an Error with the user-facing message. */
-async function momentsRequest<T>(method: string, url: string, action: Action, body?: unknown): Promise<T> {
+/**
+ * AURA-ANDROID-REL-04 (#392; write-outcome contract agreed with AUTH #407, 2026-11-30) -- the outcome of one
+ * Moments write, classified HERE (the one funnel) and nowhere else:
+ *   not-sent     refused before dispatch while the operation's account is current -> NOT_SENT_MESSAGE
+ *   rejected     a route-ATTESTED non-mutation (X-Aura-Write-Outcome: not-applied, lib/writeOutcomeContract.ts) -> its message
+ *   unconfirmed  dispatched without a valid answer: a failure after dispatch, a 2xx whose body is unreadable or
+ *                fails the COMPLETE record contract (recordValidatorFor, nested entries included), or any other
+ *                non-2xx (unattested: 5xx, gateway / proxy answers even as JSON) -> UNCONFIRMED_WRITE_MESSAGE
+ *   stale        the operation is no longer live (R25, lib/operationScope.ts): its account / session changed, or the
+ *                screen or originating view unmounted, or the user navigated away -- refused before dispatch, aborted,
+ *                or completed after that -> NO UI effect at all (callers return before any state change). A write that
+ *                was already dispatched is NOT cancelled or reversed by this: the server may have applied it.
+ *   canceled     R26 (39304 F1): the operation ended BEFORE dispatch (view unmounted, the user navigated away, while
+ *                the request was still being prepared -- Web Locks check included): NOTHING WAS SENT -> no UI effect,
+ *                nothing reported to the host (a dispatched write is never reported as canceled)
+ *                40717: a CONFIRMED write whose view ended (account and session still valid) is still reported to
+ *                the host (scope.persisted), which refreshes or marks stale the affected list -- nothing else.
+ * CONFIRMED is the normal return: 2xx and the contract holds (a record for POST / PATCH / PUT; any 2xx, with or
+ * without a body, for DELETE). Writes are never retried.
+ */
+type WriteOutcome = 'not-sent' | 'rejected' | 'unconfirmed' | 'stale' | 'canceled';
+class MomentsWriteOutcomeError extends Error {
+  constructor(readonly outcome: WriteOutcome, message: string) { super(message); }
+}
+/** No UI effect at all: the operation ended (stale) or was canceled before dispatch (canceled). */
+const isStaleOutcome = (e: unknown) => e instanceof MomentsWriteOutcomeError && (e.outcome === 'stale' || e.outcome === 'canceled');
+const isUnconfirmedOutcome = (e: unknown) => e instanceof MomentsWriteOutcomeError && e.outcome === 'unconfirmed';
+const outcome = (o: WriteOutcome, message = o === 'unconfirmed' ? UNCONFIRMED_WRITE_MESSAGE : o === 'not-sent' ? NOT_SENT_MESSAGE : '') => new MomentsWriteOutcomeError(o, message);
+
+/** The one place Moments requests are sent. Writes need the OperationScope captured at operation initiation (R25) and are
+ * sent with boundFetch under its account binding; a GET with a scope is a reconciliation read bound to that operation
+ * (same classification for staleness). Unbound GETs use the global account-bound wrapper. */
+async function momentsRequest<T>(method: string, url: string, action: Action, body?: unknown, scope?: OperationScope): Promise<T> {
+  const write = method !== 'GET';
+  if (write && !scope) throw outcome('not-sent'); // never an unbound write
+  if (scope && !scope.isLive()) throw outcome('canceled'); // the operation ended before dispatch: nothing is sent
   let res: Response;
+  const init: RequestInit = { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined };
   try {
-    res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
-  } catch {
+    // R26 (39304 F1): the shared dispatch guard -- the operation's eligibility is re-checked synchronously right before
+    // the transport call, after the Web Locks check (boundFetch / runActivityOperation).
+    res = scope ? await boundFetch(scope.binding, url, init, undefined, { eligible: () => scope.isLive() }) : await fetch(url, init);
+  } catch (e) {
+    if (e instanceof DispatchCanceledError) throw outcome('canceled'); // never sent
+    if (scope && (e instanceof StaleAccountCompletionError || !scope.isLive())) throw outcome('stale');
+    if (scope && e instanceof AccountUnavailableError) throw outcome('not-sent'); // refused before dispatch, account still current
+    if (write) throw outcome('unconfirmed'); // the request may have reached the server
     throw new Error(momentRequestErrorMessage(null, null, action));
   }
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(momentRequestErrorMessage(res.status, data?.error, action));
+  let data: any = null, readable = true;
+  try { data = await res.json(); } catch { readable = false; }
+  if (scope && !isBindingCurrent(scope.binding)) throw outcome('stale'); // the account / session changed: nothing at all
+  /** The operation's view ended (unmounted, navigated away) while the answer was on its way: no view effect. */
+  const ended = () => !!scope && !scope.isLive();
+  const fail = (e: Error): never => { throw ended() ? outcome('stale') : e; };
+  if (!res.ok) {
+    // REJECTED only when the route ATTESTS the mutation did not occur (X-Aura-Write-Outcome: not-applied + a
+    // documented status; lib/writeOutcomeContract.ts, owned by AUTH #407). Any other non-2xx -- gateway / proxy
+    // answers even as JSON, any 5xx, an unattested 4xx -- is UNCONFIRMED.
+    if (write && !isAttestedRejection(res)) fail(outcome('unconfirmed'));
+    const m = momentRequestErrorMessage(res.status, readable ? data?.error : null, action);
+    fail(write ? outcome('rejected', m) : new Error(m));
+  }
+  // CONFIRMED needs the COMPLETE record (nested entries included) for every write and detail read that returns one;
+  // a successful DELETE / collection read needs none (a bodyless 204 is fine).
+  const validate = recordValidatorFor(method, url);
+  if (validate && (!readable || !validate(data))) {
+    if (write) fail(outcome('unconfirmed'));
+    fail(new Error(momentRequestErrorMessage(res.status, null, action))); // an invalid detail record is a load error (the per-action text), never a render
+  }
+  if (!validate && method === 'GET' && (!readable || data === null || typeof data !== 'object')) fail(new Error(momentRequestErrorMessage(res.status, null, action)));
+  // CONFIRMED. 40717: the host learns of it even if this view ended (it refreshes or marks stale the list).
+  if (write) scope!.persisted('MOMENTS');
+  if (ended()) throw outcome('stale');
   return data as T;
 }
 
@@ -76,9 +146,11 @@ export interface GroupOption { id: string; name: string; kind: string; memberCou
 
 // ---------------------------------------------------------------- list
 
-export function MyMomentsList({ moments, error, onNew, onOpen, onRetry, canCreate }: {
+export function MyMomentsList({ moments, error, onNew, onOpen, onRetry, canCreate, unavailable = false }: {
   moments: MomentListView[] | null;
   error: string;
+  /** R26 (39304 F3): the server answered that Moments are switched off -- not loading, not empty, not failed. */
+  unavailable?: boolean;
   onNew: () => void;
   onOpen: (id: string) => void;
   onRetry: () => void;
@@ -93,6 +165,7 @@ export function MyMomentsList({ moments, error, onNew, onOpen, onRetry, canCreat
       </SurfaceCard>
     );
   }
+  if (unavailable) return <SurfaceCard><div data-testid="moments-unavailable" style={{ fontSize: 13, color: colors.textSecondary }}>Moments aren&apos;t available right now.</div></SurfaceCard>;
   if (moments === null) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>Loading…</div></SurfaceCard>;
   if (moments.length === 0) {
     return (
@@ -141,9 +214,19 @@ function useGroupMembers(groupIds: string[]) {
     let cancelled = false;
     const missing = groupIds.filter((id) => !members.has(id));
     if (missing.length === 0) return;
-    Promise.all(missing.map((id) => momentsRequest<{ members: MomentPersonRef[] }>('GET', `/api/groups/${id}`, 'load').then((g) => [id, g.members.map((m) => ({ id: m.id, name: m.name }))] as const)))
-      .then((pairs) => { if (!cancelled) setMembers((prev) => new Map([...prev, ...pairs])); })
-      .catch(() => { if (!cancelled) setError('Could not load the people in a selected group. Please try again.'); });
+    void (async () => {
+      // R26 (39304 F2): bound to this view's session and to this effect run (lib/sessionRead.ts; dispatch-guarded).
+      const base = await ordinaryReadScope();
+      if (base === 'moved' || cancelled) return;
+      const scope = base ? base.with(() => !cancelled) : undefined;
+      try {
+        const pairs = await Promise.all(missing.map((id) => momentsRequest<{ members: MomentPersonRef[] }>('GET', `/api/groups/${id}`, 'load', undefined, scope).then((g) => [id, g.members.map((m) => ({ id: m.id, name: m.name }))] as const)));
+        if (!cancelled && (!scope || scope.isLive())) setMembers((prev) => new Map([...prev, ...pairs]));
+      } catch (e) {
+        if (cancelled || isStaleOutcome(e) || (scope && !scope.isLive())) return;
+        setError('Could not load the people in a selected group. Please try again.');
+      }
+    })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -232,9 +315,12 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
   groups: GroupOption[];
   /** "Plan a moment" from a group page starts with that group selected. */
   initialGroupId?: string;
-  onSaved: (m: MomentDetailView) => void;
+  /** R25: `scope` is the saving operation's root scope (the host navigates with it and reconciles under it). */
+  onSaved: (m: MomentDetailView, scope?: OperationScope) => void;
   onCancel: () => void;
 }) {
+  const host = useOperationHost();
+  const alive = useLiveness();
   const [title, setTitle] = useState(moment?.title ?? '');
   const [description, setDescription] = useState(moment?.description ?? '');
   const [activityId, setActivityId] = useState<string | null>(moment?.activityId ?? null);
@@ -252,18 +338,21 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
     e.preventDefault();
     void run(async () => {
       setError('');
+      const scope = host.begin(alive); // captured at initiation, before any await
+      if (!scope) { setError(NOT_SENT_MESSAGE); return; }
       try {
         if (mode === 'ADD') {
           if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
           const b = buildMomentCreateBody({ title, description, activityId }, preview, sel);
           if (!b.ok) { setError(b.error); return; }
-          onSaved(await momentsRequest<MomentDetailView>('POST', '/api/moments', 'create', b.body));
+          onSaved(await momentsRequest<MomentDetailView>('POST', '/api/moments', 'create', b.body, scope), scope.root);
         } else if (moment) {
           const b = buildMomentPatchBody(moment, { title, description, activityId });
           if (!b.ok) { setError(b.error); return; }
-          onSaved(b.body ? await momentsRequest<MomentDetailView>('PATCH', `/api/moments/${moment.id}`, 'update', b.body) : moment);
+          onSaved(b.body ? await momentsRequest<MomentDetailView>('PATCH', `/api/moments/${moment.id}`, 'update', b.body, scope) : moment, scope.root);
         }
       } catch (err) {
+        if (isStaleOutcome(err)) return; // the operation ended (account, unmount, Back): no result for this screen
         setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, mode === 'ADD' ? 'create' : 'update'));
       }
     });
@@ -309,15 +398,25 @@ export function MomentForm({ mode, moment, people, groups, initialGroupId, onSav
 
 // ---------------------------------------------------------------- Moment page
 
-export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onChanged, onOpenPerson }: {
+export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onChanged, onOpenPerson, origin, originBinding }: {
   momentId: string;
   people: MomentPersonRef[];
   groups: GroupOption[];
   onEdit: (m: MomentDetailView) => void;
-  onDeleted: () => void;
-  onChanged: () => void;
+  /** R25: `scope` is the deleting operation's root scope (its own navigation back to the list follows it). */
+  onDeleted: (scope?: OperationScope) => void;
+  /** After an UNCONFIRMED delete (it may be gone): the host refreshes its collection under the ORIGINATING operation's
+   * scope (confirmed writes go through scope.persisted, 40717); a returned 'failed' (or a rejection)
+   * is shown here as the couldn't-refresh warning while this view is live. */
+  onChanged: (scope?: OperationScope) => unknown;
+  /** R25: the scope of the write that opened this view (after a save): its first read is bound to it. */
+  origin?: OperationScope;
+  /** R24 compatibility: a bare binding of the write that opened this view (wrapped as a scope). */
+  originBinding?: AccountBinding;
   onOpenPerson: (personId: string) => void;
 }) {
+  const host = useOperationHost();
+  const alive = useLiveness();
   const [moment, setMoment] = useState<MomentDetailView | null>(null);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
@@ -325,6 +424,21 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
   const [editingPeople, setEditingPeople] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  /** R25: the scope every read of this view goes through -- the originating write's for the first read after a save,
+   * the latest write's for a reconciliation. It is NEVER consumed by an effect run, so a StrictMode replay (or any
+   * re-run) reads under the same operation, and a stale operation reads nothing: it never falls back to the current
+   * account. */
+  const readScope = useRef<OperationScope | null>(origin ?? (originBinding ? scopeFromBinding(originBinding) : null));
+  /** R24 (F2) / R25: a failed RECONCILIATION -- this record's read after a write, or the host's collection refresh --
+   * never replaces the view: the open picker, its unsaved selection and the write's outcome message stay; the
+   * couldn't-refresh warning is shown alongside. */
+  const [detailRefreshFailed, setDetailRefreshFailed] = useState(false);
+  const [listRefreshFailed, setListRefreshFailed] = useState(false);
+  const reconcileError = detailRefreshFailed || listRefreshFailed ? REFRESH_FAILED_MESSAGE : '';
+  const hasRecord = useRef(false);
+  /** Show what the server has now (never a guess), read under the operation's own scope; nothing once it ended. */
+  const reloadVia = (scope: OperationScope) => { if (!scope.isLive()) return; readScope.current = scope; setReloadKey((k) => k + 1); };
+  const refreshList = (scope: OperationScope) => reconcileCollection(onChanged, scope, () => setListRefreshFailed(true));
   const { running, run } = useSingleFlight();
   const [sel, setSel] = useState<ParticipantSelection | null>(null);
   const { members, loading, error: membersError } = useGroupMembers(editingPeople && sel ? sel.groupIds : []);
@@ -332,41 +446,72 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
 
   useEffect(() => {
     let cancelled = false;
-    setLoadError('');
-    momentsRequest<MomentDetailView>('GET', `/api/moments/${momentId}`, 'load')
-      .then((m) => { if (!cancelled) setMoment(m); })
-      .catch((err: Error) => { if (!cancelled) setLoadError(err.message); });
+    // A read that follows a write (or a save) goes through the ORIGINATING operation's scope: it is not dispatched,
+    // and its answer is not applied, once that operation is no longer live (another account, a re-login, unmounted,
+    // navigated away).
+    const origin = readScope.current;
+    if (origin && !origin.isLive()) return () => { cancelled = true; };
+    const reconciling = hasRecord.current; // the record is on screen: this is a reconciliation, not the first load
+    if (!reconciling) setLoadError('');
+    void (async () => {
+      // R26 (39304 F2): an ORDINARY read (no originating write) is bound to this view's session as well
+      // (lib/sessionRead.ts), and every read is bound to THIS effect run: a StrictMode replay or an unmount cancels it
+      // before dispatch (the funnel's dispatch guard), never falling back to another account.
+      const base = origin ?? (await ordinaryReadScope());
+      if (base === 'moved' || cancelled) return;
+      const scope = base ? base.with(() => !cancelled) : undefined;
+      try {
+        const x = await momentsRequest<MomentDetailView>('GET', `/api/moments/${momentId}`, 'load', undefined, scope);
+        if (cancelled || (scope && !scope.isLive())) return;
+        hasRecord.current = true; setDetailRefreshFailed(false); setMoment(x);
+      } catch (e) {
+        const err = e as Error;
+        if (cancelled || isStaleOutcome(err) || (scope && !scope.isLive())) return;
+        if (reconciling) setDetailRefreshFailed(true); else setLoadError(err.message); // AUTH #407's wording
+      }
+    })();
     return () => { cancelled = true; };
   }, [momentId, reloadKey]);
 
   const saveParticipants = () => run(async () => {
     if (!moment || !sel) return;
     setError('');
+    setListRefreshFailed(false);
+    const scope = host.begin(alive); // captured at initiation, before any await
+    if (!scope) { setError(NOT_SENT_MESSAGE); return; }
     if (loading) { setError('Still loading group members. Try again in a moment.'); return; }
     const b = buildParticipantsBody(preview, sel);
     if (!b.ok) { setError(b.error); return; }
     if (!participantsChanged(moment, b.body)) { setEditingPeople(false); return; }
     try {
-      const updated = await momentsRequest<MomentDetailView>('PUT', `/api/moments/${moment.id}/participants`, 'participants', b.body);
+      const updated = await momentsRequest<MomentDetailView>('PUT', `/api/moments/${moment.id}/participants`, 'participants', b.body, scope);
       setMoment(updated);
       setEditingPeople(false);
       setNotice('Saved.');
-      onChanged();
+      // 40717: the funnel reported the confirmed write (scope.persisted): the host marks the list stale (this detail
+      // is the active view) and it loads when the user returns to it.
     } catch (err) {
+      if (isStaleOutcome(err)) return; // the operation ended: no result (and no reload) for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'participants'));
-      setReloadKey((k) => k + 1);
+      reloadVia(scope);
     }
   });
 
   const remove = () => run(async () => {
     if (!moment) return;
     setError('');
+    setListRefreshFailed(false);
+    const scope = host.begin(alive); // captured at initiation, before any await
+    if (!scope) { setError(NOT_SENT_MESSAGE); return; }
     try {
-      await momentsRequest('DELETE', `/api/moments/${moment.id}`, 'delete');
-      onChanged();
-      onDeleted();
+      await momentsRequest('DELETE', `/api/moments/${moment.id}`, 'delete', undefined, scope);
+      // 40717: the funnel marked the list stale (scope.persisted); this write's own navigation shows it, so it loads once.
+      onDeleted(scope.root);
     } catch (err) {
+      if (isStaleOutcome(err)) return; // the operation ended: no result for this screen
       setError(err instanceof Error ? err.message : momentRequestErrorMessage(null, null, 'delete'));
+      // Unconfirmed: it may be gone -- show the server's state (through this operation's scope) and refresh the list.
+      if (isUnconfirmedOutcome(err)) { reloadVia(scope); refreshList(scope); }
     }
   });
 
@@ -382,6 +527,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
           <ParticipantPicker sel={sel} setSel={setSel} people={people} groups={groups} historical={moment.groups} preview={preview} membersLoading={loading} membersError={membersError} />
         </div>
         {error && <div role="alert" style={{ ...theme.errorBoxStyle, marginTop: spacing.md }}>{error}</div>}
+        {reconcileError && <div role="alert" data-testid="reconcile-error" style={{ ...theme.errorBoxStyle, marginTop: spacing.sm }}>{reconcileError}</div>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, marginTop: spacing.lg }}>
           <PrimaryButton onClick={saveParticipants} disabled={running} style={{ width: '100%' }}>{running ? 'Saving…' : 'Save people'}</PrimaryButton>
           <SecondaryButton onClick={() => { setEditingPeople(false); setError(''); }} disabled={running} style={{ width: '100%' }}>Cancel</SecondaryButton>
@@ -410,6 +556,7 @@ export function MomentDetail({ momentId, people, groups, onEdit, onDeleted, onCh
 
       {notice && <div role="status" style={{ fontSize: 12, color: colors.positive }}>{notice}</div>}
       {error && <div role="alert" style={theme.errorBoxStyle}>{error}</div>}
+      {reconcileError && <div role="alert" data-testid="reconcile-error" style={{ ...theme.errorBoxStyle, marginTop: spacing.sm }}>{reconcileError}</div>}
 
       {moment.groups.length > 0 && (
         <SurfaceCard>

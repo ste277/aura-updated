@@ -1,0 +1,92 @@
+$ npx ts-node test/myGroupsRequest.test.ts
+# job=math-core-tests step=Run AURA-MG-01-I1 My Groups rules test env={}
+OK   1a. both server switches "1" -> enabled
+OK   1b. Groups on, My People off -> DISABLED (Groups requires My People)
+OK   1c. My People on, Groups unset -> disabled (default off)
+OK   1d. both unset -> disabled
+OK   1e. only the exact value "1" enables
+OK   1f. a My People value other than "1" disables Groups
+OK   1g. the default reads the runtime env on every call: off by default, on, then off again with My People off
+OK   1h. presentation flag is "1" only; client effective needs the server header too
+OK   1i. capability header
+OK   1j. gate never uses a NEXT_PUBLIC_ variable for the server decision
+OK   2a. trims and collapses whitespace
+OK   2b. NFC normalization
+OK   2c. empty / whitespace / non-string rejected
+OK   2d. 60 characters (code points) accepted, 61 rejected
+OK   2e. emoji counted as one character each
+OK   2f. control characters rejected
+OK   2g. non-Latin names kept
+OK   3a. create defaults kind OTHER and members []
+OK   3b. create accepts the four kinds only
+OK   3c. unknown field rejected (closed shape)
+OK   3d. member ids deduplicated and sorted
+OK   3e. member ids must be canonical UUIDs
+OK   3f. 50 distinct members accepted, 51 rejected; duplicates do not count
+OK   3g. limits are 50 groups and 50 members
+OK   3h. PATCH is partial: name only / kind only
+OK   3i. PATCH with nothing to change / unknown field / memberIds rejected
+OK   3j. PUT members: [] allowed; missing / unknown field rejected
+OK   4a. PEOPLE_GROUP_CREATED accepts kind + memberCount
+OK   4b. names never allowed in the event (name / groupName / memberNames / members / memberIds)
+OK   4c. kind outside the vocabulary and memberCount above 50 rejected
+OK   5a. apps/web/app/api/groups/route.ts: every handler's FIRST statement is the server switch (no session, no DB read while off)
+OK   5b. apps/web/app/api/groups/route.ts: exports only route handlers + dynamic
+OK   5a. apps/web/app/api/groups/[groupId]/route.ts: every handler's FIRST statement is the server switch (no session, no DB read while off)
+OK   5b. apps/web/app/api/groups/[groupId]/route.ts: exports only route handlers + dynamic
+OK   5a. apps/web/app/api/groups/[groupId]/members/route.ts: every handler's FIRST statement is the server switch (no session, no DB read while off)
+OK   5b. apps/web/app/api/groups/[groupId]/members/route.ts: exports only route handlers + dynamic
+OK   5c. group responses are allow-listed (no row spread, no ownerUserId)
+OK   5d. My People detail adds `groups` only behind isMyGroupsServerEnabled()
+OK   5e. every My Groups write transaction states READ COMMITTED explicitly
+OK   5f. lock order PERSON -> GROUP in membership replacement
+OK   5g. create: owner advisory lock -> count -> PERSON lock -> insert
+OK   5h. deleteSavedPerson takes no group lock (memberships go by CASCADE)
+OK   5i. people LIST route is untouched by Groups
+OK   6a. the only migrations at or after 0059 are 0059_people_groups and (MG-3) 0060_planned_moments
+OK   6b. migration numbers are unique
+OK   6c. 0059 is additive only: CREATE TABLE / CREATE INDEX, no ALTER / DROP / UPDATE / DELETE of existing tables
+OK   6d. composite same-account FKs to PeopleGroup and SavedPerson, both CASCADE
+OK   6e. both tables cascade from User (account deletion)
+OK   6f. R2 F3: unique index is (ownerUserId, public.people_group_name_key(name) COLLATE "C") -- no lower(), no ICU
+OK   6f2. R1 F3: the database requires NFC names
+OK   6f3. R1 F3: no extension, no collation creation, no database/cluster collation change
+OK   6g. schema.prisma declares both models with the composite relations
+OK   6h. test/availabilityPreferencesPref01.test.ts allow-list gains exactly 0059_people_groups and nothing else (0057 from #407 tolerated)
+OK   6h. test/insightsAlignmentSafeguards.test.ts allow-list gains exactly 0059_people_groups and nothing else (0057 from #407 tolerated)
+OK   6h. test/myRhythmPreferencesUi.test.ts allow-list gains exactly 0059_people_groups and nothing else (0057 from #407 tolerated)
+OK   7a. empty property name rejected on POST, PATCH and PUT
+OK   7b. prototype-named properties rejected (__proto__, constructor)
+OK   7c. the unknown key is never echoed back
+OK   7d. escaped NUL in a member id rejected (POST and PUT)
+OK   7e. non-canonical ids rejected: uppercase, braces, whitespace, wrong length
+OK   7f. escaped NUL and other control characters in a name rejected
+OK   7g. lone surrogates rejected (high, low, reversed pair)
+OK   7h. bidi overrides / isolates, BOM, word joiner, soft hyphen rejected (invisible format characters)
+OK   7i. private-use and noncharacters rejected
+OK   7j. international names, ZWJ emoji and ZWNJ kept as typed
+OK   7k. NBSP, ideographic and other Unicode spaces collapse to one ASCII space
+OK   7l. decomposed input is stored composed (NFC)
+OK   7m. both id routes reject a malformed group id right after the session check, before any database call
+OK   9a. exactly the 66 Unicode noncharacters are classified (U+FDD0-FDEF + U+nFFFE/nFFFF, planes 0-16)
+OK   9b. every one of the 66 noncharacters is rejected inside a name (incl. U+1FFFF, U+10FFFE, U+10FFFF)
+OK   9c. neighbours of noncharacters stay allowed (U+FDCF, U+FDF0, U+1FFFD, U+20000)
+OK   9d. names made ONLY of combining marks or invisible characters are rejected (marks, ZWJ/ZWNJ, VS16, CGJ, Hangul fillers, Braille blank, enclosing mark)
+OK   9e. names with at least one visible character stay allowed (marks, ZWNJ, ZWJ, VS16 inside a name)
+OK   9f. the other policy decisions are unchanged: tag-sequence flags and LRM/RLM still rejected; unassigned code points still allowed
+OK   9g. invisible-only rejection also applies to PATCH
+OK   10a. pinned CaseFolding-15.0.0.txt: exact official bytes (SHA-256) and version header
+OK   10b. Unicode License V3 kept beside it (SHA-256) and the README records source URLs and both checksums
+OK   10c. the pinned file has 1454 C+S, 104 F and 2 T entries; every C/S mapping is exactly one code point
+OK   10d. the migration translate() strings are EXACTLY the C+S table, in code-point order (no hand patches, no omissions)
+OK   10e. the committed generator produces the same table
+OK   10f. F and T are excluded: U+00DF ß and U+0130 İ have no fold; U+1E9E ẞ folds to ß (S), U+0049 I to i (C, not Turkic ı)
+OK   10g. Σ (U+03A3) and ς (U+03C2) both fold to σ (U+03C3)
+OK   10h. schema-qualified IMMUTABLE STRICT PARALLEL SAFE SQL function; built-ins pg_catalog-qualified (search_path independent)
+OK   8a. export payload is allow-listed to exactly {name, kind, members: [personName]} (no spread, no ids, no timestamps)
+OK   8b. export payload, run: [{name, kind, members: ["Amma","Ravi"]}] and nothing else
+
+85 checks
+ALL MG-01-I1 MY GROUPS RULES CHECKS PASSED
+
+# exit=0 signal=

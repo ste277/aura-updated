@@ -1,0 +1,28 @@
+$ npx ts-node test/myRhythmPreferencesUiDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run MR3 My Rhythm preferences UI DB test env={}
+error: relation "PlannedActivity" does not exist
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/pg/lib/client.js:652:17
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async sql (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/myRhythmPreferencesUiDb.test.ts:40:15)
+    at async cleanup (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/myRhythmPreferencesUiDb.test.ts:54:5)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/myRhythmPreferencesUiDb.test.ts:57:3) {
+  length: 114,
+  severity: 'ERROR',
+  code: '42P01',
+  detail: undefined,
+  hint: undefined,
+  position: '13',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'parse_relation.c',
+  line: '1452',
+  routine: 'parserOpenTable'
+}
+
+# exit=1 signal=

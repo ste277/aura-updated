@@ -1,0 +1,43 @@
+$ npx ts-node test/mcpOAuthPostgresDb.test.ts
+# job=db-migration-validation step=Run I2b OAuth Postgres store and distributed limiter test env={}
+OK   F6 DB: the seeded code is activated through the issuance path (held activation committed)
+OK   F6 DB: 40 concurrent consumes on two pools -> exactly 1 succeeds
+OK   F6 DB: every loser gets ReplayDetectedError (invalid_grant)
+OK   F6 DB: replay revoked every row of the grant
+OK   DB expiry: expired row invisible to find
+OK   DB expiry: expired row cannot be consumed
+OK   DB cleanup: cleanupExpired removes expired rows
+OK   DB multi-instance: authorization alternating between instances completes
+OK   F6 DB: 20 concurrent redemptions across instances -> exactly 1 token
+OK   F6 DB: replay revoked the grant -> winning token dead on both instances
+OK   DB: token from one instance verifies on the other
+OK   DB at rest: no access token, refresh token, code, verifier or provider cookie value stored in clear
+OK   DB at rest: ids are SHA-256 keys and payloads carry no jti
+OK   DB at rest: the access token is findable only by its hash
+OK   DB refresh: rotation on the other instance issues a new refresh token
+OK   DB refresh: 10 concurrent uses of one refresh token -> at most 1 success
+OK   DB refresh: replay of a rotated refresh token -> invalid_grant
+OK   DB refresh: replay revoked the grant (no rows left for it)
+OK   DB connections: list via the other instance
+OK   DB disconnect: one indexed delete revokes the grant
+OK   DB disconnect: access token dead on the other instance
+OK   DB disconnect: refresh token dead
+OK   F1 DB: A connects, then B signs in on the same browser -> B consents and gets B's token, never A's
+OK   F1 DB: A's earlier token never resolves to B (ended with A's provider session)
+OK   F1 DB: after sign-out no code is issued (sign-in required)
+OK   R1-L1: 40 concurrent requests on two instances -> exactly 10 admitted (global, not per process)
+OK   R1-L1: rejected requests did not inflate the counter
+OK   R1-L1: another user is unaffected
+OK   R1-L1: rejection reports the namespace and a Retry-After
+OK   R1-L1: client ceiling admits exactly 7 and rejected requests consume no per-user budget
+OK   R1-L1: window limits across instances, then restarts only after it expires
+OK   R1-L1: cleanupExpired removes expired windows only
+OK   R1-L1: database unavailable -> fail closed (denied, "unavailable")
+OK   F5 + R1-L1: one address gets 6 requests in total across both instances, then 429
+OK   R1-L1 control: per-process limiters admit 12 (2 x 6) -- the gap the shared limiter closes
+OK   logs: no secret value in any console output
+
+All 36 AURA-MCP-02-I2b Postgres OAuth / rate-limit DB checks passed.
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+
+# exit=0 signal=

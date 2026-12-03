@@ -1,0 +1,51 @@
+
+== AC1 fixture: JOHN SMITH, 1988-05-24, today 2026-09-14 ==
+OK   profile version
+OK   psychic 6
+OK   destiny 37 -> 10 -> 1
+OK   life path 1 (Pythagorean group)
+OK   Chaldean name direct 35 -> 8 is the selected (G3 default)
+OK   component 17 -> 8 kept for the trace
+OK   Pythagorean expression 44 -> 8
+OK   Pythagorean vowel 15 -> 6
+OK   Pythagorean consonant 29 -> 11 -> 2, 11 preserved as reported master number (G4)
+OK   personal year 3
+OK   personal month 3
+OK   personal day 8
+OK   nine-year cycle starts at most recent personal year 1 (2024)
+OK   Lo Shu present
+OK   Lo Shu lines
+
+== No second calculation path; traditions separate ==
+OK   Indian name section equals a direct NUM-02 call
+OK   life path equals a direct NUM-02 call
+OK   Indian group holds only INDIAN results
+OK   Pythagorean results carry MODERN_PYTHAGOREAN only
+OK   profile is plain JSON (round-trips unchanged)
+OK   deterministic
+OK   every method id has a neutral description
+OK   explicit COMPONENT selection is honoured and labelled
+
+== Independent sections and invalid inputs ==
+OK   unsupported script: name INVALID with code + code point
+OK   invalid name does not hide date numbers
+OK   2023-02-29: birth date INVALID_DATE
+OK   invalid date propagates to every date section, name still OK
+OK   year 1582 -> YEAR_OUT_OF_RANGE
+OK   José -> UNSUPPORTED_CHARACTER (é)
+OK   nothing provided -> NOT_PROVIDED sections, no names
+OK   blank name -> NOT_PROVIDED
+OK   more than two names rejected
+OK   two names compared: 26 -> 8 and 34 -> 7, order kept
+OK   no ranking/preferred field anywhere in the profile
+OK   nine-year cycle past 9999 is INVALID (other cycles still OK)
+
+== Today in the user time zone ==
+OK   Asia/Kolkata -> 2026-09-14
+OK   UTC -> 2026-09-13
+OK   America/Los_Angeles -> 2026-09-13
+OK   personal day follows the time zone (Kolkata 8, UTC 7)
+OK   invalid time zone -> typed error
+
+40 checks
+NUM-03-I1 profile: ALL PASSED

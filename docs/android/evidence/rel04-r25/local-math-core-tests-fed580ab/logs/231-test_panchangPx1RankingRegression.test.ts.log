@@ -1,0 +1,105 @@
+$ npx ts-node test/panchangPx1RankingRegression.test.ts
+# job=math-core-tests step=Run Panchang PX-1 ranking regression test env={}
+OK   golden fixture covers 12 cities x 8 dates
+OK   getPanchangForDate + Good for unchanged: Kollam|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Kollam|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Kollam|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Kollam|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Kollam|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Kollam|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Kollam|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Kollam|2026-12-21
+OK   getPanchangForDate + Good for unchanged: Chennai|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Chennai|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Chennai|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Chennai|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Chennai|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Chennai|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Chennai|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Chennai|2026-12-21
+OK   getPanchangForDate + Good for unchanged: Varanasi|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Varanasi|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Varanasi|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Varanasi|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Varanasi|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Varanasi|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Varanasi|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Varanasi|2026-12-21
+OK   getPanchangForDate + Good for unchanged: Ujjain|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Ujjain|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Ujjain|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Ujjain|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Ujjain|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Ujjain|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Ujjain|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Ujjain|2026-12-21
+OK   getPanchangForDate + Good for unchanged: Mumbai|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Mumbai|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Mumbai|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Mumbai|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Mumbai|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Mumbai|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Mumbai|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Mumbai|2026-12-21
+OK   getPanchangForDate + Good for unchanged: Kathmandu|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Kathmandu|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Kathmandu|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Kathmandu|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Kathmandu|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Kathmandu|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Kathmandu|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Kathmandu|2026-12-21
+OK   getPanchangForDate + Good for unchanged: Singapore|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Singapore|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Singapore|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Singapore|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Singapore|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Singapore|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Singapore|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Singapore|2026-12-21
+OK   getPanchangForDate + Good for unchanged: Dubai|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Dubai|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Dubai|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Dubai|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Dubai|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Dubai|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Dubai|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Dubai|2026-12-21
+OK   getPanchangForDate + Good for unchanged: London|2026-01-14
+OK   getPanchangForDate + Good for unchanged: London|2026-03-08
+OK   getPanchangForDate + Good for unchanged: London|2026-03-29
+OK   getPanchangForDate + Good for unchanged: London|2026-06-21
+OK   getPanchangForDate + Good for unchanged: London|2026-10-25
+OK   getPanchangForDate + Good for unchanged: London|2026-11-01
+OK   getPanchangForDate + Good for unchanged: London|2026-11-29
+OK   getPanchangForDate + Good for unchanged: London|2026-12-21
+OK   getPanchangForDate + Good for unchanged: New York|2026-01-14
+OK   getPanchangForDate + Good for unchanged: New York|2026-03-08
+OK   getPanchangForDate + Good for unchanged: New York|2026-03-29
+OK   getPanchangForDate + Good for unchanged: New York|2026-06-21
+OK   getPanchangForDate + Good for unchanged: New York|2026-10-25
+OK   getPanchangForDate + Good for unchanged: New York|2026-11-01
+OK   getPanchangForDate + Good for unchanged: New York|2026-11-29
+OK   getPanchangForDate + Good for unchanged: New York|2026-12-21
+OK   getPanchangForDate + Good for unchanged: Sydney|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Sydney|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Sydney|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Sydney|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Sydney|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Sydney|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Sydney|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Sydney|2026-12-21
+OK   getPanchangForDate + Good for unchanged: Reykjavik|2026-01-14
+OK   getPanchangForDate + Good for unchanged: Reykjavik|2026-03-08
+OK   getPanchangForDate + Good for unchanged: Reykjavik|2026-03-29
+OK   getPanchangForDate + Good for unchanged: Reykjavik|2026-06-21
+OK   getPanchangForDate + Good for unchanged: Reykjavik|2026-10-25
+OK   getPanchangForDate + Good for unchanged: Reykjavik|2026-11-01
+OK   getPanchangForDate + Good for unchanged: Reykjavik|2026-11-29
+OK   getPanchangForDate + Good for unchanged: Reykjavik|2026-12-21
+OK   getMonthOfPanchangSummaries unchanged: Chennai|2026-11
+OK   getMonthOfPanchangSummaries unchanged: London|2026-3
+
+ALL PX-1 RANKING REGRESSION CHECKS PASSED
+
+# exit=0 signal=

@@ -1,0 +1,22 @@
+OK   fixture rel04-f5a6e211/MyGroups.tsx.txt == f5a6e211 apps/web/components/MyGroups.tsx
+OK   fixture rel04-f5a6e211/MyMoments.tsx.txt == f5a6e211 apps/web/components/MyMoments.tsx
+OK   fixture rel04-f5a6e211/PeopleView.tsx.txt == f5a6e211 apps/web/components/PeopleView.tsx
+OK   fixture rel04-f5a6e211/accountBoundFetch.ts.txt == f5a6e211 apps/web/lib/accountBoundFetch.ts
+(node:74571) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS same account, whole PeopleView unmounted before write response Groups POST []
+PASS same account, whole PeopleView unmounted before write response Groups PATCH []
+PASS same account, whole PeopleView unmounted before write response Groups PUT []
+PASS same account, whole PeopleView unmounted before write response Groups DELETE []
+PASS same account, whole PeopleView unmounted before write response Moments POST []
+PASS same account, whole PeopleView unmounted before write response Moments PATCH []
+PASS same account, whole PeopleView unmounted before write response Moments PUT []
+PASS same account, whole PeopleView unmounted before write response Moments DELETE []
+PASS same-account Back before write response Groups POST {"before":true,"after":true,"afterText":"←YouMy PeopleThe people who matter most.PeopleGroupsMomentsGroups🏠A group (refreshed)Family · 1 person›+ New group"}
+PASS same-account Back before write response Moments POST {"before":true,"after":true,"afterText":"←YouMy PeopleThe people who matter most.PeopleGroupsMomentsMoments✨A moment (refreshed)with Alice A›+ New Moment"}
+PASS development React StrictMode initial detail groups {"staleOrigin":false,"text":"🏠A groupFamily · 1 personAdd or remove peoplePlan a Moment with A groupEditPeopleAlice ARemoveDelete group →","reads":[{"method":"GET","path":"/api/groups/ga","account":"acct-a","at":1796152005170,"epoch":0}]}
+PASS development React StrictMode initial detail groups {"staleOrigin":true,"text":"Loading…","reads":[]}
+PASS development React StrictMode initial detail moments {"staleOrigin":false,"text":"✨A moment1 personPicking a time for this comes in a later update.Change peopleEditPeopleAlice ADelete Moment →","reads":[{"method":"GET","path":"/api/moments/ma","account":"acct-a","at":1796152005495,"epoch":0}]}
+PASS development React StrictMode initial detail moments {"staleOrigin":true,"text":"Loading…","reads":[]}
+PASS malformed collection refresh on unconfirmed delete {"kind":"groups","missingSeparateError":false,"alert":["Aura couldn't confirm whether this was saved. Check before trying again.","Aura couldn't refresh this, so what you see may be out of date."],"unhandled":[],"requests":[{"method":"DELETE","path":"/api/groups/ga","account":"acct-a","at":1796152006314,"epoch":0},{"method":"GET","path":"/api/groups","account":"acct-a","at":1796152006315,"epoch":0},{"method":"GET","path":"/api/groups/ga","account":"acct-a","at":1796152006317,"epoch":0}]}
+PASS malformed collection refresh on unconfirmed delete {"kind":"moments","missingSeparateError":false,"alert":["Aura couldn't confirm whether this was saved. Check before trying again.","Aura couldn't refresh this, so what you see may be out of date."],"unhandled":[],"requests":[{"method":"DELETE","path":"/api/moments/ma","account":"acct-a","at":1796152006968,"epoch":0},{"method":"GET","path":"/api/moments","account":"acct-a","at":1796152006969,"epoch":0},{"method":"GET","path":"/api/moments/ma","account":"acct-a","at":1796152006970,"epoch":0}]}

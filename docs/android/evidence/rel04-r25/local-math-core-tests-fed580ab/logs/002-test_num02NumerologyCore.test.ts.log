@@ -1,0 +1,251 @@
+$ npx ts-node test/num02NumerologyCore.test.ts
+# job=math-core-tests step=Run NUM-02 numerology core test env={}
+
+== Baseline fixtures (section 5) ==
+OK   Psychic 24 -> 6
+OK   Psychic 29 -> 11 -> 2
+OK   Destiny 1988-05-24 -> 37 -> 10 -> 1
+OK   Destiny planetary association 1 = Sun (metadata only)
+OK   Chaldean RAM -> 7
+OK   Pythagorean RAM -> 14 -> 5
+OK   Chaldean DILEEP -> 26 -> 8
+OK   Chaldean DILEEPP -> 34 -> 7
+OK   Chaldean JOHN SMITH direct -> 35 -> 8
+OK   JOHN SMITH direct method id
+OK   Chaldean JOHN SMITH component -> 17 -> 8
+OK   JOHN SMITH component traces
+OK   JOHN SMITH component method id
+OK   Personal year 24 May / 2026 -> 3
+OK   Personal month September, PY 3 -> 3
+OK   Personal day 14th, PM 3 -> 8
+OK   Kabala age-year 1769/1801 -> 1833 -> 15
+OK   Kabala age-year 1769/1804 -> 1839 -> 21
+OK   Kabala age-year 1769/1809 -> 1849 -> 22
+OK   Kabala age-year 1769/1815 -> 1861 -> 16
+
+== Alphabets: all 26 letters ==
+OK   Chaldean table has exactly 26 letters
+OK   Pythagorean table has exactly 26 letters
+OK   Chaldean values A-Z
+OK   Pythagorean values A-Z
+OK   Chaldean assigns no letter to 9
+OK   letter A: single-letter totals
+OK   letter B: single-letter totals
+OK   letter C: single-letter totals
+OK   letter D: single-letter totals
+OK   letter E: single-letter totals
+OK   letter F: single-letter totals
+OK   letter G: single-letter totals
+OK   letter H: single-letter totals
+OK   letter I: single-letter totals
+OK   letter J: single-letter totals
+OK   letter K: single-letter totals
+OK   letter L: single-letter totals
+OK   letter M: single-letter totals
+OK   letter N: single-letter totals
+OK   letter O: single-letter totals
+OK   letter P: single-letter totals
+OK   letter Q: single-letter totals
+OK   letter R: single-letter totals
+OK   letter S: single-letter totals
+OK   letter T: single-letter totals
+OK   letter U: single-letter totals
+OK   letter V: single-letter totals
+OK   letter W: single-letter totals
+OK   letter X: single-letter totals
+OK   letter Y: single-letter totals
+OK   letter Z: single-letter totals
+
+== Name normalization ==
+OK   case-insensitive (Chaldean)
+OK   mixed case normalizes to upper
+OK   whitespace trimmed and collapsed
+OK   whitespace warnings recorded
+OK   hyphen joins one component; 2 components
+OK   hyphen/apostrophe component totals
+OK   hyphen/apostrophe component result 6 -> 6
+OK   normalized keeps punctuation: MARY-JANE O'BRIEN
+OK   hyphen/apostrophe warnings
+OK   direct Mary-Jane O'Brien -> 42 -> 6
+OK   U+2019 apostrophe accepted and normalized
+OK   three components preserved
+OK   empty name rejected
+OK   whitespace-only name rejected
+OK   non-string name rejected
+OK   over-long name rejected
+OK   unsupported characters rejected: "José"
+OK   unsupported characters rejected: "Dilīp"
+OK   unsupported characters rejected: "Ünal"
+OK   unsupported characters rejected: "ദിലീപ്"
+OK   unsupported characters rejected: "तमिल"
+OK   unsupported characters rejected: "தமிழ்"
+OK   unsupported characters rejected: "R2D2"
+OK   unsupported characters rejected: "Smith."
+OK   unsupported characters rejected: "A\tB"
+OK   unsupported characters rejected: "Jo😀"
+OK   unsupported characters rejected: "Ａnna"
+OK   unsupported characters rejected: "Ann,Lee"
+OK   malformed structure rejected: "-Ann"
+OK   malformed structure rejected: "Ann-"
+OK   malformed structure rejected: "Mary--Jane"
+OK   malformed structure rejected: "'"
+OK   malformed structure rejected: "- -"
+OK   aggregation must be explicit
+
+== Indian profile ==
+OK   Indian name direct 35 -> 8 (Saturn)
+OK   Indian name component 17 -> 8
+OK   Indian name ids distinguish the aggregation
+OK   Indian name method must be explicit
+OK   planetary table 1-9
+OK   Chaldean results carry no planetary metadata
+OK   psychic 29 -> Moon
+OK   psychic 9 -> Mars
+
+== Modern Pythagorean ==
+OK   life path 1988-05-24 -> 1
+OK   life path 33 -> 6, 33 reported
+OK   life path 11 -> 2, 11 reported
+OK   expression JOHN SMITH 44 -> 8
+OK   vowel JOHN SMITH 15 -> 6
+OK   consonant JOHN SMITH 29 -> 11 -> 2
+OK   Y treated as consonant (vowel YVES = 5)
+OK   Y treated as consonant (consonant YVES = 12 -> 3)
+OK   no-vowel name: total 0 with NO_VOWELS warning
+OK   vowel + consonant totals = expression total
+
+== Dates ==
+OK   leap day 2024-02-29 valid
+OK   leap day 2000-02-29 valid (400 rule)
+OK   2023-02-29 invalid
+OK   1900-02-29 invalid (100 rule)
+OK   2026-04-31 invalid
+OK   month 13 invalid
+OK   day 0 invalid
+OK   fractional day invalid
+OK   year 1582 out of range
+OK   year 10000 out of range
+OK   null date rejected
+OK   ISO parse 1988-05-24
+OK   ISO parse rejects 1988-5-24
+OK   ISO parse rejects time suffix
+OK   destiny rejects invalid date
+
+== Personal cycles ==
+OK   nine-year cycle has 9 entries 2026-2034
+OK   nine-year cycle values are 1-9 once each
+OK   nine-year cycle sequence
+OK   historical/future exploration 1900-2099 (200 years)
+OK   year continuity across 200 years
+OK   exploration range limit
+OK   exploration reversed range rejected
+OK   personal year rejects year 1500
+OK   personal month rejects month 0
+OK   personal day rejects 2026-02-30
+OK   personal year rejects invalid birth date
+OK   month continuity within a year
+OK   day continuity within September
+OK   year before birth warns but computes
+OK   personal day trace includes full chain
+OK   leap-day birth in non-leap year 29+2+2027 = 2058 -> 6
+
+== Lo Shu birth-date grid ==
+OK   Lo Shu digit source
+OK   Lo Shu counts
+OK   Lo Shu present / absent
+OK   Lo Shu repeated
+OK   Lo Shu complete lines
+OK   Lo Shu fixed layout
+OK   Lo Shu heavy repetition and zeros
+OK   Lo Shu adds no derived numbers
+OK   Lo Shu result has no reduced value
+
+== Practical calculations ==
+OK   leading zeros preserved
+OK   all zeros -> 0
+OK   mobile with separator 43 -> 7
+OK   large digit string 10000 x 9 = 90000 -> 9
+OK   digit string too long
+OK   digit string rejects letters
+OK   digit string rejects +
+OK   digit string rejects Devanagari digits
+OK   digit string rejects empty
+OK   digit string rejects separators only
+OK   alphanumeric Chaldean KL07AZ 20 -> 2
+OK   alphanumeric Pythagorean KL07AZ 21 -> 3
+OK   alphanumeric keeps leading zero
+OK   alphanumeric alphabet must be explicit
+OK   alphanumeric rejects accents
+OK   practical results carry no rankings
+
+== Sepharial age-year arithmetic ==
+OK   selected year before birth rejected
+OK   birth year out of range rejected
+OK   non-integer year rejected
+OK   string year rejected
+OK   age 0 -> 1769 -> 23 (no further reduction)
+OK   Sepharial result has no reduced value / Tarot field
+OK   Milton discrepancy: digit sum of 1712 is 11 (not 13)
+
+== Trace / provenance shape ==
+OK   every result has a method id, version and steps
+OK   method ids are unique across the registry
+OK   traditions are distinct per family
+OK   original input preserved alongside normalized
+OK   inputs are not mutated
+
+== Properties (seeded) ==
+OK   digital root matches 1 + (n-1) mod 9 for 5000 random n
+OK   digital root rejects negative / non-integer
+OK   Chaldean direct total = table oracle; both conventions share final root (1000 names)
+OK   case invariance (1000 names)
+OK   deterministic repeatability (1000 names)
+OK   date validity agrees with JavaScript Date for 3000 random dates
+OK   Lo Shu counts + zeros = 8 digits (random dates)
+OK   life path compound = digit sum (random dates)
+OK   Sepharial combined = 2*selected - birth; digit sum (2000 random pairs)
+OK   digit strings preserved verbatim incl. leading zeros (500 random)
+
+== R1: independent-review fixes and coverage gaps ==
+OK   ASCII edge whitespace trimmed
+OK   edge/odd code point rejected: "﻿RAM"
+OK   edge/odd code point rejected: "RAM　"
+OK   edge/odd code point rejected: " RAM"
+OK   edge/odd code point rejected: " RAM"
+OK   edge/odd code point rejected: "RAM"
+OK   edge/odd code point rejected: "\ud800RAM"
+OK   edge/odd code point rejected: "RA\udc00M"
+OK   practical rejects edge U+3000
+OK   practical rejects edge BOM
+OK   practical non-string -> INVALID_TYPE
+OK   padded name over raw limit rejected
+OK   padded digit string over raw limit rejected
+OK   name of exactly 200 letters accepted
+OK   apostrophe structure rejected: "A''B"
+OK   apostrophe structure rejected: "A'-B"
+OK   apostrophe structure rejected: "A-'B"
+OK   apostrophe structure rejected: "A-'-B"
+OK   apostrophe structure rejected: "'-A"
+OK   apostrophe structure rejected: "A’'B"
+OK   single leading apostrophe allowed ('t Hooft direct 35 -> 8)
+OK   single trailing apostrophe allowed (Jones' = 21 -> 3)
+OK   COMPONENT one-word: compound 8, letterTotal 26
+OK   NO_CONSONANTS warning
+OK   1583-01-01 accepted
+OK   9999-12-31 accepted
+OK   destiny 1583-01-01 -> 19 -> 10 -> 1
+OK   destiny 9999-12-31 -> 43 -> 7
+OK   nine-year cycle at 9991 ends 9999
+OK   nine-year cycle at 9992 rejected naming startYear
+OK   personal months 10-12
+OK   DATE_BEFORE_BIRTH within same year
+OK   no before-birth warning on/after birth date
+OK   -0 normalized to 0
+OK   result input does not alias caller object
+OK   trace steps re-evaluate exactly; Lo Shu lines match oracle (500 random cases x 13 methods)
+OK   Sepharial trace ends at first digit sum
+
+218 checks
+NUM-02 numerology core: ALL PASSED
+
+# exit=0 signal=

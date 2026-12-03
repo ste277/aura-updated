@@ -1,0 +1,29 @@
+$ npx ts-node test/authSessionR3Db.test.ts
+# job=db-migration-validation step=Run session R3 transaction binding and single-use release DB test (AUTH-SESSION-01-I1 R3) env={}
+
+0 passed, 1 failed
+FAIL  unexpected error error: relation "User" does not exist
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/node_modules/pg-pool/index.js:45:11
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async newUser (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/authSessionR3Db.test.ts:65:3)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/authSessionR3Db.test.ts:91:13) {
+  length: 103,
+  severity: 'ERROR',
+  code: '42P01',
+  detail: undefined,
+  hint: undefined,
+  position: '13',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'parse_relation.c',
+  line: '1452',
+  routine: 'parserOpenTable'
+}
+
+# exit=1 signal=

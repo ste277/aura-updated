@@ -1,0 +1,73 @@
+$ npx ts-node test/authMagicLinkLocalOnlyDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run magic-link local-only DB test (AURA-AUTH-02) env={"TS_NODE_COMPILER_OPTIONS":"{\"jsx\":\"react\"}"}
+OK   1. gate OPEN only for NODE_ENV=development + opt-in "true" + no Vercel marker
+OK   1. gate CLOSED: Production (NODE_ENV=production, no opt-in)
+OK   1. gate CLOSED: Production with the opt-in copied in by mistake
+OK   1. gate CLOSED: Vercel Production markers + opt-in
+OK   1. gate CLOSED: Vercel Preview markers + opt-in
+OK   1. gate CLOSED: Vercel Preview markers + opt-in + NODE_ENV=development
+OK   1. gate CLOSED: VERCEL_ENV alone + opt-in + NODE_ENV=development
+OK   1. gate CLOSED: VERCEL_URL alone + opt-in + NODE_ENV=development
+OK   1. gate CLOSED: missing environment (nothing set)
+OK   1. gate CLOSED: local dev without the opt-in
+OK   1. gate CLOSED: opt-in without NODE_ENV
+OK   1. gate CLOSED: NODE_ENV=test + opt-in
+OK   1. gate CLOSED: ambiguous opt-in "TRUE"
+OK   1. gate CLOSED: ambiguous opt-in "1"
+OK   1. gate CLOSED: ambiguous opt-in " true "
+OK   1. gate CLOSED: empty opt-in
+OK   2. code-only email: subject, HTML and text carry the code
+OK   2. code-only email: no link, URL, href or button in HTML or text
+OK   2. code-only email: clear wording ("enter this code in the app", expiry)
+OK   2. local link email unchanged (link button + code; text has both)
+OK   2. an email with neither link nor code is refused (never an empty email)
+
+21 checks, FAILURES
+error: relation "AuthCode" does not exist
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/pg/lib/client.js:652:17
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async reserveAuthCodeWithinQuota (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/lib/db.ts:2775:21)
+    at async POST (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/app/api/auth/request-link/route.ts:86:23)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/authMagicLinkLocalOnlyDb.test.ts:150:15) {
+  length: 107,
+  severity: 'ERROR',
+  code: '42P01',
+  detail: undefined,
+  hint: undefined,
+  position: '36',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'parse_relation.c',
+  line: '1452',
+  routine: 'parserOpenTable'
+}
+cleanup failed error: relation "AuthCode" does not exist
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/node_modules/pg-pool/index.js:45:11
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/authMagicLinkLocalOnlyDb.test.ts:242:7 {
+  length: 107,
+  severity: 'ERROR',
+  code: '42P01',
+  detail: undefined,
+  hint: undefined,
+  position: '13',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'parse_relation.c',
+  line: '1452',
+  routine: 'parserOpenTable'
+}
+
+# exit=1 signal=

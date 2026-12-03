@@ -25,6 +25,10 @@ const groupsRoute = require('../apps/web/app/api/groups/route');
 const groupRoute = require('../apps/web/app/api/groups/[groupId]/route');
 const membersRoute = require('../apps/web/app/api/groups/[groupId]/members/route');
 const momentsRoute = require('../apps/web/app/api/moments/route');
+// AURA-ANDROID-REL-04 (#392 integration): Moment writes are bound to the verified account (boundFetch), so the
+// screens run with a verified session answered by the real session route for the current token.
+const sessionRoute = require('../apps/web/app/api/auth/session/route');
+const accountSession = require('../apps/web/lib/accountSession');
 const momentRoute = require('../apps/web/app/api/moments/[momentId]/route');
 const participantsRoute = require('../apps/web/app/api/moments/[momentId]/participants/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
@@ -54,6 +58,7 @@ async function route(method: string, url: string, body?: unknown): Promise<Respo
   requests.push(`${method} ${path}`);
   let m: RegExpExecArray | null;
   if (method !== 'GET' && holdWrites) await holdWrites;
+  if (path === '/api/auth/session') return sessionRoute.GET(r);
   if (path === '/api/people') return method === 'POST' ? peopleRoute.POST(r) : peopleRoute.GET(r);
   if (path === '/api/people/occasions/upcoming') return upcomingRoute.GET(r);
   if ((m = /^\/api\/people\/([^/]+)\/rhythms$/.exec(path))) return rhythmsRoute.GET(r, { params: { personId: m[1] } });
@@ -99,6 +104,7 @@ async function main() {
   const tag = `mg3ui-${Date.now()}`;
   const user = await db.upsertUserByEmail({ email: `${tag}@mg3.aura.local`, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata' });
   token = createSessionToken(user.id, user.email);
+  await accountSession.fetchVerifiedSession();
   setFlags(true);
   const mk = async (name: string) => (await (await route('POST', '/api/people', { name })).json()).id as string;
   const amma = await mk('Amma'); const appa = await mk('Appa'); const ravi = await mk('Ravi'); const priya = await mk('Priya'); await mk('Meera');

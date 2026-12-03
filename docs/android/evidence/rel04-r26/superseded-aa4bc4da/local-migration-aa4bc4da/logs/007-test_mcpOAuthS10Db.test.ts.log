@@ -1,0 +1,48 @@
+$ npx ts-node test/mcpOAuthS10Db.test.ts
+# job=db-migration-validation step=Run I2b-S10 cross-instance code safety DB test env={}
+OK   A1 activation fails: 503, code never sent, stays PENDING, refused on another instance with the server-known code + verifier
+OK   A1 audited CodeActivationFailed
+OK   A2 database down for instance 0 after the code write: error answer, code never sent, PENDING, refused elsewhere -- no write was needed
+OK   A3 disconnect before the write: nothing received, PENDING, refused elsewhere
+OK   A3 audited CodeDeliveryAbandoned
+OK   A4 partial delivery: the code itself was written to the socket, the response never finished, and the code stays PENDING -- refused elsewhere even with code + verifier
+OK   A5 replaced response (S7 P3): a 500 without the code finished locally; the activation is never committed; PENDING, refused elsewhere
+OK   A6 frozen before COMMIT, DURING the hold: the response was handed off (303) and the redemption on the other instance is REFUSED (400 or a lock-wait 503), no token, code PENDING
+OK   A6 the rollback is OBSERVED: the server ended the frozen idle-in-transaction backend (row lock released)
+OK   A6 AFTER the observed rollback: deterministic refusal -- a restarted instance neither finds nor consumes it
+OK   I1 normal: delivered (303), ACTIVE, redeemed on the other instance (200 + token)
+OK   I2 ack lost after hand-off: the response was already out (303); audited CodeActivationUnconfirmed; the COMMIT did land, so the code is issued and redeems once
+OK   I3 handed off without proof of receipt: the code is issued (ACTIVE) -- redeemable only with the PKCE verifier
+OK   I3b a wrong PKCE verifier is refused (400, no token)
+OK   I3b an issued code redeems exactly once (200, then 400)
+OK   I4 the client received the code while its activation was still uncommitted (the race is real)
+OK   I4 the other instance waited for the in-flight activation (FOR SHARE) and redeemed it (200), not a half-decided 400
+OK   B1 every request of the flow is cut by its 1000 ms budget (+ one round trip + slack), never by the sum of per-call deadlines
+OK   B1 a request that runs out of budget answers 503 (fail closed), not a hang or a 500
+OK   H1 no authorization code value appears in any audit event
+OK   H1 no instance-local hold / revocation machinery remains (holdUnrevoked, pendingRevocations, revokeIssued, activateIssued)
+
+S10 S3-1 results:
+  {"case":"A1 activation UPDATE fails","status":503,"exposedToClient":false,"stateBeforeRedeem":"pending","redeemOtherInstance":400,"token":false,"tokensInDb":0,"audits":["CodeActivationFailed"]}
+  {"case":"A2 database unreachable after the code write","status":503,"exposedToClient":false,"stateBeforeRedeem":"pending","redeemOtherInstance":400,"token":false,"tokensInDb":0,"audits":[]}
+  {"case":"A3 client disconnect observed before the response is written","status":"broken","exposedToClient":false,"stateBeforeRedeem":"pending","redeemOtherInstance":400,"token":false,"tokensInDb":0,"audits":["CodeDeliveryAbandoned"]}
+  {"case":"A4 partial delivery (code bytes on the wire, response unfinished)","status":"broken","exposedToClient":false,"stateBeforeRedeem":"pending","redeemOtherInstance":400,"token":false,"tokensInDb":0,"audits":["CodeDeliveryAbandoned"],"codeBytesWrittenToSocket":true}
+  {"case":"A5 response replaced after activation (error replacement)","status":500,"exposedToClient":false,"stateBeforeRedeem":"pending","redeemOtherInstance":400,"token":false,"tokensInDb":0,"audits":["CodeDeliveryAbandoned"]}
+  {"case":"A6 process frozen between activation and COMMIT","status":303,"exposedToClient":true,"stateBeforeRedeem":"pending","redeemOtherInstance":400,"token":false,"tokensInDb":0,"audits":["CodeActivationUnconfirmed"],"rollbackObserved":true,"stateAfterRollback":"pending","freshStoreFinds":false,"freshStoreConsume":"ReplayDetectedError"}
+  {"case":"I1 normal issuance","status":303,"exposedToClient":true,"stateBeforeRedeem":"active","redeemOtherInstance":200,"token":true,"tokensInDb":1,"audits":[]}
+  {"case":"I2 COMMIT acknowledgement lost after hand-off","status":303,"exposedToClient":true,"stateBeforeRedeem":"active","redeemOtherInstance":200,"token":true,"tokensInDb":1,"audits":["CodeActivationUnconfirmed"]}
+  {"case":"I3 handed off, client never reads it","status":"broken","exposedToClient":false,"stateBeforeRedeem":"active","redeemOtherInstance":200,"token":true,"tokensInDb":1,"audits":[]}
+  {"case":"I3b PKCE + single use (issued codes)","wrongVerifier":400,"firstRedeem":200,"secondRedeem":400}
+  {"case":"I4 redemption races the activation COMMIT","stateWhenClientGotTheCode":"pending","redeem":200,"waitedMs":505}
+  {"case":"B1 request budget 1000 ms, every store call ~450 ms","worstRequestMs":1000,"lastStatus":503}
+
+All 21 AURA-MCP-02-I2b-S10 S3-1 cross-instance code safety DB checks passed.
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+
+  StoreUnavailableError: OAuth state store unavailable
+      at fail (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/packages/mcp-tools/src/security/deadline.ts:325:14)
+      at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/packages/mcp-tools/src/security/deadline.ts:379:9
+      at processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+
+# exit=0 signal=

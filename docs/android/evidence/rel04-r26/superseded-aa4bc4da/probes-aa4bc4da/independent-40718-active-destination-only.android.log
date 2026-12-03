@@ -1,0 +1,3 @@
+FAIL L7: the live load applied
+FAIL L7: the abandoned load is never applied
+Groups/Moments lifecycle: 89 passed, 2 failed (unhandled rejections: 0, render errors: 0)

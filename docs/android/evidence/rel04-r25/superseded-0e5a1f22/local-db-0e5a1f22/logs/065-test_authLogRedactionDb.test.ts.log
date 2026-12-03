@@ -1,0 +1,57 @@
+$ npx ts-node test/authLogRedactionDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run sign-in log redaction DB test (AURA-SEC-01) env={"TS_NODE_COMPILER_OPTIONS":"{\"jsx\":\"react\"}"}
+OK   emailLogRef: 16 hex chars, case/whitespace-insensitive, no address content
+OK   emailLogRef: different addresses give different references
+OK   errorForLog: keeps name and code, redacts the address, drops detail
+OK   errorForLog: non-Error values are reduced to a redacted string
+OK   redactEmails: every address in a string is replaced
+OK   redactEmails: internationalised address is redacted
+OK   redactEmails: non-Latin address is redacted
+OK   redactEmails: localhost address is redacted
+OK   redactEmails: IP-literal domain address is redacted
+OK   redactEmails: quoted local part address is redacted
+OK   redactEmails: URL-encoded @ address is redacted
+OK   redactEmails: double-encoded @ address is redacted
+OK   redactEmails: inside a URL address is redacted
+OK   redactEmails: one-letter TLD address is redacted
+OK   redactEmails: in angle brackets address is redacted
+OK   redactEmails: apostrophe local part address is redacted
+OK   redactEmails: comma local part address is redacted
+OK   redactEmails: quoted local part with a newline address is redacted
+OK   redactEmails: commented local part address is redacted
+OK   redactEmails: fullwidth at sign address is redacted
+OK   redactEmails: text without an address is left unchanged
+OK   errorForLog: name and code are redacted too (and bounded)
+OK   redactEmails: 1 MB of "a" is processed in bounded time (21 ms < 500)
+OK   redactEmails: 1 MB of "%4" is processed in bounded time (25 ms < 500)
+OK   redactEmails: 1 MB of "a@" is processed in bounded time (1 ms < 500)
+OK   errorForLog: never throws on a hostile getter or toString
+OK   errorForLog: a normal Postgres code is kept as-is
+
+27 checks, FAILURES
+error: relation "AuthCode" does not exist
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/pg/lib/client.js:652:17
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async reserveAuthCodeWithinQuota (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/lib/db.ts:2775:21)
+    at async POST (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/app/api/auth/request-link/route.ts:86:23)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/authLogRedactionDb.test.ts:136:14) {
+  length: 107,
+  severity: 'ERROR',
+  code: '42P01',
+  detail: undefined,
+  hint: undefined,
+  position: '36',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'parse_relation.c',
+  line: '1452',
+  routine: 'parserOpenTable'
+}
+
+# exit=1 signal=

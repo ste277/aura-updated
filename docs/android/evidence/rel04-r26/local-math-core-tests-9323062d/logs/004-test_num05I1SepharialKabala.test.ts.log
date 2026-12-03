@@ -1,0 +1,98 @@
+$ npx ts-node test/num05I1SepharialKabala.test.ts
+# job=math-core-tests step=Run NUM-05-I1 Sepharial Kabala calculation test env={}
+
+== Letter table (p. 30) ==
+OK   26 letters, written out independently
+OK   no letter has value 9
+
+== Tarot-range reduction (D1, reconstructed) ==
+OK   n <= 22 is kept (1, 9, 22)
+OK   raw 23 -> digit sum 5 (boundary)
+OK   38 -> 11 (spec example)
+OK   1868 -> 23 -> 1 (subtract applied)
+OK   1888 -> 25 -> 3 (source maximum 25)
+OK   extrapolation: 99999 -> 45 -> 23 -> 1
+OK   0, negative, fractional rejected
+OK   property: result always 1-22 and matches oracle (28,572 values)
+
+== 7.1 Age-year with Tarot range ==
+OK   A1 p.40: 1769 -> 1801: age 32, 1833 -> 15
+OK   A2 p.40: 1769 -> 1804: age 35, 1839 -> 21
+OK   A3 p.40: 1769 -> 1809: age 40, 1849 -> 22
+OK   A4 p.40/130: 1769 -> 1815: age 46, 1861 -> 16
+OK   A5 Rhodes p.130-131: 1853 -> 1902: age 49, 1951 -> 16
+OK   A6 Carnot p.131: 1837 -> 1894: age 57, 1951 -> 16
+OK   A7 Shelley p.131: 1792 -> 1822: age 30, 1852 -> 16
+OK   A8-A24: 1864 series (17 rows, 5 use subtract-22)
+OK   A8-A24: subtract-22 rows are 1866, 1871, 1875, 1876, 1880 (totals 1868, 1878, 1886, 1888, 1896)
+OK   X1 Hickman: rule value 15 (source prints 16; not special-cased)
+OK   age 0 allowed: 1864 -> 1864 -> 19
+OK   selected before birth rejected
+OK   years outside 1583-9999 rejected
+OK   non-integer year rejected
+OK   maximum range 1583 -> 9999: 18415 -> 19
+OK   method id / version / tradition / source pages
+OK   trace: age, total, digit sum
+OK   reconstructed-rule warning present
+OK   trace shows "23 - 22 = 1"
+OK   NUM-02 age-year unchanged: 1833 -> first digit sum 15, own method id, no reducedValue
+OK   NUM-02 age-year keeps 23 for 1868 (no Tarot reduction there)
+OK   X2 Milton 1712: digit sum 11 (source prints 13; not special-cased)
+OK   property: 2000 random pairs match oracle and agree with NUM-02 digit sum
+
+== 7.2 Hebraic plain name sum ==
+OK   H1 p.67: MAINE = 16 -> 16
+OK   H2 p.67: SERPENT = 32 -> 5
+OK   H3 p.67: VIPER = 22 -> 22
+OK   H4 p.67: COBRA = 14 -> 14
+OK   H5 p.67: BIRKENHEAD = 35 -> 8
+OK   H6 p.67: ROYAL GEORGE = 39 -> 12
+OK   H7 p.63: FRANCIS BACON = 39 -> 12
+OK   H7 components FRANCIS 22 + BACON 17 (case-insensitive)
+OK   digital root recorded separately (39 -> 3)
+OK   method id / source pages
+OK   trace steps
+OK   not the Chaldean table (C=2, H=8, X=6 here)
+OK   D3: TH, PH, TZ counted letter by letter with a digraph warning listing each
+OK   D3: THOMAS = 27 (T4 + H8 separately)
+OK   no digraph warning when none present
+OK   a digraph across a hyphen is still found within the component (SMIT-HAM)
+OK   no digraph across components (SMIT HAM)
+OK   normalization: whitespace and case
+OK   unsupported script rejected
+OK   accented letter rejected
+OK   empty / non-string rejected
+OK   over-long rejected
+OK   200 letters accepted: 200 x F = 1600 -> 7
+
+== 7.3 Reverse positional weighting (names only) ==
+OK   W3 FRANCIS 104 -> 5
+OK   W4 BACON 39 -> 12
+OK   W5 FRANCIS BACON signature 5 + 12 = 17
+OK   W1 JOHN 46 -> 10
+OK   W2 MILTON 72 -> 9
+OK   W6 JOHN MILTON signature 10 + 9 = 19 (derived; name digits 4+6+7+2 = 19, p. 39)
+OK   weights run from the end (JOHN: 4,3,2,1)
+OK   trace: products, reductions, signature
+OK   method id / source pages
+OK   D4b: MARY-ANN is one component of 7 letters, 66 -> 12
+OK   D4b: O'NEIL apostrophe takes no position, 75 -> 12
+OK   names only: no Sun/astronomy inputs in the result
+OK   200-letter component: 160800 -> 15
+
+== Exclusions, separation, determinism ==
+OK   no Tarot titles, planets or fatalistic wording in any result (D2, D7)
+OK   all reduced values 1-22
+OK   three distinct new method ids, none equal to an existing one
+OK   deterministic and JSON round-trip
+OK   property: 1000 random names match independent table/weighting oracles
+
+== Compatibility with merged NUM-03-I1 ==
+OK   every new method id has a neutral description (exhaustive typing)
+OK   descriptions carry no titles, meanings or fatalistic wording
+OK   Kabala results are NOT exposed in the Numerology profile
+
+77 checks
+NUM-05-I1 Sepharial Kabala: ALL PASSED
+
+# exit=0 signal=
