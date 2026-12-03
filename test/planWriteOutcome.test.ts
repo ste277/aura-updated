@@ -15,15 +15,23 @@
  * malformed 2xx as success (AURA_PLAN_WRITE_01_EVIDENCE/baseline/probe-ee9717a8.log); every such
  * case is asserted here with its corrected class.
  */
-import { acceptLoggedPlan, acceptMovedPlan, acceptRemovedPlan, acceptSavedPlan, acceptSkippedPlan, isPlanRecord, planSaveErrorMessage, planWriteMessage, PlanWriteOutcomeError, sendPlanWrite, type PlanRecordAccept } from '../apps/web/lib/planWriteOutcome';
+import { acceptLoggedPlan, acceptMovedPlan, acceptRemovedPlan, acceptSavedPlan, acceptSkippedPlan, isPlanList, isPlanRecord, planRemovalUrl, planRequestRefusalMessage, PlanSaveIdentities, planSaveErrorMessage, planWriteMessage, PlanWriteOutcomeError, readPlanList, sendPlanWrite, type PlanRecordAccept } from '../apps/web/lib/planWriteOutcome';
+import { createPlanWriteRefreshRule } from '../apps/web/lib/planWriteRefresh';
+import { guardSuite } from './suiteIntegrity';
 import { createPlanExecutor } from '../apps/web/lib/homeCompletion';
 import { SessionNotDispatchedError, SessionOutcomeUnconfirmedError } from '../apps/web/lib/apiTransport';
 import { WRITE_OUTCOME_HEADER, WRITE_NOT_APPLIED } from '../apps/web/lib/writeOutcomeContract';
 
+// 39314-R1 suite integrity: every check is attributed to the case named by its label's first word.
+const I = guardSuite('planWriteOutcome', ['validator:', 'save:', 'log:', 'skip:', 'remove:', 'move:', 'no', 'Home', 'copy:', 'identity:', 'list:', 'removal:', 'refresh:']);
 let allPassed = true;
 let count = 0;
+let failedCount = 0;
 function check(label: string, condition: boolean, detail?: unknown) {
+  I.ran(label.split(/\s+/, 1)[0]);
+  I.checked(label);
   count++;
+  if (!condition) failedCount++;
   console.log(`${condition ? 'OK  ' : 'FAIL'} ${label}${!condition && detail !== undefined ? ` -- ${JSON.stringify(detail).slice(0, 300)}` : ''}`);
   if (!condition) allPassed = false;
 }
@@ -192,8 +200,79 @@ async function main() {
   check('copy: a raw never-dispatched transport error -> not sent; a raw session-fenced error -> nothing',
     /not sent/i.test(planSaveErrorMessage(new SessionNotDispatchedError(), 'x')!) && planSaveErrorMessage(new SessionOutcomeUnconfirmedError(), 'x') === null);
 
-  console.log(`\n${count} checks`);
-  if (!allPassed) { console.log('FAILED'); process.exit(1); }
-  console.log('ALL PASSED');
+  // ---- identity (F3 / F4): one identity per ACTION, kept across its retries, ended by a confirmed save / identity refusal
+  {
+    const ids = new PlanSaveIdentities('t');
+    const k1 = ids.keyFor('a');
+    check('identity: the same action keeps its identity across retries', ids.keyFor('a') === k1 && k1.startsWith('t:') && k1.length <= 200);
+    check('identity: another action has another identity', ids.keyFor('b') !== k1);
+    ids.settle('a', 'unresolved');
+    check('identity: an unresolved outcome (unconfirmed / not sent / refused) keeps it', ids.keyFor('a') === k1);
+    ids.settleFromError('a', new PlanWriteOutcomeError('unconfirmed', ''));
+    check('identity: an unconfirmed save error keeps it', ids.keyFor('a') === k1);
+    ids.settle('a', 'success');
+    const k2 = ids.keyFor('a');
+    check('identity: after a confirmed save the next save of that action is a NEW identity (explicit re-plan)', k2 !== k1);
+    ids.settleFromError('a', new PlanWriteOutcomeError('rejected', 'x', 'PLAN_REQUEST_SUPERSEDED'));
+    check('identity: a superseded refusal ends the identity', ids.keyFor('a') !== k2);
+    const k3 = ids.keyFor('a');
+    ids.settleFromError('a', Object.assign(new Error('x'), { code: 'PLAN_REQUEST_REUSED' }));
+    check('identity: a reused refusal (any error carrying the code) ends the identity', ids.keyFor('a') !== k3);
+    const k4 = ids.keyFor('a');
+    ids.settleFromError('a', Object.assign(new Error('overlap'), { code: 'PLAN_OVERLAP' }));
+    check('identity: an overlap refusal keeps it (Save anyway re-sends the same identity)', ids.keyFor('a') === k4);
+    check('identity: superseded copy names the status and never claims a new plan', /cancelled/.test(planRequestRefusalMessage('PLAN_REQUEST_SUPERSEDED', { planStatus: 'CANCELLED' })!) && /Nothing new was saved/.test(planRequestRefusalMessage('PLAN_REQUEST_SUPERSEDED', {})!));
+    check('identity: save error helper uses the identity copy for an identity refusal', /already planned/.test(planSaveErrorMessage(new PlanWriteOutcomeError('rejected', 'x', 'PLAN_REQUEST_SUPERSEDED', 409, { planStatus: 'LOGGED' }), 'fallback')!) && /different details/.test(planSaveErrorMessage(new PlanWriteOutcomeError('rejected', 'x', 'PLAN_REQUEST_REUSED', 409), 'fallback')!));
+    check('identity: a CANCELLED record is never accepted as a saved plan', acceptSavedPlan(base({ status: 'CANCELLED' }), 200) === null);
+  }
+
+  // ---- list (F5)
+  {
+    check('list: an empty list is a valid (empty) list', isPlanList([]));
+    check('list: complete records are valid', isPlanList([base(), base({ id: SUCC_ID })]));
+    check('list: one malformed row invalidates the whole list', !isPlanList([base(), { id: 'x' }]));
+    check('list: duplicate ids are not a list the route produced', !isPlanList([base(), base()]));
+    check('list: a non-array is not a list', !isPlanList({ plans: [] }) && !isPlanList(null));
+    const resp = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+    const reader = (res: Response | Error) => (async () => { if (res instanceof Error) throw res; return res; }) as unknown as typeof fetch;
+    check('list: readPlanList loaded (valid, including empty)', (await readPlanList(reader(resp(200, [])))).kind === 'loaded' && (await readPlanList(reader(resp(200, [base()])))).kind === 'loaded');
+    check('list: readPlanList failed for malformed rows, non-2xx, unreadable body and network loss',
+      (await readPlanList(reader(resp(200, [base(), { id: 'x' }])))).kind === 'failed' &&
+      (await readPlanList(reader(resp(500, [])))).kind === 'failed' &&
+      (await readPlanList(reader(new Response('<html>', { status: 200 })))).kind === 'failed' &&
+      (await readPlanList(reader(new TypeError('Failed to fetch')))).kind === 'failed');
+  }
+
+  // ---- removal (F1): the intent is explicit
+  check('removal: cancel sends no intent, remove sends intent=remove', planRemovalUrl('p 1', 'cancel') === '/api/plans/p%201' && planRemovalUrl('p1', 'remove') === '/api/plans/p1?intent=remove');
+
+  // ---- refresh (F6): the AUTH 40717 rule
+  {
+    let current = true;
+    let active = false;
+    let refreshes = 0;
+    const rule = createPlanWriteRefreshRule({ isCurrent: () => current, isDestinationActive: () => active, refresh: async () => { refreshes++; } });
+    check('refresh: a write while the destination is inactive is marked stale, no refresh now', (await rule.confirmedWrite()) === 'marked_stale' && refreshes === 0 && rule.stale);
+    check('refresh: an unrelated activation while still inactive loads nothing', (await rule.destinationActivated()) === 'not_stale' && refreshes === 0);
+    active = true;
+    check('refresh: the destination becoming active loads ONCE', (await rule.destinationActivated()) === 'refreshed' && refreshes === 1 && !rule.stale);
+    check('refresh: a second activation does not load again', (await rule.destinationActivated()) === 'not_stale' && refreshes === 1);
+    check('refresh: a write while the destination is active refreshes now', (await rule.confirmedWrite()) === 'refreshed' && refreshes === 2);
+    current = false;
+    check('refresh: a late write from an ended session does nothing', (await rule.confirmedWrite()) === 'ignored' && refreshes === 2 && !rule.stale);
+    current = true;
+    active = false;
+    await rule.confirmedWrite();
+    current = false;
+    active = true;
+    check('refresh: a stale mark is never loaded into a replacement session', (await rule.destinationActivated()) === 'ignored' && refreshes === 2);
+    const failing = createPlanWriteRefreshRule({ isCurrent: () => true, isDestinationActive: () => true, refresh: async () => { throw new Error('offline'); } });
+    check('refresh: a failing refresh never rejects the caller', (await failing.confirmedWrite()) === 'refreshed');
+  }
+
+  I.complete(() => {
+    console.log(`\n${count - failedCount} passed, ${failedCount} failed`);
+    process.exit(allPassed ? 0 : 1);
+  }, (label) => { allPassed = false; failedCount++; console.log(`FAIL ${label}`); });
 }
-main().catch((err) => { console.error(err); process.exit(1); });
+main().catch((err) => { console.log(`FAIL exception ${err}`); process.exit(1); });

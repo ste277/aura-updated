@@ -13,12 +13,14 @@
  *       no session re-verification, the tree stays mounted
  *   H1  Home Done, gateway 504: "couldn't confirm whether this was marked done", the plan stays actionable,
  *       the reconciliation refresh runs in the originating generation; its failure keeps the message
- *   K1  Ask Aura "Plan this": 502 -> "Not confirmed" (disabled; no retry offered), notice shown, no automatic
+ *   K1  Ask Aura "Plan this": 502 -> unconfirmed notice, no automatic retry; a MANUAL retry re-sends the SAME identity
  *       retry; attested 400 -> the button is offered again with a definite message; complete record -> Done
  *
  *   npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/planWriteReconciliationJsdom.test.ts
  */
 import { React, mount, click, act } from './jsdomReactHarness';
+import { freshDeviceStoreForTests } from './clientSessionTestSupport';
+import { guardSuite } from './suiteIntegrity';
 import { sessionStore, __resetSessionStoreForTests } from '../apps/web/lib/sessionStore';
 import { attested, planRecord } from './planRecordFixtures';
 import { buildDailyAgenda } from '../apps/web/lib/dailyAgenda';
@@ -31,7 +33,11 @@ Object.defineProperty((global as any).window, 'localStorage', { value: ls, confi
 
 let passes = 0;
 let failures = 0;
+// 39314-R1 suite integrity: every declared case must run and check; a drained event loop or early exit fails.
+const I = guardSuite('planWriteReconciliationJsdom', ['S1', 'P1', 'P2', 'P3', 'P4', 'P5', 'G1', 'H1', 'K1'], { timeoutMs: 480_000 });
 function check(label: string, ok: boolean, note: unknown = '') {
+  I.ran(label.split(/\s+/, 1)[0]);
+  I.checked(label);
   console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && note !== '' ? ' -- ' + JSON.stringify(note).slice(0, 400) : ''}`);
   if (ok) passes++;
   else failures++;
@@ -40,7 +46,7 @@ setTimeout(() => { console.log('FAIL WATCHDOG the run did not finish within 480 
 function deferred<T>() { let resolve!: (v: T) => void; let reject!: (e: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
 
 type Reply = { status: number; body: unknown } | Response;
-const calls: Array<{ method: string; url: string; generation: number; lifecycle: string }> = [];
+const calls: Array<{ method: string; url: string; generation: number; lifecycle: string; body?: any }> = [];
 const handlers = new Map<string, (body: any) => any>();
 const A = { id: 'u-pw-a', email: 'pwa@example.test', cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata' };
 const B = { id: 'u-pw-b', email: 'pwb@example.test', cityName: 'Kochi', latitude: 9.93, longitude: 76.26, timezone: 'Asia/Kolkata' };
@@ -53,7 +59,7 @@ function defaults() {
   handlers.clear();
   handlers.set('GET /api/auth/session', () => session(A));
   for (const u of ['/api/plans', '/api/habit-logs', '/api/habits', '/api/people', '/api/goals', '/api/aura-moments']) handlers.set(`GET ${u}`, () => ({ status: 200, body: [] }));
-  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { ok: true } }));
+  handlers.set('POST /api/auth/logout', () => ({ status: 200, body: { loggedOut: true } })); // 39309: the real route's body
   handlers.set('POST /api/product-events', () => ({ status: 200, body: {} }));
 }
 const mockFetch = async (input: string, init?: { method?: string; body?: string }) => {
@@ -61,7 +67,7 @@ const mockFetch = async (input: string, init?: { method?: string; body?: string 
   const url = String(input);
   let body: any;
   try { body = init?.body ? JSON.parse(init.body) : undefined; } catch { body = undefined; }
-  calls.push({ method, url, generation: sessionStore.generation, lifecycle: sessionStore.lifecycle });
+  calls.push({ method, url, generation: sessionStore.generation, lifecycle: sessionStore.lifecycle, body });
   const path = url.split('?')[0];
   const h = handlers.get(`${method} ${path}`) ?? (/^\/api\/plans\/[^/]+\/(skip|log|move)$/.test(path) ? handlers.get(`${method} /api/plans/:id/${path.split('/').pop()}`) : undefined);
   const r: any = h ? await h(body) : { status: 404, body: {} };
@@ -84,6 +90,7 @@ const text = (r: HTMLElement) => r.textContent ?? '';
 const btn = (r: HTMLElement, t: string) => [...r.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === t) as HTMLButtonElement | undefined;
 const skipBtn = (r: HTMLElement) => [...r.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith('Skip') && !(b.textContent ?? '').includes('all')) as HTMLButtonElement | undefined;
 async function freshPage(plans: () => Reply) {
+  await freshDeviceStoreForTests(); // 39310: one scenario's account-bound activity never leaks into the next
   defaults();
   handlers.set('GET /api/plans', plans);
   calls.length = 0;
@@ -274,9 +281,16 @@ async function askAura() {
   const mark = calls.length;
   await click(planBtn()!);
   await settle(30);
-  check('K1 gateway 502: "Not confirmed" and disabled (a retry could duplicate the plan)', planBtn()!.textContent!.trim() === 'Not confirmed' && planBtn()!.disabled);
+  const firstKey = calls.slice(mark).find((c) => c.method === 'POST' && c.url === '/api/plans')?.body?.clientRequestId;
+  check('K1 gateway 502: the action is offered again (a retry is a REPLAY of the same identity, never a second plan)', planBtn()!.textContent!.trim() === 'Plan this' && !planBtn()!.disabled);
   check('K1 gateway 502: the notice says it could not be confirmed, never "Unable to save"', text(h.container).includes("couldn't confirm whether this was saved") && !/Unable to save this plan/.test(text(h.container).split("couldn't confirm")[1] ?? ''));
   check('K1 gateway 502: exactly one POST (no automatic retry) and the read-only refresh callback ran', calls.slice(mark).filter((c) => c.method === 'POST' && c.url === '/api/plans').length === 1 && logged === 1);
+  handlers.set('POST /api/plans', () => json(200, planRecord('k1')));
+  await click(planBtn()!);
+  await settle(30);
+  const retry = calls.slice(mark).filter((c) => c.method === 'POST' && c.url === '/api/plans');
+  check('K1 the manual retry carries the SAME clientRequestId as the unconfirmed attempt', typeof firstKey === 'string' && firstKey.startsWith('ask-aura:') && retry.length === 2 && retry[1].body?.clientRequestId === firstKey, retry.map((c) => c.body?.clientRequestId));
+  check('K1 the replayed save is confirmed: Done', planBtn()!.textContent!.trim() === 'Done ✓');
   await h.unmount();
   // complete record -> Done
   defaults();
@@ -295,15 +309,16 @@ async function askAura() {
 }
 
 async function sharedClassifiers() {
-  // The finding's probe (plan-outcome-probe.ts), corrected: the shared AUTH classifiers are attestation-aware.
+  // AURA-PLAN-WRITE-01-I1: the shared AUTH classifiers keep their accepted semantics (no AUTH change), and no Plan
+  // write uses them any more -- Plan writes classify through lib/planWriteOutcome.ts (attestation-aware).
   const { classifyFetchWrite, classifyWrite } = require('../apps/web/lib/sessionOperation');
   const f = (res: Response) => (async () => res) as unknown as typeof fetch;
-  for (const status of [500, 502, 504, 401, 409]) {
-    check(`S1 classifyFetchWrite: unattested JSON ${status} -> unconfirmed (was confirmed_failure)`, (await classifyFetchWrite(f(json(status, { error: 'x' })), '/api/plans/p/log', { method: 'POST' })).kind === 'unconfirmed');
-    check(`S1 classifyWrite: unattested ${status} -> unconfirmed`, classifyWrite({ kind: 'response', generation: 1, response: json(status, {}) }).kind === 'unconfirmed');
-  }
-  check('S1 classifyFetchWrite: attested 409 -> confirmed_failure', (await classifyFetchWrite(f(attested(409)), '/x', { method: 'POST' })).kind === 'confirmed_failure');
-  check('S1 classifyFetchWrite: 2xx -> confirmed_success', (await classifyFetchWrite(f(json(200, {})), '/x', { method: 'POST' })).kind === 'confirmed_success');
+  check('S1 AUTH classifyFetchWrite unchanged: non-2xx -> confirmed_failure', (await classifyFetchWrite(f(json(502, { error: 'x' })), '/x', { method: 'POST' })).kind === 'confirmed_failure');
+  check('S1 AUTH classifyWrite unchanged: 2xx -> confirmed_success', classifyWrite({ kind: 'response', generation: 1, response: json(200, {}) }).kind === 'confirmed_success');
+  const { readFileSync } = require('fs');
+  const { join } = require('path');
+  const planCallers = ['components/PlanWithAuraView.tsx', 'components/HomeDashboard.tsx', 'components/AskAuraView.tsx', 'lib/homeCompletion.ts'].filter((f) => /classifyFetchWrite|classifyWrite\(/.test(readFileSync(join(__dirname, '../apps/web', f), 'utf8')));
+  check('S1 no Plan write uses the status-only AUTH classifiers', planCallers.length === 0, planCallers);
 }
 
 (async () => {
@@ -316,6 +331,8 @@ async function sharedClassifiers() {
     console.log('FAIL EXCEPTION', err);
     failures++;
   }
-  console.log(`\n${passes} passed, ${failures} failed`);
-  process.exit(failures === 0 ? 0 : 1);
+  I.complete(() => {
+    console.log(`\n${passes} passed, ${failures} failed`);
+    process.exit(failures === 0 ? 0 : 1);
+  }, (label) => { failures++; console.log(`FAIL ${label}`); });
 })();

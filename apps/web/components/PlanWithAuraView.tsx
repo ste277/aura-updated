@@ -1170,6 +1170,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       if (outcome.kind !== 'success') throw new PlanWriteOutcomeError(outcome.kind, planWriteMessage(outcome.kind, 'saved', '') ?? '');
       const row = outcome.value;
       saveIdentities.current.settle(saveAction, 'success');
+      setError(''); // a confirmed save supersedes an earlier "couldn't confirm" for it
       setPlanOverlap(null);
       const saved = mapPlanRow(row as PlanApiRow, timezone);
       setSavedPlans((plans) => [saved, ...plans.filter((item) => item.id !== saved.id)]);
@@ -1184,6 +1185,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: planMode } });
       return saved;
     } catch (err) {
+      // AURA-PLAN-WRITE-01 (F3/F4) -- an identity refusal ends this action's identity; anything else keeps it.
+      saveIdentities.current.settleFromError(saveAction, err);
       // The plan was NOT actually persisted -- do not add it to savedPlans
       // (that previously faked a success the server never confirmed, so the
       // plan silently vanished on the next page load/GET /api/plans). Surface
@@ -1309,6 +1312,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
         return;
       }
       const updated = mapPlanRow(outcome.value as PlanApiRow, timezone);
+      setError('');
       setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
       setExpandedPlanId(plan.id);
       onPlanLogged?.();
@@ -1356,6 +1360,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
         reportPlanWrite(outcome, 'removed', 'Unable to remove this plan.');
         return;
       }
+      setError('');
       setSavedPlans((plans) => plans.filter((item) => item.id !== plan.id));
       setExpandedPlanId(null);
       setConfirmingRemovePlanId(null);
