@@ -162,7 +162,7 @@ async function main() {
   // ------------------------------------------------------------
   console.log('\n== Not used (S-D8) ==');
   {
-    const src = fs.readFileSync(path.join(__dirname, '../packages/numerology/src/styleGuidance.ts'), 'utf8');
+    const src = fs.readFileSync(path.join(__dirname, '../packages/numerology/src/styleContent.ts'), 'utf8');
     const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
     check('style code reads only indian.psychic from the profile (no destiny, Pythagorean, cycles, Lo Shu, names)', /profile\.indian\.psychic/.test(code) && !/\.destiny\b|\.pythagorean\b|\.cycles\b|\.loShu\b|names\s*:/.test(code));
   }

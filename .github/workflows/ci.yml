@@ -161,6 +161,8 @@ jobs:
         run: npx ts-node test/askAuraF1NonTimingIntent.test.ts
       - name: Run Personal Style Guidance test
         run: npx ts-node test/num03StyleGuidance.test.ts
+      - name: Run AURA-STYLE-BUNDLE-01 Personal Style build exclusion test
+        run: npx ts-node test/styleBundleExclusion.test.ts
       - name: Run Personal Muhurtham test
         run: npx ts-node test/personalMuhurtham.test.ts
       - name: Run SavedPerson request validation test
@@ -1505,6 +1507,13 @@ jobs:
       - name: Verify synthetic and draft numerology content is excluded from the build
         working-directory: apps/web
         run: node scripts/check-numerology-bundle.js
+      # AURA-STYLE-BUNDLE-01 -- while Personal Style's review gate (style-review-status.json) is not APPROVED,
+      # no gated Personal Style text may be in the build (style-build-exclusion.js swaps in content-free
+      # stand-ins); when APPROVED, every reviewed text must be. Sentinels are derived from the gated sources and
+      # the negative controls are in test/styleBundleExclusion.test.ts.
+      - name: Verify gated Personal Style content is excluded from the build while not approved
+        working-directory: apps/web
+        run: node scripts/check-style-bundle.js
       # AURA-PALM-03-E1 -- the personalised interpretation engine and its unreviewed
       # catalogue must never be bundled; unconditional, sentinels self-checked by the
       # E1 package tests.
