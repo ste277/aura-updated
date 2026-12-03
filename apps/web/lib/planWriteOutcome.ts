@@ -172,7 +172,7 @@ export function acceptMovedPlan(planId: string): PlanRecordAccept<{ from: Json; 
 
 /** A Plan write that did not end in a shown success. `stale` delivers nothing. */
 export class PlanWriteOutcomeError extends Error {
-  constructor(readonly outcome: 'not_dispatched' | 'unconfirmed' | 'stale' | 'confirmed_not_shown' | 'rejected', message: string, readonly code: string | null = null, readonly status: number | null = null) {
+  constructor(readonly outcome: 'not_dispatched' | 'unconfirmed' | 'stale' | 'confirmed_not_shown' | 'rejected', message: string, readonly code: string | null = null, readonly status: number | null = null, readonly body: unknown = null) {
     super(message);
     this.name = 'PlanWriteOutcomeError';
   }
@@ -192,8 +192,104 @@ export function planWriteMessage(kind: Exclude<PlanWriteResult<unknown>['kind'],
 /** The message for an error thrown by saveUpcomingPlanFromCandidate (or anything else a save caller catches). */
 export function planSaveErrorMessage(err: unknown, rejected: string): string | null {
   // An attested rejection keeps the caller's own copy (its pre-existing wording); the others never claim failure.
-  if (err instanceof PlanWriteOutcomeError) return planWriteMessage(err.outcome, 'saved', rejected);
+  if (err instanceof PlanWriteOutcomeError) {
+    if (err.outcome === 'rejected') return planRequestRefusalMessage(err.code, err.body) ?? rejected;
+    return planWriteMessage(err.outcome, 'saved', rejected);
+  }
   if (isNotDispatchedError(err)) return planWriteMessage('not_dispatched', 'saved', rejected);
   if (isSessionFencedError(err)) return null;
   return rejected; // a pre-save step (e.g. the CHECK re-resolve) failed: nothing was sent to POST /api/plans
+}
+
+// ---------------------------------------------------------------- list validator (F5)
+
+/** GET /api/plans: every row a complete PlannedActivity record, ids unique. An empty array is a valid (empty) list. */
+export function isPlanList(v: unknown): v is Json[] {
+  return Array.isArray(v) && v.every(isPlanRecord) && new Set(v.map((p: Json) => p.id)).size === v.length;
+}
+
+/** A read of GET /api/plans: `loaded` (validated, possibly empty) or `failed` (unreachable, non-2xx, unreadable or malformed). */
+export type PlanListRead = { readonly kind: 'loaded'; readonly rows: Json[] } | { readonly kind: 'failed' };
+
+export async function readPlanList(fetchImpl: typeof fetch): Promise<PlanListRead> {
+  try {
+    const res = await fetchImpl('/api/plans');
+    if (!res.ok) return { kind: 'failed' };
+    const rows: unknown = await res.json();
+    return isPlanList(rows) ? { kind: 'loaded', rows } : { kind: 'failed' };
+  } catch {
+    return { kind: 'failed' };
+  }
+}
+
+export const PLAN_LIST_LOAD_FAILED = "Aura couldn't load your plans. What you see may be out of date.";
+
+// ---------------------------------------------------------------- remove intent (F1)
+
+/** DELETE /api/plans/:id: CANCEL (an upcoming plan) or explicit REMOVE (a completed / cancelled plan). Never inferred. */
+export function planRemovalUrl(planId: string, intent: 'cancel' | 'remove'): string {
+  const base = `/api/plans/${encodeURIComponent(planId)}`;
+  return intent === 'remove' ? `${base}?intent=remove` : base;
+}
+
+// ---------------------------------------------------------------- save identity (F3 / F4)
+
+/** POST /api/plans refusals of a request identity (attested, nothing changed). */
+export const PLAN_REQUEST_SUPERSEDED = 'PLAN_REQUEST_SUPERSEDED';
+export const PLAN_REQUEST_REUSED = 'PLAN_REQUEST_REUSED';
+
+const STATUS_WORD: Record<string, string> = { CANCELLED: 'cancelled', LOGGED: 'completed', SKIPPED: 'skipped', MOVED: 'moved' };
+
+/** Copy for an identity refusal, or null for any other code. */
+export function planRequestRefusalMessage(code: string | null | undefined, body?: unknown): string | null {
+  if (code === PLAN_REQUEST_SUPERSEDED) {
+    const status = isObject(body) && typeof body.planStatus === 'string' ? STATUS_WORD[body.planStatus] : undefined;
+    return `You already planned this${status ? ` and it was ${status} since` : ' and it has changed since'}. Nothing new was saved. Tap again to plan it as a new plan.`;
+  }
+  if (code === PLAN_REQUEST_REUSED) return 'This save was already used with different details. Nothing was changed. Tap again to save these details.';
+  return null;
+}
+
+/** A fresh request identity for a save that has no action-scoped identity of its own. */
+export function newPlanRequestId(prefix: string): string {
+  return `${prefix}:${randomId()}`;
+}
+
+function randomId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * The request identity (clientRequestId) of each intentional save ACTION, keyed by the caller's own
+ * action key (a candidate, an opportunity, a suggestion). The SAME identity is sent by every retry of
+ * that action -- after an unconfirmed, not-sent or refused attempt, and by "Save anyway" -- so the
+ * server recognises a replay of a save that did commit. It ends (the next save of that action is a NEW
+ * identity: an explicit re-plan) only once the action is settled: a confirmed success, or a refusal of
+ * the identity itself (superseded / reused).
+ */
+export class PlanSaveIdentities {
+  private readonly keys = new Map<string, string>();
+  constructor(private readonly prefix: string) {}
+  keyFor(action: string): string {
+    let key = this.keys.get(action);
+    if (!key) {
+      key = `${this.prefix}:${randomId()}`;
+      this.keys.set(action, key);
+    }
+    return key;
+  }
+  peek(action: string): string | undefined {
+    return this.keys.get(action);
+  }
+  /** After a save of `action`: `success` / an identity refusal end the identity; anything else keeps it. */
+  settle(action: string, outcome: 'success' | 'identity_refused' | 'unresolved'): void {
+    if (outcome !== 'unresolved') this.keys.delete(action);
+  }
+  /** Settles from what a save threw (saveUpcomingPlanFromCandidate / a caller's own POST). */
+  settleFromError(action: string, err: unknown): void {
+    const code = err instanceof PlanWriteOutcomeError ? err.code : (err as { code?: unknown } | null)?.code;
+    this.settle(action, code === PLAN_REQUEST_SUPERSEDED || code === PLAN_REQUEST_REUSED ? 'identity_refused' : 'unresolved');
+  }
 }

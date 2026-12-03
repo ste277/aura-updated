@@ -8,7 +8,7 @@ import { PageHeader, TextButton, SecondaryButton, StatusBadge } from './ui';
 import { trackEvent } from '../lib/trackEvent';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
-import { acceptSavedPlan, planSaveErrorMessage, PlanWriteOutcomeError, sendPlanWrite } from '../lib/planWriteOutcome';
+import { acceptSavedPlan, planSaveErrorMessage, PlanSaveIdentities, PlanWriteOutcomeError, sendPlanWrite } from '../lib/planWriteOutcome';
 import { RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import type { TimingCandidateLabel, TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
 import { shouldConsumeAskAuraHandoff, isResponseCurrent, type AskAuraHandoffRequest } from '../lib/homeAskAuraHandoff';
@@ -121,6 +121,7 @@ export function AskAuraView({
   // AURA-PLAN-WRITE-01 -- the outcome text for a plan save that is not a confirmed success, per action key.
   const [actionNotice, setActionNotice] = useSessionState<Record<string, string>>({});
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const saveIdentities = useRef(new PlanSaveIdentities('ask-aura'));
   // HOME-INTENT-1 -- this surface had no request-generation/staleness
   // guard at all before (handleSend's own `loading` check already
   // prevents two requests from being in flight at once, but nothing
@@ -266,15 +267,18 @@ export function AskAuraView({
 
     sessionOp.track('ASK_AURA_RESULT_ACTION', { metadata: { action: action.type } });
     setActionState((prev) => ({ ...prev, [key]: 'saving' }));
+    // The save ACTION: this button and exactly what it saves (a new conversation never inherits an identity).
+    const saveAction = `${key}|${JSON.stringify(action.planPayload ?? action.forwardPlanPayload ?? null)}`;
     try {
       if (action.type === 'PLAN_THIS' && action.planPayload) {
         // AURA-PLAN-WRITE-01 -- the same classification and record validation as every other Plan save.
         const outcome = await sendPlanWrite(apiFetch, '/api/plans', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(action.planPayload),
+          // AURA-PLAN-WRITE-01 (F3) -- this action's save identity: a manual retry is recognised as a replay.
+          body: JSON.stringify({ ...action.planPayload, clientRequestId: saveIdentities.current.keyFor(saveAction) }),
         }, acceptSavedPlan);
-        if (outcome.kind === 'rejected') throw new PlanWriteOutcomeError('rejected', outcome.error ?? 'Unable to save plan.', outcome.code, outcome.status);
+        if (outcome.kind === 'rejected') throw new PlanWriteOutcomeError('rejected', outcome.error ?? 'Unable to save plan.', outcome.code, outcome.status, outcome.body);
         if (outcome.kind !== 'success') throw new PlanWriteOutcomeError(outcome.kind, '');
         onPlanLogged?.();
       } else if (action.type === 'CREATE_MOMENT' && action.momentPayload) {
@@ -307,13 +311,16 @@ export function AskAuraView({
         const checkBody: TimingSearchResponse = await checkRes.json();
         const candidate = checkBody.requestedCandidate;
         if (!candidate) throw new Error('Unable to verify this time.');
-        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId, fetchImpl: apiFetch });
+        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId, fetchImpl: apiFetch, clientRequestId: saveIdentities.current.keyFor(saveAction) });
         onPlanLogged?.();
       }
+      saveIdentities.current.settle(saveAction, 'success');
       setActionState((prev) => ({ ...prev, [key]: 'done' }));
+      setActionNotice((prev) => { const next = { ...prev }; delete next[key]; return next; });
     } catch (err) {
-      // AURA-PLAN-WRITE-01 -- a sent-but-unconfirmed save is never shown as failed and its button is not offered
-      // again (a retry could create a duplicate plan); the read-only refresh shows what was saved. Stale: nothing.
+      saveIdentities.current.settleFromError(saveAction, err);
+      // AURA-PLAN-WRITE-01 -- a sent-but-unconfirmed save is never shown as failed; the read-only refresh shows
+      // what was saved. A manual retry carries the SAME identity (a replay, never a second plan). Stale: nothing.
       const isPlanSave = action.type === 'PLAN_THIS' || action.type === 'SCHEDULE_FORWARD_PLAN';
       if (isPlanSave && err instanceof PlanWriteOutcomeError && (err.outcome === 'stale' || err.outcome === 'confirmed_not_shown')) return;
       if (isPlanSave && err instanceof PlanWriteOutcomeError && err.outcome === 'unconfirmed') {
@@ -376,11 +383,11 @@ export function AskAuraView({
                       <button
                         key={key}
                         type="button"
-                        disabled={state === 'saving' || state === 'done' || state === 'unconfirmed'}
+                        disabled={state === 'saving' || state === 'done'}
                         onClick={() => runAction(action, key)}
                         style={actionButtonStyle(state)}
                       >
-                        {state === 'saving' ? 'Saving…' : state === 'done' ? 'Done ✓' : state === 'unconfirmed' ? 'Not confirmed' : action.label}
+                        {state === 'saving' ? 'Saving…' : state === 'done' ? 'Done ✓' : action.label}
                       </button>
                     );
                   })}

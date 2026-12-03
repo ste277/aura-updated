@@ -39,11 +39,10 @@ export async function POST(req: NextRequest, { params }: { params: { planId: str
     const { from, to } = await movePlannedActivity(session.userId, params.planId, { newStartAt });
     return NextResponse.json({ from, plan: to });
   } catch (err) {
-    // AURA-PLAN-WRITE-01 -- NOT attested yet: movePlannedActivity's catch swallows a failed ROLLBACK, so a
-    // MovePlanError can follow an unestablished rollback. Attestation waits for the AUTH-owned transaction
-    // mechanism (TransactionRollbackError, AUTH #407 correction); until then the client reads it as UNCONFIRMED.
+    // AURA-PLAN-WRITE-01 -- a MovePlanError is thrown before COMMIT and reaches here only after a SUCCESSFUL
+    // rollback (lib/planMove.ts, rollbackOrDiscard): attested not-applied. Anything else is an unattested 500.
     if (err instanceof MovePlanError) {
-      return NextResponse.json({ error: err.message, code: err.code }, { status: STATUS_BY_CODE[err.code] });
+      return markNotApplied(NextResponse.json({ error: err.message, code: err.code }, { status: STATUS_BY_CODE[err.code] }));
     }
     return NextResponse.json({ error: 'Could not move plan.' }, { status: 500 });
   }

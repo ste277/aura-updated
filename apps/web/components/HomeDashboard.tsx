@@ -41,7 +41,7 @@ import type { HomeTimelineContextWindow, HomeTimelineItem } from '../lib/homeTim
 import { buildWhyAuraExplanation } from '../lib/whyAuraViewModel';
 import type { GuidanceUiState } from '../lib/bestForYouViewModel';
 import { HomeQuickCapture } from './HomeQuickCapture';
-import { planSaveErrorMessage, planWriteMessage } from '../lib/planWriteOutcome';
+import { planSaveErrorMessage, planWriteMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId, overlayExecutionFacts, agendaWithoutResolvedNext, visibleCompletionError, type CompletionError, type ExecutionOutcome } from '../lib/homeCompletion';
 import { selectVisibleStartingSoonReminder } from '../lib/reminderConsistency';
 import { createSuccessorFocusController, successorOnAgendaDay, type SuccessorFocusController } from '../lib/homeSuccessorFocus';
@@ -724,6 +724,7 @@ export function HomeDashboard({
   const [executionFacts, setExecutionFacts] = useSessionState<ReadonlyMap<string, ExecutionOutcome>>(new Map());
   // One shared execution guard per plan: Done and Skip can never race each other from this client.
   const planExecutor = useRef(createPlanExecutor(apiFetch));
+  const opportunityIdentities = useRef(new PlanSaveIdentities('home-opportunity'));
   // Per-plan in-flight ids and a plan-owned error: A's saving state / error never leak onto B.
   const [completingPlanIds, setCompletingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
   const [skippingPlanIds, setSkippingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
@@ -1484,7 +1485,9 @@ export function HomeDashboard({
       // AURA-ANDROID-REL-04 IR-01 (R2) -- the binding captured at the tap
       // (above) travels in `options`, so the explicit overlap override re-sends
       // for the SAME account.
-      const options = { activityId: item.metadata.activityId, clientRequestId: `home-opportunity:${item.id}`, binding };
+      // AURA-PLAN-WRITE-01 (F3/F4) -- the identity of THIS planning action for this opportunity: kept across
+      // its retries and "Save anyway", ended by a confirmed save, so a later re-plan is a new identity.
+      const options = { activityId: item.metadata.activityId, clientRequestId: opportunityIdentities.current.keyFor(item.id), binding };
       try {
         // AURA-HPG5-V2-I3 (I3-B) -- a Home opportunity is a recommended time
         // computed earlier: opt in to REJECT_ACTIVE_OVERLAP so a slot that
@@ -1498,10 +1501,12 @@ export function HomeDashboard({
         }
         throw saveErr;
       }
+      opportunityIdentities.current.settle(item.id, 'success');
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
+      opportunityIdentities.current.settleFromError(item.id, err);
       // AURA-PLAN-WRITE-01: an unconfirmed save is never "could not" (it may have been saved); stale: nothing.
       const message = planSaveErrorMessage(err, 'Could not plan this. Try again.');
       if (message) setOpportunityError(message);
@@ -1528,10 +1533,12 @@ export function HomeDashboard({
     try {
       await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
+      opportunityIdentities.current.settle(pending.itemId, 'success');
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
+      opportunityIdentities.current.settleFromError(pending.itemId, err);
       // AURA-PLAN-WRITE-01: an unconfirmed save is never "could not" (it may have been saved); stale: nothing.
       const message = planSaveErrorMessage(err, 'Could not plan this. Try again.');
       if (message) setOpportunityError(message);

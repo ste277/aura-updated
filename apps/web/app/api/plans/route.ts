@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../lib/session';
 import { refuseUnboundWrite, refuseAccountMismatch } from '../../../lib/expectedAccount';
 import { DIRECT_PLAN_SCHEDULING_MODE } from '../../../lib/plannedActivitySchedulingMode';
-import { beginTransaction, carryGoalActivityPersonToPlan, createPlannedActivity, listPlannedActivities, getPlannedActivityForOwner, getGuestConversionRedemption, claimGuestConversionToken, fillGuestConversionRedemption, getPlanCreationClaim, claimPlanCreation, fillPlanCreationClaim, linkGoalActivityToPlannedActivity, lockGoalParentLifecycleForPlanning, lockLinkedPeopleForGoalActivities, materializeGoalActivityRhythmOccurrence, getUserById, getSavedPersonForOwner } from '../../../lib/db';
+import { beginTransaction, carryGoalActivityPersonToPlan, createPlannedActivity, listPlannedActivities, getPlannedActivityForOwner, getGuestConversionRedemption, claimGuestConversionToken, fillGuestConversionRedemption, getPlanCreationClaim, claimPlanCreation, fillPlanCreationClaim, linkGoalActivityToPlannedActivity, linkedGoalActivityIdsForPlan, findIdenticalUpcomingPlan, rollbackOrDiscard, lockGoalParentLifecycleForPlanning, lockLinkedPeopleForGoalActivities, materializeGoalActivityRhythmOccurrence, getUserById, getSavedPersonForOwner } from '../../../lib/db';
 import { isMyPeopleServerEnabled } from '../../../lib/myPeopleGate';
 import { parseJsonObject } from '../../../lib/request';
 import { verifyGuestStateToken, hashGuestConversionToken } from '../../../lib/guestState';
@@ -11,7 +11,7 @@ import { getActivityProfileById } from '../../../../../packages/recommendation/s
 import { getDatePartsInTimezone } from '../../../lib/timezone';
 import { findBlockingPlanForRange } from '../../../lib/planMove';
 import { describeFirstBlockingPlanForRange, parseOverlapPolicy, PLAN_OVERLAP_CODE, type PlanOverlapConflict } from '../../../lib/findATimeConstraints';
-import { markNotApplied } from '../../../lib/writeOutcomeContract';
+import { markNotApplied, NOT_APPLIED_STATUSES } from '../../../lib/writeOutcomeContract';
 import { SchedulingEligibilityError, SCHEDULING_ELIGIBILITY_STATUS_BY_CODE, materializeFailureToSchedulingEligibilityError, goalActivityNotAvailableError, goalNotActiveError } from '../../../lib/schedulingEligibilityError';
 
 const MIN_PLAN_DURATION_MINUTES = 15;
@@ -73,23 +73,6 @@ async function awaitGuestConversionFill(tokenHash: string, userId: string) {
   return null;
 }
 
-/** Intentional Day Builder V1 (brief section 20) -- the same bounded poll
- * as awaitGuestConversionFill above, applied to the plan-creation claim
- * table instead of the guest-conversion one. See that function's own doc
- * comment for why a short bounded wait (not a distributed lock) is the
- * right amount of rigor for a single fast synchronous INSERT. */
-async function awaitPlanCreationFill(clientRequestId: string, userId: string) {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const claim = await getPlanCreationClaim(userId, clientRequestId);
-    if (claim?.plannedActivityId) {
-      const plan = await getPlannedActivityForOwner(userId, claim.plannedActivityId);
-      if (plan) return plan;
-    }
-  }
-  return null;
-}
-
 const MAX_CLIENT_REQUEST_ID_LENGTH = 200;
 
 function parseCalendarUrl(value: unknown): string | null {
@@ -128,6 +111,17 @@ class PlanOverlapRejection extends Error {
   }
 }
 
+/** AURA-PLAN-WRITE-01 (F3/F4) -- internal control flow inside the save transaction (rolled back, then answered). */
+class PlanReplay extends Error {
+  constructor(readonly plan: Awaited<ReturnType<typeof createPlannedActivity>>) {
+    super('replay');
+  }
+}
+class PlanRequestRefusal extends Error {
+  constructor(readonly code: 'PLAN_REQUEST_REUSED' | 'PLAN_REQUEST_SUPERSEDED', message: string, readonly planStatus?: string) {
+    super(message);
+  }
+}
 export async function POST(req: NextRequest) {
   // AURA-ANDROID-REL-04 IR-01 (R2) -- plan creation REQUIRES the account the
   // user acted under: unbound (out-of-date client) -> retryable 503 before
@@ -215,23 +209,9 @@ export async function POST(req: NextRequest) {
   if (clientRequestId && clientRequestId.length > MAX_CLIENT_REQUEST_ID_LENGTH) {
     return rejectBeforeWrite(NextResponse.json({ error: `clientRequestId must be ${MAX_CLIENT_REQUEST_ID_LENGTH} characters or fewer.` }, { status: 400 }));
   }
-  if (clientRequestId) {
-    const existing = await getPlanCreationClaim(session.userId, clientRequestId);
-    if (existing?.plannedActivityId) {
-      const existingPlan = await getPlannedActivityForOwner(session.userId, existing.plannedActivityId);
-      if (existingPlan) return NextResponse.json(existingPlan);
-    } else if (existing) {
-      const filled = await awaitPlanCreationFill(clientRequestId, session.userId);
-      if (filled) return NextResponse.json(filled);
-    } else {
-      const claimed = await claimPlanCreation(session.userId, clientRequestId);
-      if (claimed) claimWritten = true;
-      if (!claimed) {
-        const filled = await awaitPlanCreationFill(clientRequestId, session.userId);
-        if (filled) return NextResponse.json(filled);
-      }
-    }
-  }
+  // AURA-PLAN-WRITE-01 (F3/F4) -- the clientRequestId is the identity of ONE save action. It is claimed,
+  // and a replay is recognised, INSIDE the save transaction below (after the per-user schedule lock), so
+  // a refusal rolls the claim back with everything else and a concurrent duplicate waits for the first.
 
   const title = typeof body?.title === 'string' ? body.title.trim() : '';
   const plannedStartAt = parseDate(body?.plannedStartAt);
@@ -351,15 +331,50 @@ export async function POST(req: NextRequest) {
   // SERIALIZES writers: no overlap check is added here, and an explicit manual overlap stays allowed. The lock identity is
   // the authenticated session's user, never anything the request supplies; it is released automatically at COMMIT/ROLLBACK.
   const client = await beginTransaction();
-  let plan: Awaited<ReturnType<typeof createPlannedActivity>>;
+  let plan: Awaited<ReturnType<typeof createPlannedActivity>> | undefined;
+  let committedReplay: Awaited<ReturnType<typeof createPlannedActivity>> | null = null;
+  let discard: Error | undefined;
   try {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`day-constructor-accept:${session.userId}`]);
+    // AURA-PLAN-WRITE-01 (F3/F4) -- a REPLAY of a save is recognised BEFORE the overlap and goal-link
+    // checks (its own plan would otherwise conflict with it). Same request = same title, start, end,
+    // catalog activity and goal link as the plan it produced.
+    const sameRequestAs = async (existing: { id: string; title: string; plannedStartAt: Date | string; plannedEndAt: Date | string; activityId?: string | null }) => {
+      if (existing.title.toLowerCase() !== title.toLowerCase()) return false;
+      if (new Date(existing.plannedStartAt).getTime() !== plannedStartAt.getTime() || new Date(existing.plannedEndAt).getTime() !== plannedEndAt.getTime()) return false;
+      if ((existing.activityId ?? null) !== validatedActivityId) return false;
+      const linked = await linkedGoalActivityIdsForPlan(session.userId, existing.id, client);
+      return goalActivityId ? linked.has(goalActivityId) : linked.size === 0;
+    };
+    let claimToFill = false;
+    if (clientRequestId) {
+      const claim = await getPlanCreationClaim(session.userId, clientRequestId, client);
+      const prior = claim?.plannedActivityId ? await getPlannedActivityForOwner(session.userId, claim.plannedActivityId, client) : null;
+      if (prior) {
+        if (!(await sameRequestAs(prior))) throw new PlanRequestRefusal('PLAN_REQUEST_REUSED', 'This save was already used for a different plan. Nothing was changed.');
+        // Never recreated, and never reported as newly scheduled, once it is no longer upcoming.
+        if (prior.status !== 'UPCOMING') throw new PlanRequestRefusal('PLAN_REQUEST_SUPERSEDED', 'This plan was already saved and has since changed. Nothing was changed.', prior.status);
+        throw new PlanReplay(prior);
+      }
+      // No claim yet (or a legacy unfilled one): this request claims it in THIS transaction.
+      if (!claim) await claimPlanCreation(session.userId, clientRequestId, client);
+      claimToFill = true;
+    }
+    // Keyless (legacy) callers: an identical upcoming plan WITH the same goal link is the same save --
+    // the existing exact-payload soft-dedup, recognised before the overlap / goal-link checks.
+    const identical = await findIdenticalUpcomingPlan(session.userId, title, plannedStartAt, plannedEndAt, client);
+    if (identical && (await sameRequestAs(identical))) {
+      if (claimToFill) await fillPlanCreationClaim(session.userId, clientRequestId!, identical.id, client);
+      await client.query('COMMIT');
+      committedReplay = identical;
+    }
     // AURA-HPG5-V2-I1 -- checked AFTER the per-user lock and BEFORE the
     // insert, on this same transaction client: every locking writer (Plan My
     // Day acceptance, Move, Recomposition, other manual saves) is serialized
     // with this decision, so it cannot race them. The decision is the
     // existing findBlockingPlanForRange (Move/Recomposition's own rule:
     // half-open, isActivePlanBlocker); the description only names it.
+    if (!committedReplay) {
     if (overlapPolicy === 'REJECT_ACTIVE_OVERLAP') {
       const overlapNow = new Date();
       if (await findBlockingPlanForRange(client, session.userId, [], plannedStartAt, plannedEndAt, overlapNow)) {
@@ -459,9 +474,19 @@ export async function POST(req: NextRequest) {
       const carried = await carryGoalActivityPersonToPlan(session.userId, goalActivityId, plan.id, client);
       if (carried) plan = carried; // AURA-MP-4-R1 (F2): respond with the persisted association
     }
+    if (claimToFill) await fillPlanCreationClaim(session.userId, clientRequestId!, plan.id, client);
     await client.query('COMMIT');
+    }
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    // AURA-PLAN-WRITE-01 -- every refusal below is answered only after a SUCCESSFUL rollback (the claim
+    // included), and only then attested not-applied. A failed ROLLBACK is a TransactionRollbackError:
+    // unattested 500, the connection discarded.
+    discard = await rollbackOrDiscard(client, err);
+    if (discard) throw discard;
+    if (err instanceof PlanReplay) return NextResponse.json(err.plan);
+    if (err instanceof PlanRequestRefusal) {
+      return markNotApplied(NextResponse.json({ error: err.message, code: err.code, ...(err.planStatus ? { planStatus: err.planStatus } : {}) }, { status: 409 }));
+    }
     // HPG3-A3a -- one typed branch instead of two message-string
     // comparisons; GOAL_NOT_ACTIVE and GOAL_ACTIVITY_NOT_AVAILABLE keep
     // their exact pre-A3a message/status (400), while CAPACITY_EXCEEDED/
@@ -470,10 +495,12 @@ export async function POST(req: NextRequest) {
     // surface as genuine scheduling conflicts (409), matching Move's own
     // established convention for these same three codes.
     if (err instanceof PlanOverlapRejection) {
-      return NextResponse.json({ error: 'That time overlaps another plan.', code: PLAN_OVERLAP_CODE, ...(err.conflict ? { conflict: err.conflict } : {}) }, { status: 409 });
+      return markNotApplied(NextResponse.json({ error: 'That time overlaps another plan.', code: PLAN_OVERLAP_CODE, ...(err.conflict ? { conflict: err.conflict } : {}) }, { status: 409 }));
     }
     if (err instanceof SchedulingEligibilityError) {
-      return NextResponse.json({ error: err.message, code: err.code }, { status: SCHEDULING_ELIGIBILITY_STATUS_BY_CODE[err.code] });
+      const status = SCHEDULING_ELIGIBILITY_STATUS_BY_CODE[err.code];
+      const res = NextResponse.json({ error: err.message, code: err.code }, { status });
+      return NOT_APPLIED_STATUSES.has(status) ? markNotApplied(res) : res;
     }
     // Schedule write consistency S2 -- an unclassified error always
     // propagates (never silently swallowed into an unintended response);
@@ -481,15 +508,13 @@ export async function POST(req: NextRequest) {
     // UNCHANGED by HPG3-A3a.
     throw err;
   } finally {
-    client.release();
+    client.release(discard);
   }
+  if (committedReplay) plan = committedReplay;
 
   if (guestConversionTokenHash) {
-    await fillGuestConversionRedemption(guestConversionTokenHash, plan.id);
-  }
-  if (clientRequestId) {
-    await fillPlanCreationClaim(session.userId, clientRequestId, plan.id);
+    await fillGuestConversionRedemption(guestConversionTokenHash, plan!.id);
   }
 
-  return NextResponse.json(plan);
+  return NextResponse.json(plan!);
 }

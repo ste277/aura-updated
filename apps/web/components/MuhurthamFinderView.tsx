@@ -2,7 +2,7 @@
 import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SUPPORTED_MUHURTHAM_ACTIVITY_IDS, SupportedMuhurthamActivityId, isSupportedMuhurthamActivity } from '../../../packages/recommendation/src/muhurthamFinder';
 import type { MuhurthamDateCandidate, MuhurthamPersonalDateCandidate, MuhurthamPersonalSearchOutcome, MuhurthamSearchResult, MuhurthamSearchScope, MuhurthamSharedDateCandidate, MuhurthamSharedSearchOutcome, SharedMuhurthamRating } from '../../../packages/recommendation/src/muhurthamFinder';
 import type { TimingCandidate, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
@@ -11,6 +11,7 @@ import { getActivityDefinition } from '../../../packages/recommendation/src/acti
 import { formatMuhurtaReason } from '../../../packages/muhurta/src/muhurtaReasonFormat';
 import { traditionalCoverageExplanation } from '../lib/muhurthamTraditionalCoverageText';
 import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
+import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { ExploreModeToggle } from './ExploreModeToggle';
 import { getDatePartsInTimezone, isValidIanaTimezone, searchTimezones, TimezoneOption } from '../lib/timezone';
 import { CITY_OPTIONS, CityOption, formatCoordinateDirectional, isValidCustomLocation, parseCoordinate } from '../lib/cities';
@@ -242,6 +243,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
 
   const [searching, setSearching] = useSessionState(false);
   const [error, setError] = useSessionState('');
+  const saveIdentities = useRef(new PlanSaveIdentities('muhurtham'));
   const [result, setResult] = useSessionState<MuhurthamSearchResult | null>(null);
   const [personalOutcome, setPersonalOutcome] = useSessionState<MuhurthamPersonalSearchOutcome | null>(null);
   const [sharedOutcome, setSharedOutcome] = useSessionState<MuhurthamSharedSearchOutcome | null>(null);
@@ -436,11 +438,21 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       // own `activityId` state is already a genuine SUPPORTED_MUHURTHAM_ACTIVITY_IDS
       // value (a subset of the same FULL_ACTIVITY_CATALOG namespace), never
       // re-derived here.
-      await saveUpcomingPlanFromCandidate(window, durationMinutes, { sharedWithName, eventLocation, activityId, fetchImpl: apiFetch });
+      // AURA-PLAN-WRITE-01 (F3) -- this window's save identity, kept across its retries until confirmed.
+      const actionKey = `${key}|${durationMinutes}|${activityId ?? ''}|${sharedWithName ?? ''}`;
+      try {
+        await saveUpcomingPlanFromCandidate(window, durationMinutes, { sharedWithName, eventLocation, activityId, fetchImpl: apiFetch, clientRequestId: saveIdentities.current.keyFor(actionKey) });
+      } catch (saveErr) {
+        saveIdentities.current.settleFromError(actionKey, saveErr);
+        throw saveErr;
+      }
+      saveIdentities.current.settle(actionKey, 'success');
       setSavedWindowKeys((prev) => new Set(prev).add(key));
       onPlanLogged?.();
-    } catch {
-      // Best-effort -- the user can retry; no destructive state to roll back.
+    } catch (err) {
+      // AURA-PLAN-WRITE-01 (F2) -- the shared outcome copy: never "failed" for an unconfirmed save; stale: nothing.
+      const message = planSaveErrorMessage(err, 'Unable to save this time. Please try again.');
+      if (message) setError(message);
     } finally {
       setSavingWindowKey(null);
     }

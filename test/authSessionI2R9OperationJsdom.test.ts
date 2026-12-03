@@ -22,7 +22,6 @@
  *
  *   npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R9OperationJsdom.test.ts
  */
-import { attested } from './planRecordFixtures';
 import { React, mount, click, act } from './jsdomReactHarness';
 import { freshDeviceStoreForTests } from './clientSessionTestSupport';
 import { SessionStore, sessionStore, __resetSessionStoreForTests } from '../apps/web/lib/sessionStore';
@@ -362,12 +361,12 @@ async function mounted() {
     handlers.set('POST /api/plans/:id/skip', () => first.handler());
     await click(btnHas(root, 'Skip all missed')!);
     await until(() => first.started());
-    handlers.set('POST /api/plans/:id/skip', () => ({ status: 200, body: { plan: { ...missed('x'), status: 'SKIPPED', skippedAt: new Date().toISOString() } } }));
+    handlers.set('POST /api/plans/:id/skip', () => ({ status: 200, body: { plan: { ...missed('x'), status: 'SKIPPED' } } }));
     await click(btn(root, '👤You')!);
     await settle();
     await switchToB(root);
     const mark = calls.length;
-    await act(async () => first.release({ status: 200, body: { plan: { ...missed('m1'), status: 'SKIPPED', skippedAt: new Date().toISOString() } } }));
+    await act(async () => first.release({ status: 200, body: { plan: { ...missed('m1'), status: 'SKIPPED' } } }));
     await settle(60);
     const later = calls.slice(mark).filter((c) => c.method === 'POST' && /\/skip$/.test(c.url));
     check('M2 [W6] Plan "Skip all missed" from A never continues under B (no later skip is sent)', later.length === 0, later);
@@ -398,7 +397,7 @@ async function mounted() {
     const { h, root } = await freshPage([missed('s1')]);
     await click(btn(root, '✨Plan')!);
     await settle(40);
-    handlers.set('POST /api/plans/:id/skip', () => (variant === 'unconfirmed' ? Promise.reject(new TypeError('Failed to fetch')) : variant === 'confirmed_failure' ? attested(409, {}) /* AURA-PLAN-WRITE-01: a definite failure is only a route-attested rejection; an unattested 500 is UNCONFIRMED (test/planWriteOutcome.test.ts) */ : { status: 200, body: { plan: { ...missed('s1'), status: 'SKIPPED', skippedAt: new Date().toISOString() } } }) as any);
+    handlers.set('POST /api/plans/:id/skip', () => (variant === 'unconfirmed' ? Promise.reject(new TypeError('Failed to fetch')) : variant === 'confirmed_failure' ? { status: 500, body: {} } : { status: 200, body: { plan: { ...missed('s1'), status: 'SKIPPED' } } }) as any);
     const skip = [...root.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith('Skip') && !(b.textContent ?? '').includes('all')) as HTMLButtonElement | undefined;
     if (skip) await click(skip);
     await settle(40);
@@ -417,7 +416,7 @@ async function mounted() {
     await click(btn(root, '✨Plan')!);
     await settle(40);
     let n = 0;
-    handlers.set('POST /api/plans/:id/skip', () => (++n === 1 ? Promise.reject(new TypeError('Failed to fetch')) : { status: 200, body: { plan: { ...missed('n2'), status: 'SKIPPED', skippedAt: new Date().toISOString() } } }) as any);
+    handlers.set('POST /api/plans/:id/skip', () => (++n === 1 ? Promise.reject(new TypeError('Failed to fetch')) : { status: 200, body: { plan: { ...missed('n2'), status: 'SKIPPED' } } }) as any);
     await click(btnHas(root, 'Skip all missed')!);
     await settle(60);
     const tally = planNotice(root);

@@ -4,37 +4,54 @@ import { cancelPlannedActivity, deletePlannedActivity, PlanNotChangedError } fro
 import { markNotApplied } from '../../../../lib/writeOutcomeContract';
 
 /**
- * "Remove this plan" from the UI's point of view -- the actual DB effect
- * depends on the plan's current status: an UPCOMING plan is cancelled
- * (cancelPlannedActivity, unchanged, soft state transition), while a
- * LOGGED/CANCELLED plan is permanently removed (deletePlannedActivity) so
- * "Recently Completed" doesn't only ever grow. Tries cancel first (the
- * common case) and falls back to delete rather than looking the plan up
- * twice.
+ * DELETE /api/plans/:id -- two explicit intents (AURA-PLAN-WRITE-01, F1):
  *
- * AURA-PLAN-WRITE-01 -- the fallback runs ONLY when cancel matched no row
- * (PlanNotChangedError: nothing was written). Any other cancel error may
- * follow a committed cancel (e.g. the answer was lost), so it never falls
- * through to a hard delete of the now-CANCELLED plan: it is a 500, never
- * attested. The 400 is attested only when BOTH conditional statements matched
- * no row (lib/writeOutcomeContract.ts).
+ *   (default)        CANCEL: UPCOMING -> CANCELLED (soft state transition, every linked record kept).
+ *                    Idempotent: an already-CANCELLED plan answers 200 with the unchanged row.
+ *   ?intent=remove   REMOVE: permanently deletes a LOGGED or CANCELLED plan (clearing "Recently
+ *                    Completed"). Never an UPCOMING plan.
+ *
+ * There is NO fallback from one to the other: a cancel never turns into a hard delete, whatever
+ * happened (a repeat, a concurrent cancel, a lost database answer). Refusals that changed nothing
+ * (PlanNotChangedError) are attested not-applied (lib/writeOutcomeContract.ts): 404 not found,
+ * 409 wrong state (code INVALID_STATE / REMOVE_INTENT_REQUIRED). Any other error may follow a
+ * committed change: an unattested 500.
  */
+const PLAN_REMOVE_INTENT = 'remove'; // lib/planWriteOutcome.ts planRemoveUrl sends it
+
+function intentOf(req: NextRequest): 'cancel' | 'remove' | null {
+  let raw: string | null = null;
+  try {
+    raw = (req.nextUrl ?? new URL(req.url)).searchParams.get('intent');
+  } catch {
+    raw = null;
+  }
+  if (raw === null || raw === 'cancel') return 'cancel';
+  return raw === PLAN_REMOVE_INTENT ? 'remove' : null;
+}
+
+function refusal(err: PlanNotChangedError) {
+  const status = err.code === 'NOT_FOUND' ? 404 : 409;
+  return markNotApplied(NextResponse.json({ error: err.message, code: err.code }, { status }));
+}
+
 export async function DELETE(req: NextRequest, { params }: { params: { planId: string } }) {
   const session = await getSessionFromRequest(req);
   if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
   if (!session) return markNotApplied(NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }));
 
+  const intent = intentOf(req);
+  if (!intent) return markNotApplied(NextResponse.json({ error: 'intent must be cancel or remove.', code: 'INVALID_INTENT' }, { status: 400 }));
+
   try {
-    const plan = await cancelPlannedActivity(session.userId, params.planId);
-    return NextResponse.json(plan);
-  } catch (cancelErr) {
-    if (!(cancelErr instanceof PlanNotChangedError)) return NextResponse.json({ error: 'Could not remove plan.' }, { status: 500 });
-    try {
-      await deletePlannedActivity(session.userId, params.planId);
-      return new NextResponse(null, { status: 204 });
-    } catch (err) {
-      if (err instanceof PlanNotChangedError) return markNotApplied(NextResponse.json({ error: err.message }, { status: 400 }));
-      return NextResponse.json({ error: 'Could not remove plan.' }, { status: 500 });
+    if (intent === 'cancel') {
+      const plan = await cancelPlannedActivity(session.userId, params.planId);
+      return NextResponse.json(plan);
     }
+    await deletePlannedActivity(session.userId, params.planId);
+    return new NextResponse(null, { status: 204 });
+  } catch (err) {
+    if (err instanceof PlanNotChangedError) return refusal(err);
+    return NextResponse.json({ error: 'Could not remove plan.' }, { status: 500 });
   }
 }

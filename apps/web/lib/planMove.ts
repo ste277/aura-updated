@@ -19,7 +19,7 @@
  */
 import { randomUUID } from 'crypto';
 import type { PoolClient } from 'pg';
-import { beginTransaction, checkDailyOccurrenceEligibility, type PlannedActivity } from './db';
+import { beginTransaction, checkDailyOccurrenceEligibility, rollbackOrDiscard, type PlannedActivity } from './db';
 import { isActivePlanBlocker } from './dayConstructorOrchestrator';
 import { parseSchedulingMode } from './plannedActivitySchedulingMode';
 import { buildGoogleCalendarUrl } from '../../../packages/recommendation/src/dailyAssistant';
@@ -89,6 +89,7 @@ function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
 
 export async function movePlannedActivity(userId: string, planId: string, input: MovePlanInput): Promise<MovePlanResult> {
   const client = await beginTransaction();
+  let discard: Error | undefined;
   try {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`day-constructor-accept:${userId}`]);
 
@@ -128,10 +129,12 @@ export async function movePlannedActivity(userId: string, planId: string, input:
     await client.query('COMMIT');
     return result;
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw err;
+    // AURA-PLAN-WRITE-01 -- a MovePlanError reaches the route (and is attested) only after a SUCCESSFUL
+    // rollback; a failed ROLLBACK replaces it with TransactionRollbackError (500, never attested).
+    discard = await rollbackOrDiscard(client, err);
+    throw discard ?? err;
   } finally {
-    client.release();
+    client.release(discard);
   }
 }
 

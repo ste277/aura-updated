@@ -29,7 +29,6 @@ import type { Dispatch, SetStateAction } from 'react';
 import { sessionStore, type SessionStore } from './sessionStore';
 import { isNotDispatchedError, sharedTransport, type ApiOutcome, type Transport } from './apiTransport';
 import { trackEvent } from './trackEvent';
-import { isAttestedRejection } from './writeOutcomeContract';
 
 export interface SessionOperation {
   /** The generation this operation originated in (never changes). */
@@ -180,16 +179,7 @@ export async function classifyFetchWrite(fetchImpl: typeof fetch, input: Request
     if (isNotDispatchedError(err)) return { kind: 'not_dispatched' };
     return { kind: 'unconfirmed' };
   }
-  return definitiveOutcome(response);
-}
-
-/**
- * AURA-PLAN-WRITE-01 -- a non-2xx is a confirmed failure ONLY when the route attested it (lib/writeOutcomeContract.ts);
- * any other non-2xx (500, a gateway 502/503/504, an unattested 4xx) is UNCONFIRMED. Status alone proves nothing.
- */
-function definitiveOutcome(response: Response): WriteOutcome {
-  if (response.ok) return { kind: 'confirmed_success', response };
-  return isAttestedRejection(response) ? { kind: 'confirmed_failure', response } : { kind: 'unconfirmed' };
+  return response.ok ? { kind: 'confirmed_success', response } : { kind: 'confirmed_failure', response };
 }
 
 /** AURA-AUTH-SESSION-01-I2: the shared write-outcome wording (Plan, Moments, Groups). */
@@ -226,5 +216,5 @@ export function writeOutcomeMessage(kind: WriteOutcome['kind'], action: string, 
 export function classifyWrite(outcome: ApiOutcome): WriteOutcome {
   if (outcome.kind === 'not_dispatched') return { kind: 'not_dispatched' };
   if (outcome.kind === 'unconfirmed') return { kind: 'unconfirmed' };
-  return definitiveOutcome(outcome.response);
+  return outcome.response.ok ? { kind: 'confirmed_success', response: outcome.response } : { kind: 'confirmed_failure', response: outcome.response };
 }

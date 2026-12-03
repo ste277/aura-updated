@@ -10,7 +10,7 @@ import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/pers
 import type { TimingCandidate } from '../../../packages/recommendation/src/timingSearch';
 import type { EverydaySharedCandidate } from '../../../packages/recommendation/src/everydayTimingFit';
 import { RESULT_LABEL_TEXT, EVERYDAY_SHARED_RATING_TEXT, saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
-import { planSaveErrorMessage } from '../lib/planWriteOutcome';
+import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { RELATIONSHIP_ICON, SavedPersonRow } from './PeopleView';
@@ -137,6 +137,7 @@ export function MyDayStoryCard({
   // Synchronous double-submit guard (state updates are async; a second click
   // in the same tick must never send a second POST).
   const savingRef = useRef(false);
+  const saveIdentities = useRef(new PlanSaveIdentities('my-day'));
   const [tomorrowBroadChoice, setTomorrowBroadChoice] = useState<DailyIntentionBroadChoice | null>(null);
   const [tomorrowGroupId, setTomorrowGroupId] = useState<DailyIntentionGroupId | null>(null);
 
@@ -295,7 +296,15 @@ export function MyDayStoryCard({
       // AURA-ANDROID-REL-04 IR-01 (R2/R3) -- bound at the first tap; an
       // explicit "Save anyway" re-sends for that ORIGINAL account.
       const binding = originalBinding ?? captureAccountBinding();
-      await saveUpcomingPlanFromCandidate(target, selectedDurationMinutes, { overlapPolicy, binding });
+      // AURA-PLAN-WRITE-01 (F3) -- this candidate's save identity, kept across its retries and "Save anyway".
+      const actionKey = `${target.start}|${target.end}|${selectedDurationMinutes}`;
+      try {
+        await saveUpcomingPlanFromCandidate(target, selectedDurationMinutes, { overlapPolicy, binding, clientRequestId: saveIdentities.current.keyFor(actionKey) });
+      } catch (saveErr) {
+        saveIdentities.current.settleFromError(actionKey, saveErr);
+        throw saveErr;
+      }
+      saveIdentities.current.settle(actionKey, 'success');
       // Product Journey / E2E Hardening V1 (brief section 26) -- the
       // My Day intention flow's own doc comment already claimed this
       // reuses PLAN_RESULT_SELECTED "via the existing reused APIs", but

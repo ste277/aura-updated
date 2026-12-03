@@ -9,7 +9,7 @@ import type { EverydaySharedCandidate } from '../../../packages/recommendation/s
 import type { DailyStoryPhase } from '../lib/dailyStory';
 import type { DailyIntentionGroupId } from '../lib/dailyIntentions';
 import { RESULT_LABEL_TEXT, EVERYDAY_SHARED_RATING_TEXT, saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
-import { planSaveErrorMessage } from '../lib/planWriteOutcome';
+import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { trackEvent } from '../lib/trackEvent';
@@ -105,6 +105,7 @@ export function DayBuilderCard({
   const dbOverlapHeadingRef = useRef<HTMLDivElement | null>(null);
   // Synchronous in-flight guard (state flags only apply after a re-render).
   const addingRef = useRef(false);
+  const addIdentities = useRef(new PlanSaveIdentities('daybuilder'));
 
   /** Personalized Daily Story V2 (brief section 10) -- the ONE place this
    * component talks to GET /api/my-day/suggestions, reused by both the
@@ -203,6 +204,7 @@ export function DayBuilderCard({
     sessionOp.track('DAY_BUILDER_SLOT_SELECTED', { metadata: { activityId: suggestion.activityId, candidateRank: index, dayPhase, hasPerson: suggestion.candidate.kind === 'SHARED' } });
   };
 
+  const addActionKey = (suggestion: IntentionalDaySuggestion) => `${suggestion.id}:${localDate}`;
   const performAdd = async (suggestion: IntentionalDaySuggestion, candidate: TimingCandidate, durationMinutes: number, rawOptions: { clientRequestId: string; activityId: string; binding?: AccountBinding }, overlapPolicy: 'ALLOW' | 'REJECT_ACTIVE_OVERLAP') => {
     if (addingRef.current) return;
     addingRef.current = true;
@@ -214,6 +216,7 @@ export function DayBuilderCard({
       const plan = await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { ...options, overlapPolicy, fetchImpl: apiFetch });
       sessionOp.track('DAY_BUILDER_SUGGESTION_ADDED', { metadata: { intentionCategory: suggestion.groupId, activityId: suggestion.activityId, dayPhase } });
       setDbOverlap(null);
+      addIdentities.current.settle(addActionKey(suggestion), 'success');
       setState(suggestion.id, { addStatus: 'DONE', addedPlannedActivityId: plan.id });
       onCreated();
       await refreshAfterCreate();
@@ -223,6 +226,7 @@ export function DayBuilderCard({
         setDbOverlap({ suggestionId: suggestion.id, candidate, durationMinutes, options, conflict: err.conflict, proposed: { title: err.proposed.title, plannedStartAt: err.proposed.plannedStartAt, plannedEndAt: err.proposed.plannedEndAt } });
         setState(suggestion.id, { addStatus: 'IDLE', error: undefined });
       } else {
+        addIdentities.current.settleFromError(addActionKey(suggestion), err);
         // AURA-PLAN-WRITE-01: unconfirmed/not-sent copy (clientRequestId dedups a manual retry); stale: nothing.
         const message = planSaveErrorMessage(err, 'Could not add this to your day. Try again.');
         if (message) setState(suggestion.id, { addStatus: 'ERROR', error: message });
@@ -236,7 +240,10 @@ export function DayBuilderCard({
     setDbOverlap(null);
     // Brief section 20 -- a stable id per (suggestion, local date), so a
     // double-tap or a benign re-render can never create a second Plan.
-    const clientRequestId = `daybuilder:${suggestion.id}:${localDate}`;
+    // AURA-PLAN-WRITE-01 (F3/F4) -- the identity of THIS Add action: kept across its retries and "Save
+    // anyway", ended by a confirmed save (a later re-plan after a Cancel is a NEW identity, never a replay
+    // of the cancelled plan).
+    const clientRequestId = addIdentities.current.keyFor(addActionKey(suggestion));
     // Planned Activity Canonical Identity Propagation V1 -- suggestion.activityId
     // is already a genuine, validated FULL_ACTIVITY_CATALOG id (every
     // IntentionalDaySuggestion that reaches the UI has one, see
