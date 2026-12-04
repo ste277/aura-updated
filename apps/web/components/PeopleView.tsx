@@ -5,6 +5,7 @@ import { isViewEndedError } from '../lib/apiTransport';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CITY_OPTIONS } from '../lib/cities';
+import { trackPersonWrite, unresolvedPersonWrite } from '../lib/personWriteRegistry';
 import type { CityOption } from '../lib/cities';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
@@ -128,6 +129,9 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // 40725: collection loads are scoped to this view (and to being the latest load) at the dispatch point.
   const viewFetch = useViewFetch();
   const [mode, setMode] = useSessionState<ViewMode>({ kind: 'LIST' });
+  // AURA-MP-SAVE-01: a person Add/Edit save is in flight -- the editor cannot be dismissed until it settles, or a
+  // reopened editor would load the pre-save row and a second save could silently overwrite the first.
+  const [personSaving, setPersonSaving] = useSessionState(false);
   const [people, setPeople] = useSessionState<SavedPersonRow[] | null>(null);
   const [error, setError] = useSessionState('');
   const [myPeopleEffective, setMyPeopleEffective] = useSessionState(false);
@@ -369,6 +373,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   // Back: a group screen returns to the Groups list; a person opened from a
   // group returns to that group; everything else returns to the list.
   const goBack = () => {
+    if (personSaving) return;
     if (mode.kind === 'LIST') return onBack();
     if (mode.kind === 'GROUP_DETAIL' || mode.kind === 'GROUP_ADD') return toGroupsList();
     if (mode.kind === 'GROUP_EDIT') return setMode({ kind: 'GROUP_DETAIL', groupId: mode.group.id });
@@ -393,7 +398,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <button type="button" onClick={goBack} aria-label="Back" style={backButtonStyle}>
+        <button type="button" onClick={goBack} aria-label="Back" disabled={personSaving} aria-disabled={personSaving} style={personSaving ? { ...backButtonStyle, opacity: 0.5, cursor: 'default' } : backButtonStyle}>
           <span style={{ fontSize: 16, lineHeight: 1 }}>←</span>
           {backLabel}
         </button>
@@ -519,6 +524,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       {mode.kind === 'ADD' && (
         <PersonForm
           mode="ADD"
+          onSavingChange={setPersonSaving}
           myPeopleEffective={myPeopleEffective}
           serverEnabled={serverEnabled}
           onSaved={() => {
@@ -548,6 +554,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       {mode.kind === 'EDIT' && (
         <PersonForm
           mode="EDIT"
+          onSavingChange={setPersonSaving}
           myPeopleEffective={myPeopleEffective}
           personId={mode.personId}
           onSaved={() => {
@@ -1011,7 +1018,7 @@ function timezoneOptions(extra: Array<string | null | undefined>): string[] {
 }
 
 /** Also reused by Plan's "+ Add someone" quick-add (AURA-MP-3), which needs the new person's id. */
-export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffective: listEffective = false, serverEnabled: listServerEnabled = false }: { mode: 'ADD' | 'EDIT'; personId?: string; onSaved: (createdId?: string) => void; onCancel: () => void; myPeopleEffective?: boolean; serverEnabled?: boolean }) {
+export function PersonForm({ mode, personId, onSaved, onCancel, onSavingChange, myPeopleEffective: listEffective = false, serverEnabled: listServerEnabled = false }: { mode: 'ADD' | 'EDIT'; personId?: string; onSaved: (createdId?: string) => void; onCancel: () => void; onSavingChange?: (saving: boolean) => void; myPeopleEffective?: boolean; serverEnabled?: boolean }) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
   const apiFetch = useSessionFetch();
   // 40725: the edit form's preload reads are scoped to this view at the dispatch point.
@@ -1035,8 +1042,15 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
   const [birthPlace, setBirthPlace] = useSessionState<BirthplacePlace | null>(null);
   const [original, setOriginal] = useSessionState<OriginalPerson | null>(null);
   const [saving, setSaving] = useSessionState(false);
+  // AURA-MP-SAVE-01: a synchronous guard -- two submits in the same turn (before `saving` re-renders the disabled
+  // button) must not send two writes.
+  const savingRef = useRef(false);
+  // The view's Back follows this form's saving state; a form that goes away never leaves Back disabled.
+  useEffect(() => { onSavingChange?.(saving); }, [saving]);
+  useEffect(() => () => onSavingChange?.(false), []);
   const [error, setError] = useSessionState('');
   const [loaded, setLoaded] = useSessionState(mode === 'ADD');
+  const [finishingEarlierSave, setFinishingEarlierSave] = useSessionState(false);
   // AURA-MP-1: an EDIT of a person saved without birth details must not
   // demand them -- name/relationship can be changed on their own, and the
   // chart is then left untouched (PATCH is partial).
@@ -1059,7 +1073,11 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
 
   useEffect(() => {
     if (mode !== 'EDIT' || !personId) return;
-    viewFetch.fetch(`/api/people/${personId}`)
+    // AURA-MP-SAVE-01: never build the editor from a row an earlier, still-unresolved edit is about to change.
+    const unresolved = unresolvedPersonWrite(personId);
+    if (unresolved) setFinishingEarlierSave(true);
+    (unresolved ?? Promise.resolve())
+      .then(() => viewFetch.fetch(`/api/people/${personId}`))
       .then(async (res) => {
         if (!res.ok) throw new Error('Unable to load this person.');
         setDetailEffective(effectiveFromResponse(res));
@@ -1116,7 +1134,10 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
   };
 
   const save = async (method: 'POST' | 'PATCH', url: string, body: Record<string, unknown>) => {
-    const res = await apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const request = apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    // AURA-MP-SAVE-01: an edit stays registered until it settles, even if this view goes away meanwhile.
+    if (method === 'PATCH' && personId) trackPersonWrite(personId, request);
+    const res = await request;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Unable to save this person.');
     return data as { id?: string };
@@ -1126,6 +1147,8 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError('');
     const values: PersonFormValues = { name, relationshipType, birthDate, birthTime, birthTimezone, birthCity, birthPlace, ...(myPeopleEnabled ? { relationshipLabel, notes } : {}) };
@@ -1155,11 +1178,12 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save this person.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
-  if (!loaded) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>Loading…</div></SurfaceCard>;
+  if (!loaded) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>{finishingEarlierSave ? 'Finishing your last change to this person…' : 'Loading…'}</div></SurfaceCard>;
 
   const relationshipOptions = RELATIONSHIP_OPTIONS.filter((o) => !o.myPeopleOnly || myPeopleEnabled || o.value === relationshipType);
 
@@ -1241,7 +1265,8 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
         <PrimaryButton type="submit" disabled={saving} style={{ width: '100%', marginTop: 4 }}>
           {saving ? 'Saving…' : 'Save person'}
         </PrimaryButton>
-        <SecondaryButton onClick={onCancel} style={{ width: '100%' }}>
+        {/* AURA-MP-SAVE-01: no dismissal while the save is in flight (see PeopleView.personSaving). */}
+        <SecondaryButton onClick={onCancel} disabled={saving} style={{ width: '100%' }}>
           Cancel
         </SecondaryButton>
         {error && <div style={errorBoxStyle}>{error}</div>}

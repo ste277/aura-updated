@@ -2334,6 +2334,11 @@ jobs:
       # submits a timezone + location combination the API rejects (bare UTC).
       - name: Run AURA-MP-1 R4 form contract and chart preservation DB test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleR4Db.test.ts
+      # AURA-MP-SAVE-01 -- the person editor cannot be dismissed (Cancel / Back) or submitted twice while a save is
+      # in flight; confirmed and unconfirmed failures restore the controls; sign-out / account switch stay fenced.
+      # In-flight saves are held with a promise gate (no timers). Negative control: the pre-fix component loses an edit.
+      - name: Run AURA-MP-SAVE-01 person editor in-flight save DB test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleSaveInFlightDb.test.ts
       # AURA-MP-2 (62016) -- My People journeys on the real screen + real API +
       # real database: Add / View / Edit / Delete, special days (optional year,
       # 29 February, reminders), explicit birthday copy, Coming up, owner
