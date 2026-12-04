@@ -16,30 +16,9 @@
  * Framework-free so it is directly testable.
  */
 
-export type SessionBootstrap<T = unknown> =
-  | { readonly kind: 'signed_in'; readonly data: T }
-  | { readonly kind: 'signed_out' }
-  | { readonly kind: 'unknown' };
-
-type FetchLike = (input: string, init?: { method?: string; cache?: 'no-store' }) => Promise<{ status: number; ok: boolean; json(): Promise<unknown> }>;
-
-export async function fetchSessionBootstrap<T extends { user?: unknown }>(fetchImpl: FetchLike): Promise<SessionBootstrap<T>> {
-  let res: Awaited<ReturnType<FetchLike>>;
-  try {
-    res = await fetchImpl('/api/auth/session', { cache: 'no-store' });
-  } catch {
-    return { kind: 'unknown' };
-  }
-  if (!res.ok) return { kind: 'unknown' };
-  let data: T;
-  try {
-    data = (await res.json()) as T;
-  } catch {
-    return { kind: 'unknown' };
-  }
-  if (!data || typeof data !== 'object') return { kind: 'unknown' };
-  return data.user ? { kind: 'signed_in', data } : { kind: 'signed_out' };
-}
+// AURA-AUTH-DEV-01: the session check lives in the import-free lib/sessionBootstrap.ts (it breaks the
+// apiTransport <-> sessionClient import cycle); re-exported here unchanged for existing callers.
+export { fetchSessionBootstrap, type SessionBootstrap } from './sessionBootstrap';
 
 export const SIGN_OUT_FAILED_MESSAGE = "Couldn't sign out. Try again.";
 
