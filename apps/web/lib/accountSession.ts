@@ -1,35 +1,34 @@
 /**
- * AURA-ANDROID-REL-04 IR-01 / IR-03 -- the one client-side account boundary,
- * shared by every surface (web, Android and iOS shells load this bundle).
+ * AURA-ANDROID-REL-04 IR-01 / IR-03 -- the client-side ACCOUNT boundary, shared by every surface (web, Android and
+ * iOS shells load this bundle).
  *
- * Invariants (R2):
- *  I1  The VERIFIED account is only ever set from a session answer that was
- *      the newest session request started AND arrived with no intervening
- *      account change, transition or cross-tab event (`gen` unchanged).
- *  I2  `epoch` changes whenever the verified account changes to a different
- *      known value or is invalidated; Home is keyed on it, so account-scoped
- *      UI state never survives an account change.
- *  I3  Account-bound work (activity and plan writes, replay) runs only with a
- *      verified account, outside any auth transition (this tab or another),
- *      and is aborted when the account changes or a transition starts. It is
- *      bound to the account that was current when the USER ACTED
- *      (captureAccountBinding) and refused if that is no longer current.
- *  I4  The server is the guarantee: every bound request states its account
- *      (X-Aura-Expected-Account) and is refused if the session differs
- *      (lib/expectedAccount.ts, middleware.ts). Nothing here authorizes.
- *  I5  Sign-in and sign-out run under ONE auth lock across tabs (Web Locks;
- *      fallback below), so an old logout response can't clear a newer
- *      sign-in in a coordinated flow.
- *  I6  When verification is unavailable the account stays UNVERIFIED
- *      (undefined): bound writes are refused, pending work is kept, and the
- *      UI offers a retry.
+ * AUTH + Android convergence (39309): this module is a FACADE over THE client session authority,
+ * lib/sessionStore.ts (AUTH I2). It holds no account and no epoch of its own:
+ *   - the verified account is `sessionStore.account` (of the active generation);
+ *   - Android's account EPOCH is the store's GENERATION -- a new generation starts on sign-out, sign-in, a switch to
+ *     another account, a same-account re-login (session reference), and cross-tab news (`invalidate`);
+ *   - this tab's sign-in / sign-out transition is the store's `signing_out` phase;
+ *   - every session check applies to the store through its verification tickets.
+ * What stays here is Android's part of the boundary: the account BINDING captured when the user acts
+ * (captureAccountBinding / isBindingCurrent), account-bound operations (runActivityOperation: Web Locks check,
+ * tracking for sign-out, abort on account change or transition), and cross-tab coordination (the auth Web Lock,
+ * versioned transition markers and account announcements). Requests go through AUTH's transport
+ * (lib/apiTransport.ts), which states the account (X-Aura-Expected-Account) and consults the cross-tab lock before
+ * its final synchronous dispatch step; this module configures those hooks once.
  *
- * Without Web Locks (old iOS WebViews), cross-tab exclusion falls back to a
- * versioned, heart-beaten storage marker: a tab never starts sign-in or
- * sign-out while another tab's fresh marker exists. Two tabs starting in the
- * same instant can still both proceed; the server account checks keep that
- * from writing into the wrong account.
+ * Invariants (R2, unchanged in meaning):
+ *  I1  The verified account is only ever set from a session answer whose verification ticket is still current.
+ *  I2  The generation changes whenever the session's identity changes or is invalidated; Home is keyed on it.
+ *  I3  Account-bound work runs only with a verified account, outside any auth transition (this tab or another), and
+ *      is aborted when the account changes or a transition starts; it is bound to the account current when the
+ *      USER ACTED and refused if that is no longer current.
+ *  I4  The server is the guarantee (middleware.ts, lib/session.ts, lib/expectedAccount.ts). Nothing here authorizes.
+ *  I5  Sign-in and sign-out run under ONE auth lock across tabs (Web Locks; marker fallback).
+ *  I6  When verification is unavailable the account stays UNVERIFIED: bound writes are refused, work is kept.
  */
+import { sessionStore, __resetSessionStoreForTests } from './sessionStore';
+import { configureSharedTransport } from './apiTransport';
+import { isAttestedRejection } from './writeOutcomeContract';
 
 export const EXPECTED_ACCOUNT_HEADER = 'X-Aura-Expected-Account';
 export const TRANSITION_STORAGE_KEY = 'aura_auth_transition_v2';
@@ -42,20 +41,12 @@ export const AUTH_LOCK_NAME = 'aura-auth-transition';
 
 type VerifiedAccount = string | null | undefined;
 
-interface State {
-  epoch: number;
-  gen: number;
-  account: VerifiedAccount;
-  transition: { id: string; startedAt: number } | null;
-}
-
-const state: State = { epoch: 0, gen: 0, account: undefined, transition: null };
-const listeners = new Set<() => void>();
 const inFlight = new Set<Promise<unknown>>();
 const controllers = new Set<AbortController>();
 let tabId = Math.random().toString(36).slice(2);
 let storageListenerInstalled = false;
-let sessionReqSeq = 0;
+let ownTransition: { id: string; kind: 'signing-out' | 'signing-in' } | null = null;
+let foreignWake: ReturnType<typeof setTimeout> | null = null;
 
 export class AccountUnavailableError extends Error {
   constructor(public readonly reason: 'unverified' | 'signed-out' | 'transition' | 'stale') {
@@ -69,12 +60,6 @@ export class AccountUnavailableError extends Error {
             : 'You are not signed in.'
     );
     this.name = 'AccountUnavailableError';
-  }
-}
-
-function notify() {
-  for (const l of [...listeners]) {
-    try { l(); } catch { /* a listener must not break the others */ }
   }
 }
 
@@ -98,8 +83,6 @@ function writeKey(key: string, value: object | null): boolean {
     s.removeItem(key);
     return s.getItem(key) === null;
   } catch {
-    // Storage failing: this tab still enforces its own state; with Web Locks
-    // other tabs still see the held auth lock; the server checks cover the rest.
     return false;
   }
 }
@@ -118,21 +101,25 @@ function abortAll() {
   for (const c of [...controllers]) c.abort();
 }
 
-function bumpEpoch(nextAccount: VerifiedAccount) {
-  state.epoch += 1;
-  state.gen += 1;
-  state.account = nextAccount;
-  abortAll();
-  notify();
-}
-
-/** Forget the verified account (it must be re-verified); used on cross-tab news and server account mismatches. */
+/** Forget the verified session (it must be re-verified): ends the current generation. Cross-tab news only. */
 export function invalidateAccount() {
-  bumpEpoch(undefined);
+  abortAll(); // includes in-flight session reads: none of them can be applied any more
+  sessionStore.invalidate();
 }
 
 type TransitionMarker = { kind: 'signing-out' | 'signing-in' | 'ended'; tx: string; tab: string; at: number; outcome?: string };
 type Announce = { account: string | null; tab: string; at: number };
+
+function foreignMarkerActive(now = Date.now()): boolean {
+  const m = readKey<TransitionMarker>(TRANSITION_STORAGE_KEY);
+  return Boolean(m && (m.kind === 'signing-out' || m.kind === 'signing-in') && m.tab !== tabId && typeof m.at === 'number' && now - m.at < TRANSITION_MARKER_TTL_MS);
+}
+
+/** A held request waits for the other tab's transition; if that tab dies, its marker expires and the wait ends. */
+function armForeignWake() {
+  if (foreignWake) clearTimeout(foreignWake);
+  foreignWake = setTimeout(() => { foreignWake = null; sessionStore.poke(); }, TRANSITION_MARKER_TTL_MS + 50);
+}
 
 function onStorage(e: { key: string | null; newValue: string | null }) {
   if (e.key === TRANSITION_STORAGE_KEY) {
@@ -140,28 +127,27 @@ function onStorage(e: { key: string | null; newValue: string | null }) {
     try { m = e.newValue ? JSON.parse(e.newValue) : null; } catch { m = null; }
     if (m && m.tab === tabId) return;
     if (m && (m.kind === 'signing-out' || m.kind === 'signing-in')) {
-      // Another tab owns the auth transition: suspend bound work here.
-      state.gen += 1;
+      // Another tab owns the auth transition: this tab's account-bound operations are aborted and the transport holds
+      // dispatch and delivery (store external hold) until it ends.
       abortAll();
-      notify();
+      armForeignWake();
+      sessionStore.poke();
       return;
     }
     if (m && m.kind === 'ended' && (m.outcome === 'resumed' || m.outcome === 'resumed-verified')) {
-      // The other tab's transition changed nothing.
-      state.gen += 1;
-      notify();
+      sessionStore.poke(); // the other tab's transition changed nothing: held work continues in the same session
       return;
     }
-    // Ended with any other outcome, or removed: re-verify before bound work.
-    bumpEpoch(undefined);
+    // Ended with any other outcome, or removed: the session may have changed -- end it and re-verify.
+    invalidateAccount();
     return;
   }
   if (e.key === ANNOUNCE_STORAGE_KEY) {
     let a: Announce | null = null;
     try { a = e.newValue ? JSON.parse(e.newValue) : null; } catch { a = null; }
     if (!a || a.tab === tabId) return;
-    if (a.account === state.account) return;
-    bumpEpoch(undefined);
+    if (a.account === getVerifiedAccount()) return;
+    invalidateAccount();
   }
 }
 
@@ -173,30 +159,38 @@ function ensureStorageListener() {
 
 export function subscribeAccount(listener: () => void): () => void {
   ensureStorageListener();
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return sessionStore.subscribe(listener);
 }
 
-export function getAccountEpoch(): number { return state.epoch; }
+/** Android's account epoch: the session store's generation. */
+export function getAccountEpoch(): number { return sessionStore.generation; }
 /** This browsing context's id (claims on queued work are held per context). */
 export function getTabId(): string { return tabId; }
-export function getVerifiedAccount(): VerifiedAccount { return state.account; }
-
-function foreignMarkerActive(now = Date.now()): boolean {
-  const m = readKey<TransitionMarker>(TRANSITION_STORAGE_KEY);
-  return Boolean(m && (m.kind === 'signing-out' || m.kind === 'signing-in') && m.tab !== tabId && typeof m.at === 'number' && now - m.at < TRANSITION_MARKER_TTL_MS);
-}
-
-/** True while this tab, or (fresh marker) another tab, is signing in or out. Synchronous best view. */
-export function isTransitionActive(now = Date.now()): boolean {
-  return Boolean(state.transition) || foreignMarkerActive(now);
+/** string = verified account; null = signed out (confirmed); undefined = not (yet) verified. */
+export function getVerifiedAccount(): VerifiedAccount {
+  const lc = sessionStore.lifecycle;
+  if (lc === 'signed_out') return null;
+  if (lc === 'active' || lc === 'signing_out') return typeof sessionStore.account === 'string' ? sessionStore.account : sessionStore.account === null ? null : undefined;
+  return undefined;
 }
 
 /**
- * AURA-ANDROID-REL-04 IR-03 (R3) -- the authoritative cross-tab check used
- * before any account-bound request is sent. With Web Locks the held auth lock
- * itself is consulted (independent of the storage marker, which may be
- * unwritable or stale); without them, the heart-beaten marker is the signal.
+ * 39310 (sign-out contract): the account this tab's session last belonged to, even while it is UNVERIFIED after an
+ * inconclusive sign-out reconciliation. Used ONLY to bind a manual sign-out retry: the logout states it, so the server
+ * refuses (409) if the cookie now belongs to anyone else -- a replacement session is never cleared or revoked.
+ */
+export function getLastKnownAccount(): string | null {
+  return typeof sessionStore.account === 'string' ? sessionStore.account : null;
+}
+
+/** True while this tab (its own transition) or, with a fresh marker, another tab is signing in or out. Synchronous. */
+export function isTransitionActive(now = Date.now()): boolean {
+  return sessionStore.signingOut || ownTransition !== null || foreignMarkerActive(now);
+}
+
+/**
+ * The authoritative cross-tab check used before any account-bound request is sent. With Web Locks the held auth lock
+ * itself is consulted (independent of the storage marker); without them, the heart-beaten marker is the signal.
  */
 export async function isTransitionActiveNow(): Promise<boolean> {
   if (isTransitionActive()) return true;
@@ -218,27 +212,23 @@ let upgradeRequired = false;
 export function reportUpgradeRequired() {
   if (upgradeRequired) return;
   upgradeRequired = true;
-  notify();
+  sessionStore.poke();
 }
 export function isUpgradeRequired(): boolean { return upgradeRequired; }
 
 /**
- * Records a verified session answer. Any change advances `gen` (so older
- * in-flight session answers become stale); a change between two KNOWN values
- * also advances the epoch. Other tabs are told which account this device's
- * session now belongs to.
+ * Records a session answer obtained OUTSIDE a session check (sign-in responses). A different account than the one
+ * this tab's session had -- or any sign-in after a sign-out -- starts a new generation (store). Other tabs are told.
  */
 export function setVerifiedAccount(account: string | null, { broadcast = true } = {}) {
-  const prev = state.account;
-  if (prev === account) return;
-  if (prev === undefined) {
-    state.account = account;
-    state.gen += 1;
-    notify();
-  } else {
-    bumpEpoch(account);
-  }
+  // Through a verification ticket like every session answer (AUTH G7): refused while a sign-out is in flight.
+  applyAnswer(account);
   if (broadcast) writeKey(ANNOUNCE_STORAGE_KEY, { account, tab: tabId, at: Date.now() });
+}
+/** Applies a definitive answer through the store's verification tickets (the only way an answer changes the session). */
+function applyAnswer(account: string | null): boolean {
+  const ticket = sessionStore.beginVerification();
+  return account === null ? sessionStore.completeVerification(ticket, 'signed_out') : sessionStore.completeVerification(ticket, 'signed_in', { account });
 }
 
 export type SessionCheck =
@@ -253,7 +243,7 @@ export function isJsonMediaType(value: string | null | undefined): boolean {
   return value.split(';')[0].trim().toLowerCase() === 'application/json';
 }
 
-export type SessionAnswer = { kind: 'user'; id: string; payload: Record<string, unknown> } | { kind: 'none'; payload: Record<string, unknown> };
+export type SessionAnswer = { kind: 'user'; id: string; ref: string | null; payload: Record<string, unknown> } | { kind: 'none'; payload: Record<string, unknown> };
 
 /** Strict reading of GET /api/auth/session: 200, application/json, `{ user: null | { id: non-empty string } }`. */
 export async function readSessionAnswer(res: Response): Promise<SessionAnswer | null> {
@@ -265,7 +255,8 @@ export async function readSessionAnswer(res: Response): Promise<SessionAnswer | 
   const user = (body as { user: unknown }).user;
   if (user === null) return { kind: 'none', payload: body as Record<string, unknown> };
   if (user && typeof user === 'object' && typeof (user as { id?: unknown }).id === 'string' && (user as { id: string }).id) {
-    return { kind: 'user', id: (user as { id: string }).id, payload: body as Record<string, unknown> };
+    const ref = (body as { session?: { ref?: unknown } }).session?.ref;
+    return { kind: 'user', id: (user as { id: string }).id, ref: typeof ref === 'string' ? ref : null, payload: body as Record<string, unknown> };
   }
   return null;
 }
@@ -282,11 +273,7 @@ export async function withDeadline<T>(p: Promise<T>, ms: number, onTimeout?: () 
   }
 }
 
-/**
- * One bounded request + body read: fetch with an abort on the deadline, then
- * `read(res)` within what is left of it. Resolves to DEADLINE, the read
- * result, or throws the fetch error.
- */
+/** One bounded request + body read: fetch with an abort on the deadline, then `read(res)` within what is left. */
 export async function boundedExchange<T>(fetchImpl: typeof fetch, input: string, init: RequestInit, ms: number, read: (res: Response) => Promise<T>, extraSignal?: AbortSignal): Promise<T | typeof DEADLINE> {
   const controller = new AbortController();
   const onExtra = () => controller.abort();
@@ -299,38 +286,24 @@ export async function boundedExchange<T>(fetchImpl: typeof fetch, input: string,
 }
 
 /**
- * GET /api/auth/session through the boundary (I1). The answer is applied
- * only if it belongs to the NEWEST session request and nothing account-
- * related happened while it was in flight. A caller whose own answer went
- * stale is not left without one: it follows the newest request's answer, or
- * (if the state changed with no newer request, e.g. a cancelled transition)
- * re-checks, at most twice. 'stale' is returned only when it still can't get
- * a current answer (e.g. a transition is running). Every request is bounded.
+ * GET /api/auth/session through the designated check (I1): bound to a store verification ticket, so an answer that
+ * arrives after a sign-out started or ended, a generation change, or a newer applied check is never applied. A caller
+ * whose own answer went stale is not left without one: it follows the NEWEST check's answer, or re-checks, at most
+ * three times; 'stale' only when it still can't get a current answer (e.g. a transition is running). Each read is
+ * bounded and is ABORTED when a transition starts or the session is invalidated (it can never be applied after).
+ * With `duringOwnTransition` (this tab's sign-out / sign-in decides its own outcome) the answer is only returned --
+ * the transition's `end(...)` applies it.
  */
-let latestSession: { seq: number; promise: Promise<SessionCheck> } | null = null;
+let checkSeq = 0;
+let latestCheck: { seq: number; promise: Promise<SessionCheck> } | null = null;
 
-export async function fetchVerifiedSession(fetchImpl: typeof fetch = (i, n) => fetch(i, n), { duringOwnTransition = false } = {}): Promise<SessionCheck> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (!duringOwnTransition && isTransitionActive()) return { status: 'stale' };
-    const mine = sessionRequest(fetchImpl, duringOwnTransition);
-    const r = await mine.promise;
-    if (r.status !== 'stale') return r;
-    // Follow a newer request if one is in flight.
-    if (latestSession && latestSession.seq > mine.seq) {
-      const newer = await latestSession.promise;
-      if (newer.status !== 'stale') return newer;
-    }
-  }
-  return { status: 'stale' };
-}
-
-function sessionRequest(fetchImpl: typeof fetch, duringOwnTransition: boolean): { seq: number; promise: Promise<SessionCheck> } {
-  const myReq = ++sessionReqSeq;
-  const gen0 = state.gen;
-  const controller = new AbortController();
-  controllers.add(controller);
-  const isFresh = () => myReq === sessionReqSeq && gen0 === state.gen && !controller.signal.aborted && (duringOwnTransition || !isTransitionActive());
+function oneCheck(fetchImpl: typeof fetch, duringOwnTransition: boolean): { seq: number; promise: Promise<SessionCheck> } {
+  const seq = ++checkSeq;
   const promise = (async (): Promise<SessionCheck> => {
+    const ticket = duringOwnTransition ? null : sessionStore.beginVerification();
+    if (!duringOwnTransition && !ticket) return { status: 'stale' };
+    const controller = new AbortController();
+    controllers.add(controller);
     let answer: SessionAnswer | null = null;
     try {
       const r = await boundedExchange(fetchImpl, '/api/auth/session', { cache: 'no-store', credentials: 'same-origin', redirect: 'error' }, SESSION_CHECK_TIMEOUT_MS, readSessionAnswer, controller.signal);
@@ -340,39 +313,52 @@ function sessionRequest(fetchImpl: typeof fetch, duringOwnTransition: boolean): 
     } finally {
       controllers.delete(controller);
     }
-    if (!isFresh()) return { status: 'stale' };
+    if (controller.signal.aborted) return { status: 'stale' };
+    if (ticket && !sessionStore.isVerificationCurrent(ticket)) return { status: 'stale' };
     if (!answer) return { status: 'error' };
     if (answer.kind === 'user') {
-      setVerifiedAccount(answer.id);
+      if (ticket && !sessionStore.completeVerification(ticket, 'signed_in', { account: answer.id, ref: answer.ref })) return { status: 'stale' };
       const user = (answer.payload as { user: { id: string } & Record<string, unknown> }).user;
       return { status: 'current', user, payload: answer.payload };
     }
-    setVerifiedAccount(null);
+    if (ticket && !sessionStore.completeVerification(ticket, 'signed_out')) return { status: 'stale' };
     return { status: 'signed-out', payload: answer.payload };
   })();
-  latestSession = { seq: myReq, promise };
-  return latestSession;
+  const mine = { seq, promise };
+  if (!duringOwnTransition) latestCheck = mine;
+  return mine;
+}
+
+export async function fetchVerifiedSession(fetchImpl: typeof fetch = (i, n) => fetch(i, n), { duringOwnTransition = false } = {}): Promise<SessionCheck> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!duringOwnTransition && isTransitionActive()) return { status: 'stale' };
+    const mine = oneCheck(fetchImpl, duringOwnTransition);
+    const r = await mine.promise;
+    if (r.status !== 'stale' || duringOwnTransition) return r;
+    // Superseded: follow a newer check if one was started after this one.
+    if (latestCheck && latestCheck.seq > mine.seq) {
+      const newer = await latestCheck.promise;
+      if (newer.status !== 'stale') return newer;
+    }
+  }
+  return { status: 'stale' };
 }
 
 let ensureInFlight: Promise<VerifiedAccount> | null = null;
 /**
- * AURA-ANDROID-REL-04 (R3) -- for a request that needs the verified account
- * while it is unknown: one shared verification (deduplicated), then the
- * account (string, null = signed out) or undefined when it still can't be
- * verified. Never forwards on a guess.
+ * For a request that needs the verified account while it is unknown: one shared verification (deduplicated), then
+ * the account (string, null = signed out) or undefined when it still can't be verified. Never forwards on a guess.
  */
 export async function ensureVerifiedAccount(fetchImpl?: typeof fetch): Promise<VerifiedAccount> {
-  if (state.account !== undefined) return state.account;
+  const known = getVerifiedAccount();
+  if (known !== undefined) return known;
   if (!ensureInFlight) {
-    ensureInFlight = fetchVerifiedSession(fetchImpl).then(() => state.account).finally(() => { ensureInFlight = null; });
+    ensureInFlight = fetchVerifiedSession(fetchImpl).then(() => getVerifiedAccount()).finally(() => { ensureInFlight = null; });
   }
   return ensureInFlight;
 }
 
-/**
- * Re-verifies when the page returns to the foreground (Capacitor's resume
- * fires visibilitychange in the WebView). Returns the cleanup.
- */
+/** Re-verifies when the page returns to the foreground (Capacitor's resume fires visibilitychange). */
 export function startForegroundReverification(fetchImpl?: typeof fetch): () => void {
   if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return () => {};
   const handler = () => {
@@ -385,36 +371,41 @@ export function startForegroundReverification(fetchImpl?: typeof fetch): () => v
 
 // ------------------------------------------------------------------ bound work
 
-/** The account (and epoch) the user acted under, captured at the moment of the action. */
+/** The account (and generation) the user acted under, captured at the moment of the action. */
 export interface AccountBinding {
   readonly account: string;
+  /** The session generation (lib/sessionStore.ts) the account was verified in. */
   readonly epoch: number;
 }
 
 /** Captures the binding for a user action. Throws AccountUnavailableError if there is no verified account or a transition is running. */
 export function captureAccountBinding(): AccountBinding {
   if (isTransitionActive()) throw new AccountUnavailableError('transition');
-  if (state.account === undefined) throw new AccountUnavailableError('unverified');
-  if (state.account === null) throw new AccountUnavailableError('signed-out');
-  return { account: state.account, epoch: state.epoch };
+  const account = getVerifiedAccount();
+  if (account === undefined || sessionStore.lifecycle !== 'active') {
+    if (account === null) throw new AccountUnavailableError('signed-out');
+    throw new AccountUnavailableError('unverified');
+  }
+  if (account === null) throw new AccountUnavailableError('signed-out');
+  return { account, epoch: sessionStore.generation };
 }
 
 export function isBindingCurrent(b: AccountBinding): boolean {
-  return state.account === b.account && state.epoch === b.epoch && !isTransitionActive();
+  return sessionStore.lifecycle === 'active' && sessionStore.generation === b.epoch && sessionStore.account === b.account && !isTransitionActive();
 }
 
 export interface AccountLease extends AccountBinding {
   signal: AbortSignal;
-  /** Still the bound account and epoch, no transition, not aborted. */
+  /** Still the bound account and generation, no transition, not aborted. */
   isCurrent(): boolean;
   headers(extra?: Record<string, string>): Record<string, string>;
 }
 
 /**
- * Runs one account-bound operation (I3). Refused when the binding (default:
- * captured now) is no longer current. Tracked so a sign-out can wait for it,
- * and aborted when the account changes or a transition starts. Aborting a
- * request never proves the server did not commit it.
+ * Runs one account-bound operation (I3). Refused when the binding (default: captured now) is no longer current. The
+ * cross-tab auth lock is consulted, then the binding re-checked, then `op` is invoked SYNCHRONOUSLY. Tracked so a
+ * sign-out can wait for it; aborted when the session generation ends or a transition starts. Aborting a request
+ * never proves the server did not commit it.
  */
 export async function runActivityOperation<T>(op: (lease: AccountLease) => Promise<T>, binding?: AccountBinding): Promise<T> {
   const b = binding ?? captureAccountBinding();
@@ -422,11 +413,13 @@ export async function runActivityOperation<T>(op: (lease: AccountLease) => Promi
     if (isTransitionActive()) throw new AccountUnavailableError('transition');
     throw new AccountUnavailableError('stale');
   }
-  // Cross-tab: also consult the held auth lock (not only the storage marker).
   if (await isTransitionActiveNow()) throw new AccountUnavailableError('transition');
   if (!isBindingCurrent(b)) throw new AccountUnavailableError('stale');
   const controller = new AbortController();
   controllers.add(controller);
+  const generationSignal = sessionStore.signal;
+  const onEnd = () => controller.abort();
+  generationSignal.addEventListener('abort', onEnd, { once: true });
   const lease: AccountLease = {
     account: b.account,
     epoch: b.epoch,
@@ -441,6 +434,7 @@ export async function runActivityOperation<T>(op: (lease: AccountLease) => Promi
   } finally {
     inFlight.delete(p);
     controllers.delete(controller);
+    generationSignal.removeEventListener('abort', onEnd);
   }
 }
 
@@ -469,9 +463,8 @@ export function lockManager(): LockManagerLike | null {
 }
 
 /**
- * Runs `fn` as THE auth transition of this browser (I5): exclusive across tabs
- * via Web Locks; without them, refused while another tab's fresh marker
- * exists. Returns null if refused (another transition owns the lock).
+ * Runs `fn` as THE auth transition of this browser (I5): exclusive across tabs via Web Locks; without them, refused
+ * while another tab's fresh marker exists. Returns null if refused (another transition owns the lock).
  */
 export async function withAuthLock<T>(fn: () => Promise<T>): Promise<T | null> {
   const locks = lockManager();
@@ -492,28 +485,24 @@ export interface TransitionHandle {
   readonly id: string;
   /**
    * Ends the transition.
-   *  - 'resumed': nothing reached the server (cancel / never sent): account kept.
+   *  - 'resumed': nothing reached the server (cancel / never sent): the session is exactly as it was.
    *  - 'resumed-verified': a fresh session answer during the transition said the same account.
-   *  - 'signed-out' / { switchedTo }: account changed (new epoch).
-   *  - 'unknown': verification unavailable -> account UNVERIFIED (I6).
+   *  - 'signed-out' / { switchedTo }: the session ended / another account's began (new generation).
+   *  - 'unknown': verification unavailable -> the session is UNVERIFIED (I6) until a check.
    */
   end(outcome: TransitionOutcome): void;
 }
 
 /** Starts this tab's auth transition (call inside withAuthLock), or null if one is already running here. */
 export function beginTransition(kind: 'signing-out' | 'signing-in' = 'signing-out'): TransitionHandle | null {
-  if (state.transition) return null;
+  if (ownTransition || sessionStore.signingOut) return null;
   const id = `${tabId}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
-  state.transition = { id, startedAt: Date.now() };
-  state.gen += 1;
+  ownTransition = { id, kind };
   abortAll();
+  sessionStore.startSignOut();
   const mark = () => writeKey(TRANSITION_STORAGE_KEY, { kind, tx: id, tab: tabId, at: Date.now() } satisfies TransitionMarker);
-  // Coordination health: without Web Locks the marker is the only cross-tab
-  // signal; if it can't be written, other tabs can't be suspended and rely on
-  // the server's account checks (documented limitation).
   coordination = { markerWritten: mark(), webLocks: Boolean(lockManager()) };
   const heartbeat = setInterval(mark, TRANSITION_HEARTBEAT_MS);
-  notify();
   let ended = false;
   return {
     id,
@@ -521,39 +510,60 @@ export function beginTransition(kind: 'signing-out' | 'signing-in' = 'signing-ou
       if (ended) return;
       ended = true;
       clearInterval(heartbeat);
-      state.transition = null;
+      ownTransition = null;
       const label = typeof outcome === 'string' ? outcome : 'switched';
       writeKey(TRANSITION_STORAGE_KEY, { kind: 'ended', tx: id, tab: tabId, at: Date.now(), outcome: label } satisfies TransitionMarker);
       if (outcome === 'resumed' || outcome === 'resumed-verified') {
-        state.gen += 1;
-        notify();
+        sessionStore.endSignOut('resumed');
       } else if (outcome === 'signed-out') {
-        bumpEpoch(null);
+        sessionStore.endSignOut('signed_out');
         writeKey(ANNOUNCE_STORAGE_KEY, { account: null, tab: tabId, at: Date.now() });
       } else if (outcome === 'unknown') {
-        bumpEpoch(undefined);
+        sessionStore.endSignOut('failed');
       } else {
-        bumpEpoch(outcome.switchedTo);
+        sessionStore.endSignOut('failed');
+        applyAnswer(outcome.switchedTo); // the fresh answer this transition obtained: another account (new generation)
         writeKey(ANNOUNCE_STORAGE_KEY, { account: outcome.switchedTo, tab: tabId, at: Date.now() });
       }
     },
   };
 }
 
-/** Test-only: reset module state between scenarios (simulates a fresh tab). */
+// ------------------------------------------------------------------ one-time wiring onto the store and transport
+
+sessionStore.setExternalHold(() => foreignMarkerActive());
+configureSharedTransport({
+  // Android's account lock: consulted before the transport's final synchronous dispatch step (only where Web Locks
+  // can be queried; without them the synchronous marker check in the store's hold already applies).
+  preflight: () => {
+    const locks = lockManager() as (LockManagerLike & { query?: unknown }) | null;
+    if (!locks || typeof locks.query !== 'function') return null;
+    return isTransitionActiveNow().then((active) => !active, () => false);
+  },
+  // R24 (F3; rule agreed with AUTH): a response never changes the session by itself. An ATTESTED account_mismatch
+  // at most TRIGGERS the designated session check; an attested client_upgrade_required raises the reload prompt.
+  observe: (res) => {
+    if ((res.status === 409 || res.status === 503) && isAttestedRejection(res)) {
+      void res.clone().json().then((body: { code?: unknown } | null) => {
+        if (body?.code === 'account_mismatch') void fetchVerifiedSession();
+        if (body?.code === 'client_upgrade_required') reportUpgradeRequired();
+      }, () => undefined);
+    }
+  },
+});
+
+/** Test-only: reset module state between scenarios (simulates a fresh tab). Also resets the session store. */
 export function __resetAccountSessionForTests(newTabId?: string) {
-  state.epoch = 0;
-  state.gen = 0;
-  state.account = undefined;
-  state.transition = null;
-  listeners.clear();
+  __resetSessionStoreForTests();
+  ownTransition = null;
   inFlight.clear();
   controllers.clear();
   storageListenerInstalled = false;
-  sessionReqSeq = 0;
-  latestSession = null;
   ensureInFlight = null;
+  latestCheck = null;
+  checkSeq = 0;
   upgradeRequired = false;
+  if (foreignWake) { clearTimeout(foreignWake); foreignWake = null; }
   if (newTabId) tabId = newTabId;
 }
 /** Test-only: deliver a cross-tab storage event. */

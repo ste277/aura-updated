@@ -45,8 +45,8 @@ function compile(source: string, fakeFile: string, overrides: Record<string, unk
 const lib = (n: string) => path.join(WEB, 'lib', n);
 let seq = 0;
 
-const A = 'r11-account-a';
-const B = 'r11-account-b';
+const A = 'd631282f-3b38-4ac7-847d-6f5c28cae261' /* r11-account-a */;
+const B = 'e824285c-19aa-4879-8647-9c5706effc03' /* r11-account-b */;
 addUser(A, 'r11-a@example.invalid');
 addUser(B, 'r11-b@example.invalid');
 const item = (crid: string, owner = A, title = 'review activity') => ({ ...payload(title, crid), ownerUserId: owner, tempId: 'temp' });

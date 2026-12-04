@@ -1,30 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { SESSION_COOKIE_NAME } from '../../../../lib/auth';
-import { getSessionFromRequest } from '../../../../lib/session';
+import { clearSessionCookies, issuedSessionAccount, revokeRequestSession } from '../../../../lib/session';
 import { expectedAccountOf, accountMismatchResponse } from '../../../../lib/expectedAccount';
 
-// Removes the session cookie, with the attributes it was issued with
-// (api/auth/verify-code), so every client, including the Android WebView,
-// replaces the stored cookie. Never cached.
-//
-// AURA-ANDROID-REL-04 IR-03 (R2) -- account-bound logout. The client states
-// the account it is signing out (X-Aura-Expected-Account). If the request
-// carries a session for a DIFFERENT account (another sign-in happened first),
-// the cookie is NOT touched and 409 account_mismatch is returned, so an old
-// logout can never clear a newer sign-in it can see.
-//
-// R3 -- a logout WITHOUT the header comes only from a bundle loaded before
-// account binding. It cannot say which account it means to sign out, so it is
-// refused (non-cacheable 503 client_upgrade_required) and the cookie is never
-// cleared: an unbound legacy logout must not erase a replacement account's
-// session. The old page shows its own (local) signed-out state until it is
-// reloaded; see the readiness report §R5 (activation blocker A-2).
-// Same-browser ordering of a logout RESPONSE versus a later sign-in RESPONSE
-// is handled on the client by the cross-tab auth lock (lib/accountSession.ts).
-//
-// The session token itself is a signed, stateless value (lib/auth.ts): this
-// route cannot revoke a copy held elsewhere. Server-side revocation is
-// AURA-AUTH-01.
+const couldNotSignOut = () =>
+  NextResponse.json({ error: "Couldn't sign out. Try again." }, { status: 503, headers: { 'Retry-After': '2', 'Cache-Control': 'no-store' } });
+
+/**
+ * AURA-AUTH-SESSION-01-I2 -- D8 durable logout. The session row is revoked
+ * (idempotent UPDATE, one bounded retry of an uncertain outcome within the
+ * same 2 s deadline) BEFORE success is reported. Only then are the cookies
+ * cleared and 200 returned. If the revocation cannot be confirmed the answer
+ * is 503, the cookie is KEPT and no Set-Cookie is sent: there is no
+ * local-only logout fallback.
+ *
+ * AURA-ANDROID-REL-04 IR-03 (R2/R3), kept in the converged boundary (39309):
+ * the logout is ACCOUNT-BOUND. The client states the account it is signing
+ * out (X-Aura-Expected-Account).
+ *   - no statement: a bundle loaded before account binding; it cannot say which
+ *     account it means, so it is refused (503 client_upgrade_required) and
+ *     nothing is revoked or cleared -- an unbound logout must never end a
+ *     replacement account's session;
+ *   - the session cookie was issued to another account (verified token
+ *     claims), or the client states "signed out" while a session cookie is
+ *     present: 409 account_mismatch, nothing revoked, cookie untouched.
+ */
 export async function POST(req: NextRequest) {
   const expected = expectedAccountOf(req);
   if (!expected) {
@@ -33,17 +32,15 @@ export async function POST(req: NextRequest) {
       { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '3600' } }
     );
   }
-  const session = getSessionFromRequest(req);
-  // A stated "signed out" with a live session, or another account: refuse.
-  if (session && session.userId !== expected) return accountMismatchResponse();
+  // The account the session cookie was ISSUED to (verified signature and claims, no database read): enough to REFUSE
+  // a logout stated for another account, or a stated "signed out" with a session. Revocation (below) is the
+  // database-backed step; its outage answers 503 and keeps the cookie.
+  const issued = issuedSessionAccount(req);
+  if (issued && issued !== expected) return accountMismatchResponse();
+  const result = await revokeRequestSession(req);
+  if (result.kind === 'unavailable') return couldNotSignOut();
   const response = NextResponse.json({ loggedOut: true });
-  response.cookies.set(SESSION_COOKIE_NAME, '', {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 0,
-  });
   response.headers.set('Cache-Control', 'no-store');
+  clearSessionCookies(response);
   return response;
 }

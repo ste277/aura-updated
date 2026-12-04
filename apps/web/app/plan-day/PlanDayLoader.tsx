@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { AccountScoped } from '../../components/AccountScoped';
 import { PlanDayClient, type PlanDayClientProps } from './PlanDayClient';
+import { useSessionFetch } from '../../lib/sessionOperation';
 
 /**
  * AURA-ANDROID-REL-04 IR-01 (R5) -- Plan Day's account-derived bootstrap is
@@ -19,6 +20,9 @@ type Load = { status: 'loading' } | { status: 'ready'; props: PlanDayClientProps
 const SIGNED_OUT: PlanDayClientProps = { timezone: null, planningDate: null, horizon: null, availabilityConfigured: null, locationConfirmed: null, cityName: null, goalActivities: [], captures: [], autoGoalSuggestions: [] };
 
 function Bootstrap({ query }: { query: string }) {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -26,7 +30,7 @@ function Bootstrap({ query }: { query: string }) {
     setLoad({ status: 'loading' });
     (async () => {
       try {
-        const res = await fetch(`/api/plan-day/bootstrap${query ? `?${query}` : ''}`, { cache: 'no-store', credentials: 'same-origin' });
+        const res = await sessionFetch(`/api/plan-day/bootstrap${query ? `?${query}` : ''}`, { cache: 'no-store', credentials: 'same-origin' });
         if (!res.ok) throw new Error(String(res.status));
         const props = (await res.json()) as PlanDayClientProps;
         if (alive) setLoad({ status: 'ready', props });

@@ -46,7 +46,7 @@ function compile(source: string, fakeFile: string, overrides: Record<string, unk
 }
 const lib = (n: string) => path.join(WEB, 'lib', n);
 let seq = 0;
-const A = 'r14-account-a', B = 'r14-account-b';
+const A = '2807dd84-e2cd-4968-8ff8-6ed61983b195' /* r14-account-a */, B = 'e8df0b88-dc10-4045-8529-03e033659e84' /* r14-account-b */;
 addUser(A, 'r14a@example.invalid'); addUser(B, 'r14b@example.invalid');
 const route = '/api/habit-logs';
 const body = (id: string, title = 'reviewed activity') => payload(title, id);

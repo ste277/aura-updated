@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
@@ -102,19 +104,21 @@ type PendingSource = 'gps' | 'search';
 const GEOCODE_FALLBACK_MESSAGE = "Couldn't identify your location. Try searching instead.";
 
 export function LocationPicker({ currentCity, currentLatitude, currentLongitude, currentTimezone, onChanged }: LocationPickerProps) {
-  const [saving, setSaving] = useState(false);
-  const [showCustomForm, setShowCustomForm] = useState(false);
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [customCities, setCustomCities] = useState<CityOption[]>([]);
-  const [custom, setCustom] = useState<ManualLocationDraft>(EMPTY_MANUAL_LOCATION);
-  const [touched, setTouched] = useState<Record<'cityName' | 'latitude' | 'longitude' | 'timezone', boolean>>({
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [saving, setSaving] = useSessionState(false);
+  const [showCustomForm, setShowCustomForm] = useSessionState(false);
+  const [showAdvanced, setShowAdvanced] = useSessionState(false);
+  const [error, setError] = useSessionState<string | null>(null);
+  const [customCities, setCustomCities] = useSessionState<CityOption[]>([]);
+  const [custom, setCustom] = useSessionState<ManualLocationDraft>(EMPTY_MANUAL_LOCATION);
+  const [touched, setTouched] = useSessionState<Record<'cityName' | 'latitude' | 'longitude' | 'timezone', boolean>>({
     cityName: false,
     latitude: false,
     longitude: false,
     timezone: false,
   });
-  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useSessionState(false);
 
   // AURA-MOBILE-01-M2-B/AND-02 follow-up -- the Android back button is now
   // one tap away from this modal at every point in the GPS flow below
@@ -134,16 +138,16 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
   }, []);
 
   // ---- Smart Location Selection: GPS ("Use my current location") ----
-  const [gpsLoading, setGpsLoading] = useState(false);
-  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsLoading, setGpsLoading] = useSessionState(false);
+  const [gpsError, setGpsError] = useSessionState<string | null>(null);
   // AURA-MOBILE-01-M2-D -- request lifecycle. Every tap is one UI
   // "operation" with its own id; only the latest operation of a mounted
   // picker may change state, so late results (after an app timeout, a
   // newer tap, or unmount) can never overwrite newer UI. gpsBusyRef blocks
   // re-entry synchronously, before React re-renders the disabled button.
-  const [gpsSlow, setGpsSlow] = useState(false);
-  const [gpsErrorKind, setGpsErrorKind] = useState<LocationErrorKind | null>(null);
-  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+  const [gpsSlow, setGpsSlow] = useSessionState(false);
+  const [gpsErrorKind, setGpsErrorKind] = useSessionState<LocationErrorKind | null>(null);
+  const [gpsNotice, setGpsNotice] = useSessionState<string | null>(null);
   const gpsOpIdRef = useRef(0);
   const gpsBusyRef = useRef(false);
   const gpsErrorKindRef = useRef<LocationErrorKind | null>(null);
@@ -276,18 +280,18 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
   }
 
   // ---- Smart Location Selection: search ----
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [searchResults, setSearchResults] = useState<GeocodeResultDto[]>([]);
+  const [searchQuery, setSearchQuery] = useSessionState('');
+  const [searchError, setSearchError] = useSessionState<string | null>(null);
+  const [searchResults, setSearchResults] = useSessionState<GeocodeResultDto[]>([]);
   // AURA-ANDROID-REL-04 IR-06 (R2) -- every input change starts a new INPUT
   // GENERATION, in the same render as the new text. Results, error and the
   // loading flag are stamped with the generation they belong to and shown
   // only while it is current, so returning to an earlier query text (A -> B
   // -> A) never brings back A's retired rows: only a response for the new
   // generation can display (or be selected).
-  const [inputGen, setInputGen] = useState(0);
-  const [searchFor, setSearchFor] = useState(-1);
-  const [searchLoadingGen, setSearchLoadingGen] = useState(-1);
+  const [inputGen, setInputGen] = useSessionState(0);
+  const [searchFor, setSearchFor] = useSessionState(-1);
+  const [searchLoadingGen, setSearchLoadingGen] = useSessionState(-1);
   const changeSearchQuery = (value: string) => {
     setSearchQuery(value);
     setInputGen((g) => g + 1);
@@ -298,20 +302,20 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
   const searchSeqRef = useRef(0);
 
   // ---- Location PR8: explicit "Confirm {currentCity}" action ----
-  const [confirmingCurrent, setConfirmingCurrent] = useState(false);
-  const [confirmCurrentError, setConfirmCurrentError] = useState<string | null>(null);
+  const [confirmingCurrent, setConfirmingCurrent] = useSessionState(false);
+  const [confirmCurrentError, setConfirmCurrentError] = useSessionState<string | null>(null);
 
   // ---- Smart Location Selection: shared pending-confirmation state ----
   // A GPS fix or a clicked search result lands here -- NEVER auto-saved.
   // The user must explicitly confirm (confirmPendingResult) before
   // anything reaches PATCH /api/users/location. Cleared on confirm,
   // cancel, or component unmount via a fresh pick.
-  const [pending, setPending] = useState<{ result: GeocodeResultDto; source: PendingSource; gpsAccuracyMeters?: number } | null>(null);
-  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useSessionState<{ result: GeocodeResultDto; source: PendingSource; gpsAccuracyMeters?: number } | null>(null);
+  const [confirming, setConfirming] = useSessionState(false);
 
   // Load custom cities saved in the DB
   useEffect(() => {
-    fetch('/api/cities/custom')
+    apiFetch('/api/cities/custom')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: CityOption[]) => setCustomCities(data))
       .catch(() => {});
@@ -342,7 +346,8 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
       setSearchLoadingGen(gen);
       setSearchError(null);
       try {
-        const res = await fetch(`/api/location/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+        // 39309: AUTH's operation-bound fetch (never dispatched once the session ended) + Android's per-input abort.
+        const res = await apiFetch(`/api/location/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
         const data = await res.json().catch(() => ({}));
         if (!isLatest()) return;
         if (res.ok) {
@@ -386,7 +391,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
   async function resolveGpsCoordinates(op: number, latitude: number, longitude: number, accuracy: number) {
     try {
       // IOS-02: coordinates travel in a POST body, never in the URL.
-      const res = await fetch('/api/location/reverse', {
+      const res = await apiFetch('/api/location/reverse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ latitude, longitude }),
@@ -532,7 +537,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
     setConfirming(true);
     setError(null);
     try {
-      const res = await fetch('/api/users/location', {
+      const res = await apiFetch('/api/users/location', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -611,7 +616,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
         longitude: currentLongitude,
         timezone: currentTimezone,
       },
-    });
+    }, apiFetch);
     if (result.ok) {
       onChanged({
         cityName: currentCity,
@@ -658,7 +663,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
     // failed save (HTTP or network) still can never reach page.tsx's
     // handleLocationChanged/loadMyDay/loadAssistantSignals (PR #88).
     try {
-      const res = await fetch('/api/users/location', {
+      const res = await apiFetch('/api/users/location', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: isStatic
@@ -717,7 +722,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
     // onChanged still only ever fires from the res.ok branch -- never from
     // catch -- preserving PR #88's confirmed-save boundary.
     try {
-      const res = await fetch('/api/users/location', {
+      const res = await apiFetch('/api/users/location', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ custom: payload }),

@@ -63,8 +63,8 @@ const lib = (n: string) => path.join(WEB, 'lib', n);
 let seq = 0;
 const producer = (dir: string) => compile(fx(dir, 'offlineHabitQueue.ts.txt'), lib(`offlineHabitQueue.${dir}.${seq++}.js`));
 
-const A = 'r9-account-a';
-const B = 'r9-account-b';
+const A = 'f47e274f-c179-4ed9-8115-8a04a7febaee' /* r9-account-a */;
+const B = '4615123f-70f3-42b6-8167-427ad90e4925' /* r9-account-b */;
 addUser(A, 'r9-a@example.invalid');
 addUser(B, 'r9-b@example.invalid');
 const item = (ownerUserId: string, crid: string, title = 'same-payload') => ({ ...payload(title, crid), ownerUserId, tempId: 'temp' });
@@ -340,9 +340,12 @@ async function main() {
   {
     const lsrc = fs.readFileSync(path.join(WEB, 'lib', 'activitySync.ts'), 'utf8');
     check('E9 submitActivityLog sends only after enqueueOwned stored and claimed the activity (storage failure -> storage-unavailable; no "outbox ? … : send anyway" path)', /if \(stored\.status === 'failed' \|\| stored\.status === 'unavailable'\) return \{ kind: 'storage-unavailable' \};/.test(lsrc) && /if \(!stored\.claim\) return/.test(lsrc) && (lsrc.match(/await post\(/g) ?? []).length === 2);
-    const callers = execFileSync('git', ['grep', '-l', "fetch('/api/habit-logs', {", '--', 'apps/web'], { encoding: 'utf8' }).trim().split('\n').sort();
-    const hookImported = execFileSync('git', ['grep', '-l', 'useHabitLogs', '--', 'apps/web'], { encoding: 'utf8' }).trim().split('\n');
-    check('E9 the only other client POSTs are the unused useHabitLogs hook (never imported) and PastActivityModal\'s fallback (no clientRequestId, never reached: every caller passes onConfirmLog)', JSON.stringify(callers) === JSON.stringify(['apps/web/app/hooks/useHabitLogs.ts', 'apps/web/components/PastActivityModal.tsx']) && JSON.stringify(hookImported) === JSON.stringify(['apps/web/app/hooks/useHabitLogs.ts']));
+    // 39311: the unused useHabitLogs hook (the last raw caller) was removed after confirming no consumer remained.
+    // `git grep -l` exits 1 when nothing matches: that is the expected answer here.
+    const grepFiles = (pattern: string) => { try { return execFileSync('git', ['grep', '-l', pattern, '--', 'apps/web'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort(); } catch (e: any) { if (e?.status === 1) return []; throw e; } };
+    const callers = grepFiles("fetch('/api/habit-logs', {");
+    const hookRefs = grepFiles('useHabitLogs');
+    check('E9 no raw client POST to /api/habit-logs remains (the unused useHabitLogs hook is removed, nothing refers to it); PastActivityModal\'s fallback (never reached: every caller passes onConfirmLog) goes through the session transport', callers.length === 0 && hookRefs.length === 0 && !fs.existsSync(path.join(WEB, 'app', 'hooks', 'useHabitLogs.ts')) && /apiFetch\('\/api\/habit-logs', \{/.test(fs.readFileSync(path.join(__dirname, '../apps/web/components/PastActivityModal.tsx'), 'utf8')));
     await fresh();
     dev.signIn(A);
     const before = logsOf(A).length;

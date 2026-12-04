@@ -42,9 +42,13 @@ const OLDM = compileTsx(fixtures['mg03-head/MyMoments.tsx.txt'], path.join(WEB, 
 const A = 'mg-bind-account-a';
 const writes: Array<{ method: string; url: string; account: string | null }> = [];
 let hold: Promise<void> | null = null;
+let sessionFails = false;
+let sessionAs: string | null = null; // 39311 D3: the session check answers a DIFFERENT account
+const order: string[] = [];
 (global as any).fetch = async (url: string, init: any = {}) => {
   const method = String(init.method ?? 'GET').toUpperCase();
-  if (url === '/api/auth/session') return new Response(JSON.stringify({ user: { id: A, email: 'a@example.invalid' } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  order.push(`${method} ${url}`);
+  if (url === '/api/auth/session') return sessionFails ? new Response('x', { status: 503 }) : new Response(JSON.stringify({ user: { id: sessionAs ?? A, email: 'a@example.invalid' } }), { status: 200, headers: { 'content-type': 'application/json' } });
   const h = new Headers(init.headers ?? {});
   if (method !== 'GET') writes.push({ method, url, account: h.get('X-Aura-Expected-Account') });
   if (hold) await hold;
@@ -90,13 +94,32 @@ async function scenario(impl: any) {
   await settle();
   const c = { sent: writes.length, saved: f.saved(), alert: alerts(f.root) };
   await f.h.unmount();
-  // D: stale dispatch (account invalidated, not yet re-verified)
-  writes.length = 0;
+  // D: stale dispatch (account invalidated, not yet re-verified). 39310 (unified transport): the write is HELD until the
+  // designated session check; it is sent only after that check, stating the VERIFIED account -- never under the old
+  // binding. D2: when the check cannot verify the session, nothing is sent.
+  writes.length = 0; order.length = 0;
   f = await form(impl);
   await submit(f.root.querySelector('form')!); await settle();
-  const d = { sent: writes.length, saved: f.saved(), alert: alerts(f.root) };
+  const writeAt = order.findIndex((x) => !x.startsWith('GET '));
+  const d = { sent: writes.length, saved: f.saved(), alert: alerts(f.root), account: writes[0]?.account ?? null, checkedFirst: writeAt > 0 && order.slice(0, writeAt).includes('GET /api/auth/session') };
   await f.h.unmount();
-  return { h, c, d };
+  acct.invalidateAccount();
+  writes.length = 0; sessionFails = true;
+  f = await form(impl);
+  await submit(f.root.querySelector('form')!); await settle();
+  const d2 = { sent: writes.length, saved: f.saved(), alert: alerts(f.root) };
+  await f.h.unmount();
+  sessionFails = false;
+  // D3 (39311, independent finding): A was verified, the tab's account becomes UNKNOWN (another tab announced a change)
+  // and the designated check then verifies a DIFFERENT account B -- the write started while unknown is never sent as B.
+  acct.invalidateAccount();
+  writes.length = 0; sessionAs = 'mg-bind-account-b';
+  f = await form(impl);
+  await submit(f.root.querySelector('form')!); await settle();
+  const d3 = { sent: writes.length, saved: f.saved(), alert: alerts(f.root), accounts: writes.map((w: any) => w.account) };
+  await f.h.unmount();
+  sessionAs = null; acct.invalidateAccount();
+  return { h, c, d, d2, d3 };
 }
 
 async function main() {
@@ -106,11 +129,15 @@ async function main() {
     console.log(`BIND ${label} ` + JSON.stringify({ cur, old }));
     check(`H ${label}: a write carries the ORIGINATING account (X-Aura-Expected-Account) and completes`, cur.h.sent.length === 1 && cur.h.sent[0].method === method && cur.h.sent[0].account === A && cur.h.saved === 1);
     check(`C ${label}: stale completion -- the account changed while the write was in flight -> NO result (no onSaved, no error shown)`, cur.c.sent === 1 && cur.c.saved === 0 && cur.c.alert.trim() === '');
-    check(`D ${label}: stale dispatch -- without a current verified account the write is refused BEFORE dispatch (no request), with the agreed NOT-SENT message`, cur.d.sent === 0 && cur.d.saved === 0 && /^Not sent: you were signed out\. Nothing was changed\.$/.test(cur.d.alert.trim()));
+    check(`D ${label}: stale dispatch (39310 unified transport) -- after an invalidation the write waits for the designated session check and is sent once, stating the VERIFIED account (never the old binding)`, cur.d.sent === 1 && cur.d.checkedFirst && cur.d.account === A && cur.d.saved === 1, cur.d);
+    check(`D2 ${label}: when that session check cannot verify the session, the write is NOT sent and nothing is saved`, cur.d2.sent === 0 && cur.d2.saved === 0, cur.d2);
+    check(`D3 ${label}: when that session check verifies a DIFFERENT account (A -> unknown -> B), the write is NOT sent (never under B) and nothing is saved`, cur.d3.sent === 0 && cur.d3.saved === 0, cur.d3);
     check(`N ${label} negative control (unchanged component): the write is sent WITHOUT the originating account; a stale completion is reported as a result; it dispatches with no verified account`, old.h.sent[0]?.account === null && (old.c.saved > 0 || old.c.alert.trim() !== '') && old.d.sent > 0);
     const src = fs.readFileSync(path.join(WEB, 'components', file), 'utf8');
-    const calls = [...src.matchAll(new RegExp(helper + "<?[^(]*\\(\\s*'(POST|PATCH|PUT|DELETE)'[^;]*;", 'g'))].map((m) => m[0]);
-    check(`source ${label}: every write call passes the captured operation (R25: its OperationScope, which carries the binding) (POST, PATCH, PUT, DELETE)`, calls.length === 4 && calls.every((x) => /,\s*scope\)/.test(x)));
+    const calls = [...src.matchAll(new RegExp(helper + "<?[^(]*\\((?:apiFetch,\\s*)?'(POST|PATCH|PUT|DELETE)'[^;]*;", 'g'))].map((m) => m[0]);
+    // 39310 (unified components): every write goes through the view's OPERATION-bound fetch (useViewFetch: the session
+    // generation it originated in + the view still mounted, both re-checked at the transport's dispatch point).
+    check(`source ${label}: every write call passes the view's operation-bound fetch (useViewFetch -> apiFetch) (POST, PATCH, PUT, DELETE)`, calls.length === 4 && calls.every((x) => new RegExp(helper + "<?[^(]*\\(apiFetch,").test(x)) && /const apiFetch = viewFetch\.fetch;/.test(src) && /useViewFetch\(\)/.test(src), calls);
   }
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

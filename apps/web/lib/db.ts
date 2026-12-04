@@ -2840,8 +2840,13 @@ export async function spendAuthCodeAttempt(
  * must NOT issue a session in that case, or two concurrent redemptions of the
  * same code would both mint sessions.
  */
-export async function consumeAuthCode(id: string): Promise<boolean> {
-  const result = await pool.query(
+/**
+ * AURA-AUTH-SESSION-01-I2 (design §2.4) -- the same single-use consume, on the
+ * CALLER's client inside its open transaction (with the AuthSession INSERT),
+ * so the code and the session commit or roll back together.
+ */
+export async function consumeAuthCodeInTransaction(client: PoolClient, id: string): Promise<boolean> {
+  const result = await client.query(
     `UPDATE "AuthCode" SET "consumedAt" = now() WHERE id = $1 AND "consumedAt" IS NULL RETURNING id`,
     [id]
   );
@@ -5329,18 +5334,50 @@ function isGroupNameConflict(err: unknown): boolean {
   return e?.code === '23505' && e.constraint === PEOPLE_GROUP_NAME_INDEX;
 }
 
+/**
+ * AURA-AUTH-SESSION-01-I2: ROLLBACK did not complete, so the transaction's outcome is not
+ * established. Replaces the original error so that no domain rejection -- and so no
+ * not-applied attestation (lib/writeOutcomeContract.ts) -- can follow; routes answer 500.
+ * Both errors are kept for diagnostics and never shown to users.
+ */
+export class TransactionRollbackError extends Error {
+  constructor(readonly originalError: unknown, readonly rollbackError: unknown) {
+    super('Transaction rollback failed; the outcome is not established.');
+    this.name = 'TransactionRollbackError';
+  }
+}
+
+/** Name and SQLSTATE only: driver messages can carry row values. */
+function errorTag(err: unknown): string {
+  const e = err as { name?: unknown; code?: unknown } | null;
+  return `${typeof e?.name === 'string' ? e.name : 'Error'}${typeof e?.code === 'string' ? `/${e.code}` : ''}`;
+}
+
+/**
+ * One READ COMMITTED transaction. A domain error thrown by `work` reaches the caller only
+ * after ROLLBACK has SUCCEEDED (callers may then attest that nothing was applied). If
+ * ROLLBACK fails, a TransactionRollbackError is thrown instead and the connection is
+ * destroyed (pg: release(err)), never returned to the pool in an unknown state.
+ */
 async function inReadCommitted<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  let discard: Error | undefined;
   try {
     await client.query(BEGIN_READ_COMMITTED);
     const out = await work(client);
     await client.query('COMMIT');
     return out;
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackErr) {
+      discard = new TransactionRollbackError(err, rollbackErr);
+      console.error(`[db] rollback failed (${errorTag(err)}; rollback ${errorTag(rollbackErr)}): connection discarded`);
+      throw discard;
+    }
     throw err;
   } finally {
-    client.release();
+    client.release(discard);
   }
 }
 

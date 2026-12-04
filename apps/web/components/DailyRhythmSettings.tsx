@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -49,18 +51,20 @@ function draftKey(draft: Draft): string {
 }
 
 export function DailyRhythmSettings() {
-  const [load, setLoad] = useState<LoadState>({ kind: 'LOADING' });
-  const [draft, setDraft] = useState<Draft>(createEmptyDraft());
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const [saved, setSaved] = useState(false);
-  const [clearConfirming, setClearConfirming] = useState(false);
-  const [clearing, setClearing] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [load, setLoad] = useSessionState<LoadState>({ kind: 'LOADING' });
+  const [draft, setDraft] = useSessionState<Draft>(createEmptyDraft());
+  const [saving, setSaving] = useSessionState(false);
+  const [saveError, setSaveError] = useSessionState('');
+  const [saved, setSaved] = useSessionState(false);
+  const [clearConfirming, setClearConfirming] = useSessionState(false);
+  const [clearing, setClearing] = useSessionState(false);
 
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch('/api/users/daily-rhythm-preferences');
+        const res = await apiFetch('/api/users/daily-rhythm-preferences');
         if (!res.ok) throw new Error('Unable to load your daily rhythm preferences.');
         const body = await res.json();
         const nextDraft: Draft = body.configured
@@ -100,7 +104,7 @@ export function DailyRhythmSettings() {
     setSaveError('');
     setSaved(false);
     try {
-      const res = await fetch('/api/users/daily-rhythm-preferences', {
+      const res = await apiFetch('/api/users/daily-rhythm-preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workStart: draft.workStart, workEnd: draft.workEnd, workDays: Array.from(draft.workDays) }),
@@ -122,7 +126,7 @@ export function DailyRhythmSettings() {
     setClearing(true);
     setSaveError('');
     try {
-      const res = await fetch('/api/users/daily-rhythm-preferences', { method: 'DELETE' });
+      const res = await apiFetch('/api/users/daily-rhythm-preferences', { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to clear your daily rhythm preferences.');
       const emptyDraft = createEmptyDraft();
       setDraft(emptyDraft);

@@ -17,7 +17,7 @@
  */
 import { Device, addUser, check, clearQueueDb, closeAllTabs, finish, idbFault, locks, logsOf, openTab, payload, queueDump, queuedCrids, resetStore, routes, storage } from './rel04AccountIsolationHarness';
 
-const A = 'synthetic-user-a';
+const A = '4f62136c-30f9-478c-8318-3dbaffeb50b6' /* synthetic-user-a */;
 addUser(A, 'alicesynth@example.invalid');
 const habitRoute = routes['POST /api/habit-logs'];
 const realNow = Date.now;

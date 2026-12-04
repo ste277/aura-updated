@@ -469,6 +469,8 @@ export function planPayloadFromCandidate(candidate: TimingCandidate, durationMin
  * sole validation authority regardless of what's passed here.
  */
 export interface SaveUpcomingPlanOptions {
+  /** I2-R9: the originating session operation's fetch (Home); omitted on standalone pages (ambient). */
+  fetchImpl?: typeof fetch;
   sharedWithName?: string;
   guestConversionToken?: string;
   clientRequestId?: string;

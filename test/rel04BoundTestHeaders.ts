@@ -7,10 +7,21 @@
  * what the app sends. With no (or an invalid) token it states a placeholder,
  * so the route still reaches its own authentication answer (401).
  */
-import { verifySessionToken } from '../apps/web/lib/auth';
+import { getAuthSecret } from '../apps/web/lib/auth';
+import { deriveSessionKey, verifySessionTokenV2 } from '../apps/web/lib/authSessionToken';
+
+/**
+ * 39309 (AUTH + Android convergence): sessions are AUTH I2 v2 tokens (test/authSessionTestSupport.ts). The account a
+ * token was ISSUED to is read from its verified claims (signature + shape + expiry; no database), exactly the identity
+ * the server's boundary compares the statement with.
+ */
+function tokenAccount(token?: string | null): string | undefined {
+  if (!token) return undefined;
+  return verifySessionTokenV2(deriveSessionKey(getAuthSecret()), token)?.uid;
+}
 
 export function boundHeaders(token?: string | null): Headers {
-  const userId = token ? verifySessionToken(token)?.userId : undefined;
+  const userId = tokenAccount(token);
   return new Headers({ 'x-aura-expected-account': userId ?? 'unauthenticated-test-client' });
 }
 
@@ -20,6 +31,6 @@ export function boundHeaders(token?: string | null): Headers {
  * the token, as Home's session check does in the app.
  */
 export function bindTestAccount(token?: string | null): void {
-  const userId = token ? verifySessionToken(token)?.userId : undefined;
+  const userId = tokenAccount(token);
   require('../apps/web/lib/accountSession').setVerifiedAccount(userId ?? null, { broadcast: false });
 }

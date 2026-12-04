@@ -53,6 +53,12 @@ function compileTsx(source: string, fakeFile: string) {
   const m = new Module(fakeFile, module); m.filename = fakeFile; m.paths = Module._nodeModulePaths(path.dirname(fakeFile)); m._compile(js, fakeFile); return m.exports;
 }
 const acct = require(path.join(WEB, 'lib', 'accountSession'));
+// 39310: the unified transport consults Android's cross-tab auth lock (Web Locks query) before its final synchronous
+// dispatch step. The double lets a scenario report another tab's auth transition ('not-sent') or end this session
+// while the request waits there ('ended-before-send').
+let lockQueryHook: null | (() => { held: Array<{ name: string }> }) = null;
+const fakeLocks = { request: async (_n: string, a: any, b?: any) => (typeof a === 'function' ? a({ name: _n }) : b({ name: _n })), query: async () => (lockQueryHook ? lockQueryHook() : { held: [] }) };
+for (const nav of [(globalThis as any).navigator, (globalThis as any).window?.navigator]) if (nav) Object.defineProperty(nav, 'locks', { configurable: true, value: fakeLocks });
 const { NOT_SENT_MESSAGE, UNCONFIRMED_WRITE_MESSAGE } = require(path.join(WEB, 'lib', 'writeOutcomeMessages'));
 const IMPL = {
   R: { MG: require(path.join(WEB, 'components', 'MyGroups')), MM: require(path.join(WEB, 'components', 'MyMoments')) },
@@ -62,7 +68,7 @@ const IMPL = {
 };
 
 const A = 'wo-account-a';
-type Scenario = 'confirmed' | 'confirmed-204' | 'confirmed-nullable' | 'invalid-2xx' | 'unreadable-2xx' | 'lost-response' | 'unreadable-502' | 'rejected' | 'rejected-upgrade' | 'rejected-unattested' | 'attested-500' | 'attested-403' | 'gateway-json-502' | 'gateway-json-504' | 'json-500' | 'json-503-other' | 'nested-null' | 'nested-field' | 'not-sent' | 'switch-pending';
+type Scenario = 'confirmed' | 'confirmed-204' | 'confirmed-nullable' | 'invalid-2xx' | 'unreadable-2xx' | 'lost-response' | 'unreadable-502' | 'rejected' | 'rejected-upgrade' | 'rejected-unattested' | 'attested-500' | 'attested-403' | 'gateway-json-502' | 'gateway-json-504' | 'json-500' | 'json-503-other' | 'nested-null' | 'nested-field' | 'not-sent' | 'ended-before-send' | 'switch-pending';
 let scenario: Scenario = 'confirmed';
 const log: Array<{ method: string; url: string; account: string | null; phase: 'before' | 'after' }> = [];
 let switched = false;
@@ -137,7 +143,12 @@ async function runCase(implName: 'R' | 'OLD' | 'C1' | 'C2', p: Path, sc: Scenari
   const cb: Callbacks = { saved: [], deleted: 0, changed: 0 };
   const root = await p.start(IMPL[implName], cb);
   const before = p.shown(root);
-  if (sc === 'not-sent') await act(async () => { acct.invalidateAccount(); });
+  // 39310 (unified contract): 'not-sent' = another tab holds the auth transition at the dispatch point -> never sent,
+  // and the still-live view says so. 'ended-before-send' = this tab's session ends while the request waits at that
+  // point -> never sent, and NOTHING is delivered to the ended view (the dashboard remounts on the new generation).
+  lockQueryHook = sc === 'not-sent' ? () => ({ held: [{ name: acct.AUTH_LOCK_NAME }] })
+    : sc === 'ended-before-send' ? () => { lockQueryHook = null; acct.invalidateAccount(); return { held: [] }; }
+    : null;
   log.length = 0;
   let crashed = '';
   try { await p.act(root); } catch (e) { if (implName === 'R') { console.log('ACT-FAIL', implName, p.name, sc, (root.textContent ?? '').slice(0, 400)); throw e; } crashed = String((e as Error)?.message ?? e); } // the write itself runs fire-and-forget inside the component (single-flight run)
@@ -148,6 +159,7 @@ async function runCase(implName: 'R' | 'OLD' | 'C1' | 'C2', p: Path, sc: Scenari
     (release as any)?.();
   }
   try { await settle(); } catch (e) { if (implName === 'R') throw e; crashed = String((e as Error)?.message ?? e); } // a negative control may crash rendering an accepted malformed record
+  lockQueryHook = null;
   const writes = log.filter((l) => l.method !== 'GET');
   const reloads = log.filter((l) => l.method === 'GET');
   const out = { crashed, impl: implName, path: p.name, sc, writes: writes.length, writeAccount: writes[0]?.account ?? null, reloads: reloads.map((r) => ({ account: r.account, phase: r.phase })), saved: cb.saved, deleted: cb.deleted, changed: cb.changed, alert: alerts(root).trim(), before, after: p.shown(root) };
@@ -165,9 +177,11 @@ function expectR(o: any, p: Path): boolean {
     case 'confirmed': case 'confirmed-204': case 'confirmed-nullable':
       // 40717 (R25): a confirmed write reaches the HOST through scope.persisted (refresh if active, else stale); the
       // detail's onChanged is only the unconfirmed-delete reconciliation -- standalone, nothing refreshes.
-      if (p.method === 'DELETE') return o.writes === 1 && o.deleted === 1 && o.changed === 0 && o.alert === '';
+      // 39310 (unified components): the host learns of a confirmed detail write through onChanged (operation.deliver),
+      // the equivalent of Android's scope.persisted -- exactly once, never a second write.
+      if (p.method === 'DELETE') return o.writes === 1 && o.deleted === 1 && o.changed === 1 && o.alert === '';
       if (form) return o.writes === 1 && o.saved.length === 1 && isRec(o.saved[0], p.name) && o.alert === '';
-      return o.writes === 1 && o.changed === 0 && noNull && o.alert === '';
+      return o.writes === 1 && o.changed === 1 && noNull && o.alert === '';
     case 'invalid-2xx': case 'unreadable-2xx': case 'lost-response': case 'unreadable-502': case 'gateway-json-502': case 'gateway-json-504': case 'json-500': case 'json-503-other': case 'nested-null': case 'nested-field': case 'rejected-unattested': case 'attested-500': case 'attested-403':
       if (p.method === 'DELETE' && ['invalid-2xx', 'unreadable-2xx', 'nested-null', 'nested-field'].includes(o.sc)) return o.writes === 1 && o.deleted === 1 && o.alert === ''; // any 2xx confirms a delete
       return o.writes === 1 && o.saved.length === 0 && o.deleted === 0 && noNull && o.alert === UNCONFIRMED_WRITE_MESSAGE && !/Nothing was changed/.test(o.alert)
@@ -178,6 +192,8 @@ function expectR(o: any, p: Path): boolean {
       return o.writes === 1 && o.saved.length === 0 && o.deleted === 0 && noNull && o.alert === 'A server-specific rejection.' && boundReload;
     case 'not-sent':
       return o.writes === 0 && o.saved.length === 0 && o.deleted === 0 && o.alert === NOT_SENT_MESSAGE;
+    case 'ended-before-send':
+      return o.writes === 0 && o.saved.length === 0 && o.deleted === 0 && o.changed === 0 && o.alert === '';
     case 'switch-pending':
       return o.writes === 1 && o.writeAccount === A && o.saved.length === 0 && o.deleted === 0 && o.changed === 0 && o.alert === '' && o.reloads.filter((r: any) => r.phase === 'after').length === 0;
   }
@@ -185,7 +201,7 @@ function expectR(o: any, p: Path): boolean {
 }
 
 async function main() {
-  const scenarios: Scenario[] = ['confirmed', 'confirmed-nullable', 'invalid-2xx', 'unreadable-2xx', 'lost-response', 'unreadable-502', 'gateway-json-502', 'gateway-json-504', 'json-500', 'json-503-other', 'nested-null', 'nested-field', 'rejected', 'rejected-upgrade', 'rejected-unattested', 'attested-500', 'attested-403', 'not-sent', 'switch-pending'];
+  const scenarios: Scenario[] = ['confirmed', 'confirmed-nullable', 'invalid-2xx', 'unreadable-2xx', 'lost-response', 'unreadable-502', 'gateway-json-502', 'gateway-json-504', 'json-500', 'json-503-other', 'nested-null', 'nested-field', 'rejected', 'rejected-upgrade', 'rejected-unattested', 'attested-500', 'attested-403', 'not-sent', 'ended-before-send', 'switch-pending'];
   const all: any[] = [];
   for (const p of PATHS) {
     const scs = p.method === 'DELETE' ? [...scenarios, 'confirmed-204' as Scenario] : scenarios;
@@ -227,7 +243,7 @@ async function main() {
     let crashed = '';
     let root: HTMLElement | null = null;
     try { root = await mountEl(el); if (after) await after(root!); await settle(); } catch (e) { crashed = String((e as Error)?.message ?? e); }
-    const out = { label, crashed, alert: root ? alerts(root).trim() : '', text: root ? (root.textContent ?? '').slice(0, 120) : '' };
+    const out = { label, crashed, alert: root ? alerts(root).trim() : '', note: root ? (root.querySelector('[data-testid="refresh-note"]')?.textContent ?? '').trim() : '', text: root ? (root.textContent ?? '').slice(0, 120) : '' };
     await mounted?.unmount().catch(() => undefined);
     return out;
   };
@@ -242,14 +258,14 @@ async function main() {
     getMode = 'after-write-nested-null'; scenario = 'lost-response';
     reads.push({ impl, ...(await (async () => { log.length = 0; wroteOnce = false; await acct.fetchVerifiedSession(); let crashed = ''; let root: HTMLElement | null = null;
       try { root = await mountEl(React.createElement(IMPL[impl].MM.MomentDetail, { momentId: 'm1', people: [P1, P2], groups: [], onEdit: () => {}, onDeleted: () => {}, onChanged: () => {}, onOpenPerson: () => {} })); await PATHS[6].act(root!); await settle(); } catch (e) { crashed = String((e as Error)?.message ?? e); }
-      const o = { label: 'MomentDetail reload after an unconfirmed people change', crashed, alert: root ? alerts(root).trim() : '', text: root ? (root.textContent ?? '').slice(0, 120) : '' }; await mounted?.unmount().catch(() => undefined); return o; })()) });
+      const o = { label: 'MomentDetail reload after an unconfirmed people change', crashed, alert: root ? alerts(root).trim() : '', note: root ? (root.querySelector('[data-testid="refresh-note"]')?.textContent ?? '').trim() : '', text: root ? (root.textContent ?? '').slice(0, 120) : '' }; await mounted?.unmount().catch(() => undefined); return o; })()) });
     getMode = 'ok'; scenario = 'confirmed';
   }
   console.log('READS ' + JSON.stringify(reads));
   const r = reads.filter((x) => x.impl === 'R'), c2 = reads.filter((x) => x.impl === 'C2');
   const initial = r.filter((x) => !/reload after/.test(x.label)), reload = r.filter((x) => /reload after/.test(x.label));
   check('detail reads: a malformed record (null nested entry) on a FIRST read (GroupDetailView, MomentDetail, useGroupMembers) is a load error -- no crash, no render of the record', initial.every((x) => !x.crashed && x.alert !== '' && !/offline|Nothing was changed/.test(x.alert)));
-  check('detail reads (R24 F2): a malformed record on the RECONCILIATION read after an unconfirmed write is shown as a refresh failure beside the kept view -- no crash, the malformed record is never rendered, the UNCONFIRMED message stays', reload.every((x) => !x.crashed && /Aura couldn't refresh this, so what you see may be out of date\./.test(x.alert) && /couldn't confirm whether this was saved/.test(x.alert)));
+  check('detail reads (R24 F2): a malformed record on the RECONCILIATION read after an unconfirmed write is shown as a refresh failure beside the kept view -- no crash, the malformed record is never rendered, the UNCONFIRMED message stays', reload.every((x) => !x.crashed && /Aura couldn't refresh this, so what you see may be out of date\./.test(x.alert + ' ' + (x.note ?? '')) && /couldn't confirm whether this was saved/.test(x.alert)));
   check('negative control (a76888a1): a malformed detail record is rendered (crash or no load error) on at least the Moment / Group detail reads', c2.some((x) => x.crashed || x.alert === ''));
   // a76888a1 classified an UNATTESTED JSON 409 as a definitive rejection
   const un: string[] = [];
@@ -283,9 +299,14 @@ async function main() {
   check('R25 contract (e63d23a5): a Moments list item is valid with EXACTLY min(3, participantCount) previews for counts 0, 1, 2, 3 and > 3; insufficient, excessive, negative and fractional counts are rejected', exact.every(([c, n]) => contract.isMomentList(item(c, n))) && wrong.every(([c, n]) => !contract.isMomentList(item(c, n))) && contract.isMomentList([]), { exact: exact.map(([c, n]) => contract.isMomentList(item(c, n))), wrong: wrong.map(([c, n]) => contract.isMomentList(item(c, n))) });
   check('R25 contract negative control (646bedbe): the previous validator ACCEPTS insufficient previews and REJECTS a zero-participant item', prevContract.isMomentList(item(2, 1)) && prevContract.isMomentList(item(3, 0) .map((x) => ({ ...x, participantCount: 1 }))) && !prevContract.isMomentList(item(0, 0)));
   const routes = ['groups/route.ts', 'groups/[groupId]/route.ts', 'groups/[groupId]/members/route.ts', 'moments/route.ts', 'moments/[momentId]/route.ts', 'moments/[momentId]/participants/route.ts'].map((f) => fs.readFileSync(path.join(WEB, 'app', 'api', f), 'utf8'));
-  check('the six /api/groups* and /api/moments* route files are not modified by #392 (AUTH owns them): none attests yet, so route rejections stay UNCONFIRMED until convergence', routes.every((x) => !/writeOutcomeContract|markNotApplied/.test(x)));
+  // 39310 (converged): AUTH owns the six route files; on the combined tree they are byte-identical to AUTH's accepted
+  // standalone head (96e8d160) and attest their documented non-mutation rejections through the shared module.
+  const routeFiles = ['groups/route.ts', 'groups/[groupId]/route.ts', 'groups/[groupId]/members/route.ts', 'moments/route.ts', 'moments/[momentId]/route.ts', 'moments/[momentId]/participants/route.ts'];
+  let sameAsAuth: boolean | null = null;
+  try { execFileSync('git', ['cat-file', '-e', '96e8d160^{commit}'], { stdio: 'ignore' }); sameAsAuth = routeFiles.every((f) => execFileSync('git', ['show', `96e8d160:apps/web/app/api/${f}`], { encoding: 'utf8' }) === fs.readFileSync(path.join(WEB, 'app', 'api', f), 'utf8')); } catch { console.log('SKIP AUTH route identity: 96e8d160 not in this checkout'); }
+  check('the six /api/groups* and /api/moments* route files are AUTH\'s (byte-identical to 96e8d160) and attest not-applied rejections through the shared contract module', sameAsAuth !== false && routes.every((x) => /from '@\/lib\/writeOutcomeContract'|writeOutcomeContract'/.test(x) && /markNotApplied/.test(x)));
   const g = fs.readFileSync(path.join(WEB, 'components', 'MyGroups.tsx'), 'utf8'), m = fs.readFileSync(path.join(WEB, 'components', 'MyMoments.tsx'), 'utf8');
-  check('source: no write funnel turns an unreadable body into a result (no `.json().catch(() => null)`), no automatic retry loop, one boundFetch per funnel', [g, m].every((s) => !/\.json\(\)\.catch\(\(\) => null\)/.test(s) && (s.match(/boundFetch\(scope\.binding/g) ?? []).length === 1 && !/retry\s*\(|for \(let attempt/.test(s)));
+  check('source: no write funnel turns an unreadable body into a result (no `.json().catch(() => null)`), no automatic retry loop, one request call per funnel (through the operation-bound view fetch)', [g, m].every((s) => !/\.json\(\)\.catch\(\(\) => null\)/.test(s) && (s.match(/res = await fetchImpl\(url, \{ method/g) ?? []).length === 1 && !/boundFetch\(/.test(s) && !/retry\s*\(|for \(let attempt/.test(s)));
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

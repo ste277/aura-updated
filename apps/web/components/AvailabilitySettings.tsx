@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -53,22 +55,24 @@ import type { Weekday } from '../lib/availabilityContext';
 type LoadState = { kind: 'LOADING' } | { kind: 'ERROR'; message: string } | { kind: 'READY'; configured: boolean; timezone: string; savedPeriodsKey: string };
 
 export function AvailabilitySettings() {
-  const [load, setLoad] = useState<LoadState>({ kind: 'LOADING' });
-  const [draft, setDraft] = useState<WeekAvailabilityDraft>(createEmptyWeekDraft());
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const [saved, setSaved] = useState(false);
-  const [resetConfirming, setResetConfirming] = useState(false);
-  const [resetting, setResetting] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [load, setLoad] = useSessionState<LoadState>({ kind: 'LOADING' });
+  const [draft, setDraft] = useSessionState<WeekAvailabilityDraft>(createEmptyWeekDraft());
+  const [saving, setSaving] = useSessionState(false);
+  const [saveError, setSaveError] = useSessionState('');
+  const [saved, setSaved] = useSessionState(false);
+  const [resetConfirming, setResetConfirming] = useSessionState(false);
+  const [resetting, setResetting] = useSessionState(false);
   // Availability Settings UX V2 PR A (this ticket's own section 13) --
   // which weekdays currently show their full period editor. Presentation
   // ONLY: never read by canSave/dirty/flatten, never sent to the server.
-  const [expandedWeekdays, setExpandedWeekdays] = useState<ReadonlySet<Weekday>>(new Set());
+  const [expandedWeekdays, setExpandedWeekdays] = useSessionState<ReadonlySet<Weekday>>(new Set());
 
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch('/api/users/availability-preferences');
+        const res = await apiFetch('/api/users/availability-preferences');
         if (!res.ok) throw new Error('Unable to load your availability.');
         const body = await res.json();
         const periods = Array.isArray(body.periods) ? body.periods : [];
@@ -102,7 +106,7 @@ export function AvailabilitySettings() {
     setSaveError('');
     setSaved(false);
     try {
-      const res = await fetch('/api/users/availability-preferences', {
+      const res = await apiFetch('/api/users/availability-preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ periods: flattened }),
@@ -125,7 +129,7 @@ export function AvailabilitySettings() {
     setResetting(true);
     setSaveError('');
     try {
-      const res = await fetch('/api/users/availability-preferences', { method: 'DELETE' });
+      const res = await apiFetch('/api/users/availability-preferences', { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to reset your availability.');
       setDraft(createEmptyWeekDraft());
       setLoad((current) => (current.kind === 'READY' ? { ...current, configured: false, savedPeriodsKey: JSON.stringify([]) } : current));

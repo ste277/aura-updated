@@ -26,6 +26,7 @@
  *   where available, an optimisation only: correctness comes from the claims).
  */
 import { AccountUnavailableError, captureAccountBinding, getTabId, getVerifiedAccount, isTransitionActive, isTransitionActiveNow, lockManager, reportUpgradeRequired, runActivityOperation, type AccountBinding, type AccountLease } from './accountSession';
+import { isNotDispatchedError, sharedTransport } from './apiTransport';
 import type { OperationStatus, RecoveryIntent } from './pendingReplayReconciliation';
 import { decodeHabitLogList, decodeHabitLogResponse, HABIT_LOGS_PATH, type BoundServerRow, type DecodedHabitLogResponse } from './habitLogSyncPolicy';
 import { acceptedReceipt, canonicalPayload, claimForDispatch, enqueueOwned, readOperationState, readOwnedQueue, recordVerifiedReceipt, rejectedReceipt, releaseClaim, settleRecords, transmissionCheck, type ClaimToken, type EnqueueResult, type QueuedHabitLog, type RecoveryOperation } from './offlineHabitQueue';
@@ -133,8 +134,18 @@ function claimedBody(token: ClaimToken, fallback: HabitLogPayload): HabitLogPayl
   return body;
 }
 
-function post(lease: AccountLease, fetchImpl: typeof fetch, payload: HabitLogPayload) {
-  return fetchImpl(HABIT_LOGS_PATH, {
+/**
+ * 39309 (AUTH + Android convergence): the default request path is AUTH's transport bound to the lease's session
+ * generation -- the one request layer. The lease (binding, abort) is re-checked at its actual dispatch point.
+ */
+function leaseFetch(lease: AccountLease, fetchImpl?: typeof fetch): typeof fetch {
+  return fetchImpl ?? sharedTransport.forGeneration(lease.epoch, () => lease.isCurrent()).fetch;
+}
+/** The transport refused to send (session ended / view ended / transition): nothing reached the server. */
+const NOT_DISPATCHED = 'not-dispatched' as const;
+
+function post(lease: AccountLease, fetchImpl: typeof fetch | undefined, payload: HabitLogPayload) {
+  return leaseFetch(lease, fetchImpl)(HABIT_LOGS_PATH, {
     method: 'POST',
     headers: lease.headers({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -175,7 +186,7 @@ export const __decoder = { decode: decodeHabitLogResponse };
  * R17: `newOperation` -- the user's NEW operation for this activity (not a Retry, not a separate entry): refused in the
  * claiming transaction while THE recovery decision holds an open operation for the same activity.
  */
-export async function submitActivityLog(payload: HabitLogPayload, tempId: string, fetchImpl: typeof fetch = (i, n) => fetch(i, n), binding?: AccountBinding, { explicitRetry = false, newOperation }: { explicitRetry?: boolean; newOperation?: RecoveryIntent } = {}): Promise<ActivityWriteResult> {
+export async function submitActivityLog(payload: HabitLogPayload, tempId: string, fetchImpl: typeof fetch | undefined = undefined, binding?: AccountBinding, { explicitRetry = false, newOperation }: { explicitRetry?: boolean; newOperation?: RecoveryIntent } = {}): Promise<ActivityWriteResult> {
   return runActivityOperation(async (lease) => {
     const tab = getTabId();
     // R18 (online-first): no network at all -> nothing is stored or sent (a new offline activity is not recorded; an
@@ -211,12 +222,14 @@ export async function submitActivityLog(payload: HabitLogPayload, tempId: string
     // never "not stored": it stays queued (paused or retried later under the same request id).
     if (tc !== 'clear') { await release(); return lease.isCurrent() ? { kind: 'queued' } : { kind: 'account-changed', keptForAccount: true }; }
     const body = claimedBody(token, payload);
-    let res: Response | 'network-error';
+    let res: Response | 'network-error' | typeof NOT_DISPATCHED;
     try {
       res = await post(lease, fetchImpl, body);
-    } catch {
-      res = 'network-error';
+    } catch (e) {
+      res = isNotDispatchedError(e) ? NOT_DISPATCHED : 'network-error';
     }
+    // 39309: never sent (the session or account changed at the dispatch point): kept for its account, same id.
+    if (res === NOT_DISPATCHED) { await release(); return outbox ? { kind: 'account-changed', keptForAccount: true } : { kind: 'not-stored' }; }
     const decoded = await __decoder.decode(res, expectationOf(token, lease.account, body), () => lease.isCurrent(), UPGRADE_REQUIRED_CODE);
     return applyDirectAnswer(decoded, token, lease, outbox, release);
   }, binding);
@@ -258,7 +271,7 @@ async function applyDirectAnswer(decoded: DecodedHabitLogResponse, token: ClaimT
  *   2. otherwise the authenticated GET, bound by the same row rules: a matching row upgrades the operation (the
  *      receipt is persisted); a mismatching row or absence leaves it unresolved
  */
-export async function checkActivityOperation(op: ActivityOperation, fetchImpl: typeof fetch = (i, n) => fetch(i, n), binding?: AccountBinding, { dispatched = false }: { dispatched?: boolean } = {}): Promise<ActivityWriteResult> {
+export async function checkActivityOperation(op: ActivityOperation, fetchImpl: typeof fetch | undefined = undefined, binding?: AccountBinding, { dispatched = false }: { dispatched?: boolean } = {}): Promise<ActivityWriteResult> {
   return runActivityOperation(async (lease) => {
     if (lease.account !== op.account) return { kind: 'account-changed', keptForAccount: true };
     const payload = canonicalPayload({ ...(op.body as HabitLogPayload), tempId: '' } as QueuedHabitLog);
@@ -273,7 +286,7 @@ export async function checkActivityOperation(op: ActivityOperation, fetchImpl: t
     // Unresolved, stored, paused, unreadable, or absent after a dispatch: ask the server (a read), bound by the same row rules.
     let res: Response | 'network-error';
     try {
-      res = await fetchImpl(HABIT_LOGS_PATH, { method: 'GET', headers: lease.headers(), credentials: 'same-origin', redirect: 'error', signal: lease.signal });
+      res = await leaseFetch(lease, fetchImpl)(HABIT_LOGS_PATH, { method: 'GET', headers: lease.headers(), credentials: 'same-origin', redirect: 'error', signal: lease.signal });
     } catch {
       res = 'network-error';
     }
@@ -308,7 +321,7 @@ const replaysInFlight = new Map<string, Promise<ReplayResult>>();
 export const DORMANT_REPLAY_TEST_FLAG = '__AURA_TEST_ENABLE_DORMANT_REPLAY__';
 const dormantReplayEnabled = () => (globalThis as Record<string, unknown>)[DORMANT_REPLAY_TEST_FLAG] === true;
 /** Replays the verified account's queue (dormant in the online-first release). Never throws. */
-export function replayOfflineQueue(fetchImpl: typeof fetch = (i, n) => fetch(i, n)): Promise<ReplayResult> {
+export function replayOfflineQueue(fetchImpl?: typeof fetch): Promise<ReplayResult> {
   if (!dormantReplayEnabled()) return Promise.resolve(EMPTY('disabled'));
   const account = getVerifiedAccount();
   if (!account || isTransitionActive()) return Promise.resolve(EMPTY('unavailable'));
@@ -328,7 +341,7 @@ export function replayOfflineQueue(fetchImpl: typeof fetch = (i, n) => fetch(i, 
   return p;
 }
 
-async function replayLocked(fetchImpl: typeof fetch, binding: AccountBinding): Promise<ReplayResult> {
+async function replayLocked(fetchImpl: typeof fetch | undefined, binding: AccountBinding): Promise<ReplayResult> {
   return runActivityOperation(async (lease) => {
     const tab = getTabId();
     const result = EMPTY(null);

@@ -4,6 +4,7 @@ import React, { useRef, useState } from 'react';
 import { colors, spacing, typography } from './theme';
 import { PrimaryButton, SecondaryButton, TextButton, FieldLabel, FieldHint, FieldError, TextInput, DurationChip } from './ui';
 import { RhythmPicker } from './RhythmPicker';
+import { useSessionFetch } from '../lib/sessionOperation';
 import type { RhythmTimeOfDay } from '../lib/goalActivityRhythmPreferences';
 import {
   RHYTHM_DURATION_PRESETS,
@@ -91,6 +92,11 @@ export function RhythmSettingsEditor({
   // A ref, not just state: two clicks inside the same tick would both see
   // `saving === false` before React re-renders the disabled button.
   const inFlight = useRef(false);
+  // 39310 (AUTH + Android convergence): the PATCH goes through this view's session operation (the ONE request layer):
+  // it states the verified account (X-Aura-Expected-Account) and is never sent under a newer session. The raw global
+  // fetch it used before carried no statement once the global wrapper was retired, so the account boundary refused it
+  // (503 client_upgrade_required).
+  const sessionFetch = useSessionFetch();
 
   const endpoint = `/api/goals/${goalId}/activities/${goalActivityId}/rhythm`;
   const isWeekly = saved.frequency.kind === 'N_PER_WEEK';
@@ -98,7 +104,7 @@ export function RhythmSettingsEditor({
 
   const send = async (body: object): Promise<string | null> => {
     try {
-      const res = await fetch(endpoint, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const res = await sessionFetch(endpoint, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (res.ok) return null;
       const data = await res.json().catch(() => null);
       return typeof data?.error === 'string' ? data.error : 'Could not save this. Try again.';

@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useState } from 'react';
 import { getPushCapabilityState, PushCapabilityState, subscribeToPush, unsubscribeFromPush } from '../lib/webPushClient';
 import { trackEvent } from '../lib/trackEvent';
@@ -20,14 +21,18 @@ import { trackEvent } from '../lib/trackEvent';
  * and that in-app reminders continue.
  */
 export function DeviceNotificationSettings() {
-  const [state, setState] = useState<PushCapabilityState | 'LOADING'>('LOADING');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const sessionOp = useSessionOperation();
+  const [state, setState] = useSessionState<PushCapabilityState | 'LOADING'>('LOADING');
+  const [busy, setBusy] = useSessionState(false);
+  const [error, setError] = useSessionState('');
 
   useEffect(() => {
     let cancelled = false;
     const refresh = () => {
-      getPushCapabilityState().then((next) => {
+      getPushCapabilityState(apiFetch).then((next) => {
         if (!cancelled) setState(next);
       });
     };
@@ -50,12 +55,12 @@ export function DeviceNotificationSettings() {
   const handleEnable = async () => {
     setBusy(true);
     setError('');
-    const outcome = await subscribeToPush({ replaceExisting: state === 'SUBSCRIPTION_EXPIRED' });
+    const outcome = await subscribeToPush({ replaceExisting: state === 'SUBSCRIPTION_EXPIRED' }, apiFetch);
     if (outcome.ok) {
-      trackEvent('WEB_PUSH_ENABLED');
+      sessionOp.track('WEB_PUSH_ENABLED');
       // Re-read rather than assume: "on" also needs background delivery to
       // be running on the server.
-      setState(await getPushCapabilityState());
+      setState(await getPushCapabilityState(apiFetch));
     } else if (outcome.reason === 'permission_denied') {
       // Brief section 6: "Do not repeatedly prompt after denial" -- this
       // state change is what switches the UI to the calm blocked-state
@@ -74,9 +79,9 @@ export function DeviceNotificationSettings() {
 
   const handleDisable = async () => {
     setBusy(true);
-    await unsubscribeFromPush();
+    await unsubscribeFromPush(apiFetch);
     setState('GRANTED');
-    trackEvent('WEB_PUSH_DISABLED');
+    sessionOp.track('WEB_PUSH_DISABLED');
     setBusy(false);
   };
 

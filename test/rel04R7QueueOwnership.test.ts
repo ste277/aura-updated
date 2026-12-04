@@ -77,8 +77,8 @@ function compile(source: string, fakeFile: string, overrides: Record<string, unk
 const lib = (n: string) => path.join(WEB, 'lib', n);
 const producer = (dir: string) => compile(fx(dir, 'offlineHabitQueue.ts.txt'), lib(`offlineHabitQueue.${dir}.js`));
 
-const A = 'owner-account-a';
-const B = 'owner-account-b';
+const A = '521cca28-3a7e-482e-8746-8646c207d034' /* owner-account-a */;
+const B = 'b7121513-49e5-435d-87be-c474bb0ffe57' /* owner-account-b */;
 addUser(A, 'owner-a@example.invalid');
 addUser(B, 'owner-b@example.invalid');
 const item = (ownerUserId: string, crid: string, title = 'same-payload') => ({ ...payload(title, crid), ownerUserId, tempId: 'temp' });

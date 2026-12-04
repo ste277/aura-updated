@@ -168,7 +168,7 @@ check('7l. decomposed input is stored composed (NFC)', (nm('E\u0301quipe') as an
 const groupRouteSrc = read('apps/web/app/api/groups/[groupId]/route.ts');
 const membersRouteSrc = read('apps/web/app/api/groups/[groupId]/members/route.ts');
 check('7m. both id routes reject a malformed group id right after the session check, before any database call',
-  (groupRouteSrc.match(/if \(!isCanonicalId\(params\.groupId\)\) return notFound\(\);/g) ?? []).length === 3 && /if \(!isCanonicalId\(params\.groupId\)\) return NextResponse\.json\(\{ error: 'Group not found\.' \}, \{ status: 404 \}\);/.test(membersRouteSrc)
+  (groupRouteSrc.match(/if \(!isCanonicalId\(params\.groupId\)\) return notFound\(\);/g) ?? []).length === 3 && /if \(!isCanonicalId\(params\.groupId\)\) return (?:markNotApplied\()?NextResponse\.json\(\{ error: 'Group not found\.' \}, \{ status: 404 \}\)\)?;/.test(membersRouteSrc) /* AUTH-SESSION-01-I2: may carry the not-applied attestation */
   && [groupRouteSrc, membersRouteSrc].every((src) => [...src.matchAll(/if \(!session\)[^\n]*\n[^\n]*\n([^\n]*)\n([^\n]*)/g)].every((m) => /isCanonicalId/.test(m[1]))));
 // ---------------- 9. R1 refinements: noncharacters in every plane; no invisible-only names ----------------
 {

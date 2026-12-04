@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -79,15 +81,17 @@ export function DailyBriefingCard({
   onOpenBirthProfile?: () => void;
   onPlanClick?: (activity?: string) => void;
 }) {
-  const [state, setState] = useState<FetchState>({ status: 'loading' });
-  const [expanded, setExpanded] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [state, setState] = useSessionState<FetchState>({ status: 'loading' });
+  const [expanded, setExpanded] = useSessionState(false);
+  const [retryKey, setRetryKey] = useSessionState(0);
 
   useEffect(() => {
     let cancelled = false;
     setState({ status: 'loading' });
 
-    fetch('/api/daily-briefing/today')
+    apiFetch('/api/daily-briefing/today')
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         if (cancelled) return;

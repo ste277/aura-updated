@@ -10,6 +10,7 @@
  * binding is still current when the body has arrived.
  */
 import { AccountUnavailableError, isBindingCurrent, runActivityOperation, type AccountBinding, captureAccountBinding } from './accountSession';
+import { isSessionFencedError, sharedTransport } from './apiTransport';
 
 export type BoundDownloadResult =
   | { status: 'saved' }
@@ -49,7 +50,7 @@ function filenameFrom(res: Response, fallback: string): string {
 export async function downloadBound(
   url: string,
   fallbackName: string,
-  { binding, target = browserDownloadTarget, fetchImpl = (i: string, n?: RequestInit) => fetch(i, n) }: { binding?: AccountBinding; target?: DownloadTarget; fetchImpl?: (i: string, n?: RequestInit) => Promise<Response> } = {}
+  { binding, target = browserDownloadTarget, fetchImpl }: { binding?: AccountBinding; target?: DownloadTarget; fetchImpl?: (i: string, n?: RequestInit) => Promise<Response> } = {}
 ): Promise<BoundDownloadResult> {
   let b: AccountBinding;
   try {
@@ -60,7 +61,9 @@ export async function downloadBound(
   }
   try {
     return await runActivityOperation(async (lease) => {
-      const res = await fetchImpl(url, { method: 'GET', cache: 'no-store', credentials: 'same-origin', headers: lease.headers(), signal: lease.signal });
+      // 39309: AUTH's transport bound to the lease's generation (the one request layer), unless a test supplies one.
+      const send = fetchImpl ?? sharedTransport.forGeneration(lease.epoch, () => lease.isCurrent()).fetch;
+      const res = await send(url, { method: 'GET', cache: 'no-store', credentials: 'same-origin', headers: lease.headers(), signal: lease.signal });
       if (!lease.isCurrent()) return { status: 'account-changed' } as const;
       if (res.status === 409) return { status: 'account-changed' } as const;
       if (!res.ok) {
@@ -78,6 +81,7 @@ export async function downloadBound(
   } catch (e) {
     if (e instanceof AccountUnavailableError) return e.reason === 'stale' ? { status: 'account-changed' } : { status: 'unavailable', reason: e.reason };
     if (e && typeof e === 'object' && (e as { name?: string }).name === 'AbortError') return { status: 'account-changed' };
+    if (isSessionFencedError(e)) return { status: 'account-changed' }; // 39309: not sent, or sent under an ended session
     return { status: 'failed' };
   }
 }

@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useMemo, useRef, useState } from 'react';
 import { colors, radius, spacing, typography } from './theme';
@@ -60,25 +62,27 @@ export function PastActivityModal({
   onCheckActivity,
   onSuccess,
 }: PastActivityModalProps) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
   // R15: the unresolved operation this form submitted (request id; null = blocked without a known id).
-  const [unresolvedOperation, setUnresolvedOperation] = useState<{ id: string | null; retryable?: boolean } | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [selectedChip, setSelectedChip] = useState<string>('');
-  const [customTitle, setCustomTitle] = useState<string>('');
-  const [notes, setNotes] = useState<string>('');
-  const [durationMinutes, setDurationMinutes] = useState(30);
-  const [activitySignificance, setActivitySignificance] = useState<'AUTO' | 'LOW' | 'MEDIUM' | 'HIGH'>('AUTO');
+  const [unresolvedOperation, setUnresolvedOperation] = useSessionState<{ id: string | null; retryable?: boolean } | null>(null);
+  const [saveError, setSaveError] = useSessionState<string | null>(null);
+  const [selectedChip, setSelectedChip] = useSessionState<string>('');
+  const [customTitle, setCustomTitle] = useSessionState<string>('');
+  const [notes, setNotes] = useSessionState<string>('');
+  const [durationMinutes, setDurationMinutes] = useSessionState(30);
+  const [activitySignificance, setActivitySignificance] = useSessionState<'AUTO' | 'LOW' | 'MEDIUM' | 'HIGH'>('AUTO');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const activityInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [logTime, setLogTime] = useState(() => {
+  const [logTime, setLogTime] = useSessionState(() => {
     const now = new Date();
     const hrs = String(now.getHours()).padStart(2, '0');
     const mins = String(now.getMinutes()).padStart(2, '0');
     return `${hrs}:${mins}`;
   });
 
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useSessionState(false);
   const baseDate = selectedDate || initialDate || new Date();
 
   useModalA11y({ isOpen, onClose, dialogRef, initialFocusRef: activityInputRef });
@@ -154,7 +158,7 @@ export function PastActivityModal({
         // when the caller omits onConfirmLog (not the case in the current
         // app -- CalendarViewSection.tsx always wires onConfirmLog to
         // page.tsx's handleLogActivity), kept as a defensive fallback.
-        const res = await fetch('/api/habit-logs', {
+        const res = await apiFetch('/api/habit-logs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

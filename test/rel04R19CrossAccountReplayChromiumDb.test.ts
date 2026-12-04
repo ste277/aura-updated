@@ -20,6 +20,7 @@
  * Requires DATABASE_URL. Builds apps/web unless REL04_SKIP_BUILD=1 and a build exists. Synthetic accounts; 127.0.0.1.
  */
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { v2BrowserCookie, v2CookieHeader, V2_PROD_COOKIE } from './rel04V2BrowserSession';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as net from 'net';
@@ -53,7 +54,7 @@ async function main() {
   let browser: any = null;
   const users: string[] = [];
   try {
-    server = spawn('npx', ['next', 'start', '-p', String(port), '-H', '127.0.0.1'], { cwd: WEB, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn('npx', ['next', 'start', '-p', String(port), '-H', '127.0.0.1', '--keepAliveTimeout', '120000'] /* 39310: proxied route.fetch reuses idle sockets; Node's 5 s default races their reuse (R18 ECONNRESET evidence) */, { cwd: WEB, env, stdio: ['ignore', 'pipe', 'pipe'] });
     // drain the server's output: an unread pipe fills (~64 KB) and then blocks the server's writes -- and its requests
     serverLog = [];
     for (const st of [server.stdout, server.stderr]) st?.on('data', (c: Buffer) => { serverLog.push(c.toString()); if (serverLog.length > 400) serverLog.shift(); });
@@ -70,7 +71,7 @@ async function main() {
       const user = await prisma.user.create({ data: { email, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata', onboardingResolvedAt: new Date() } });
       users.push(user.id);
       const ctx = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'Asia/Kolkata' });
-      await ctx.addCookies([{ name: 'as_session', value: auth.createSessionToken(user.id, email), url: origin }]);
+      await ctx.addCookies([await v2BrowserCookie(user.id, origin)]);
       const rows = async () => (await pg.query('select id, "clientRequestId", "activityTitle", "logTimestamp", "durationMinutes", "logSource" from "HabitLog" where "userId" = $1 order by "logTimestamp", id', [user.id])).rows;
       const posts: any[] = [];
       const watch = (p: any) => {
@@ -187,7 +188,7 @@ async function main() {
       const aEmail = (await prisma.user.findUnique({ where: { id: A.user.id } })).email;
       const asAccount = async (who: 'A' | 'B') => {
         await A.ctx.clearCookies();
-        await A.ctx.addCookies([{ name: 'as_session', value: who === 'A' ? auth.createSessionToken(A.user.id, aEmail) : auth.createSessionToken(B.user.id, bEmail), url: origin }]);
+        await A.ctx.addCookies([await v2BrowserCookie(who === 'A' ? A.user.id : B.user.id, origin)]);
       };
       // one browser profile (A's context): replace A's session with B's, no sign-out
       await asAccount('B');
@@ -239,7 +240,7 @@ async function main() {
       await a2.close();
 
       // X4 server boundary (B's session current)
-      const bCookie = `as_session=${auth.createSessionToken(B.user.id, bEmail)}`;
+      const bCookie = await v2CookieHeader(B.user.id);
       const { tempId: _t, ...legacyBody } = legacyEntries[0];
       const unbound = await fetch(`${origin}/api/habit-logs`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: bCookie }, body: JSON.stringify(legacyBody) });
       const unboundBody = await unbound.json().catch(() => ({}));

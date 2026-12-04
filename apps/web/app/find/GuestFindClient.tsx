@@ -9,7 +9,7 @@ import type { PlanningHorizon } from '../../../../packages/recommendation/src/da
 import { RESULT_LABEL_TEXT, saveUpcomingPlanFromCandidate } from '../../components/PlanWithAuraView';
 import { CITY_OPTIONS } from '../../lib/cities';
 import { trackEvent } from '../../lib/trackEvent';
-import { fetchVerifiedSession, subscribeAccount, getAccountEpoch, startForegroundReverification } from '../../lib/accountSession';
+import { fetchVerifiedSession, subscribeAccount, getAccountEpoch, getVerifiedAccount, startForegroundReverification } from '../../lib/accountSession';
 import { captureAccountBinding, installAccountBoundFetch, StaleAccountCompletionError, type AccountBinding } from '../../lib/accountBoundFetch';
 import { requestSignInCode, verifySignInCode } from '../../lib/signInCode';
 import { SignInCodeActions } from '../../components/SignInCodeActions';
@@ -34,6 +34,8 @@ import {
  * Plan flow uses) and lib/guestState.ts for how a chosen result survives
  * the magic-link auth round trip.
  */
+
+type FindAuthState = 'unknown' | 'signed_in' | 'signed_out';
 
 type Phase =
   | 'CHECKING_SESSION'
@@ -108,7 +110,27 @@ if (typeof window !== 'undefined') installAccountBoundFetch();
 export function GuestFindClient({ initialSource, initialRestoreToken }: { initialSource: 'AURA_MOMENT' | 'DIRECT'; initialRestoreToken: string | null }) {
   useAndroidBackToHome();
   const [phase, setPhase] = useState<Phase>('CHECKING_SESSION');
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  // AURA-AUTH-SESSION-01-I2-R1 (39246-05/N7): 'unknown' after a session-store
+  // 503 or no network -- never read as signed out. Every decision that depends
+  // on it (guest search / signup vs. the signed-in Plan flow) re-checks first.
+  const [authState, setAuthState] = useState<FindAuthState>('unknown');
+  const [authNotice, setAuthNotice] = useState(false);
+  const setIsAuthenticated = (authed: boolean) => setAuthState(authed ? 'signed_in' : 'signed_out');
+
+  /** The known state, or a fresh check while it is unknown (null = still unknown). */
+  async function resolveAuthState(): Promise<'signed_in' | 'signed_out' | null> {
+    if (authState !== 'unknown') return authState;
+    // 39309: through the designated check, so the one session store holds the verified identity the save binds to.
+    const check = await fetchVerifiedSession();
+    if (check.status === 'error' || check.status === 'stale') {
+      setAuthNotice(true);
+      return null;
+    }
+    const next = check.status === 'current' ? 'signed_in' : 'signed_out';
+    setAuthState(next);
+    setAuthNotice(false);
+    return next;
+  }
   const [error, setError] = useState('');
   // AURA-ANDROID-REL-04 IR-01 (R2) -- the account-sensitive flow (candidate,
   // guest token, sign-in step, save) belongs to one account. `flowGenRef`
@@ -183,10 +205,11 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
     let cancelled = false;
     (async () => {
       try {
-        // AURA-ANDROID-REL-04 IR-03 -- same verified session check as Home
-        // (lib/accountSession.ts); a stale answer counts as not signed in.
+        // AURA-ANDROID-REL-04 IR-03 + AUTH I2-R1 (39309): the designated session check (lib/accountSession.ts, applied
+        // to the one session store). 'error' / 'stale' = unknown -- never read as signed out.
         const check = await fetchVerifiedSession();
         if (cancelled) return;
+        if (check.status === 'error' || check.status === 'stale') throw new Error('session check unavailable');
         const authed = check.status === 'current';
         setIsAuthenticated(authed);
 
@@ -218,10 +241,18 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
   useEffect(() => {
     let active = true;
     let seenEpoch = getAccountEpoch();
+    // 39309: the session store's FIRST definitive answer is not an account change. 39314-R1: "first" means no answer
+    // was EVER seen -- a sign-in transition passes through `unverified` (account undefined), and the account it then
+    // confirms is a real change (this page's own sign-in, counted below), not a first answer.
+    let answered = getVerifiedAccount() !== undefined;
     const unsubscribe = subscribeAccount(() => {
       const epoch = getAccountEpoch();
+      const account = getVerifiedAccount();
+      const firstVerification = !answered;
+      if (account !== undefined) answered = true;
       if (epoch === seenEpoch) return;
       seenEpoch = epoch;
+      if (firstVerification) return;
       if (ownSignInRef.current) { ownSignInChangesRef.current++; return; }
       retireFlow();
       setPhase((p) => (p === 'SAVING' || p === 'SAVED' || p === 'SAVE_ERROR' || p === 'SIGNUP' ? 'ACTIVITY' : p));
@@ -316,12 +347,15 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
     return res.json();
   }
 
-  const handleSelectActivity = (id: string) => {
+  const handleSelectActivity = async (id: string) => {
     const found = FULL_ACTIVITY_CATALOG.find((a) => a.id === id);
+    // I2-R1: never take the guest path on an unknown session.
+    const auth = await resolveAuthState();
+    if (auth === null) return;
     // Section 8: an already-signed-in visitor never enters guest search --
     // straight into the authenticated Plan flow, activity prefilled, their
     // acquisition intent preserved instead of thrown away.
-    if (isAuthenticated) {
+    if (auth === 'signed_in') {
       routeExistingUserToPlan(found?.title ?? id);
       return;
     }
@@ -364,8 +398,11 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
   const handleSaveClick = async () => {
     if (!selectedCandidate || !activityId) return;
 
-    if (isAuthenticated) {
-      // Bound to the account the user is acting under, at this tap.
+    // I2-R1: never offer guest signup on an unknown session.
+    const auth = await resolveAuthState();
+    if (auth === null) return;
+    if (auth === 'signed_in') {
+      // AURA-ANDROID-REL-04 IR-01 (R2): bound to the account the user is acting under, at this tap.
       let binding: AccountBinding;
       try {
         binding = captureAccountBinding();
@@ -532,6 +569,11 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
   return (
     <div style={{ minHeight: '100vh', background: 'var(--as-bg)', color: colors.textPrimary, fontFamily: 'var(--as-font-body)', display: 'flex', justifyContent: 'center', padding: `${spacing.xxxl}px ${spacing.lg}px` }}>
       <div style={{ width: '100%', maxWidth: 420 }}>
+        {authNotice && (
+          <p role="status" data-testid="find-session-unknown" style={{ ...typography.body, color: colors.textSecondary, textAlign: 'center', marginBottom: spacing.lg }}>
+            We couldn't check whether you're signed in just now. Try again in a moment.
+          </p>
+        )}
         {phase === 'EXPIRED' && (
           <EmptyState
             title="Your previous search expired."

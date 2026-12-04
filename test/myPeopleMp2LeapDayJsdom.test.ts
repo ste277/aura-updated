@@ -16,6 +16,9 @@ import { React, mount, act } from './jsdomReactHarness';
 process.env.NEXT_PUBLIC_AURA_MY_PEOPLE = '1';
 const { PeopleView } = require('../apps/web/components/PeopleView');
 const { personNextOccasionLine } = require('../apps/web/lib/myPeopleOccasionUi');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 let count = 0;

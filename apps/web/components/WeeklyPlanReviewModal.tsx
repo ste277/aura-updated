@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 import type { RhythmPlanningWeek } from '../lib/goalActivityRhythmPreferences';
 import React, { useEffect, useRef, useState } from 'react';
 import { spacing, typography, colors } from './theme';
@@ -87,6 +88,8 @@ type LoadState =
 type SubmitBanner = { kind: 'NETWORK_ERROR' } | { kind: 'HTTP_ERROR'; httpStatus: number } | { kind: 'DATE_COLLISION' } | null;
 
 export function WeeklyPlanReviewModal({ goalActivityId, activityTitleFallback, timezone, onClose, week = 'CURRENT' }: WeeklyPlanReviewModalProps) {
+  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
   const weekWord = week === 'NEXT' ? 'next week' : 'this week';
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -101,13 +104,13 @@ export function WeeklyPlanReviewModal({ goalActivityId, activityTitleFallback, t
   if (!acceptanceIdRef.current) acceptanceIdRef.current = generateClientRequestId();
   const acceptanceId = acceptanceIdRef.current;
 
-  const [state, setState] = useState<LoadState>({ phase: 'LOADING' });
-  const [drafts, setDrafts] = useState<WeeklyReviewSessionDraft[]>([]);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitBanner, setSubmitBanner] = useState<SubmitBanner>(null);
-  const [adjustingIndex, setAdjustingIndex] = useState<number | null>(null);
+  const [state, setState] = useSessionState<LoadState>({ phase: 'LOADING' });
+  const [drafts, setDrafts] = useSessionState<WeeklyReviewSessionDraft[]>([]);
+  const [submitting, setSubmitting] = useSessionState(false);
+  const [submitBanner, setSubmitBanner] = useSessionState<SubmitBanner>(null);
+  const [adjustingIndex, setAdjustingIndex] = useSessionState<number | null>(null);
 
-  const [saving, setSavingForEscapeGuard] = useState(false); // true only while submitting -- mirrors EditProposedItemTimeModal.tsx's own Escape-while-saving guard convention.
+  const [saving, setSavingForEscapeGuard] = useSessionState(false); // true only while submitting -- mirrors EditProposedItemTimeModal.tsx's own Escape-while-saving guard convention.
   useEffect(() => setSavingForEscapeGuard(submitting), [submitting]);
   function noop() {}
   useModalA11y({ isOpen: true, onClose: saving ? noop : onClose, dialogRef, initialFocusRef: headingRef });
@@ -115,7 +118,7 @@ export function WeeklyPlanReviewModal({ goalActivityId, activityTitleFallback, t
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const result = await fetchWeeklyRhythmProposal(goalActivityId, week);
+      const result = await fetchWeeklyRhythmProposal(goalActivityId, week, apiFetch);
       if (cancelled) return;
       if (result.status === 'OK') {
         setDrafts(buildSessionDraftsFromProposal(result.proposals));
@@ -168,7 +171,7 @@ export function WeeklyPlanReviewModal({ goalActivityId, activityTitleFallback, t
     }
     setSubmitting(true);
     setSubmitBanner(null);
-    const result = await submitWeeklyAcceptance(goalActivityId, acceptanceId, pending, week);
+    const result = await submitWeeklyAcceptance(goalActivityId, acceptanceId, pending, week, apiFetch);
     setSubmitting(false);
     if (result.status === 'OK') {
       setDrafts((current) => applyAcceptanceSummaryToDrafts(current, pending, result.summary));
@@ -414,11 +417,13 @@ function SessionAdjuster({
   onCancel: () => void;
   onApply: (updated: WeeklyReviewSessionDraft) => void;
 }) {
-  const [date, setDate] = useState(() => getDatePartsInTimezone(timezone, new Date(draft.start)).dateStr);
-  const [time, setTime] = useState(() => minuteOfDayToTimeInputValue(getMinuteOfDayInTimezone(timezone, new Date(draft.start))));
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [candidate, setCandidate] = useState<TimingCandidate | null>(null);
+  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
+  const [date, setDate] = useSessionState(() => getDatePartsInTimezone(timezone, new Date(draft.start)).dateStr);
+  const [time, setTime] = useSessionState(() => minuteOfDayToTimeInputValue(getMinuteOfDayInTimezone(timezone, new Date(draft.start))));
+  const [checking, setChecking] = useSessionState(false);
+  const [error, setError] = useSessionState<string | null>(null);
+  const [candidate, setCandidate] = useSessionState<TimingCandidate | null>(null);
 
   const params = { activityId, activityTitleFallback, durationMinutes };
 
@@ -428,7 +433,7 @@ function SessionAdjuster({
     setError(null);
     setCandidate(null);
     const candidateStart = localDateTimeToUTC(date, time, timezone);
-    const result = await fetchAdjustmentCheck(params, candidateStart.toISOString());
+    const result = await fetchAdjustmentCheck(params, candidateStart.toISOString(), apiFetch);
     setChecking(false);
     if (result.status !== 'OK') {
       setError("Aura couldn't check that time just now.");
@@ -447,7 +452,7 @@ function SessionAdjuster({
     setChecking(true);
     setError(null);
     setCandidate(null);
-    const result = await fetchAdjustmentAlternatives(params, date);
+    const result = await fetchAdjustmentAlternatives(params, date, apiFetch);
     setChecking(false);
     if (result.status !== 'OK' || result.response.candidates.length === 0) {
       setError('No other suitable times found for this day.');

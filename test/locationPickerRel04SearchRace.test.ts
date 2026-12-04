@@ -54,6 +54,9 @@ const place = (name: string) => ({ displayName: name, cityName: name, latitude: 
   return new Promise(() => {});
 };
 
+// 39309 (AUTH + Android convergence): the picker's search goes through the one session transport (operation-bound);
+// in the app it renders only inside a verified session (Home), as here.
+require('./clientSessionTestSupport').verifyClientSessionForTests();
 const { LocationPicker } = require('../apps/web/components/LocationPicker');
 
 let passed = 0, failed = 0;

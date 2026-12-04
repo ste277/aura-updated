@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useState } from 'react';
 import { colors, spacing, typography } from './theme';
 import { SectionHeader, SurfaceCard, TextButton, PrimaryButton, SecondaryButton } from './ui';
@@ -83,8 +84,10 @@ export function GoalRhythmSuggestionsCard({
   /** AURA-MR2 -- paused rhythms, shown as paused (never suggested). */
   pausedRhythms?: readonly HomePausedGoalRhythm[];
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const [reviewing, setReviewing] = useState<{ goalActivityId: string; week: 'CURRENT' | 'NEXT' } | null>(null);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const sessionOp = useSessionOperation();
+  const [expanded, setExpanded] = useSessionState(false);
+  const [reviewing, setReviewing] = useSessionState<{ goalActivityId: string; week: 'CURRENT' | 'NEXT' } | null>(null);
   const reviewingGoalActivityId = reviewing?.goalActivityId ?? null;
   const { visible, overflow } = computeGoalRhythmHomeView(suggestions, dismissedIds);
   if (visible.length === 0 && pausedRhythms.length === 0) return null;
@@ -101,7 +104,7 @@ export function GoalRhythmSuggestionsCard({
           // Identical for a visible-by-default and an overflow suggestion.
           const navigateToPlanDay = () => {
             const params = new URLSearchParams({ fromGoal: suggestion.planHandoff.fromGoal, activities: suggestion.planHandoff.activities });
-            window.location.href = `/plan-day?${params.toString()}`;
+            sessionOp.navigate(`/plan-day?${params.toString()}`);
           };
           // AURA-HPG-FIX-01 (V1-05) -- withhold the today handoff when today's
           // once-per-day session already exists (it would only be refused).
@@ -125,7 +128,7 @@ export function GoalRhythmSuggestionsCard({
                       </TextButton>
                     )}
                     {/* AURA-MR3 -- days, time, length and pause live on the goal activity. */}
-                    <TextButton onClick={() => { window.location.href = goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId); }} color={colors.textMuted} style={{ minHeight: 44, padding: '0 0' }}>
+                    <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId)); }} color={colors.textMuted} style={{ minHeight: 44, padding: '0 0' }}>
                       Edit rhythm
                     </TextButton>
                   </div>

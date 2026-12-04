@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { readEdgeSession } from './lib/edgeSession';
+import { edgeActiveSessionCookieName, readEdgeSession } from './lib/edgeSession';
 import { classifyApiRoute, SIGNED_OUT_ACCOUNT } from './lib/accountRoutePolicy';
 import { markNotApplied } from './lib/writeOutcomeContract';
 
@@ -21,6 +21,13 @@ import { markNotApplied } from './lib/writeOutcomeContract';
  *
  * It never authorizes anything: the route's own session check stays the only
  * authorization.
+ *
+ * 39309 (P1, AUTH convergence): the session is AUTH I2's v2 token in the
+ * deployment's one active cookie (`__Host-as_sid` / `as_sid`), verified at the
+ * edge by lib/edgeSession.ts (signature, shape, expiry -- not revocation, which
+ * the route checks). The v1 `as_session` cookie is never read, so it can
+ * neither satisfy nor override the v2 identity. The same comparison is made
+ * again against the authenticated session in lib/session.ts.
  */
 const NO_STORE = { 'Cache-Control': 'no-store' };
 // Every refusal here is returned before any route runs: nothing was read or written. It is ATTESTED as not applied
@@ -32,7 +39,7 @@ export async function middleware(req: NextRequest) {
   const cls = classifyApiRoute(req.nextUrl.pathname, req.method);
   if (cls === 'exempt') return NextResponse.next();
   const expected = req.headers.get('x-aura-expected-account')?.trim() ?? '';
-  const cookie = req.cookies.get('as_session')?.value;
+  const cookie = req.cookies.get(edgeActiveSessionCookieName())?.value;
   if (!expected) {
     if (cls === 'optional' || !cookie) return NextResponse.next();
     return deny(503, 'client_upgrade_required', 'This version of Aura is out of date. Reload to continue.');

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionFromRequest } from '../../../../lib/session';
+import { SESSION_UNAVAILABLE, sessionUnavailableResponse, getSessionWithUserFromRequest } from '../../../../lib/session';
 import { getUserById } from '../../../../lib/db';
 import { buildMyDay } from '../../../../lib/myDayOrchestrator';
 import { buildIntentionalDaySuggestions, discoverDayBuilderIntentionCandidates } from '../../../../lib/dayBuilderOrchestrator';
@@ -46,10 +46,11 @@ import type { IntentionalDaySuggestion } from '../../../../lib/dayBuilder';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(req: NextRequest) {
-  const session = getSessionFromRequest(req);
+  const session = await getSessionWithUserFromRequest(req);
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
   if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
 
-  const user = await getUserById(session.userId);
+  const user = session.user;
   if (!user) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
 
   const rawDate = req.nextUrl.searchParams.get('date');
@@ -75,7 +76,10 @@ export async function GET(req: NextRequest) {
   }
   const durationMs = Date.now() - startedAt;
 
-  if (suggestions.length > 0) {
+  // 39312 (A4): a read the client issued before its account was known, and sent after the session check verified a
+  // DIFFERENT account, was not a deliberate view by this account -- record no impression for it.
+  const acrossTransition = req.headers.get('x-aura-account-transition') === '1';
+  if (suggestions.length > 0 && !acrossTransition) {
     // suggestionCount is what's actually DISPLAYED (capped at 3, brief
     // section 18/19) -- suggestions itself may carry a small reserve pool
     // beyond that for the client's "Another idea" swap (see

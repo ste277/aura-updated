@@ -22,6 +22,7 @@
  *   DATABASE_URL=postgresql://… npx ts-node test/rel04R5NextAppRendering.test.ts
  */
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { v2BrowserCookie, v2BrowserCookieFor, v2CookieHeader, V2_PROD_COOKIE } from './rel04V2BrowserSession';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as net from 'net';
@@ -54,7 +55,7 @@ async function main() {
   const user = await prisma.user.create({ data: { email, cityName: city, latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata', onboardingResolvedAt: new Date() } });
   const goal = await prisma.goal.create({ data: { userId: user.id, title: goalTitle } });
   const other = await prisma.user.create({ data: { email: `r5other-${tag}@example.invalid`, cityName: 'OtherTown', latitude: 1, longitude: 1 } });
-  const cookie = `as_session=${auth.createSessionToken(user.id, email)}`;
+  const cookie = await v2CookieHeader(user.id);
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   let server: ChildProcess | null = null;
@@ -85,8 +86,8 @@ async function main() {
     const bNone = await fetch(`${origin}/api/plan-day/bootstrap`);
     // An invalid cookie WITH the stated account (what the client sends) reaches the route -> 401. (Headerless with any
     // cookie stays the existing boundary rule: 503 client_upgrade_required from the middleware, unchanged.)
-    const bBad = await fetch(`${origin}/api/plan-day/bootstrap`, { headers: { cookie: 'as_session=not-a-valid-token', 'X-Aura-Expected-Account': user.id } });
-    const bBadHeaderless = await fetch(`${origin}/api/plan-day/bootstrap`, { headers: { cookie: 'as_session=not-a-valid-token' } });
+    const bBad = await fetch(`${origin}/api/plan-day/bootstrap`, { headers: { cookie: `${V2_PROD_COOKIE}=not-a-valid-token`, 'X-Aura-Expected-Account': user.id } });
+    const bBadHeaderless = await fetch(`${origin}/api/plan-day/bootstrap`, { headers: { cookie: `${V2_PROD_COOKIE}=not-a-valid-token` } });
     const bNoneBody = await bNone.json().catch(() => null);
     check(`N2 (R6) real GET /api/plan-day/bootstrap without a session -> ${bNone.status} ${JSON.stringify(bNoneBody)}, with an invalid session stating an account -> ${bBad.status} (both 401); headerless + invalid cookie -> ${bBadHeaderless.status} (existing middleware rule, 503)`, bNone.status === 401 && bNoneBody?.error === 'Not authenticated.' && bBad.status === 401 && bBadHeaderless.status === 503);
     check(`N2 real GET /api/plan-day/bootstrap: headerless ${b0.status} (503), other account ${b1.status} (409), own account ${b2.status} with the account's city and a server planning date`, b0.status === 503 && b1.status === 409 && b2.status === 200 && j2?.cityName === city && typeof j2?.planningDate === 'string');
@@ -96,7 +97,7 @@ async function main() {
     const browser = await chromium.launch();
     try {
       const context = await browser.newContext();
-      await context.addCookies([{ name: 'as_session', value: cookie.split('=').slice(1).join('='), url: origin }]);
+      await context.addCookies([v2BrowserCookieFor(cookie.split('=').slice(1).join('='), origin)]);
       const page = await context.newPage();
       const log: Array<{ t: number; kind: 'req' | 'res'; url: string; expected: string | null }> = [];
       let seq = 0;

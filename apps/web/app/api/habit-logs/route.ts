@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createHabitLog, getHabitLogByClientRequestId, getUserById, listHabitLogsForInsights, INSIGHTS_HISTORY_DAYS } from '../../../lib/db';
-import { getSessionFromRequest } from '../../../lib/session';
+import { createHabitLog, getHabitLogByClientRequestId, listHabitLogsForInsights, INSIGHTS_HISTORY_DAYS } from '../../../lib/db';
+import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse, getSessionWithUserFromRequest } from '../../../lib/session';
 import { refuseUnboundWrite, refuseAccountMismatch } from '../../../lib/expectedAccount';
 import { parseJsonObject } from '../../../lib/request';
 import { resolveHistoricalActiveWindow } from '../../../lib/historicalActivityWindow';
@@ -26,7 +26,8 @@ export async function POST(req: NextRequest) {
   const unbound = refuseUnboundWrite(req);
   if (unbound) return unbound;
 
-  const session = getSessionFromRequest(req);
+  const session = await getSessionWithUserFromRequest(req, { enforceExpectedAccount: false }); // compared below: 409 (route-level guard)
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
   if (!session) {
     return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
   }
@@ -36,7 +37,7 @@ export async function POST(req: NextRequest) {
   const accountMismatch = refuseAccountMismatch(req, session.userId);
   if (accountMismatch) return accountMismatch;
 
-  const user = await getUserById(session.userId);
+  const user = session.user;
   if (!user) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
 
   const body = await parseJsonObject(req);
@@ -162,7 +163,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const session = getSessionFromRequest(req);
+  const session = await getSessionFromRequest(req);
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
   if (!session) {
     return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
   }

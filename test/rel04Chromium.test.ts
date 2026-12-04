@@ -20,7 +20,7 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { WEB, addUser, check, routes, store } from './rel04AccountIsolationHarness';
+import { WEB, addUser, check, routes, store, mintSession, liveSessionUser } from './rel04AccountIsolationHarness';
 
 const ts = require(require.resolve('typescript', { paths: [WEB] }));
 const { NextRequest } = require(require.resolve('next/server', { paths: [path.join(WEB, 'app', 'api', 'habit-logs')] }));
@@ -28,8 +28,8 @@ const auth = require(path.join(WEB, 'lib', 'auth'));
 const middlewareMod = require(path.join(WEB, 'middleware'));
 const Module = require('module');
 
-const A = 'synthetic-user-a';
-const B = 'synthetic-user-b';
+const A = '4f62136c-30f9-478c-8318-3dbaffeb50b6' /* synthetic-user-a */;
+const B = 'bd1e376c-c58e-421a-89b5-6874b55481ec' /* synthetic-user-b */;
 addUser(A, 'alicesynth@example.invalid');
 addUser(B, 'bobsynth@example.invalid');
 const EMAIL: Record<string, string> = { 'alicesynth@example.invalid': A, 'bobsynth@example.invalid': B };
@@ -38,12 +38,26 @@ const EMAIL: Record<string, string> = { 'alicesynth@example.invalid': A, 'bobsyn
 // R24: accountBoundFetch imports the shared write-outcome contract (which imports peopleGroupRequest).
 const MODULES = ['serviceWorkerBridge', 'accountRoutePolicy', 'peopleGroupRequest', 'writeOutcomeContract', 'accountSession', 'pendingReplayReconciliation', 'offlineHabitQueue', 'habitLogSyncPolicy', 'activitySync', 'signOut', 'signInCode', 'accountBoundFetch'];
 const OLD = path.join(__dirname, 'fixtures', 'rel04-reviewed-head');
-function bundle(): string {
-  const defs = MODULES.map((n) => {
+// 39310 (root cause of the 39309 multi-tab failure): the converged client modules import the unified session store,
+// transport and session client, which this hand-kept list did not carry -- the bundle threw at its first __req and the
+// page never became ready. The list is now the TRANSITIVE CLOSURE of the runtime ('./x') requires of the modules
+// above, computed from the transpiled sources (type-only imports are elided by the compiler), so it cannot go stale.
+function moduleClosure(roots: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const visit = (n: string) => {
+    if (out.has(n)) return;
     const src = fs.readFileSync(path.join(WEB, 'lib', `${n}.ts`), 'utf8');
     const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-    return `__def(${JSON.stringify('./' + n)}, function (require, module, exports) {\n${js}\n});`;
-  }).join('\n');
+    out.set(n, js);
+    for (const m of js.matchAll(/require\("\.\/([A-Za-z0-9_]+)"\)/g)) visit(m[1]);
+    const foreign = [...js.matchAll(/require\("(\.\.\/[^"]+)"\)/g)].map((m) => m[1]);
+    if (foreign.length) throw new Error(`bundle: ${n} requires a module outside lib/ at runtime: ${foreign.join(', ')}`);
+  };
+  roots.forEach(visit);
+  return out;
+}
+function bundle(): string {
+  const defs = [...moduleClosure(MODULES)].map(([n, js]) => `__def(${JSON.stringify('./' + n)}, function (require, module, exports) {\n${js}\n});`).join('\n');
   const tsOld = (body: string, params: string) => ts.transpileModule(`async function __f(${params}) {\n${body}\n}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   const oldEnqueue = tsOld(fs.readFileSync(path.join(OLD, 'page.enqueue.txt'), 'utf8'), 'localStorage, payload, tempId');
   const oldReplay = tsOld(fs.readFileSync(path.join(OLD, 'page.syncOfflineLogs.txt'), 'utf8') + '\nreturn syncOfflineLogs();', 'localStorage, fetch, classifyHabitLogSyncOutcome, loadUserDataAndLogs, loadMyDay');
@@ -77,7 +91,10 @@ function compileFixture(file: string, fake: string, overrides: Record<string, un
 }
 const R2F = path.join(__dirname, 'fixtures', 'rel04-r2-head');
 const r2Expected = compileFixture(path.join(R2F, 'expectedAccount.ts.txt'), path.join(WEB, 'lib', 'expectedAccount.r2c.js'));
-const r2Logout = compileFixture(path.join(R2F, 'logout.route.ts.txt'), path.join(WEB, 'app', 'api', 'auth', 'logout', 'route.r2c.js'), { '../../../../lib/expectedAccount': r2Expected });
+// 39310: AUTH's cutover (481f22c0) removed SESSION_COOKIE_NAME from lib/auth; R2's logout cleared THE session cookie, so
+// the negative control is given the name of the cookie this test's sign-in actually sets (as_sid outside production) --
+// without it the fixture cleared a cookie named "undefined" and CH4a no longer reproduced the R2 defect.
+const r2Logout = compileFixture(path.join(R2F, 'logout.route.ts.txt'), path.join(WEB, 'app', 'api', 'auth', 'logout', 'route.r2c.js'), { '../../../../lib/expectedAccount': r2Expected, '../../../../lib/auth': { SESSION_COOKIE_NAME: 'as_sid' } });
 
 // ---------------------------------------------------------------- server
 type Gate = { path: string; phase: 'before' | 'after'; release: () => void; promise: Promise<void>; arrived: Promise<void>; mark: () => void };
@@ -127,7 +144,7 @@ const server = http.createServer(async (req, res) => {
   else if (key === 'POST /api/auth/verify-code') {
     const uid = EMAIL[JSON.parse(body ?? '{}').email];
     out = uid
-      ? Response.json({ ok: true, userId: uid }, { status: 200, headers: { 'set-cookie': `as_session=${auth.createSessionToken(uid, store.users.get(uid)!.email)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, 'Cache-Control': 'no-store' } })
+      ? Response.json({ ok: true, userId: uid }, { status: 200, headers: { 'set-cookie': `as_sid=${mintSession(uid)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, 'Cache-Control': 'no-store' } })
       : Response.json({ error: 'That code is not valid.' }, { status: 401 });
   } else if (key === 'POST /api/auth/logout-r2') out = await r2Logout.POST(nreq);
   else if (routes[key]) out = await routes[key](nreq);
@@ -164,8 +181,8 @@ async function main() {
         await p.close();
       };
       const cookieUser = async () => {
-        const c = (await context.cookies(origin)).find((x: any) => x.name === 'as_session');
-        return c ? auth.verifySessionToken(c.value)?.userId ?? null : null;
+        const c = (await context.cookies(origin)).find((x: any) => x.name === 'as_sid');
+        return c ? liveSessionUser(c.value) : null;
       };
       return { context, open, signIn, cookieUser };
     };

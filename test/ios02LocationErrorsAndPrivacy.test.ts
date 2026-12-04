@@ -88,7 +88,9 @@ const allUrls: string[] = [];
     url: u,
     method: String(init.method ?? 'GET'),
     body: typeof init.body === 'string' ? init.body : '',
-    contentType: String(init.headers?.['Content-Type'] ?? ''),
+    // 39310: the unified transport passes headers as a Headers instance (it adds the expected-account statement);
+    // read the header the way the server sees it.
+    contentType: String(new Headers(init.headers ?? {}).get('Content-Type') ?? ''),
     cache: String(init.cache ?? ''),
   });
   return Promise.resolve({ ok: false, status: 503, json: async () => ({ error: 'Location lookup is not available right now.', configured: false }) });
@@ -97,6 +99,9 @@ const allUrls: string[] = [];
 const { LocationPicker } = require('../apps/web/components/LocationPicker');
 const NL = require('../apps/web/lib/nativeLocationRequest');
 const LE = require('../apps/web/lib/locationErrors');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 const M = LE.LOCATION_ERROR_MESSAGES;
 const IOS_DENIED = LE.locationErrorMessage('permission_permanently_denied', 'ios');
 

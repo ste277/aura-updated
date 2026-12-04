@@ -42,12 +42,12 @@ const helperSource = stripComments(read('apps/web/lib/onboardingGoalStep.ts'));
 // A. Reuse, no competing Goal/planning model.
 // ============================================================
 
-check('A1. Goal creation reuses the EXISTING POST /api/goals contract -- no second Goal-creation endpoint', /fetch\('\/api\/goals', \{\s*method: 'POST'/.test(journey) && !/\/api\/goals\/[^']*create|\/api\/onboarding-goals/.test(journey));
+check('A1. Goal creation reuses the EXISTING POST /api/goals contract -- no second Goal-creation endpoint', /\bapiFetch\('\/api\/goals', \{\s*method: 'POST'/.test(journey) && !/\/api\/goals\/[^']*create|\/api\/onboarding-goals/.test(journey));
 check('A2. the first-activity step reuses the EXISTING DayPlanPreviewController/DayPlanPreview UNMODIFIED -- imported, never redefined in this file', /import \{ DayPlanPreviewController \} from '\.\/DayPlanPreviewController'/.test(journey) && !/function DayPlanPreviewController|function DayPlanPreview\b/.test(journey));
 check('A3. reuses the EXISTING previewConstructedDay client helper -- no second preview request implementation (no second "/api/day-constructor/preview" fetch literal in this file)', /import \{ previewConstructedDay \} from '\.\.\/lib\/dayConstructorPreviewClient'/.test(journey) && !/\/api\/day-constructor\/preview/.test(journey));
 check('A4. reuses the EXISTING RhythmPicker component for the one Goal activity\'s rhythm -- no second rhythm-input control', /import \{ RhythmPicker, type RhythmPickerValue \} from '\.\/RhythmPicker'/.test(journey) && !/function RhythmPicker/.test(journey));
 check('A5. no second Goal/GoalActivity persistence path -- this file never imports db.ts/createGoalWithActivities/persistAcceptedConstructedDay directly (every write goes through the existing API routes / DayPlanPreviewController)', !/from '\.\.\/lib\/db'|createGoalWithActivities|persistAcceptedConstructedDay/.test(journey));
-check('A6. onboardingGoalStep.ts itself never calls fetch/constructs a second Day Constructor engine -- purely request/response shaping around the EXISTING pipeline', !/fetch\(/.test(helperSource) && !/function constructDay\b|function orchestrateConstructDay\b/.test(helperSource));
+check('A6. onboardingGoalStep.ts itself never calls fetch/constructs a second Day Constructor engine -- purely request/response shaping around the EXISTING pipeline', !/(?:apiFetch|\bfetch)\(/.test(helperSource) && !/function constructDay\b|function orchestrateConstructDay\b/.test(helperSource));
 
 // ============================================================
 // B. Optional first Goal -- categories, custom entry, always-visible skip.
@@ -59,7 +59,7 @@ check('B3. a custom/freeform intention entry point exists distinct from the cate
 check('B4. category selection never submits anything by itself -- it only sets the editable title and moves to COMPOSE, the user still explicitly taps Create goal', (() => {
   const start = journey.indexOf('function chooseCategory');
   const body = journey.slice(start, journey.indexOf('\n  }', start));
-  return /setTitle\(category\.suggestedTitle\)/.test(body) && /setPhase\('COMPOSE'\)/.test(body) && !/fetch\(/.test(body);
+  return /setTitle\(category\.suggestedTitle\)/.test(body) && /setPhase\('COMPOSE'\)/.test(body) && !/(?:apiFetch|\bfetch)\(/.test(body);
 })());
 check('B5. Skip for now is present in BOTH the category-choice screen and the compose screen (never a dead end at either point)', (journey.match(/Skip for now/g) ?? []).length >= 2);
 check('B6. the Goal step\'s Skip is wired to the SAME onSkip/onExit exit used by the rest of onboarding, never a bespoke second exit mechanism', /function GoalStep\(\{ onGoalCreated, onSkip \}/.test(journey) && /step === 'GOAL'[\s\S]{0,260}onSkip=\{onExit\}/.test(journey));
@@ -92,7 +92,7 @@ check('D6. this file never constructs a ProposedItem/PlannedActivity object lite
 // E. Skip / interruption / idempotency.
 // ============================================================
 
-check('E1. a fresh clientRequestId is generated once per GoalStep mount and reused across retries -- the SAME idempotency lifecycle CreateGoalModal already establishes, never regenerated per keystroke/attempt (AURA-MOBILE-01-M2-B/AND-01: generateClientRequestId(), not crypto.randomUUID() directly, which throws outside a secure context)', /const \[clientRequestId\] = useState\(\(\) => generateClientRequestId\(\)\);/.test(journey));
+check('E1. a fresh clientRequestId is generated once per GoalStep mount and reused across retries -- the SAME idempotency lifecycle CreateGoalModal already establishes, never regenerated per keystroke/attempt (AURA-MOBILE-01-M2-B/AND-01: generateClientRequestId(), not crypto.randomUUID() directly, which throws outside a secure context)', /const \[clientRequestId\] = useSessionState\(\(\) => generateClientRequestId\(\)\);/.test(journey) /* I2-R9: session-bound state */);
 check('E2. Create goal is disabled while a request is in flight (double-submit UI guard) -- the REAL protection is still the server-side clientRequestId, this is defense-in-depth only', /disabled=\{!isOnboardingGoalTitleValid\(title\) \|\| rhythm === null \|\| submitting\}/.test(journey));
 check('E3. no onboarding step anywhere persists its own position/progress to localStorage/sessionStorage -- a refresh mid-Goal-flow behaves exactly like a refresh mid-Location-step already does today (restarts at WELCOME, never a half-resolved state)', !/localStorage|sessionStorage/.test(journey));
 check('E4. exiting from GOAL or FIRST_STEP always funnels through the ONE existing onExit (handleExitOnboarding) -- never a second resolution path, never reopens onboarding based on Goal count', /onExit=\{handleExitOnboarding\}/.test(pageSource) && !/onboardingActive[\s\S]{0,40}goals\.length|hasGoals/.test(pageSource));

@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import { useEffect, useState, useMemo } from 'react';
 import { BirthplaceField, BIRTHPLACE_CHOSEN_VALUE, type BirthplacePlace } from './BirthplaceField';
@@ -48,25 +50,27 @@ const RASHI_NAME_TO_INDEX: Record<string, number> = {
 };
 
 export function BirthChartSection() {
-  const [hasProfile, setHasProfile] = useState<boolean | null>(null);
-  const [chartData, setChartData] = useState<NatalChartData | null>(null);
-  const [transits, setTransits] = useState<TransitInsight[]>([]);
-  const [selectedRashiIndex, setSelectedRashiIndex] = useState<number | null>(null);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [hasProfile, setHasProfile] = useSessionState<boolean | null>(null);
+  const [chartData, setChartData] = useSessionState<NatalChartData | null>(null);
+  const [transits, setTransits] = useSessionState<TransitInsight[]>([]);
+  const [selectedRashiIndex, setSelectedRashiIndex] = useSessionState<number | null>(null);
 
-  const [showForm, setShowForm] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [showForm, setShowForm] = useSessionState(false);
+  const [saving, setSaving] = useSessionState(false);
+  const [error, setError] = useSessionState<string | null>(null);
 
-  const [customCities, setCustomCities] = useState<CityOption[]>([]);
-  const [birthDate, setBirthDate] = useState('');
-  const [birthTime, setBirthTime] = useState('');
-  const [birthCity, setBirthCity] = useState(CITY_OPTIONS[0]?.cityName || 'Chennai');
+  const [customCities, setCustomCities] = useSessionState<CityOption[]>([]);
+  const [birthDate, setBirthDate] = useSessionState('');
+  const [birthTime, setBirthTime] = useSessionState('');
+  const [birthCity, setBirthCity] = useSessionState(CITY_OPTIONS[0]?.cityName || 'Chennai');
   // AURA-LOCATION-01: a searched/manual birthplace, used only while
   // birthCity === BIRTHPLACE_CHOSEN_VALUE and saved only with this form.
-  const [birthPlace, setBirthPlace] = useState<BirthplacePlace | null>(null);
+  const [birthPlace, setBirthPlace] = useSessionState<BirthplacePlace | null>(null);
 
   function loadCustomCities() {
-    fetch('/api/cities/custom')
+    apiFetch('/api/cities/custom')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: CityOption[]) => setCustomCities(data))
       .catch(() => {});
@@ -82,7 +86,7 @@ export function BirthChartSection() {
   ];
 
   async function loadChartAndTransits() {
-    const resChart = await fetch('/api/panchang/natal-chart');
+    const resChart = await apiFetch('/api/panchang/natal-chart');
     if (resChart.ok) {
       const data: NatalChartData = await resChart.json();
       setChartData(data);
@@ -92,7 +96,7 @@ export function BirthChartSection() {
       if (data.birthTime) setBirthTime(data.birthTime);
       if (data.birthCityName) setBirthCity(data.birthCityName);
 
-      const resTransits = await fetch('/api/panchang/transits');
+      const resTransits = await apiFetch('/api/panchang/transits');
       if (resTransits.ok) {
         setTransits(await resTransits.json());
       }
@@ -147,7 +151,7 @@ export function BirthChartSection() {
 
     setSaving(true);
 
-    const res = await fetch('/api/users/birth-profile', {
+    const res = await apiFetch('/api/users/birth-profile', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

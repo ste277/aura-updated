@@ -16,7 +16,7 @@
 import { Pool, type PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
 
-const { createSessionToken } = require('../apps/web/lib/auth');
+import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
 const db = require('../apps/web/lib/db');
 const momentsRoute = require('../apps/web/app/api/moments/route');
 const momentRoute = require('../apps/web/app/api/moments/[momentId]/route');
@@ -42,7 +42,7 @@ const GATE_KEY = 630141;
 
 type Res = { status: number; body: any; headers: Headers };
 const req = (as: string | null, body?: unknown): any => ({
-  cookies: { get: (n: string) => (n === 'as_session' && as ? { value: as } : undefined) },
+  cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE && as ? { value: as } : undefined) },
   json: async () => { if (body === undefined) throw new SyntaxError('no body'); return body; },
   headers: new Headers(),
   nextUrl: new URL('http://localhost/'),
@@ -136,8 +136,8 @@ async function main() {
   const mkUser = (s: string) => db.upsertUserByEmail({ email: `${tag}-${s}@mg3.aura.local`, cityName: 'Test', latitude: 0, longitude: 0, timezone: 'Asia/Kolkata' });
   const user = await mkUser('a');
   const other = await mkUser('b');
-  const token = createSessionToken(user.id, user.email);
-  const otherToken = createSessionToken(other.id, other.email);
+  const token = await createTestSessionToken(user.id, user.email);
+  const otherToken = await createTestSessionToken(other.id, other.email);
   on();
   const addPerson = async (as: string, name: string) => (await call(peopleRoute.POST(req(as, { name, relationshipType: 'FRIEND' })))).body.id as string;
   const ravi = await addPerson(token, 'Ravi');
@@ -379,27 +379,51 @@ async function main() {
   // ============ 7. limits under concurrency ============
   {
     const lim = await mkUser('limits');
-    const lt = createSessionToken(lim.id, lim.email);
+    const lt = await createTestSessionToken(lim.id, lim.email);
     const lp = await addPerson(lt, 'Limit person');
     await q(`INSERT INTO "PlannedMoment" (id, "ownerUserId", title) SELECT gen_random_uuid()::text, $1, 'Seed ' || i FROM generate_series(1, 497) i`, [lim.id]);
     const burst = await Promise.all(Array.from({ length: 6 }, (_, i) => call(momentsRoute.POST(req(lt, { title: `Burst ${i}`, personIds: [lp] })))));
     check('7a. 6 concurrent creates at 497 Moments: exactly 3 succeed, 3 get 409 at the 500 limit', burst.filter((r) => r.status === 201).length === 3 && burst.filter((r) => r.status === 409).length === 3 && (await q(`SELECT count(*)::int n FROM "PlannedMoment" WHERE "ownerUserId" = $1`, [lim.id])).rows[0].n === 500, burst.map((r) => r.status));
   }
 
-  // ============ 8. account deletion ============
+  // ============ 8. account deletion (ACCOUNT-01) ============
+  // AURA-AUTH-SESSION-01-I2 reconciliation: the ACCOUNT-01 deletion statement over ALL THREE Moments tables,
+  // seeded with BOTH historical row types -- a participant whose person was removed (savedPersonId NULL) and a
+  // group participant whose group was deleted (peopleGroupId NULL) -- and with another account's Moments intact.
   {
     const acct = await mkUser('acct');
-    const at = createSessionToken(acct.id, acct.email);
+    const at = await createTestSessionToken(acct.id, acct.email);
     const a1 = await addPerson(at, 'Acct One');
     const a2 = await addPerson(at, 'Acct Two');
     const ag = (await call(groupsRoute.POST(req(at, { name: 'Acct group', memberIds: [a1, a2] })))).body.id;
-    const am = (await call(momentsRoute.POST(req(at, { title: 'Acct moment', personIds: [a1, a2], groupIds: [ag] })))).body.id;
-    await call(personRoute.DELETE(req(at), { params: { personId: a2 } }));
-    const counts = async () => (await q(`SELECT (SELECT count(*) FROM "PlannedMoment" WHERE "ownerUserId" = $1)::int m, (SELECT count(*) FROM "PlannedMomentPerson" WHERE "ownerUserId" = $1)::int p, (SELECT count(*) FROM "PlannedMomentGroup" WHERE "ownerUserId" = $1)::int g`, [acct.id])).rows[0];
-    const b = await counts();
+    const ag2 = (await call(groupsRoute.POST(req(at, { name: 'Acct second group', memberIds: [a1] })))).body.id;
+    const am = (await call(momentsRoute.POST(req(at, { title: 'Acct moment', personIds: [a1, a2], groupIds: [ag, ag2] })))).body.id;
+    await call(personRoute.DELETE(req(at), { params: { personId: a2 } })); // -> removed-person history row
+    await call(groupRoute.DELETE(req(at), { params: { groupId: ag2 } })); // -> deleted-group history row
+    // Another account's Moment, which must survive.
+    const keeper = await mkUser('acct-keeper');
+    const kt = await createTestSessionToken(keeper.id, keeper.email);
+    const k1 = await addPerson(kt, 'Keeper One');
+    const kg = (await call(groupsRoute.POST(req(kt, { name: 'Keeper group', memberIds: [k1] })))).body.id;
+    const km = (await call(momentsRoute.POST(req(kt, { title: 'Keeper moment', personIds: [k1], groupIds: [kg] })))).body.id;
+    const counts = async (owner: string) => (await q(`SELECT
+      (SELECT count(*) FROM "PlannedMoment" WHERE "ownerUserId" = $1)::int m,
+      (SELECT count(*) FROM "PlannedMomentPerson" WHERE "ownerUserId" = $1)::int p,
+      (SELECT count(*) FROM "PlannedMomentPerson" WHERE "ownerUserId" = $1 AND "savedPersonId" IS NULL)::int ph,
+      (SELECT count(*) FROM "PlannedMomentGroup" WHERE "ownerUserId" = $1)::int g,
+      (SELECT count(*) FROM "PlannedMomentGroup" WHERE "ownerUserId" = $1 AND "peopleGroupId" IS NULL)::int gh`, [owner])).rows[0];
+    const b = await counts(acct.id);
+    const kb = await counts(keeper.id);
+    check('8a0. seeded: one Moment with live + removed-person participants and live + deleted-group rows (both history types present)',
+      b.m === 1 && b.p === 2 && b.ph === 1 && b.g === 2 && b.gh === 1 && !!am, { b, am });
+    // The single statement ACCOUNT-01 D4 will issue.
     await q(`DELETE FROM "User" WHERE id = $1`, [acct.id]);
-    const a = await counts();
-    check('8a. deleting the account removes every Moment, participant (incl. history snapshots) and group row', b.m === 1 && b.p === 2 && b.g === 1 && a.m === 0 && a.p === 0 && a.g === 0, { b, a, am });
+    const a = await counts(acct.id);
+    check('8a. deleting the account removes every Moment, participant (incl. removed-person history) and group row (incl. deleted-group history)',
+      a.m === 0 && a.p === 0 && a.ph === 0 && a.g === 0 && a.gh === 0, { b, a });
+    const ka = await counts(keeper.id);
+    check('8a2. another account\'s Moments, participants and group rows are untouched by that deletion',
+      JSON.stringify(ka) === JSON.stringify(kb) && ka.m === 1 && ka.p === 1 && ka.g === 1 && !!km, { kb, ka });
     const rules = (await q(`SELECT rc.delete_rule r FROM information_schema.table_constraints tc JOIN information_schema.referential_constraints rc ON rc.constraint_name = tc.constraint_name
        JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name
       WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_name LIKE 'PlannedMoment%' AND ccu.table_name = 'User'`)).rows;
@@ -414,7 +438,7 @@ async function main() {
   {
     const WebPool = require('../apps/web/node_modules/pg').Pool;
     const ex = await mkUser('export-race');
-    const et = createSessionToken(ex.id, ex.email);
+    const et = await createTestSessionToken(ex.id, ex.email);
     const e1 = await addPerson(et, 'Export One');
     const e2 = await addPerson(et, 'Export Two');
     const eg = (await call(groupsRoute.POST(req(et, { name: 'Export group', memberIds: [e1, e2] })))).body.id;

@@ -23,8 +23,8 @@ import { React, mount, flush, act, click } from './jsdomReactHarness';
 import * as path from 'path';
 import { Device, WEB, addUser, check, finish } from './rel04AccountIsolationHarness';
 
-const A = 'synthetic-user-a';
-const B = 'synthetic-user-b';
+const A = '4f62136c-30f9-478c-8318-3dbaffeb50b6' /* synthetic-user-a */;
+const B = 'bd1e376c-c58e-421a-89b5-6874b55481ec' /* synthetic-user-b */;
 addUser(A, 'alicesynth@example.invalid');
 addUser(B, 'bobsynth@example.invalid');
 
@@ -152,7 +152,7 @@ async function main() {
   const d1 = await downloadBound('/api/users/export', 'export.json', { target });
   await settle(2);
   const exportCall = dev.calls.slice(mark).find((x) => x.key === 'GET /api/users/export');
-  check('D1 export download states the tapped account and saves Alice\'s file', d1.status === 'saved' && exportCall?.expected === A && saved.length === 1 && /"id":"synthetic-user-a"/.test(saved[0].body));
+  check('D1 export download states the tapped account and saves Alice\'s file', d1.status === 'saved' && exportCall?.expected === A && saved.length === 1 && saved[0].body.includes(`"id":"${A}"`));
 
   // D2 the account changes after the tap, before the body arrives
   const binding = acct.captureAccountBinding();

@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
@@ -124,11 +126,13 @@ export function InsightsDailyBriefingSection({
   timezone: string;
   onOpenBirthProfile?: () => void;
 }) {
-  const [selectedDate, setSelectedDate] = useState<'TODAY' | 'YESTERDAY'>('TODAY');
-  const [state, setState] = useState<FetchState>({ status: 'loading' });
-  const [reflection, setReflection] = useState<ReflectionSummary | null>(null);
-  const [retryKey, setRetryKey] = useState(0);
-  const [expandedWhy, setExpandedWhy] = useState<ReadonlySet<string>>(new Set());
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [selectedDate, setSelectedDate] = useSessionState<'TODAY' | 'YESTERDAY'>('TODAY');
+  const [state, setState] = useSessionState<FetchState>({ status: 'loading' });
+  const [reflection, setReflection] = useSessionState<ReflectionSummary | null>(null);
+  const [retryKey, setRetryKey] = useSessionState(0);
+  const [expandedWhy, setExpandedWhy] = useSessionState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -137,7 +141,7 @@ export function InsightsDailyBriefingSection({
 
     (async () => {
       const url = selectedDate === 'YESTERDAY' ? `/api/daily-briefing/today?date=${resolveYesterdayLocalDate(timezone)}` : '/api/daily-briefing/today';
-      const res = await fetch(url).catch(() => null);
+      const res = await apiFetch(url).catch(() => null);
       if (cancelled) return;
       const data = await res?.json().catch(() => null);
       if (cancelled) return;
@@ -149,7 +153,7 @@ export function InsightsDailyBriefingSection({
       if (data.status === 'OK' && data.briefing) {
         setState({ status: 'ok', briefing: data.briefing as AstroDailyBriefing });
         if (selectedDate === 'YESTERDAY') {
-          const refRes = await fetch(`/api/daily-assistant/reflection?date=${data.briefing.localDate}`).catch(() => null);
+          const refRes = await apiFetch(`/api/daily-assistant/reflection?date=${data.briefing.localDate}`).catch(() => null);
           if (cancelled) return;
           const refData = await refRes?.json().catch(() => null);
           if (cancelled) return;
