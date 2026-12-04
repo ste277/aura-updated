@@ -5,6 +5,7 @@ import { isViewEndedError } from '../lib/apiTransport';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CITY_OPTIONS } from '../lib/cities';
+import { trackPersonWrite, unresolvedPersonWrite } from '../lib/personWriteRegistry';
 import type { CityOption } from '../lib/cities';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
@@ -1049,6 +1050,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, onSavingChange, 
   useEffect(() => () => onSavingChange?.(false), []);
   const [error, setError] = useSessionState('');
   const [loaded, setLoaded] = useSessionState(mode === 'ADD');
+  const [finishingEarlierSave, setFinishingEarlierSave] = useSessionState(false);
   // AURA-MP-1: an EDIT of a person saved without birth details must not
   // demand them -- name/relationship can be changed on their own, and the
   // chart is then left untouched (PATCH is partial).
@@ -1071,7 +1073,11 @@ export function PersonForm({ mode, personId, onSaved, onCancel, onSavingChange, 
 
   useEffect(() => {
     if (mode !== 'EDIT' || !personId) return;
-    viewFetch.fetch(`/api/people/${personId}`)
+    // AURA-MP-SAVE-01: never build the editor from a row an earlier, still-unresolved edit is about to change.
+    const unresolved = unresolvedPersonWrite(personId);
+    if (unresolved) setFinishingEarlierSave(true);
+    (unresolved ?? Promise.resolve())
+      .then(() => viewFetch.fetch(`/api/people/${personId}`))
       .then(async (res) => {
         if (!res.ok) throw new Error('Unable to load this person.');
         setDetailEffective(effectiveFromResponse(res));
@@ -1128,7 +1134,10 @@ export function PersonForm({ mode, personId, onSaved, onCancel, onSavingChange, 
   };
 
   const save = async (method: 'POST' | 'PATCH', url: string, body: Record<string, unknown>) => {
-    const res = await apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const request = apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    // AURA-MP-SAVE-01: an edit stays registered until it settles, even if this view goes away meanwhile.
+    if (method === 'PATCH' && personId) trackPersonWrite(personId, request);
+    const res = await request;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Unable to save this person.');
     return data as { id?: string };
@@ -1174,7 +1183,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, onSavingChange, 
     }
   };
 
-  if (!loaded) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>Loading…</div></SurfaceCard>;
+  if (!loaded) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>{finishingEarlierSave ? 'Finishing your last change to this person…' : 'Loading…'}</div></SurfaceCard>;
 
   const relationshipOptions = RELATIONSHIP_OPTIONS.filter((o) => !o.myPeopleOnly || myPeopleEnabled || o.value === relationshipType);
 

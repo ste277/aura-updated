@@ -8,7 +8,8 @@
  * editor (which loads the PRE-save row because the first PATCH has not committed) and save again; the second PATCH
  * re-sends the stale chart field and silently reverts the first edit (PATCH /api/people/:id is last-write-wins).
  * In-flight saves are held with a promise gate in the fetch stub and released explicitly -- no timers decide order.
- * Negative control: against the pre-fix component, scenarios A/B/C fail (A/B end in the lost update).
+ * Negative control: against the pre-fix component, scenarios A/B/C/H fail (A/B/H end in a lost update). H is the app-tab
+ * switch (page.tsx unmounts PeopleView off the People tab): Cancel/Back protection alone does not cover it.
  */
 import { React, mount, click, typeInto, act } from './jsdomReactHarness';
 import { Pool } from 'pg';
@@ -164,6 +165,48 @@ async function main() {
       await until('reopened form', () => !!timeInput(root));
       check(`${control === 'Cancel' ? 'A' : 'B'}5. reopening after completion loads the persisted values (06:45)`, timeInput(root).value === '06:45', timeInput(root).value);
     }
+    await h.unmount();
+  }
+
+  // ---- H: app-tab switch while the save is in flight (page.tsx unmounts PeopleView off the People tab) ----
+  {
+    await reset(id);
+    const first = await openEditor(NAME);
+    await typeInto(timeInput(first.root), '06:45');
+    const t0 = tick;
+    nextPatch = 'hold';
+    await submit(form(first.root)!);
+    await until('original PATCH in flight', () => !!release);
+    await first.h.unmount(); // the user switches to another app tab
+    // ...and comes back to My People, opens the same person and presses Edit, before the original save settles.
+    const h = await mount(React.createElement(PeopleView, { onBack: () => {} }));
+    const root = h.container as HTMLElement;
+    await until('people list', () => buttons(root).some((b) => b.textContent?.trim() === 'View'));
+    await click(buttons(root).filter((b) => b.textContent?.trim() === 'View').find((b) => b.closest('div')?.parentElement?.textContent?.includes(NAME))!);
+    await until('person detail', () => !!byText(root, 'Edit'));
+    await click(byText(root, 'Edit')!);
+    for (let i = 0; i < 20 && !timeInput(root); i++) await flush();
+    const shownWhileUnresolved = timeInput(root)?.value ?? null;
+    check('H1. while the original save is unresolved, the reopened editor offers no form (it says it is finishing the last change)', shownWhileUnresolved === null && /Finishing your last change to this person/.test(root.textContent ?? ''), { shown: shownWhileUnresolved });
+    let secondDone = false;
+    if (timeInput(root)) {
+      // Pre-fix path: edit the (stale) form and save before the original commits.
+      await selectValue(root.querySelector('#person-birth-timezone') as HTMLSelectElement, 'America/New_York');
+      await submit(form(root)!);
+      await until('second save settles', () => patches(t0).length >= 2 && patches(t0)[1].status !== undefined);
+      secondDone = true;
+    }
+    release?.();
+    await until('original save settles', () => inFlight === 0);
+    if (!secondDone) {
+      await until('editor loads after the original settles', () => !!timeInput(root));
+      check('H2. once the original save settles, the editor loads the persisted value (06:45)', timeInput(root).value === '06:45', timeInput(root).value);
+      await selectValue(root.querySelector('#person-birth-timezone') as HTMLSelectElement, 'America/New_York');
+      await submit(form(root)!);
+      await until('second save settles', () => inFlight === 0 && !form(root));
+    }
+    const after = await rec(id);
+    check('H3. no lost update across the tab switch: both edits persisted (06:45 and America/New_York)', after.birthTime === '06:45' && after.birthTimezone === 'America/New_York', after);
     await h.unmount();
   }
 
