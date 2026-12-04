@@ -134,7 +134,7 @@ export function activeSessionCookieName(): string {
   return sessionCookieName(sessionCookieSecure());
 }
 
-const globalRef = globalThis as typeof globalThis & { __auraSessionPool?: Pool; __auraSessionKey?: SessionKey };
+const globalRef = globalThis as typeof globalThis & { __auraSessionPool?: Pool };
 let testPool: Pool | null = null;
 
 /** The dedicated, bounded `aura-session` pool (created on first use). Throws SessionVerificationUnavailableError if unconfigured. */
@@ -163,9 +163,18 @@ export async function closeSessionPool(): Promise<void> {
   if (p) await p.end();
 }
 
+// AURA-AUTH-DEV-02: cached in THIS module, never on globalThis. authSessionToken
+// accepts only keys minted by its own module instance (a module-local WeakSet).
+// `next dev` loads a separate instance per route bundle and per hot reload, so a
+// key shared through globalThis was rejected by every other instance ("A key
+// from deriveSessionKey() is required"). A module-scoped cache is always paired
+// with the authSessionToken instance this module imported, and is dropped when
+// that module reloads.
+let cachedSessionKey: SessionKey | null = null;
+
 function sessionKey(): SessionKey {
-  if (!globalRef.__auraSessionKey) globalRef.__auraSessionKey = deriveSessionKey(getAuthSecret());
-  return globalRef.__auraSessionKey;
+  if (!cachedSessionKey) cachedSessionKey = deriveSessionKey(getAuthSecret());
+  return cachedSessionKey;
 }
 
 // --- Verification ---------------------------------------------------------------------

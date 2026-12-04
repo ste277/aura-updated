@@ -1239,6 +1239,12 @@ jobs:
       # guards. No database.
       - name: Run session token primitives test (AUTH-SESSION-01-I1)
         run: npx ts-node test/authSessionToken.test.ts
+      # AURA-AUTH-DEV-02 -- the session key is cached per module instance, so
+      # tokens cross independently loaded copies of lib/session.ts (next dev
+      # route bundles, hot reload) while the per-instance key brand stays
+      # strict. Negative control rebuilds the pre-fix globalThis cache. No database.
+      - name: Run session key identity test (AUTH-DEV-02)
+        run: npx ts-node test/authDevSessionKeyIdentity.test.ts
       # AURA-AUTH-SESSION-01-I2 -- the I1 dormancy guard is replaced (by design) by
       # the static session-coverage scanner: no v1 session API, every route /
       # page / seam / MCP consent path authenticates through lib/session.ts with
