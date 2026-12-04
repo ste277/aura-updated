@@ -9,7 +9,7 @@ import {
   upsertUserByEmail, updateBirthProfile, createCapture, getCaptureWithLinkedPlanStatus, createGoalWithActivities, addGoalActivity, deleteGoal,
   listGoalActivitiesWithLinkedPlanStatus, createPlannedActivity, listPlannedActivitiesForDay, beginTransaction,
 } from '../apps/web/lib/db';
-import { createSessionToken } from '../apps/web/lib/auth';
+
 import { persistAcceptedConstructedDay } from '../apps/web/lib/dayConstructorAcceptancePersistence';
 import type { AcceptConstructedDayRequest, AcceptedProposedItem } from '../apps/web/lib/dayConstructorAcceptance';
 import { deriveCaptureState } from '../apps/web/lib/captures';
@@ -20,6 +20,7 @@ import { buildHomeTimeline } from '../apps/web/lib/homeTimelineComposer';
 import { selectRightNowState } from '../apps/web/lib/rightNowSelection';
 import { POST as skipRoute } from '../apps/web/app/api/plans/[planId]/skip/route';
 import { POST as logRoute } from '../apps/web/app/api/plans/[planId]/log/route';
+import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
 
 let allPassed = true;
 function check(label: string, condition: boolean) {
@@ -29,7 +30,7 @@ function check(label: string, condition: boolean) {
 const TZ = 'Asia/Kolkata';
 const iso = (s: string) => new Date(s);
 const HOUR = 3600000;
-const fakeReq = (cookie?: string): any => ({ cookies: { get: (n: string) => (cookie !== undefined && n === 'as_session' ? { value: cookie } : undefined) }, json: async () => ({}) });
+const fakeReq = (cookie?: string): any => ({ cookies: { get: (n: string) => (cookie !== undefined && n === TEST_SESSION_COOKIE ? { value: cookie } : undefined) }, json: async () => ({}) });
 async function sql(t: string, p: unknown[] = []): Promise<any[]> {
   const c = await beginTransaction();
   try { const r = await c.query(t, p); await c.query('COMMIT'); return r.rows; } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
@@ -41,7 +42,7 @@ const request = (day: string, items: AcceptedProposedItem[]): AcceptConstructedD
 async function main() {
   const A = await upsertUserByEmail({ email: 'test-home-skip-a@example.com', cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: TZ });
   await updateBirthProfile(A.id, { birthDate: '1990-06-15', birthTime: '08:30', birthCityName: 'Chennai', birthLatitude: 13.0827, birthLongitude: 80.2707, birthTimezone: TZ });
-  const tokA = createSessionToken(A.id, A.email);
+  const tokA = await createTestSessionToken(A.id, A.email);
   const planIds: string[] = []; const goalIds: string[] = [];
   const habitCount = async () => Number((await sql(`SELECT count(*)::int AS n FROM "HabitLog" WHERE "userId" = $1`, [A.id]))[0].n);
   const row = async (id: string) => (await sql(`SELECT status, "loggedAt", "skippedAt", "habitLogId" FROM "PlannedActivity" WHERE id = $1`, [id]))[0];
@@ -56,7 +57,8 @@ async function main() {
       const res = await handler(fakeReq(tokA), { params: { planId: decodeURIComponent(m[1]) } });
       const body = await res.text();
       if (opts.dropResponseOnce && !dropped) { dropped = true; throw new TypeError('Failed to fetch'); } // server committed; the client never saw it
-      return new Response(body, { status: res.status });
+      // AURA-PLAN-WRITE-01: keep the real route's headers -- its X-Aura-Write-Outcome attestation is part of the answer.
+      return new Response(body, { status: res.status, headers: res.headers });
     }) as unknown as typeof fetch;
   };
   const save = async (r: AcceptConstructedDayRequest, day: string, cap = new Map<string, string>(), goal = new Map<string, string>()) => {
@@ -98,7 +100,8 @@ async function main() {
     const lossy = createPlanExecutor(homeFetch({ dropResponseOnce: true }));
     const lost = await lossy.skip(p2.id);
     const committed = await row(p2.id);
-    check('35/52. server COMMITTED SKIPPED but the client got no response: FAILED locally (no confirmation, stays actionable)', lost === 'FAILED' && committed.status === 'SKIPPED' && !!committed.skippedAt);
+    // AURA-PLAN-WRITE-01: a lost response is UNCONFIRMED (it may have applied -- here it did), never FAILED.
+    check('35/52. server COMMITTED SKIPPED but the client got no response: UNCONFIRMED locally (no confirmation, stays actionable)', lost === 'UNCONFIRMED' && committed.status === 'SKIPPED' && !!committed.skippedAt);
     const retried = await lossy.skip(p2.id);
     const after2 = await row(p2.id);
     const one = await sql(`SELECT count(*)::int AS n FROM "PlannedActivity" WHERE id = $1`, [p2.id]);
@@ -156,7 +159,8 @@ async function main() {
     const cancelledPlan = await mkActive('Home skip cancelled');
     await sql(`UPDATE "PlannedActivity" SET status = 'CANCELLED' WHERE id = $1`, [cancelledPlan.id]);
     const rc = await createPlanExecutor(homeFetch()).skip(cancelledPlan.id);
-    check('6/44. Skip of a plan the server cannot skip (409) is FAILED: no confirmation is produced and the row is unchanged', rc === 'FAILED' && (await row(cancelledPlan.id)).status === 'CANCELLED');
+    // AURA-PLAN-WRITE-01: the real skip route ATTESTS its 409 (markNotApplied), so this stays a definite FAILED.
+    check('6/44. Skip of a plan the server cannot skip (attested 409) is FAILED: no confirmation is produced and the row is unchanged', rc === 'FAILED' && (await row(cancelledPlan.id)).status === 'CANCELLED');
   } finally {
     for (const id of planIds) {
       await sql(`UPDATE "Capture" SET "plannedActivityId" = NULL WHERE "plannedActivityId" = $1`, [id]).catch(() => {});

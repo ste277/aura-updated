@@ -1,0 +1,27 @@
+$ npx ts-node test/manualGoalProvenanceParityDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run manual Goal provenance parity DB test env={}
+error: duplicate key value violates unique constraint "SavedPerson_pkey"
+    at /Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/pg/lib/client.js:652:17
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async sql (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/manualGoalProvenanceParityDb.test.ts:66:15)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/manualGoalProvenanceParityDb.test.ts:146:5) {
+  length: 246,
+  severity: 'ERROR',
+  code: '23505',
+  detail: 'Key (id)=(mp4r1-person-74992469-99b7-4bb0-8663-b16af7ce8be7) already exists.',
+  hint: undefined,
+  position: undefined,
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: 'public',
+  table: 'SavedPerson',
+  column: undefined,
+  dataType: undefined,
+  constraint: 'SavedPerson_pkey',
+  file: 'nbtinsert.c',
+  line: '673',
+  routine: '_bt_check_unique'
+}
+
+# exit=1 signal=

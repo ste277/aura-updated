@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionFromRequest } from '../../../../../lib/session';
+import { getSessionFromRequest, SESSION_UNAVAILABLE, sessionUnavailableResponse } from '../../../../../lib/session';
 import { parseJsonObject } from '../../../../../lib/request';
 import { movePlannedActivity, MovePlanError, type MovePlanErrorCode } from '../../../../../lib/planMove';
+import { markNotApplied } from '../../../../../lib/writeOutcomeContract';
 
 const STATUS_BY_CODE: Record<MovePlanErrorCode, number> = {
   NOT_FOUND: 404,
@@ -23,22 +24,25 @@ const STATUS_BY_CODE: Record<MovePlanErrorCode, number> = {
  * successor; a retry of an already-successful Move returns the same pair.
  */
 export async function POST(req: NextRequest, { params }: { params: { planId: string } }) {
-  const session = getSessionFromRequest(req);
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
+  const session = await getSessionFromRequest(req);
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
+  if (!session) return markNotApplied(NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }));
 
   const body = await parseJsonObject(req);
   const raw = body?.newStartAt;
   const newStartAt = typeof raw === 'string' ? new Date(raw) : null;
   if (!newStartAt || !Number.isFinite(newStartAt.getTime())) {
-    return NextResponse.json({ error: 'newStartAt must be a valid ISO instant.', code: 'INVALID_DESTINATION' }, { status: 400 });
+    return markNotApplied(NextResponse.json({ error: 'newStartAt must be a valid ISO instant.', code: 'INVALID_DESTINATION' }, { status: 400 }));
   }
 
   try {
     const { from, to } = await movePlannedActivity(session.userId, params.planId, { newStartAt });
     return NextResponse.json({ from, plan: to });
   } catch (err) {
+    // AURA-PLAN-WRITE-01 -- a MovePlanError is thrown before COMMIT and reaches here only after a SUCCESSFUL
+    // rollback (lib/planMove.ts, rollbackOrDiscard): attested not-applied. Anything else is an unattested 500.
     if (err instanceof MovePlanError) {
-      return NextResponse.json({ error: err.message, code: err.code }, { status: STATUS_BY_CODE[err.code] });
+      return markNotApplied(NextResponse.json({ error: err.message, code: err.code }, { status: STATUS_BY_CODE[err.code] }));
     }
     return NextResponse.json({ error: 'Could not move plan.' }, { status: 500 });
   }

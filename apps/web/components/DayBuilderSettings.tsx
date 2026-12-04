@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useState } from 'react';
 import { INTENTION_GROUPS, DailyIntentionGroupId } from '../lib/dailyIntentions';
@@ -49,17 +51,20 @@ export function DayBuilderSettings({
     }>
   ) => void;
 }) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
   const mutedSet = new Set(mutedGroups);
   const prioritySet = new Set(priorities);
   const priorityPersonSet = new Set(priorityPersonIds);
-  const [people, setPeople] = useState<PersonOption[] | null>(null);
+  const [people, setPeople] = useSessionState<PersonOption[] | null>(null);
 
   useEffect(() => {
     if (!enabled || people !== null) return;
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/people');
+        const res = await apiFetch('/api/people');
         const data = await res.json().catch(() => []);
         if (!cancelled) setPeople(res.ok && Array.isArray(data) ? data.map((p: { id: string; name: string }) => ({ id: p.id, name: p.name })) : []);
       } catch {
@@ -88,7 +93,7 @@ export function DayBuilderSettings({
       return;
     }
     const nextArray = Array.from(next);
-    trackEvent('PERSONALIZATION_PREFERENCES_UPDATED', { metadata: { priorityCount: nextArray.length, hasPriorityPerson: priorityPersonSet.size > 0 } });
+    sessionOp.track('PERSONALIZATION_PREFERENCES_UPDATED', { metadata: { priorityCount: nextArray.length, hasPriorityPerson: priorityPersonSet.size > 0 } });
     onChange({ dayBuilderPriorities: nextArray });
   };
 
@@ -102,7 +107,7 @@ export function DayBuilderSettings({
       return;
     }
     const nextArray = Array.from(next);
-    trackEvent('PERSONALIZATION_PREFERENCES_UPDATED', { metadata: { priorityCount: prioritySet.size, hasPriorityPerson: nextArray.length > 0 } });
+    sessionOp.track('PERSONALIZATION_PREFERENCES_UPDATED', { metadata: { priorityCount: prioritySet.size, hasPriorityPerson: nextArray.length > 0 } });
     onChange({ dayBuilderPriorityPersonIds: nextArray });
   };
 

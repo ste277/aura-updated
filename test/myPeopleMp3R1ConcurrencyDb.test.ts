@@ -20,7 +20,8 @@
  */
 import { Pool, type PoolClient } from 'pg';
 
-const { createSessionToken } = require('../apps/web/lib/auth');
+// AURA-AUTH-SESSION-01-I2: real database-backed v2 sessions (the v1 token API was removed).
+const { createTestSessionToken, TEST_SESSION_COOKIE } = require('./authSessionTestSupport');
 const db = require('../apps/web/lib/db');
 const { getDatePartsInTimezone } = require('../apps/web/lib/timezone');
 const { createPlanExecutor } = require('../apps/web/lib/homeCompletion');
@@ -31,6 +32,7 @@ const occasionsRoute = require('../apps/web/app/api/people/[personId]/occasions/
 const occasionRoute = require('../apps/web/app/api/people/[personId]/occasions/[occasionId]/route');
 const dismissalRoute = require('../apps/web/app/api/people/occasions/[occasionId]/dismissal/route');
 const plansRoute = require('../apps/web/app/api/plans/route');
+const { boundHeaders } = require('./rel04BoundTestHeaders');
 const moveRoute = require('../apps/web/app/api/plans/[planId]/move/route');
 const acceptRoute = require('../apps/web/app/api/day/recompose/accept/route');
 
@@ -50,7 +52,7 @@ const HOUR = 60 * MINUTE;
 
 type Res = { status: number; body: any };
 const req = (as: string, body?: unknown): any => ({
-  cookies: { get: (n: string) => (n === 'as_session' ? { value: as } : undefined) },
+  cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE ? { value: as } : undefined) },
   json: async () => body,
   headers: new Headers(),
   nextUrl: new URL('http://localhost/'),
@@ -139,7 +141,7 @@ async function main() {
   const tz = zones.find((z) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: z, hour: '2-digit', hourCycle: 'h23' }).format(nowAtStart)) <= 8)!;
   const user = await db.upsertUserByEmail({ email: `${tag}@mp3r1.aura.local`, cityName: 'Test', latitude: 0, longitude: 0, timezone: tz });
   const other = await db.upsertUserByEmail({ email: `${tag}-o@mp3r1.aura.local`, cityName: 'Test', latitude: 0, longitude: 0, timezone: tz });
-  const token = createSessionToken(user.id, user.email);
+  const token = await createTestSessionToken(user.id, user.email);
   const today = getDatePartsInTimezone(tz, new Date()).dateStr as string;
   const [ty, tm, td] = today.split('-').map(Number);
   process.env.AURA_MY_PEOPLE_ENABLED = '1';
@@ -203,7 +205,10 @@ async function main() {
     const nextSlot = () => (slot += 0.75) - 0.75; // 45-minute steps, 30-minute plans
     const mkPlan = async (personId: string, title: string, flexible = false) => {
       const start = at(nextSlot());
-      const res = await call(plansRoute.POST(req(token, { title, activityType: 'Catch-up', plannedStartAt: start.toISOString(), plannedEndAt: new Date(start.getTime() + 30 * MINUTE).toISOString(), durationMinutes: 30, windowType: 'NEUTRAL', savedPersonId: personId })));
+      // AURA-ANDROID-REL-04 (R2/R3 pattern, test/rel04BoundTestHeaders.ts): POST /api/plans is an account-bound write --
+      // every current client states the account it writes for (X-Aura-Expected-Account), here the request's OWN session
+      // account, exactly what the app sends. Ownership is still decided by the route.
+      const res = await call(plansRoute.POST({ ...req(token, { title, activityType: 'Catch-up', plannedStartAt: start.toISOString(), plannedEndAt: new Date(start.getTime() + 30 * MINUTE).toISOString(), durationMinutes: 30, windowType: 'NEUTRAL', savedPersonId: personId }), headers: boundHeaders(token) }));
       if (res.status !== 200) throw new Error(`plan create ${res.status} ${JSON.stringify(res.body)}`);
       if (flexible) await q(`UPDATE "PlannedActivity" SET "schedulingMode" = 'FLEXIBLE' WHERE id = $1`, [res.body.id]);
       return res.body.id as string;

@@ -5,6 +5,7 @@
  * (Live-DB proof is homeSkipDb.test.ts.)
  */
 import fs from 'fs';
+import { attested, logBody, planRecord, skipBody as fixtureSkipBody } from './planRecordFixtures';
 import path from 'path';
 import { createPlanExecutor, createPlanCompleter, skippablePlanId, completablePlanId, overlayExecutionFacts, overlayLoggedPlans, agendaWithoutResolvedNext, planIdFromTimelineItem, type ExecutionOutcome } from '../apps/web/lib/homeCompletion';
 import { refreshAfterHomeCompletion, type HomeRefreshDeps } from '../apps/web/lib/homeRefresh';
@@ -46,7 +47,8 @@ function home(plans: PlannedActivity[], now: Date, f: ReadonlyMap<string, Execut
 const title = (s: ReturnType<typeof selectRightNowState>) => (s.kind === 'CONTEXT_OPEN' ? null : s.item.title);
 const reminder = (planId: string, t: string, mins: number): AuraReminder => ({ id: `PLAN:${planId}`, type: 'PLAN_STARTING_SOON', scheduledItemType: 'PLAN', scheduledItemId: planId, activityTitle: t, activityIcon: null, startAt: '2026-08-24T10:00:00.000Z', endAt: '2026-08-24T11:00:00.000Z', timezone: TZ, reminderAt: '2026-08-24T09:45:00.000Z', minutesUntilStart: mins, target: { type: 'PLAN', planId } }) as unknown as AuraReminder;
 const idOf = (r: AuraReminder | null) => (r && r.target.type === 'PLAN' ? r.target.planId : null);
-const skipBody = (id: string, status = 'SKIPPED') => JSON.stringify({ plan: { id, status, skippedAt: '2026-08-24T05:00:00.000Z' } });
+// AURA-PLAN-WRITE-01: complete records (lib/planWriteOutcome.ts validators) from the shared fixtures.
+const skipBody = (id: string, status: 'SKIPPED' | 'LOGGED' = 'SKIPPED') => (status === 'SKIPPED' ? fixtureSkipBody(id) : JSON.stringify({ plan: planRecord(id, 'LOGGED') }));
 
 async function main() {
   // ---------- 27. eligibility ----------
@@ -138,7 +140,7 @@ async function main() {
   const confirmed = skipResult === 'SKIPPED' ? facts(['a', 'SKIPPED']) : new Map<string, ExecutionOutcome>();
   const afterFail = home([A, plan('b', 'Next active', at('10:45'), at('12:00'))], at('11:00'), confirmed, { upcoming: [rA, rB] });
   check('18/45. Skip confirmed, then plans/habits/logs/my-day/guidance/Aura Updates ALL fail: Home stays authenticated, A is SKIPPED, no Skip/Done for A, Right Now advanced, stale reminder filtered, no "Skip failed"', skipResult === 'SKIPPED' && state.user?.id === 'u1' && afterFail.timeline.find((i) => planIdFromTimelineItem(i) === 'a')!.metadata?.agendaStatus === 'SKIPPED' && title(afterFail.rightNow) === 'Next active' && idOf(afterFail.visible) === 'b');
-  const doneResult = await createPlanCompleter((async () => new Response(JSON.stringify({ plan: { id: 'a', status: 'LOGGED' } }), { status: 200 })) as unknown as typeof fetch)('a');
+  const doneResult = await createPlanCompleter((async () => new Response(logBody('a'), { status: 200 })) as unknown as typeof fetch)('a');
   const afterDoneFail = home([A], at('11:00'), doneResult === 'DONE' ? facts(['a', 'COMPLETED']) : new Map(), { upcoming: [rA] });
   check('21. Done regression through the same generalized model: COMPLETED overlay, Right Now advances, reminder filtered', afterDoneFail.rightNow.kind === 'CONTEXT_OPEN' && afterDoneFail.visible === null && afterDoneFail.timeline.find((i) => planIdFromTimelineItem(i) === 'a')!.metadata?.agendaStatus === 'COMPLETED');
 
@@ -148,9 +150,13 @@ async function main() {
   const ex = createPlanExecutor(rec(() => new Response(skipBody('a'), { status: 200 })));
   const r = await ex.skip('a');
   check('5/7/26. Skip is POST /api/plans/<id>/skip only (never the log route) and succeeds only when the server reports SKIPPED', r === 'SKIPPED' && calls.length === 1 && calls[0] === 'POST /api/plans/a/skip');
-  check('5. a 200 whose plan is not SKIPPED (e.g. LOGGED) is FAILED: never a false skip', await createPlanExecutor(rec(() => new Response(skipBody('a', 'LOGGED'), { status: 200 }))).skip('a') === 'FAILED');
-  const fails: Array<[string, () => Response | Promise<Response>]> = [['500', () => new Response('{}', { status: 500 })], ['404', () => new Response('{}', { status: 404 })], ['409', () => new Response('{}', { status: 409 })], ['401', () => new Response('{}', { status: 401 })], ['network', () => Promise.reject(new TypeError('x'))], ['bad json', () => new Response('nope', { status: 200 })]];
-  for (const [label, impl] of fails) check(`6/34/44. Skip POST ${label}: FAILED (retryable), no confirmation, and no session side effect (the executor never touches the user)`, await createPlanExecutor(rec(impl)).skip('a') === 'FAILED');
+  // AURA-PLAN-WRITE-01: a 2xx without the expected complete record is UNCONFIRMED (never a false skip, never "failed").
+  check('5. a 200 whose plan is not SKIPPED (e.g. LOGGED) is UNCONFIRMED: never a false skip', await createPlanExecutor(rec(() => new Response(skipBody('a', 'LOGGED'), { status: 200 }))).skip('a') === 'UNCONFIRMED');
+  // AURA-PLAN-WRITE-01: only a route-attested rejection is FAILED; any other non-2xx or no answer is UNCONFIRMED.
+  const fails: Array<[string, () => Response | Promise<Response>]> = [['attested 404', () => attested(404)], ['attested 409', () => attested(409)], ['attested 401', () => attested(401)]];
+  for (const [label, impl] of fails) check(`6/34/44. Skip POST ${label}: FAILED (nothing changed), no confirmation, and no session side effect (the executor never touches the user)`, await createPlanExecutor(rec(impl)).skip('a') === 'FAILED');
+  const unconfirmed: Array<[string, () => Response | Promise<Response>]> = [['500', () => new Response('{}', { status: 500 })], ['unattested 404', () => new Response('{}', { status: 404 })], ['unattested 409', () => new Response('{}', { status: 409 })], ['unattested 401', () => new Response('{}', { status: 401 })], ['network', () => Promise.reject(new TypeError('x'))], ['bad json', () => new Response('nope', { status: 200 })]];
+  for (const [label, impl] of unconfirmed) check(`6/34/44. Skip POST ${label}: UNCONFIRMED (may have applied), no confirmation, and no session side effect`, await createPlanExecutor(rec(impl)).skip('a') === 'UNCONFIRMED');
   const failedView = home([A], at('11:00'), new Map());
   check('6/44. after a failed Skip nothing is confirmed: A is still ACTIVE with both Done and Skip', failedView.rightNow.kind === 'ACTIVE_PLAN' && skippablePlanId(failedView.rightNow) === 'a' && completablePlanId(failedView.rightNow) === 'a');
 
@@ -159,12 +165,12 @@ async function main() {
   const lost = createPlanExecutor((async () => { if (!committed) { committed = true; throw new TypeError('response lost'); } return new Response(skipBody('a'), { status: 200 }); }) as unknown as typeof fetch);
   const first = await lost.skip('a');
   const retry = await lost.skip('a');
-  check('35/52. lost response: FAILED locally (A stays actionable), then the retry returns the idempotent SKIPPED result', first === 'FAILED' && retry === 'SKIPPED');
+  check('35/52. lost response: UNCONFIRMED locally (A stays actionable, never "failed"), then a user retry returns the idempotent SKIPPED result', first === 'UNCONFIRMED' && retry === 'SKIPPED');
 
   // ---------- 7/8/36/37/53 shared guard ----------
   const gate: { release: () => void } = { release: () => {} };
   const slowCalls: string[] = [];
-  const slow = (async (url: any) => { slowCalls.push(String(url)); await new Promise<void>((res) => { gate.release = res; }); return new Response(String(url).endsWith('/skip') ? skipBody('a') : JSON.stringify({ plan: { id: 'a', status: 'LOGGED' } }), { status: 200 }); }) as unknown as typeof fetch;
+  const slow = (async (url: any) => { slowCalls.push(String(url)); await new Promise<void>((res) => { gate.release = res; }); const id = String(url).split('/')[3]; return new Response(String(url).endsWith('/skip') ? skipBody(id) : logBody(id), { status: 200 }); }) as unknown as typeof fetch;
   async function burst(first: 'skip' | 'complete', second: 'skip' | 'complete') {
     slowCalls.length = 0;
     const ex2 = createPlanExecutor(slow);
@@ -194,8 +200,8 @@ async function main() {
   const helper = strip(read('../apps/web/lib/homeCompletion.ts'));
   check('3/27. Skip renders only under skippablePlanIdNow (ACTIVE_PLAN), with an activity-specific accessible name, "Skipping…" while in flight, and a real disabled state', /skippablePlanIdNow && \(\s*<TextButton/.test(dash) && /ariaLabel=\{`Skip "\$\{spotlightItem\.title\}"`\}/.test(dash) && /'Skipping…' : 'Skip'/.test(dash) && /disabled=\{skippingPlanIds\.has\(skippablePlanIdNow\) \|\| completingPlanIds\.has\(skippablePlanIdNow\) \|\| movingPlanIds\.has\(skippablePlanIdNow\)( \|\| recompositionAccepting)?\}/.test(dash));
   check('3. the whole Right Now card is not a Skip control: exactly two call sites -- the Right Now Skip button and the Missed Recovery Skip button (PR E) -- never a card/row click', (dash.match(/handleSkipRightNow\(/g) ?? []).length === 2 && /void handleSkipRightNow\(planId, 'TIMELINE'\)/.test(dash) && /onClick=\{\(\) => void handleSkipRightNow\(skippablePlanIdNow\)\}/.test(dash));
-  check('4. Done is still separate: same Done button, same log endpoint, gated on completablePlanIdNow', /completablePlanIdNow && \(\s*<SecondaryButton/.test(dash) && /run\(planId, 'log', 'LOGGED', 'DONE'\)/.test(helper) && /run\(planId, 'skip', 'SKIPPED', 'SKIPPED'\)/.test(helper));
-  check('5/44. no optimistic Skip: the SKIPPED fact is written only after the FAILED branch has returned', /if \(result === 'FAILED'\) \{[\s\S]{0,200}setSkipError\(\{ planId, message: "Couldn't skip that\. Try again\." \}\);\s*return;\s*\}\s*setExecutionFacts\(\(current\) => new Map\(current\)\.set\(planId, 'SKIPPED'\)\)/.test(dash));
+  check('4. Done is still separate: same Done button, same log endpoint, gated on completablePlanIdNow', /completablePlanIdNow && \(\s*<SecondaryButton/.test(dash) && /run\(planId, 'log', 'DONE'\)/.test(helper) && /run\(planId, 'skip', 'SKIPPED'\)/.test(helper) && /action === 'log' \? acceptLoggedPlan\(planId\) : acceptSkippedPlan\(planId\)/.test(helper));
+  check('5/44. no optimistic Skip: the SKIPPED fact is written only after the FAILED and UNCONFIRMED/NOT_SENT branches have returned (AURA-PLAN-WRITE-01)', /if \(result === 'FAILED'\) \{[\s\S]{0,200}setSkipError\(\{ planId, message: "Couldn't skip that\. Try again\." \}\);\s*return;\s*\}\s*if \(result === 'UNCONFIRMED' \|\| result === 'NOT_SENT'\) \{[\s\S]{0,400}?return;\s*\}\s*setExecutionFacts\(\(current\) => new Map\(current\)\.set\(planId, 'SKIPPED'\)\)/.test(dash));
   check('17. reconciliation is secondary: the existing quiet refresh (onPlanCompleted) runs in its own try/catch AFTER the confirmed fact and cannot fail the Skip', /set\(planId, 'SKIPPED'\)[\s\S]{0,300}try \{\s*await onPlanCompleted\?\.\(\);\s*\} catch \{/.test(dash));
   // HPG4-2 -- "Skip all missed" (handleSkipAllMissed) is a legitimate fourth
   // call site consulting the SAME executor guard before touching state, not
@@ -205,7 +211,7 @@ async function main() {
   // unchanged; only the count of handlers that correctly consult it grew.
   check('7/8. one execution guard: all four handlers (Done, Skip, Move, Skip-all-missed) consult the same executor (isBusy) before touching state, and there is no second guard', (dash.match(/planExecutor\.current\.isBusy\(planId\)/g) ?? []).length === 4 && !/planCompleter|planSkipper/.test(dash) && (helper.match(/const inFlight = new Set/g) ?? []).length === 1);
   check('33. a failed Skip is plan-owned and shown as an alert only while that plan is the skippable one; it never signs out or replaces Home', /visibleCompletionError\(skipError, skippablePlanIdNow\)/.test(dash) && /role="alert"[^>]*>\{visibleCompletionError\(skipError/.test(dash) && !/setUser|window\.location|setPlannedActivities/.test(dash.slice(dash.indexOf('const handleSkipRightNow'), dash.indexOf('const spotlightExplanation'))));
-  check('9/11/14. one execution-fact map feeds the timeline overlay, the reminder filter and the next-item filter', /useState<ReadonlyMap<string, ExecutionOutcome>>/.test(dash) && /overlayExecutionFacts\(overlayElapsedMissed\(composedTimeline, new Date\(\)\), executionFacts\)/.test(dash) && /selectVisibleStartingSoonReminder\(startingSoonReminders, executionFacts\)/.test(dash) && /agendaWithoutResolvedNext\(agendaForHome, executionFacts\)/.test(dash));
+  check('9/11/14. one execution-fact map feeds the timeline overlay, the reminder filter and the next-item filter', /useSessionState<ReadonlyMap<string, ExecutionOutcome>>/.test(dash) /* I2-R9: session-bound state */ && /overlayExecutionFacts\(overlayElapsedMissed\(composedTimeline, new Date\(\)\), executionFacts\)/.test(dash) && /selectVisibleStartingSoonReminder\(startingSoonReminders, executionFacts\)/.test(dash) && /agendaWithoutResolvedNext\(agendaForHome, executionFacts\)/.test(dash));
   check('40/41/42. no confirmation modal, no replan/Move/carry-forward CTA and no Day Constructor call in the Skip path', !/ModalShell|Move|Reschedule|Carry|Plan again|orchestrateConstructDay|constructDay/.test(dash.slice(dash.indexOf('const handleSkipRightNow'), dash.indexOf('const focusMoveTrigger'))) && !/Plan again|Carry forward/.test(dash));
   check('38. after a confirmed Skip focus moves to the stable Right Now region (tabIndex -1), never left on the unmounted button; no focus trap or new focus framework', /set\(planId, 'SKIPPED'\)[\s\S]{0,400}querySelector<HTMLElement>\('\[data-home-right-now-label\]'\)\?\.focus\(\)/.test(dash) && /data-home-right-now-label tabIndex=\{-1\}/.test(dash));
   check('7. no new API routes: the only Skip endpoint is the C1 route; no home-specific route exists', fs.existsSync(path.join(__dirname, '../apps/web/app/api/plans/[planId]/skip/route.ts')) && !fs.existsSync(path.join(__dirname, '../apps/web/app/api/home')));

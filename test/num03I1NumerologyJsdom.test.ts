@@ -122,8 +122,12 @@ async function run() {
   check('A9. Indian section holds only Indian methods', methodsIn(indian).length === 3 && methodsIn(indian).every((m) => m.startsWith('NUM_INDIAN_')));
   check('A10. Pythagorean section holds only Pythagorean methods', methodsIn(pyth).length === 4 && methodsIn(pyth).every((m) => m.startsWith('NUM_PYTHAGOREAN_')));
   check('A11. Indian/Chaldean group is shown first (G1)', indian.compareDocumentPosition(pyth) === 4);
-  const traces = Array.from(c.querySelectorAll('details'));
-  check('A12. every number card has a "How this was calculated" trace', traces.length === c.querySelectorAll('[data-method-id]').length && traces.every((t) => /How this was calculated/.test(t.textContent ?? '')));
+  // I2: the reading adds its own disclosures (strengths, planets, sources), so traces are counted per calculation card.
+  // 53018: scoped to the calculations section; there, every <details> is a trace and the counts still match one-to-one.
+  const calc = c.querySelector('[data-testid="num-calculations"]')!;
+  const methodCards = Array.from(calc.querySelectorAll('[data-method-id]'));
+  const traces = Array.from(calc.querySelectorAll('[data-testid="num-results"] details'));
+  check('A12. every number card has a "How this was calculated" trace', methodCards.length > 0 && traces.length === methodCards.length && traces.every((t) => /How this was calculated/.test(t.textContent ?? '')) && c.querySelectorAll('[data-method-id]').length === methodCards.length);
   const destinyTrace = c.querySelector('[data-method-id="NUM_INDIAN_DESTINY_V1"] details')!.textContent ?? '';
   check('A13. trace shows the actual NUM-02 steps and method id', /1 \+ 9 \+ 8 \+ 8 \+ 0 \+ 5 \+ 2 \+ 4 = 37/.test(destinyTrace) && /3 \+ 7 = 10/.test(destinyTrace) && /Method: NUM_INDIAN_DESTINY_V1/.test(destinyTrace));
   const nameTrace = c.querySelector('[data-method-id="NUM_INDIAN_NAME_CHALDEAN_DIRECT_V1"] details')!.textContent ?? '';
@@ -148,7 +152,9 @@ async function run() {
   // ============================================================
   // C. AC7 copy scan: no interpretation/prediction/score/lucky/remedy text
   // ============================================================
-  check('C1. rendered profile contains no banned interpretive wording or percentages', !BANNED.test(text(c)) && !PERCENT.test(text(c)));
+  // I2: the approved position labels (R5 owner decision) contain "Personality"; they name a number, they don't describe anyone.
+  const scanned = text(c).replace(/Consonant Number \(Personality\)/g, 'Consonant Number');
+  check('C1. rendered profile contains no banned interpretive wording or percentages', !BANNED.test(scanned) && !PERCENT.test(scanned));
   check('C2. Explore card copy has no banned wording', !BANNED.test(Object.values(NUMEROLOGY_EXPLORE_CARD).join(' ')) && !PERCENT.test(Object.values(NUMEROLOGY_EXPLORE_CARD).join(' ')));
   const viewSource = fs.readFileSync(path.join(__dirname, '../apps/web/components/NumerologyView.tsx'), 'utf8');
   const literals = (viewSource.match(/(['"`])(?:(?!\1).)*\1|>[^<>{}]+</g) ?? []).join(' ');
@@ -216,7 +222,8 @@ async function run() {
   check('F2. PENDING + development -> available (internal review)', isNumerologyAvailable('PENDING', 'development') === true);
   check('F3. APPROVED + production -> available', isNumerologyAvailable('APPROVED', 'production') === true);
   const status = JSON.parse(fs.readFileSync(path.join(__dirname, '../packages/numerology/src/review-status.json'), 'utf8'));
-  check('F4. shipped review status is PENDING', status.status === 'PENDING' && isNumerologyAvailable(status.status, 'production') === false);
+  // 53027: numerology is activated with the Product Owner record (not scholarly review, not legal clearance).
+  check('F4. shipped review status is APPROVED by the Product Owner with explicit non-claims', status.status === 'APPROVED' && isNumerologyAvailable(status.status, 'production') === true && status.approvedBy?.reviewer === 'Product Owner' && status.approvedBy?.role === 'PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW' && status.approvedBy?.licensingRole === 'PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE' && status.approvedBy?.independentScholarlyReview === false && status.approvedBy?.professionalLegalClearance === false && status.approvedBy?.contentVersion === 'NUM_CONTENT_R11_PUBLISHED_64' && status.approvedBy?.readingContentDigest === '646f51105c7fcf881b293fc3126e1fa13f0d5425d26aa17c80bf4bffdd587c87');
   const exploreProps = { timezone: 'Asia/Kolkata', onOpenPanchang() {}, onOpenMuhurtham() {}, onOpenMuhurthamWithActivity() {}, onOpenForwardPlanner() {}, onOpenPalmistry() {}, palmistryCard: PALMISTRY_EXPLORE_CARD };
   {
     let opened = 0;

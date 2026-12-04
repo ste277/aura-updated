@@ -15,7 +15,8 @@
 import { React, mount, click, act } from './jsdomReactHarness';
 import { Pool } from 'pg';
 
-const { createSessionToken } = require('../apps/web/lib/auth');
+// AURA-AUTH-SESSION-01-I2: real database-backed v2 sessions (the v1 token API was removed).
+const { createTestSessionToken, TEST_SESSION_COOKIE } = require('./authSessionTestSupport');
 const db = require('../apps/web/lib/db');
 const { getDatePartsInTimezone } = require('../apps/web/lib/timezone');
 const { occasionDismissalKeys } = require('../apps/web/lib/personOccasions');
@@ -26,9 +27,13 @@ const occasionRoute = require('../apps/web/app/api/people/[personId]/occasions/[
 const upcomingRoute = require('../apps/web/app/api/people/occasions/upcoming/route');
 const dismissalRoute = require('../apps/web/app/api/people/occasions/[occasionId]/dismissal/route');
 const plansRoute = require('../apps/web/app/api/plans/route');
+const { boundHeaders } = require('./rel04BoundTestHeaders');
 const moveRoute = require('../apps/web/app/api/plans/[planId]/move/route');
 const { MyPeopleHomeCard } = require('../apps/web/components/MyPeopleHomeCard');
 const { PeopleView } = require('../apps/web/components/PeopleView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 let count = 0;
@@ -42,7 +47,7 @@ const TZ = 'Asia/Kolkata';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 let token = '';
 const req = (body: unknown, url: string, as: string | null = token): any => ({
-  cookies: { get: (n: string) => (n === 'as_session' && as ? { value: as } : undefined) },
+  cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE && as ? { value: as } : undefined) },
   json: async () => body,
   headers: new Headers(),
   nextUrl: new URL(`http://localhost${url}`),
@@ -57,7 +62,10 @@ async function route(method: string, url: string, body?: unknown, as: string | n
   if ((m = /^\/api\/people\/([^/]+)\/occasions\/([^/]+)$/.exec(path))) { const c = { params: { personId: m[1], occasionId: m[2] } }; return method === 'PATCH' ? occasionRoute.PATCH(r, c) : occasionRoute.DELETE(r, c); }
   if ((m = /^\/api\/people\/([^/]+)\/occasions$/.exec(path))) { const c = { params: { personId: m[1] } }; return method === 'POST' ? occasionsRoute.POST(r, c) : occasionsRoute.GET(r, c); }
   if ((m = /^\/api\/people\/([^/]+)$/.exec(path))) { const c = { params: { personId: m[1] } }; return method === 'PATCH' ? personRoute.PATCH(r, c) : method === 'DELETE' ? personRoute.DELETE(r, c) : personRoute.GET(r, c); }
-  if (path === '/api/plans') return method === 'POST' ? plansRoute.POST(r) : plansRoute.GET(r);
+  // AURA-ANDROID-REL-04 (R2/R3 pattern, test/rel04BoundTestHeaders.ts): POST /api/plans is an account-bound write --
+  // every current client states the account it writes for (X-Aura-Expected-Account), here the request's OWN session
+  // account, exactly what the app sends. Ownership is still decided by the route.
+  if (path === '/api/plans') return method === 'POST' ? plansRoute.POST({ ...r, headers: boundHeaders(as) }) : plansRoute.GET(r);
   if ((m = /^\/api\/plans\/([^/]+)\/move$/.exec(path))) return moveRoute.POST(r, { params: { planId: m[1] } });
   if (path === '/api/cities/custom') return new Response('[]', { status: 200 });
   throw new Error(`unrouted ${method} ${url}`);
@@ -86,8 +94,8 @@ async function main() {
   const tag = `mp3-${Date.now()}`;
   const user = await db.upsertUserByEmail({ email: `${tag}@mp3.aura.local`, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: TZ });
   const other = await db.upsertUserByEmail({ email: `${tag}-o@mp3.aura.local`, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: TZ });
-  token = createSessionToken(user.id, user.email);
-  const otherToken = createSessionToken(other.id, other.email);
+  token = await createTestSessionToken(user.id, user.email);
+  const otherToken = await createTestSessionToken(other.id, other.email);
   const today = getDatePartsInTimezone(TZ, new Date()).dateStr as string;
   const d0 = addDays(today, 0), d3 = addDays(today, 3), d20 = addDays(today, 20), d5 = addDays(today, 5), d2 = addDays(today, 2);
 

@@ -75,9 +75,9 @@ check(
   rhythmWriteCallSites.length === 1 &&
     /body: JSON\.stringify\(\{ title: trimmed, rhythm \}\)/.test(goalDetailSrc) &&
     !/\/rhythm`/.test(goalDetailSrc) &&
-    (rhythmSettingsEditorSrc.match(/fetch\(/g) ?? []).length === 1 &&
+    (rhythmSettingsEditorSrc.match(/\b(?:fetch|sessionFetch)\(/g) ?? []).length === 1 && // 39310: through the view's session operation
     /const endpoint = `\/api\/goals\/\$\{goalId\}\/activities\/\$\{goalActivityId\}\/rhythm`/.test(rhythmSettingsEditorSrc) &&
-    /fetch\(endpoint, \{ method: 'PATCH'/.test(rhythmSettingsEditorSrc)
+    /\b(?:fetch|sessionFetch)\(endpoint, \{ method: 'PATCH'/.test(rhythmSettingsEditorSrc)
 );
 check('GoalDetailClient.tsx\'s own fetch endpoints are still exactly the pre-R4 set (load/dismiss/add/archive/delete) -- no new endpoint was added', (goalDetailSrc.match(/fetch\(`\/api\/goals/g) ?? []).length === (stripComments(read('../apps/web/app/goals/[goalId]/GoalDetailClient.tsx')).match(/fetch\(`\/api\/goals/g) ?? []).length);
 

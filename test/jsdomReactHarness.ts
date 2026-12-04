@@ -59,6 +59,14 @@ function installJsdomGlobals(): void {
   (global as any).KeyboardEvent = dom.window.KeyboardEvent;
   (global as any).Event = dom.window.Event;
   (global as any).MouseEvent = dom.window.MouseEvent;
+  // 39309 (AUTH + Android convergence): Home's one sign-out path (lib/signOut.ts) reads this device's account-scoped
+  // activity store (IndexedDB) as a browser always can. jsdom has no IndexedDB, so a spec-conformant in-memory one
+  // (fake-indexeddb, as the REL-04 harness uses) is installed unless a suite installed its own.
+  if (!(global as any).indexedDB) {
+    const fidb = require('fake-indexeddb');
+    (global as any).indexedDB = fidb.indexedDB;
+    (global as any).IDBKeyRange = fidb.IDBKeyRange;
+  }
 }
 installJsdomGlobals();
 

@@ -1,0 +1,14 @@
+OK   fixture rel04-e9d65bda/MyGroups.tsx.txt == e9d65bda apps/web/components/MyGroups.tsx
+OK   fixture rel04-e9d65bda/MyMoments.tsx.txt == e9d65bda apps/web/components/MyMoments.tsx
+OK   fixture rel04-e9d65bda/PeopleView.tsx.txt == e9d65bda apps/web/components/PeopleView.tsx
+OK   fixture rel04-contract-b1d4a45e == e9d65bda apps/web/lib/writeOutcomeContract.ts
+(node:63705) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS reconciliation read awaiting the account lock check {"write":"Groups POST","leave":"back","requested":[{"method":"GET","path":"/api/groups","account":"acct-a","epoch":0}],"current":"groups-list","after":"groups-list","unhandled":[]}
+PASS reconciliation read awaiting the account lock check {"write":"Groups POST","leave":"unmount","requested":[],"current":"other","after":"other","unhandled":[]}
+PASS reconciliation read awaiting the account lock check {"write":"Groups DELETE","leave":"back","requested":[],"current":"groups-list","after":"groups-list","unhandled":[]}
+PASS reconciliation read awaiting the account lock check {"write":"Groups DELETE","leave":"unmount","requested":[],"current":"other","after":"other","unhandled":[]}
+PASS reconciliation read awaiting the account lock check {"write":"Moments POST","leave":"back","requested":[{"method":"GET","path":"/api/moments","account":"acct-a","epoch":0}],"current":"moments-list","after":"moments-list","unhandled":[]}
+PASS reconciliation read awaiting the account lock check {"write":"Moments POST","leave":"unmount","requested":[],"current":"other","after":"other","unhandled":[]}
+PASS reconciliation read awaiting the account lock check {"write":"Moments DELETE","leave":"back","requested":[],"current":"moments-list","after":"moments-list","unhandled":[]}
+PASS reconciliation read awaiting the account lock check {"write":"Moments DELETE","leave":"unmount","requested":[],"current":"other","after":"other","unhandled":[]}

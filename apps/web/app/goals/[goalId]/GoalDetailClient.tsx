@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch } from '../../../lib/sessionOperation';
+import { AccountScoped } from '../../../components/AccountScoped';
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from '../../../components/theme';
@@ -42,12 +44,15 @@ export function GoalDetailClient({ goalId, authenticated }: { goalId: string; au
 }
 
 function GoalDetailView({ goalId }: { goalId: string }) {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [state, setState] = useState<LoadState>({ status: 'LOADING' });
 
   const load = async () => {
     setState({ status: 'LOADING' });
     try {
-      const res = await fetch(`/api/goals/${goalId}`);
+      const res = await sessionFetch(`/api/goals/${goalId}`);
       if (res.status === 404) {
         setState({ status: 'NOT_FOUND' });
         return;
@@ -278,6 +283,9 @@ function ActivityRow({
   selected?: boolean;
   onToggleSelect?: () => void;
 }) {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [dismissing, setDismissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Goals V2 Rhythm R4 -- Rhythm-aware: a permanent "Completed" badge is
@@ -318,7 +326,7 @@ function ActivityRow({
     setDismissing(true);
     setError(null);
     try {
-      const res = await fetch(`/api/goals/${activity.goalId}/activities/${activity.id}/dismiss`, { method: 'POST' });
+      const res = await sessionFetch(`/api/goals/${activity.goalId}/activities/${activity.id}/dismiss`, { method: 'POST' });
       if (!res.ok) throw new Error('failed');
       onChanged();
     } catch {
@@ -446,6 +454,9 @@ function RhythmEditor({ activity, onSaved }: { activity: GoalActivityView; onSav
 // ============================================================
 
 function AddActivityControl({ goalId, onAdded }: { goalId: string; onAdded: () => void }) {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
   // Goals V2 Rhythm R5 -- this ticket's own section 16: default is Once
@@ -471,7 +482,7 @@ function AddActivityControl({ goalId, onAdded }: { goalId: string; onAdded: () =
     setStatus('SAVING');
     setError(null);
     try {
-      const res = await fetch(`/api/goals/${goalId}/activities`, {
+      const res = await sessionFetch(`/api/goals/${goalId}/activities`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: trimmed, rhythm }),
@@ -525,6 +536,9 @@ function AddActivityControl({ goalId, onAdded }: { goalId: string; onAdded: () =
 // ============================================================
 
 function GoalLifecycleActions({ goal }: { goal: GoalDetailView['goal'] }) {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [archiveStatus, setArchiveStatus] = useState<'IDLE' | 'SAVING' | 'ERROR'>('IDLE');
   const [deleteStatus, setDeleteStatus] = useState<'IDLE' | 'CONFIRM' | 'SAVING' | 'ERROR'>('IDLE');
   const [deleteMessage, setDeleteMessage] = useState<string | null>(null);
@@ -533,7 +547,7 @@ function GoalLifecycleActions({ goal }: { goal: GoalDetailView['goal'] }) {
   const handleArchive = async () => {
     setArchiveStatus('SAVING');
     try {
-      const res = await fetch(`/api/goals/${goal.id}/archive`, { method: 'POST' });
+      const res = await sessionFetch(`/api/goals/${goal.id}/archive`, { method: 'POST' });
       if (!res.ok) throw new Error('failed');
       window.location.href = '/goals';
     } catch {
@@ -550,7 +564,7 @@ function GoalLifecycleActions({ goal }: { goal: GoalDetailView['goal'] }) {
     setDeleteMessage(null);
     setOfferArchiveInstead(false);
     try {
-      const res = await fetch(`/api/goals/${goal.id}`, { method: 'DELETE' });
+      const res = await sessionFetch(`/api/goals/${goal.id}`, { method: 'DELETE' });
       if (res.status === 409) {
         // This ticket's own section 28 -- truthful, specific guidance,
         // never a generic failure message.
@@ -603,4 +617,13 @@ function GoalLifecycleActions({ goal }: { goal: GoalDetailView['goal'] }) {
       )}
     </div>
   );
+}
+
+/**
+ * AURA-ANDROID-REL-04 IR-01 (R5) -- the route's client entry: nothing is
+ * mounted (or fetched) until the client has verified which account is signed
+ * in; the server page carries no account-derived data.
+ */
+export function GoalDetailScoped({ goalId }: { goalId: string }) {
+  return <AccountScoped verified>{(account) => <GoalDetailClient goalId={goalId} authenticated={account !== null} />}</AccountScoped>;
 }

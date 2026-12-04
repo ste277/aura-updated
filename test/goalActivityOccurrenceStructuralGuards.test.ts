@@ -174,9 +174,13 @@ const allowedOccurrenceFnBodiesNoComments =
   stripComments(functionBody(dbSrc, 'listGoalActivityDailyOccupancyForActivities')) +
   // AURA-MR2 -- listNextGoalRhythmOccurrences: Home's READ-ONLY lookup of each
   // rhythm's earliest CONFIRMED (UPCOMING) session. One SELECT, no write.
-  stripComments(functionBody(dbSrc, 'listNextGoalRhythmOccurrences'));
+  stripComments(functionBody(dbSrc, 'listNextGoalRhythmOccurrences')) +
+  // AURA-PLAN-WRITE-01-I1 -- linkedGoalActivityIdsForPlan: READ-ONLY, the goal activities one plan is linked to
+  // (finite pointer or Rhythm occurrence), used by POST /api/plans to recognise a replay of the SAME save. One
+  // SELECT, no write.
+  stripComments(functionBody(dbSrc, 'linkedGoalActivityIdsForPlan'));
 check(
-  'db.ts references GoalActivityOccurrence ONLY inside the allowed, intentionally-reviewed functions (loadGoalActivityRhythmFacts [read-only], loadGoalActivityRhythmFactsForActivities [R4\'s batched read-only sibling], listGoalActivityOccurrenceRowsForActivities [O5 P2d: that sibling\'s raw read-only SELECT, moved unchanged so it can run on the snapshot executor], materializeGoalActivityRhythmOccurrence [R3\'s sole writer], logPlannedActivity [Insights V1 PR3\'s corrected, occurrence-keyed completion lookup], checkDailyOccurrenceEligibility [HPG3-A2\'s shared daily-capacity read], and listGoalActivityDailyOccupancyForActivities [HPG-FIX-01\'s read-only presentation counterpart]) -- no additional, undocumented function in real code, no UPDATE/DELETE anywhere',
+  'db.ts references GoalActivityOccurrence ONLY inside the allowed, intentionally-reviewed functions (loadGoalActivityRhythmFacts [read-only], loadGoalActivityRhythmFactsForActivities [R4\'s batched read-only sibling], listGoalActivityOccurrenceRowsForActivities [O5 P2d: that sibling\'s raw read-only SELECT, moved unchanged so it can run on the snapshot executor], materializeGoalActivityRhythmOccurrence [R3\'s sole writer], logPlannedActivity [Insights V1 PR3\'s corrected, occurrence-keyed completion lookup], checkDailyOccurrenceEligibility [HPG3-A2\'s shared daily-capacity read], and listGoalActivityDailyOccupancyForActivities [HPG-FIX-01\'s read-only presentation counterpart], linkedGoalActivityIdsForPlan [PLAN-WRITE-01-I1 replay read-only lookup]) -- no additional, undocumented function in real code, no UPDATE/DELETE anywhere',
   (dbSrcNoComments.match(/GoalActivityOccurrence/g) ?? []).length === (allowedOccurrenceFnBodiesNoComments.match(/GoalActivityOccurrence/g) ?? []).length &&
     (dbSrcNoComments.match(/INSERT INTO "GoalActivityOccurrence"/g) ?? []).length === 1 &&
     !/UPDATE "GoalActivityOccurrence"|DELETE FROM "GoalActivityOccurrence"/.test(dbSrcNoComments)

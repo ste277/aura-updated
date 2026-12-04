@@ -16,13 +16,21 @@
 import { React, mount, click, typeInto, act } from './jsdomReactHarness';
 import { Pool } from 'pg';
 
-const { createSessionToken } = require('../apps/web/lib/auth');
+import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R9: the components under test run inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 const db = require('../apps/web/lib/db');
 const peopleRoute = require('../apps/web/app/api/people/route');
 const personRoute = require('../apps/web/app/api/people/[personId]/route');
 const upcomingRoute = require('../apps/web/app/api/people/occasions/upcoming/route');
 const rhythmsRoute = require('../apps/web/app/api/people/[personId]/rhythms/route');
 const groupsRoute = require('../apps/web/app/api/groups/route');
+// AURA-ANDROID-REL-04 (#392 integration): My Groups writes are bound to the verified account (boundFetch), so the
+// screens run with a verified session answered by the real session route for the current token.
+const sessionRoute = require('../apps/web/app/api/auth/session/route');
+const accountSession = require('../apps/web/lib/accountSession');
+const verifyAccount = () => accountSession.fetchVerifiedSession();
 const groupRoute = require('../apps/web/app/api/groups/[groupId]/route');
 const membersRoute = require('../apps/web/app/api/groups/[groupId]/members/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
@@ -39,7 +47,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const q = (t: string, v?: unknown[]) => pool.query(t, v);
 let token = '';
 const req = (body: unknown, url: string): any => ({
-  cookies: { get: (n: string) => (n === 'as_session' && token ? { value: token } : undefined) },
+  cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE && token ? { value: token } : undefined) },
   json: async () => { if (body === undefined) throw new SyntaxError('no body'); return body; },
   headers: new Headers(),
   nextUrl: new URL(`http://localhost${url}`),
@@ -53,6 +61,7 @@ async function route(method: string, url: string, body?: unknown): Promise<Respo
   requests.push(`${method} ${path}`);
   let m: RegExpExecArray | null;
   if (method !== 'GET' && holdWrites) await holdWrites;
+  if (path === '/api/auth/session') return sessionRoute.GET(r);
   if (path === '/api/people') return method === 'POST' ? peopleRoute.POST(r) : peopleRoute.GET(r);
   if (path === '/api/people/occasions/upcoming') return upcomingRoute.GET(r);
   if ((m = /^\/api\/people\/([^/]+)\/rhythms$/.exec(path))) return rhythmsRoute.GET(r, { params: { personId: m[1] } });
@@ -69,7 +78,19 @@ async function route(method: string, url: string, body?: unknown): Promise<Respo
   if (path === '/api/cities/custom') return new Response('[]', { status: 200 });
   throw new Error(`unrouted ${method} ${url}`);
 }
-(global as any).fetch = async (url: string, init: any = {}) => route(init.method ?? 'GET', url, init.body ? JSON.parse(init.body) : undefined);
+// AURA-ANDROID-REL-04 (#392; AUTH #407 write-outcome contract): a write rejection is shown as the route's message
+// only when the route ATTESTS it (X-Aura-Write-Outcome: not-applied); until AUTH's route changes converge, these routes
+// do not attest, so the client reports it as UNCONFIRMED. The duplicate-name checks follow the route's own answer.
+let lastWriteAttested = false;
+(global as any).fetch = async (url: string, init: any = {}) => {
+  const res = await route(init.method ?? 'GET', url, init.body ? JSON.parse(init.body) : undefined);
+  if (String(init.method ?? 'GET').toUpperCase() !== 'GET') lastWriteAttested = res.headers?.get?.('X-Aura-Write-Outcome') === 'not-applied';
+  return res;
+};
+const DUPLICATE = /You already have a group with this name\./;
+const UNCONFIRMED = /Aura couldn't confirm whether this was saved\. Check before trying again\./;
+/** The duplicate rejection as the client must show it: the route's message when attested, otherwise UNCONFIRMED. */
+const duplicateShown = (t: string) => (lastWriteAttested ? DUPLICATE.test(t) : UNCONFIRMED.test(t) && !/Nothing was changed/.test(t));
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 25)); });
 const settle = async () => { for (let i = 0; i < 8; i++) await flush(); };
 const buttons = (root: HTMLElement) => Array.from(root.querySelectorAll('button')) as HTMLButtonElement[];
@@ -103,8 +124,8 @@ async function main() {
   const tag = `mg2ui-${Date.now()}`;
   const user = await db.upsertUserByEmail({ email: `${tag}@mg2.aura.local`, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata' });
   const other = await db.upsertUserByEmail({ email: `${tag}-o@mg2.aura.local`, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata' });
-  const otherToken = createSessionToken(other.id, other.email);
-  token = createSessionToken(user.id, user.email);
+  const otherToken = await createTestSessionToken(other.id, other.email);
+  token = await createTestSessionToken(user.id, user.email);
   const groupRows = async (uid = user.id) => (await q(`SELECT id, name, kind FROM "PeopleGroup" WHERE "ownerUserId" = $1 ORDER BY name`, [uid])).rows;
   const memberNames = async (gid: string) => (await q(`SELECT p.name FROM "PeopleGroupMember" m JOIN "SavedPerson" p ON p.id = m."savedPersonId" WHERE m."groupId" = $1 ORDER BY p.name`, [gid])).rows.map((r: any) => r.name);
 
@@ -117,7 +138,7 @@ async function main() {
   token = otherToken;
   const stranger = await mk('Stranger');
   await route('POST', '/api/groups', { name: 'Their group', memberIds: [stranger] });
-  token = createSessionToken(user.id, user.email);
+  token = await createTestSessionToken(user.id, user.email);
 
   // ============ 1. switch isolation ============
   for (const [label, flags] of [
@@ -175,14 +196,14 @@ async function main() {
   await typeInto(root.querySelector('#group-name') as HTMLInputElement, 'CRICKET FRIENDS');
   requests.length = 0;
   await submit(form());
-  check('2f. a duplicate name (any case) shows "You already have a group with this name." and creates nothing', /You already have a group with this name\./.test(text(root)) && (await groupRows()).length === 1 && writes().length === 1);
+  check('2f. a duplicate name (any case) shows "You already have a group with this name." (attested; UNCONFIRMED until the routes attest) and creates nothing', duplicateShown(text(root)) && (await groupRows()).length === 1 && writes().length === 1);
   await typeInto(root.querySelector('#group-name') as HTMLInputElement, 'Σίγμα');
   await submit(form());
   await click(buttons(root).find((b) => b.getAttribute('aria-label') === 'Back')!); await settle();
   await click(btn(root, /^\+ New group$/)!); await settle();
   await typeInto(root.querySelector('#group-name') as HTMLInputElement, 'ςίγμα');
   await submit(form());
-  check('2g. Greek final-sigma variant of an existing name is reported as a duplicate (DB Unicode folding)', /You already have a group with this name\./.test(text(root)) && (await groupRows()).length === 2);
+  check('2g. Greek final-sigma variant of an existing name is reported as a duplicate (DB Unicode folding; attested, else UNCONFIRMED) and creates nothing', duplicateShown(text(root)) && (await groupRows()).length === 2);
   await click(btn(form(), /^Cancel$/)!); await settle();
   const listRows = Array.from(root.querySelectorAll('[data-testid="group-row"]')).map((e) => e.textContent ?? '');
   check('2h. Cancel returns to the Groups list: each group shows name, kind and member count', listRows.length === 2 && listRows.some((r) => /Cricket friends/.test(r) && /Friends · No one yet/.test(r)) && listRows.some((r) => /Σίγμα/.test(r) && /Other · No one yet/.test(r)), listRows);
@@ -244,7 +265,7 @@ async function main() {
   await click(btn(root, /^Edit$/)!); await settle();
   await typeInto(root.querySelector('#group-name') as HTMLInputElement, 'σίγμα');
   await submit(form());
-  check('4c. renaming onto another group\'s name (case variant) shows the duplicate message and changes nothing', /You already have a group with this name\./.test(text(root)) && (await groupRows()).find((g: any) => g.id === cricket.id).name === 'Weekend cricket');
+  check('4c. renaming onto another group\'s name (case variant) shows the duplicate message (attested, else UNCONFIRMED) and changes nothing', duplicateShown(text(root)) && (await groupRows()).find((g: any) => g.id === cricket.id).name === 'Weekend cricket');
   await click(btn(form(), /^Cancel$/)!); await settle();
 
   // ============ 5. delete with confirmation ============
@@ -290,7 +311,7 @@ async function main() {
   await h.unmount();
   // A fresh account with no people: picker explains, offers to add someone.
   const lone = await db.upsertUserByEmail({ email: `${tag}-l@mg2.aura.local`, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata' });
-  token = createSessionToken(lone.id, lone.email);
+  token = await createTestSessionToken(lone.id, lone.email);
   await route('POST', '/api/groups', { name: 'Someday' });
   ({ h, root } = await open());
   await openGroupsTab(root);

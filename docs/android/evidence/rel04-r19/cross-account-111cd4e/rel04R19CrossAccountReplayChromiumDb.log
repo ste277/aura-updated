@@ -1,0 +1,21 @@
+building apps/web (next build)…
+OK   S0 the production build serves (next start)
+versions {"chromium":"151.0.7922.34","node":"v26.5.0"}
+R19X-pins {"legacyReaders":[],"pageLegacyCode":[]}
+OK   P no app / component code reads the unscoped legacy queue key (comments only); Home never touches it in code
+OK   P the single replay boundary is disabled outside the test harness flag
+R19X-X1 {"automatic":0,"shownToB":0,"mentionsA":false,"records":[{"owner":"A","crid":"89701c94-7b50-4e32-898a-46dc013f6f95"}],"legacyKept1":true,"aRows":1,"bRows":0}
+OK   X1 account B in the same browser: startup, offline->online, visibility and reload send ZERO activity requests
+OK   X1 nothing is written for B; A keeps exactly its 1 row; no legacy entry reaches PostgreSQL
+OK   X1 A's unresolved operation is not shown to B and is still A's (owner, id, body unchanged); the legacy array is byte-identical
+R19X-X2 {"sent":[{"account":"B","crid":"4936ab33-9712-4eb6-b016-58304fcbb992","title":"Account B own entry"}],"bRows":["Account B own entry"]}
+OK   X2 B's own Save is the only request: bound to B, a fresh id (never A's or a legacy id); 1 row for B; A unchanged
+R19X-X3 {"shownToA":1,"sent":0,"records":[{"owner":"A","crid":"89701c94-7b50-4e32-898a-46dc013f6f95"}]}
+OK   X3 back to A: A's operation is shown again under its original id, still owned by A; nothing re-sent; legacy array byte-identical
+R19X-X4 {"unbound":[503,"client_upgrade_required"],"wrong":[409,"account_mismatch"],"legacyRows":0}
+OK   X4 a legacy body POSTed under B's session without an account binding (the pre-REL-04 / AUTH I2 replay shape) is refused 503 client_upgrade_required
+OK   X4 the same body bound to A while B's session is current is refused 409 account_mismatch; no legacy row for either account
+R19X-N {"statuses":[200,200],"leaked":["REL-05 legacy entry one","REL-05 legacy entry two"]}
+OK   N negative control: a client that replays the unscoped legacy array bound to the current account DOES reassign A's earlier entries to B (the harness detects it; the server cannot) -- the guarantee rests on the disabled client boundary
+
+11 passed, 0 failed

@@ -1,6 +1,7 @@
 import { brandFontVariables } from './brandFonts';
 import type { Metadata, Viewport } from 'next';
 import './tokens.css';
+import { AccountBoundaryRoot } from './AccountBoundaryRoot';
 
 export const metadata: Metadata = {
   title: 'Aura',
@@ -23,7 +24,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={brandFontVariables}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <AccountBoundaryRoot />
+      </body>
     </html>
   );
 }

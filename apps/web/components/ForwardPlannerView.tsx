@@ -1,10 +1,13 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
-import React, { useState } from 'react';
+
+import React, { useRef, useState } from 'react';
 import { PageHeader, SectionHeader, SurfaceCard, ActivityChip, DurationChip, PrimaryButton, SecondaryButton, TextButton, EmptyState, StatusBadge } from './ui';
 import { spacing, typography, colors, backButtonStyle } from './theme';
 import { formatPlanTimeRange, RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
+import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import type { ForwardPlannerHorizon } from '../lib/forwardPlanner';
 import type { ForwardPlannerResult, ForwardPlannerOption } from '../lib/forwardPlannerOrchestrator';
@@ -68,22 +71,25 @@ interface ForwardPlannerViewProps {
 }
 
 export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: ForwardPlannerViewProps) {
-  const [activityId, setActivityId] = useState<string | null>(null);
-  const [activityQuery, setActivityQuery] = useState('');
-  const [horizon, setHorizon] = useState<ForwardPlannerHorizon>('TOMORROW');
-  const [customDate, setCustomDate] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState<number | null>(null);
-  const [result, setResult] = useState<ForwardPlannerResult | null>(null);
-  const [error, setError] = useState('');
-  const [isSearching, setIsSearching] = useState(false);
-  const [scheduledRanks, setScheduledRanks] = useState<Set<number>>(new Set());
-  const [savingRank, setSavingRank] = useState<number | null>(null);
-  const [scheduleError, setScheduleError] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [activityId, setActivityId] = useSessionState<string | null>(null);
+  const [activityQuery, setActivityQuery] = useSessionState('');
+  const [horizon, setHorizon] = useSessionState<ForwardPlannerHorizon>('TOMORROW');
+  const [customDate, setCustomDate] = useSessionState('');
+  const [durationMinutes, setDurationMinutes] = useSessionState<number | null>(null);
+  const [result, setResult] = useSessionState<ForwardPlannerResult | null>(null);
+  const [error, setError] = useSessionState('');
+  const [isSearching, setIsSearching] = useSessionState(false);
+  const [scheduledRanks, setScheduledRanks] = useSessionState<Set<number>>(new Set());
+  const [savingRank, setSavingRank] = useSessionState<number | null>(null);
+  const [scheduleError, setScheduleError] = useSessionState('');
 
   const selectedActivity = activityId ? FULL_ACTIVITY_CATALOG.find((activity) => activity.id === activityId) : undefined;
   const matchingActivities = activityQuery.trim().length > 0 ? FULL_ACTIVITY_CATALOG.filter((activity) => activity.title.toLowerCase().includes(activityQuery.trim().toLowerCase())).slice(0, 8) : [];
 
   const effectiveDurationMinutes = durationMinutes ?? selectedActivity?.defaultDurationMinutes ?? 30;
+  const saveIdentities = useRef(new PlanSaveIdentities('forward-planner'));
   const canSearch = Boolean(activityId) && (horizon !== 'CUSTOM' || Boolean(customDate)) && !isSearching;
 
   async function handleSearch() {
@@ -94,7 +100,7 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
     setScheduledRanks(new Set());
     setScheduleError('');
     try {
-      const res = await fetch('/api/forward-planner', {
+      const res = await apiFetch('/api/forward-planner', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -119,10 +125,11 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
 
   async function handleSchedule(option: ForwardPlannerOption) {
     if (!activityId || !selectedActivity) return;
+    const actionKey = `${activityId}|${option.start}|${effectiveDurationMinutes}`;
     setSavingRank(option.rank);
     setScheduleError('');
     try {
-      const checkRes = await fetch('/api/timing-search', {
+      const checkRes = await apiFetch('/api/timing-search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'CHECK', activityId, durationMinutes: effectiveDurationMinutes, candidateStart: option.start, checkNearbyWindowMinutes: 0 }),
@@ -131,10 +138,15 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
       const checkBody: TimingSearchResponse = await checkRes.json();
       const candidate = checkBody.requestedCandidate;
       if (!candidate) throw new Error('no-candidate');
-      await saveUpcomingPlanFromCandidate(candidate, effectiveDurationMinutes, { activityId });
+      // AURA-PLAN-WRITE-01 (F3) -- this option's save identity, kept across its retries until confirmed.
+      await saveUpcomingPlanFromCandidate(candidate, effectiveDurationMinutes, { activityId, fetchImpl: apiFetch, clientRequestId: saveIdentities.current.keyFor(actionKey) });
+      saveIdentities.current.settle(actionKey, 'success');
       setScheduledRanks((current) => new Set(current).add(option.rank));
-    } catch {
-      setScheduleError('Unable to schedule this time. Please try again.');
+    } catch (err) {
+      saveIdentities.current.settleFromError(actionKey, err);
+      // AURA-PLAN-WRITE-01: an unconfirmed save is never "unable to" (it may have been saved); stale shows nothing.
+      const message = planSaveErrorMessage(err, 'Unable to schedule this time. Please try again.');
+      if (message) setScheduleError(message);
     } finally {
       setSavingRank(null);
     }

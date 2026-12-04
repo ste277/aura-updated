@@ -1,0 +1,14 @@
+$ npx ts-node test/rel04R19RetiredEvidenceChromiumDb.test.ts
+# job=rel04-next-app-rendering step=Run REL-04 R19 retired-evidence closure test (production build, real Chromium, PostgreSQL; retired v2 arrays in every order, receipt / discard beside retired copies) env={"REL04_SKIP_BUILD":"1"}
+OK   S0 the production build serves (next start)
+versions {"chromium":"151.0.7922.34","node":"v26.5.0"}
+FAIL unexpected error locator.waitFor: Timeout 10000ms exceeded.
+Call log:
+  - waiting for getByText('Couldn\'t verify whether this activity was saved.').first() to be visible
+
+    at committedUnverified (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R19RetiredEvidenceChromiumDb.test.ts:136:63)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R19RetiredEvidenceChromiumDb.test.ts:199:41)
+
+1 passed, 1 failed
+
+# exit=1 signal=

@@ -1,0 +1,4 @@
+$ npx ts-node test/remainingDayRecompositionProposalOverlapDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run Recomposition proposal overlap DB test env={}
+
+# exit=0 signal=

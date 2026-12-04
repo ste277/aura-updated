@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionOperation } from '../lib/sessionOperation';
 import React from 'react';
 import { colors, spacing, typography } from './theme';
 import { TextButton } from './ui';
@@ -13,6 +14,8 @@ import { formatNextOccurrenceLabel, formatPausedRhythmLabel, type HomePausedGoal
  * labelled Confirmed.
  */
 export function PausedRhythmsNote({ pausedRhythms, timezone }: { pausedRhythms: readonly HomePausedGoalRhythm[]; timezone: string }) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const sessionOp = useSessionOperation();
   return (
     <div style={{ marginTop: spacing.sm }}>
       {pausedRhythms.map((paused) => (
@@ -20,7 +23,7 @@ export function PausedRhythmsNote({ pausedRhythms, timezone }: { pausedRhythms: 
           {formatPausedRhythmLabel(paused)}
           {paused.nextOccurrence ? ` — ${formatNextOccurrenceLabel(paused.nextOccurrence, timezone)}` : ''}{' '}
           {/* AURA-MR3 -- Resume (and every other rhythm setting) lives on the goal activity. */}
-          <TextButton onClick={() => { window.location.href = goalActivityRhythmHref(paused.goalId, paused.goalActivityId); }} style={{ minHeight: 44, padding: '0 4px', fontSize: 12 }}>
+          <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(paused.goalId, paused.goalActivityId)); }} style={{ minHeight: 44, padding: '0 4px', fontSize: 12 }}>
             Resume or edit
           </TextButton>
         </div>

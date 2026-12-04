@@ -11,3 +11,6 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+
+# 39314-R1: transient fixtures of test/suiteIntegrityControls.test.ts (removed on exit)
+test/.suite-integrity-*/

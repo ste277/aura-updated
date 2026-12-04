@@ -33,6 +33,9 @@ import { createAskAuraHandoff, resolveHomeAskAuraSubmission, type AskAuraHandoff
 // AskAuraView itself (not this test file) contains JSX, which is why
 // tsconfig.jsdom-tests.json (not the default root tsconfig) is required.
 const { AskAuraView } = require('../apps/web/components/AskAuraView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let passed = 0;
 let failed = 0;

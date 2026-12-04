@@ -16,3 +16,5 @@ export * from './practical';
 export * from './sepharial';
 export * from './profile';
 export * from './sepharialKabala';
+export * from './styleGuidance';
+export * from './interpretations';

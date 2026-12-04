@@ -19,7 +19,7 @@
 import { Pool, type PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
 
-const { createSessionToken } = require('../apps/web/lib/auth');
+import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
 const db = require('../apps/web/lib/db');
 const groupsRoute = require('../apps/web/app/api/groups/route');
 const groupRoute = require('../apps/web/app/api/groups/[groupId]/route');
@@ -42,7 +42,7 @@ const GATE_KEY = 630021;
 
 type Res = { status: number; body: any; headers: Headers };
 const req = (as: string | null, body?: unknown, url = 'http://localhost/'): any => ({
-  cookies: { get: (n: string) => (n === 'as_session' && as ? { value: as } : undefined) },
+  cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE && as ? { value: as } : undefined) },
   json: async () => { if (body === undefined) throw new SyntaxError('no body'); return body; },
   headers: new Headers(),
   nextUrl: new URL(url),
@@ -148,8 +148,8 @@ async function main() {
   const mkUser = (s: string) => db.upsertUserByEmail({ email: `${tag}-${s}@mg1.aura.local`, cityName: 'Test', latitude: 0, longitude: 0, timezone: 'Asia/Kolkata' });
   const user = await mkUser('a');
   const other = await mkUser('b');
-  const token = createSessionToken(user.id, user.email);
-  const otherToken = createSessionToken(other.id, other.email);
+  const token = await createTestSessionToken(user.id, user.email);
+  const otherToken = await createTestSessionToken(other.id, other.email);
 
   groupsOn();
   const addPerson = async (as: string, name: string) => {
@@ -341,7 +341,7 @@ async function main() {
   // ================= 5. limits under concurrency =================
   {
     const lim = await mkUser('limits');
-    const limToken = createSessionToken(lim.id, lim.email);
+    const limToken = await createTestSessionToken(lim.id, lim.email);
     const peopleIds: string[] = [];
     for (let i = 0; i < 50; i++) peopleIds.push(await addPerson(limToken, `L${String(i).padStart(2, '0')}`));
     for (let i = 0; i < 47; i++) {
@@ -641,7 +641,7 @@ async function main() {
     // ================= 10. account-deletion compatibility (ACCOUNT-01) =================
   {
     const acct = await mkUser('acct');
-    const acctToken = createSessionToken(acct.id, acct.email);
+    const acctToken = await createTestSessionToken(acct.id, acct.email);
     const a1 = await addPerson(acctToken, 'Acct One');
     const a2 = await addPerson(acctToken, 'Acct Two');
     await call(groupsRoute.POST(req(acctToken, { name: 'Acct family', memberIds: [a1, a2] })));

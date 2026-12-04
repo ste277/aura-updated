@@ -1,0 +1,23 @@
+$ npx ts-node test/rel04R19RetiredEvidenceChromiumDb.test.ts
+# job=rel04-next-app-rendering step=Run REL-04 R19 retired-evidence closure test (production build, real Chromium, PostgreSQL; retired v2 arrays in every order, receipt / discard beside retired copies) env={"REL04_SKIP_BUILD":"1"}
+OK   S0 the production build serves (next start)
+versions {"chromium":"151.0.7922.34","node":"v26.5.0"}
+FAIL unexpected error PrismaClientKnownRequestError: 
+Invalid `prisma.user.create()` invocation in
+/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R19RetiredEvidenceChromiumDb.test.ts:64:38
+
+  61 
+  62 async function session(tag: string) {
+  63   const email = `r19-${tag}-${Date.now()}@example.invalid`;
+→ 64   const user = await prisma.user.create(
+The table `public.User` does not exist in the current database.
+    at $n.handleRequestError (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:121:7315)
+    at $n.handleAndLogRequestError (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:121:6623)
+    at $n.request (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:121:6307)
+    at async l (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:130:9633)
+    at async session (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R19RetiredEvidenceChromiumDb.test.ts:64:20)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R19RetiredEvidenceChromiumDb.test.ts:198:19)
+
+1 passed, 1 failed
+
+# exit=1 signal=

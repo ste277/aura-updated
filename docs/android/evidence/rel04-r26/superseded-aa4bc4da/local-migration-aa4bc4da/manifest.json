@@ -1,0 +1,196 @@
+{
+  "head": "aa4bc4dad984b901f0468e4a0cdb7f466fbc6a3e",
+  "codeTreeClean": true,
+  "node": "v26.5.0",
+  "startedAt": "2026-12-01T18:12:13.727Z",
+  "jobs": [
+    "db-migration-validation"
+  ],
+  "extraEnvKeys": [
+    "DATABASE_URL"
+  ],
+  "commands": [
+    {
+      "n": 1,
+      "job": "db-migration-validation",
+      "name": "Run I2b OAuth Postgres store and distributed limiter test",
+      "run": "npx ts-node test/mcpOAuthPostgresDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 4522,
+      "log": "logs/001-test_mcpOAuthPostgresDb.test.ts.log",
+      "logSha256": "64529cc19a09c61cf947600f50ff7a49c62ec7830b7ed6fc771938dc58a59fa3"
+    },
+    {
+      "n": 2,
+      "job": "db-migration-validation",
+      "name": "Run I2b-R1 OAuth storage protection test",
+      "run": "npx ts-node test/mcpOAuthStorageProtectionDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 2047,
+      "log": "logs/002-test_mcpOAuthStorageProtectionDb.test.ts.log",
+      "logSha256": "c0d9c99cb5ebcfa8d24c00b077e0f5da1cf8c9d3146292959847d65892f96c73"
+    },
+    {
+      "n": 3,
+      "job": "db-migration-validation",
+      "name": "Run I2b-S2 staging-blocker DB test",
+      "run": "npx ts-node test/mcpOAuthStagingBlockersDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 81069,
+      "log": "logs/003-test_mcpOAuthStagingBlockersDb.test.ts.log",
+      "logSha256": "699b960a2b1403811e4a9fa076e0efedc48d5e833b652a28414effc693a510c2"
+    },
+    {
+      "n": 4,
+      "job": "db-migration-validation",
+      "name": "Run I2b-S4 OAuth store DB test",
+      "run": "npx ts-node test/mcpOAuthStoreS4Db.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 12055,
+      "log": "logs/004-test_mcpOAuthStoreS4Db.test.ts.log",
+      "logSha256": "c10ce6a0dc24f0ede2df0bfdbfb1adccd5300c4242607b92133cc9f931b5e7c5"
+    },
+    {
+      "n": 5,
+      "job": "db-migration-validation",
+      "name": "Run I2b-S6 authorization-code lifecycle DB test",
+      "run": "npx ts-node test/mcpOAuthCodeS6Db.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 13184,
+      "log": "logs/005-test_mcpOAuthCodeS6Db.test.ts.log",
+      "logSha256": "bdea34bfdd8bad2f0c5a9aaa7084f2b33d62d3d2c8500296ca3b9882bef507e9"
+    },
+    {
+      "n": 6,
+      "job": "db-migration-validation",
+      "name": "Run I2b-S8 security DB test",
+      "run": "npx ts-node test/mcpOAuthS8Db.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 3966,
+      "log": "logs/006-test_mcpOAuthS8Db.test.ts.log",
+      "logSha256": "3db814517e2518a47ebbda8cde29308b404b76794d7769d51934cbc1a3d0ed46"
+    },
+    {
+      "n": 7,
+      "job": "db-migration-validation",
+      "name": "Run I2b-S10 cross-instance code safety DB test",
+      "run": "npx ts-node test/mcpOAuthS10Db.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 9306,
+      "log": "logs/007-test_mcpOAuthS10Db.test.ts.log",
+      "logSha256": "f1a72ea882c94345e341f074d9b6d46a13a2bb188c94a7af6c3434017c7f71b2"
+    },
+    {
+      "n": 8,
+      "job": "db-migration-validation",
+      "name": "Run I2b-S11 checked-out client and issuance DB test",
+      "run": "npx ts-node test/mcpOAuthS11Db.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 6975,
+      "log": "logs/008-test_mcpOAuthS11Db.test.ts.log",
+      "logSha256": "b4ff388354ef6ad7831e767a595799456e8f813d12ddbcf8645712a399bbd09a"
+    },
+    {
+      "n": 9,
+      "job": "db-migration-validation",
+      "name": "Run I2b-S12 redirect integrity and audit cause DB test",
+      "run": "npx ts-node test/mcpOAuthS12Db.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 4253,
+      "log": "logs/009-test_mcpOAuthS12Db.test.ts.log",
+      "logSha256": "f8d26486e824adbcf13016dd797126e101a46e88dc323d6637fdf437ede24b72"
+    },
+    {
+      "n": 10,
+      "job": "db-migration-validation",
+      "name": "Run session store and bounds DB test (AUTH-SESSION-01-I1)",
+      "run": "npx ts-node test/authSessionStoreDb.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 4323,
+      "log": "logs/010-test_authSessionStoreDb.test.ts.log",
+      "logSha256": "ac066249c49fb18f03217155aaae0e0c2be98aa6e9a28c29a0f8100e9496c9d3"
+    },
+    {
+      "n": 11,
+      "job": "db-migration-validation",
+      "name": "Run session R1 deadline, durability and expiry DB test (AUTH-SESSION-01-I1 R1)",
+      "run": "npx ts-node test/authSessionR1Db.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 11705,
+      "log": "logs/011-test_authSessionR1Db.test.ts.log",
+      "logSha256": "43f761917d20ac14ca21d36c077f4471d19fae73e941a1be8b474b1549e14c96"
+    },
+    {
+      "n": 12,
+      "job": "db-migration-validation",
+      "name": "Run session R3 transaction binding and single-use release DB test (AUTH-SESSION-01-I1 R3)",
+      "run": "npx ts-node test/authSessionR3Db.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 11053,
+      "log": "logs/012-test_authSessionR3Db.test.ts.log",
+      "logSha256": "c92792b53da309a15d3eb36a11e29e99cb5e95d368e5ae2a54aabfab4e4112f2"
+    }
+  ],
+  "skipped": [
+    {
+      "job": "db-migration-validation",
+      "name": "Install web deps",
+      "run": "npm install"
+    },
+    {
+      "job": "db-migration-validation",
+      "name": "Apply the complete migration chain to a fresh database",
+      "run": "npx prisma migrate deploy"
+    },
+    {
+      "job": "db-migration-validation",
+      "name": "Verify migration status is up to date",
+      "run": "npx prisma migrate status"
+    },
+    {
+      "job": "db-migration-validation",
+      "name": "Install root deps (I2b OAuth DB test)",
+      "run": "npm install"
+    },
+    {
+      "job": "db-migration-validation",
+      "name": "Verify every repository migration was recorded as applied",
+      "run": "set -euo pipefail"
+    },
+    {
+      "job": "db-migration-validation",
+      "name": "Verify the two columns behind the recent production incidents",
+      "run": "set -euo pipefail"
+    }
+  ],
+  "finishedAt": "2026-12-01T18:14:58.189Z",
+  "summary": {
+    "run": 12,
+    "passed": 12,
+    "failed": []
+  }
+}

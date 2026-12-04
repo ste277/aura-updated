@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch } from '../../lib/sessionOperation';
+import { AccountScoped } from '../../components/AccountScoped';
 
 import React, { useEffect, useRef, useState } from 'react';
 import { colors, spacing, typography } from '../../components/theme';
@@ -74,6 +76,9 @@ export function GoalsListClient({ authenticated }: { authenticated: boolean }) {
 }
 
 function GoalsListView() {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [view, setView] = useState<ViewFilter>('ACTIVE');
   const [state, setState] = useState<LoadState>({ status: 'LOADING' });
   const [createOpen, setCreateOpen] = useState(false);
@@ -81,7 +86,7 @@ function GoalsListView() {
   const load = async (filter: ViewFilter) => {
     setState({ status: 'LOADING' });
     try {
-      const res = await fetch(`/api/goals?status=${filter}`);
+      const res = await sessionFetch(`/api/goals?status=${filter}`);
       if (!res.ok) throw new Error('failed');
       const goals = await res.json();
       if (!Array.isArray(goals)) throw new Error('failed');
@@ -211,12 +216,15 @@ function GoalCard({ goal }: { goal: GoalSummary }) {
  * own detail once, silently. A failure here just omits the progress line
  * -- never blocks the card from being openable. */
 function GoalCardProgress({ goalId }: { goalId: string }) {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [label, setLabel] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`/api/goals/${goalId}`);
+        const res = await sessionFetch(`/api/goals/${goalId}`);
         if (!res.ok) return;
         const data = await res.json();
         if (!cancelled && data?.progress) setLabel(formatGoalProgressLabel(data.progress));
@@ -237,6 +245,9 @@ function GoalCardProgress({ goalId }: { goalId: string }) {
 // ============================================================
 
 function CreateGoalModal({ onClose }: { onClose: () => void }) {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   useModalA11y({ isOpen: true, onClose, dialogRef, initialFocusRef: titleInputRef });
@@ -367,7 +378,7 @@ function CreateGoalModal({ onClose }: { onClose: () => void }) {
     setStatus('SUBMITTING');
     setError(null);
     try {
-      const res = await fetch('/api/goals', {
+      const res = await sessionFetch('/api/goals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -545,4 +556,13 @@ function CreateGoalModal({ onClose }: { onClose: () => void }) {
       </form>
     </ModalShell>
   );
+}
+
+/**
+ * AURA-ANDROID-REL-04 IR-01 (R5) -- the route's client entry: nothing is
+ * mounted (or fetched) until the client has verified which account is signed
+ * in; the server page carries no account-derived data.
+ */
+export function GoalsListScoped() {
+  return <AccountScoped verified>{(account) => <GoalsListClient authenticated={account !== null} />}</AccountScoped>;
 }

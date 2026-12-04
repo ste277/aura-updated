@@ -1,0 +1,37 @@
+$ npx ts-node test/mcpOAuthS11Db.test.ts
+# job=db-migration-validation step=Run I2b-S11 checked-out client and issuance DB test env={}
+OK   P2-1a a terminated held activation raises NO unhandled client error (process survives)
+OK   P2-1a the activation is not committed (outcome not "committed"), the code stays PENDING and is not findable
+OK   P2-1a the same pool recovers: the next store call succeeds on a fresh connection
+OK   P2-1b the server-side idle-in-transaction termination raises NO unhandled client error
+OK   P2-1b the terminated hold is never reported committed; the pool serves the next call
+OK   P2-1c a backend killed mid-statement fails as StoreUnavailableError with NO unhandled client error; the pool recovers
+OK   P2-1d a limiter decision whose backend dies is denied (unavailable) with NO unhandled client error; the next decision admits
+OK   P2-1e no error-listener leak: a client checked out after 180 store / limiter / activation checkouts carries none of ours
+OK   A6 DURING the hold (backend still idle in transaction): redemption is refused, no token, the code is PENDING
+FAIL A6 the rollback is OBSERVED (frozen backend ended by the server) -- {"case":"P3-3 A6 deterministic freeze","delivered":true,"heldBackendDuringCheck":1,"duringStatus":503,"duringState":"pending","duringTokens":0,"rollbackObserved":false,"afterStatus":400,"afterState":"pending","uncaughtDuringTest":0}
+OK   A6 AFTER the observed rollback: deterministic 400, still PENDING, still no token
+OK   A6 no unhandled client error from the frozen connection (application listener, none from the test)
+OK   A6 backend recovery: after the freeze, a normal flow issues and redeems (200 + token)
+OK   P2-2 response_mode=form_post is refused (invalid_request) before any code exists: no code created, none sent, no form-carried code
+OK   P2-2 response_mode=fragment is refused (invalid_request) before any code exists: no code created, none sent, no form-carried code
+OK   P2-2 explicit response_mode=query issues normally (delivered, redeemed on the other instance)
+OK   P2-2 a same-status replacement that drops the code from Location is never committed: PENDING, refused on the other instance with the server-known code + verifier
+OK   P2-2 discovery (RFC 8414 and OIDC) advertises response_modes_supported = ["query"] only
+OK   P2-1 no unhandled exception anywhere in this suite
+
+S11 results:
+  {"case":"P2-1a held activation, backend terminated","heldBackends":1,"uncaughtDuringTest":0,"commitOutcome":"not_committed","state":"pending","findable":false,"poolRecoveredQuery":1}
+  {"case":"P2-1b idle-in-transaction timeout ends a held transaction","uncaughtDuringTest":0,"commitOutcome":"not_committed","nextCall":1}
+  {"case":"P2-1c backend killed mid-statement","uncaughtDuringTest":0,"error":"error","nextCall":1}
+  {"case":"P2-1d limiter decision, backend terminated","uncaughtDuringTest":0,"decision":{"allowed":false,"retryAfterSeconds":1,"limitedBy":"unavailable","cause":"driver"},"next":{"allowed":true,"retryAfterSeconds":0}}
+  {"case":"P2-1e listener hygiene after 180 checkouts","errorListenersOnACheckedOutClient":0,"poolTotal":1}
+  {"case":"P3-3 A6 deterministic freeze","delivered":true,"heldBackendDuringCheck":1,"duringStatus":503,"duringState":"pending","duringTokens":0,"rollbackObserved":false,"afterStatus":400,"afterState":"pending","uncaughtDuringTest":0}
+  {"case":"P2-2 response_mode=form_post","status":400,"refusedWith":"invalid_request","codesCreated":0,"codeRows":0,"delivered":false,"bodyCarriedCode":false}
+  {"case":"P2-2 response_mode=fragment","status":303,"refusedWith":"invalid_request","codesCreated":0,"codeRows":0,"delivered":false,"bodyCarriedCode":false}
+  {"case":"P2-2 same-status replacement (303 kept, Location without the code)","finalStatus":303,"exposed":false,"state":"pending","redeemOtherInstance":400}
+
+AURA-MCP-02-I2b-S11 checked-out client and freeze DB FAILED (19 checks)
+oidc-provider WARNING: Unsupported runtime. Use Node.js v22.x LTS, or a later LTS release.
+
+# exit=1 signal=

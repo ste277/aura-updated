@@ -12,7 +12,7 @@ import {
   listPlannedActivities, listPlannedActivitiesForDay, listPlannedActivitiesForReminders, skipPlannedActivity, logPlannedActivity,
   type PlannedActivity,
 } from '../apps/web/lib/db';
-import { createSessionToken } from '../apps/web/lib/auth';
+
 import { persistAcceptedConstructedDay } from '../apps/web/lib/dayConstructorAcceptancePersistence';
 import type { AcceptConstructedDayRequest, AcceptedProposedItem } from '../apps/web/lib/dayConstructorAcceptance';
 import { deriveCaptureState } from '../apps/web/lib/captures';
@@ -26,6 +26,7 @@ import { buildDailyReflection } from '../apps/web/lib/dailyReflection';
 import { deriveAuraReminders } from '../apps/web/lib/auraReminders';
 import { POST as skipRoute } from '../apps/web/app/api/plans/[planId]/skip/route';
 import { POST as logRoute } from '../apps/web/app/api/plans/[planId]/log/route';
+import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
 
 let allPassed = true;
 function check(label: string, condition: boolean) {
@@ -34,7 +35,7 @@ function check(label: string, condition: boolean) {
 }
 const TZ = 'Asia/Kolkata';
 const iso = (s: string) => new Date(s);
-const fakeReq = (cookie?: string): any => ({ cookies: { get: (n: string) => (cookie !== undefined && n === 'as_session' ? { value: cookie } : undefined) }, json: async () => ({}) });
+const fakeReq = (cookie?: string): any => ({ cookies: { get: (n: string) => (cookie !== undefined && n === TEST_SESSION_COOKIE ? { value: cookie } : undefined) }, json: async () => ({}) });
 async function sql(t: string, p: unknown[] = []): Promise<any[]> {
   const c = await beginTransaction();
   try { const r = await c.query(t, p); await c.query('COMMIT'); return r.rows; } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
@@ -43,14 +44,21 @@ const item = (day: string, id: string, title: string, h: number): AcceptedPropos
 let n = 0;
 const request = (day: string, items: AcceptedProposedItem[]): AcceptConstructedDayRequest => ({ clientRequestId: `skip-${Date.now()}-${n++}`, constructionWindow: { date: day, start: iso(`${day}T09:00:00Z`), end: iso(`${day}T17:00:00Z`), timezone: TZ, source: 'EXPLICIT_RANGE' }, proposedItems: items });
 const inMs = (ms: number) => new Date(Date.now() + ms);
+// CI-DEBT-15: the Day Constructor saves below use FIXED days that must never meet the wall-clock-relative plans
+// this test creates (mkPlan: now-3h .. now+41h). They used to be 2026-12-04..07, so whenever a run's "Not yours"
+// plan (now+8h..9h) covered 10:00-10:30Z of one of those days, the save was rejected as CONFLICT
+// (OVERLAPS_FRESH_BLOCKER) and the test crashed on d3.plans[0] -- e.g. main CI at 01:43Z on 2026-12-04. These days
+// keep the same weekdays (Fri..Mon) and are far from any run date; the guard check below fails loudly if a
+// wall-clock plan ever reaches them. The CONFLICT day holds the deliberate overlap check.
+const DAY = { conflict: '2037-12-03', capture: '2037-12-04', captureReplan: '2037-12-05', goal: '2037-12-06', goalReplan: '2037-12-07' } as const;
 const HOUR = 3600000;
 
 async function main() {
   const A = await upsertUserByEmail({ email: 'test-skip-a@example.com', cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: TZ });
   const B = await upsertUserByEmail({ email: 'test-skip-b@example.com', cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: TZ });
   for (const u of [A, B]) await updateBirthProfile(u.id, { birthDate: '1990-06-15', birthTime: '08:30', birthCityName: 'Chennai', birthLatitude: 13.0827, birthLongitude: 80.2707, birthTimezone: TZ });
-  const tokA = createSessionToken(A.id, A.email);
-  const tokB = createSessionToken(B.id, B.email);
+  const tokA = await createTestSessionToken(A.id, A.email);
+  const tokB = await createTestSessionToken(B.id, B.email);
   const planIds: string[] = []; const goalIds: string[] = [];
   const habitCount = async () => Number((await sql(`SELECT count(*)::int AS n FROM "HabitLog" WHERE "userId" = $1`, [A.id]))[0].n);
   const skip = async (planId: string, token: string | null = tokA) => { const res = await skipRoute(fakeReq(token ?? undefined), { params: { planId } }); return { status: res.status, body: await res.json() }; };
@@ -169,9 +177,20 @@ async function main() {
     const orphanLogs = await sql(`SELECT count(*)::int AS n FROM "PlannedActivity" WHERE "userId" = $1 AND status = 'SKIPPED' AND "habitLogId" IS NOT NULL`, [A.id]);
     check('7/8. after every scenario no row violates the invariant table and no SKIPPED plan has a HabitLog', Number(bad[0].n) === 0 && Number(orphanLogs[0].n) === 0);
 
+    // ---- CI-DEBT-15. fixed save days vs wall-clock plans; legitimate overlap is still rejected ----
+    const firstFixedMs = iso(`${DAY.conflict}T00:00:00Z`).getTime();
+    const latestRelative = await sql(`SELECT max("plannedEndAt") AS m FROM "PlannedActivity" WHERE "userId" = $1`, [A.id]);
+    check('CI-DEBT-15. every wall-clock plan this test created so far ends before the first fixed save day', new Date(latestRelative[0].m).getTime() < firstFixedMs && Date.now() + 41 * HOUR < firstFixedMs);
+    const blocker = await createPlannedActivity({ userId: A.id, title: `Fixed blocker ${Date.now()}`, plannedStartAt: iso(`${DAY.conflict}T10:00:00Z`), plannedEndAt: iso(`${DAY.conflict}T11:00:00Z`), durationMinutes: 60, windowType: 'NEUTRAL' });
+    planIds.push(blocker.id);
+    const plansBeforeConflict = (await sql(`SELECT count(*)::int AS n FROM "PlannedActivity" WHERE "userId" = $1`, [A.id]))[0].n;
+    const dc = await save(request(DAY.conflict, [item(DAY.conflict, 'x1', 'Overlapping item', 10)]), DAY.conflict);
+    const plansAfterConflict = (await sql(`SELECT count(*)::int AS n FROM "PlannedActivity" WHERE "userId" = $1`, [A.id]))[0].n;
+    check('CI-DEBT-15. a save overlapping an existing UPCOMING plan is still rejected as CONFLICT (OVERLAPS_FRESH_BLOCKER) with zero writes', dc.status === 'REJECTED' && dc.reason === 'CONFLICT' && (dc.diagnostics ?? []).some((x: any) => x.detail === 'OVERLAPS_FRESH_BLOCKER') && plansAfterConflict === plansBeforeConflict);
+
     // ---- 31/46. capture + replan ----
     const cap = await createCapture(A.id, 'Call John');
-    const d3 = await save(request('2026-12-04', [item('2026-12-04', 'c1', 'Call John', 10)]), '2026-12-04', new Map([['c1', cap.id]]));
+    const d3 = await save(request(DAY.capture, [item(DAY.capture, 'c1', 'Call John', 10)]), DAY.capture, new Map([['c1', cap.id]]));
     const p3 = d3.plans[0].id as string;
     const capBefore = (await getCaptureWithLinkedPlanStatus(A.id, cap.id))!;
     check('31. precondition: Capture derives PLANNED', deriveCaptureState({ status: capBefore.status, completedAt: capBefore.completedAt, linkedPlanStatus: capBefore.linkedPlanStatus }) === 'PLANNED');
@@ -179,7 +198,7 @@ async function main() {
     const r3 = await skip(p3);
     const capRow = (await getCaptureWithLinkedPlanStatus(A.id, cap.id))!;
     check('31/13. Capture-linked plan: plan SKIPPED, Capture OPEN, completedAt null, link retained, no HabitLog', r3.status === 200 && capRow.completedAt === null && capRow.plannedActivityId === p3 && capRow.linkedPlanStatus === 'SKIPPED' && deriveCaptureState({ status: capRow.status, completedAt: capRow.completedAt, linkedPlanStatus: capRow.linkedPlanStatus }) === 'OPEN' && (await habitCount()) === habitsBeforeCap);
-    const d3b = await save(request('2026-12-05', [item('2026-12-05', 'c2', 'Call John', 10)]), '2026-12-05', new Map([['c2', cap.id]]));
+    const d3b = await save(request(DAY.captureReplan, [item(DAY.captureReplan, 'c2', 'Call John', 10)]), DAY.captureReplan, new Map([['c2', cap.id]]));
     const capAfter = (await getCaptureWithLinkedPlanStatus(A.id, cap.id))!;
     check('15/18/31/46. replan after Skip: acceptance succeeds and the Capture link moves to the new plan', d3b.status === 'SAVED' && capAfter.plannedActivityId === d3b.plans[0].id && capAfter.linkedPlanStatus === 'UPCOMING');
     const oldCap = await row(p3);
@@ -189,13 +208,13 @@ async function main() {
     const goal = await createGoalWithActivities({ userId: A.id, title: 'Skip goal', targetDate: null, activities: [] });
     goalIds.push(goal.goal.id);
     const ga = await addGoalActivity(A.id, goal.goal.id, { title: 'Draft deck', activityId: null });
-    const d4 = await save(request('2026-12-06', [item('2026-12-06', 'g1', 'Draft deck', 10)]), '2026-12-06', new Map(), new Map([['g1', ga!.id]]));
+    const d4 = await save(request(DAY.goal, [item(DAY.goal, 'g1', 'Draft deck', 10)]), DAY.goal, new Map(), new Map([['g1', ga!.id]]));
     const p4 = d4.plans[0].id as string;
     const r4 = await skip(p4);
     const gaState = async () => { const g = (await listGoalActivitiesWithLinkedPlanStatus(A.id, goal.goal.id)).find((r) => r.id === ga!.id)!; return { g, state: deriveGoalActivityState({ status: g.status, plannedActivityId: g.plannedActivityId, linkedPlanStatus: g.linkedPlanStatus }) }; };
     const gs = await gaState();
     check('32/14. GoalActivity-linked plan: plan SKIPPED, GoalActivity SUGGESTED (never PLANNED/COMPLETED), link retained', r4.status === 200 && gs.state === 'SUGGESTED' && gs.g.plannedActivityId === p4 && gs.g.linkedPlanStatus === 'SKIPPED');
-    const d4b = await save(request('2026-12-07', [item('2026-12-07', 'g2', 'Draft deck', 10)]), '2026-12-07', new Map(), new Map([['g2', ga!.id]]));
+    const d4b = await save(request(DAY.goalReplan, [item(DAY.goalReplan, 'g2', 'Draft deck', 10)]), DAY.goalReplan, new Map(), new Map([['g2', ga!.id]]));
     const gs2 = await gaState();
     check('15/19/32/46. Goal replan after Skip succeeds: link moves to the new plan and derives PLANNED; the old plan stays SKIPPED', d4b.status === 'SAVED' && gs2.g.plannedActivityId === d4b.plans[0].id && gs2.state === 'PLANNED' && (await row(p4)).status === 'SKIPPED');
 

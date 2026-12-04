@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
 
 /**
  * AURA-MP-4 (62025) -- "Keep in touch" on a person's page: their
@@ -33,8 +35,16 @@ export interface PersonRhythmRow {
   paused: boolean;
 }
 
-async function send(method: 'POST' | 'PATCH', url: string, body?: Record<string, unknown>) {
-  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+async function send(fetchImpl: typeof fetch, method: 'POST' | 'PATCH', url: string, body?: Record<string, unknown>) {
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  } catch (err) {
+    // I2-R9: never claim "nothing was changed" for a request that was sent but not confirmed.
+    if (isNotDispatchedError(err)) throw new Error('Not sent: you were signed out. Nothing was changed.');
+    if (isSessionFencedError(err)) throw new Error("Aura couldn't confirm whether this was saved. Check before trying again.");
+    throw err;
+  }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || 'Something went wrong. Nothing was changed.');
@@ -43,17 +53,23 @@ async function send(method: 'POST' | 'PATCH', url: string, body?: Record<string,
 }
 
 export function KeepInTouchSection({ personId, personName }: { personId: string; personName: string }) {
-  const [rows, setRows] = useState<PersonRhythmRow[] | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [adding, setAdding] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [confirmingRemove, setConfirmingRemove] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [rows, setRows] = useSessionState<PersonRhythmRow[] | null>(null);
+  const [reloadKey, setReloadKey] = useSessionState(0);
+  const [adding, setAdding] = useSessionState(false);
+  // CI-DEBT-14: the row as it was when "Edit" was pressed. The edit form
+  // starts from and compares against this snapshot, never the live row, so a
+  // list reload landing while the form is open cannot turn an untouched Save
+  // into a write of the pre-reload value.
+  const [editing, setEditing] = useSessionState<Readonly<PersonRhythmRow> | null>(null);
+  const [confirmingRemove, setConfirmingRemove] = useSessionState<string | null>(null);
+  const [busy, setBusy] = useSessionState<string | null>(null);
+  const [error, setError] = useSessionState('');
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/people/${personId}/rhythms`)
+    apiFetch(`/api/people/${personId}/rhythms`)
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => { if (!cancelled) setRows(Array.isArray(data) ? data : []); })
       .catch(() => { if (!cancelled) setRows([]); });
@@ -65,10 +81,10 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
     setError('');
     setBusy(row.id);
     try {
-      if (what === 'REMOVE') await send('POST', `/api/goals/${row.goalId}/activities/${row.id}/dismiss`, { savedPersonId: personId });
+      if (what === 'REMOVE') await send(apiFetch, 'POST', `/api/goals/${row.goalId}/activities/${row.id}/dismiss`, { savedPersonId: personId });
       // savedPersonId: the person this was done for -- if they were removed
       // meanwhile, the server refuses (409) instead of resuming a paused rhythm.
-      else await send('PATCH', `/api/goals/${row.goalId}/activities/${row.id}/rhythm`, { paused: what === 'PAUSE', savedPersonId: personId });
+      else await send(apiFetch, 'PATCH', `/api/goals/${row.goalId}/activities/${row.id}/rhythm`, { paused: what === 'PAUSE', savedPersonId: personId });
       setConfirmingRemove(null);
       reload();
     } catch (err) {
@@ -89,8 +105,8 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
       )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.md, marginTop: spacing.sm }}>
         {(rows ?? []).map((r) =>
-          editingId === r.id ? (
-            <EditRhythmForm key={r.id} row={r} personId={personId} onDone={() => { setEditingId(null); reload(); }} onCancel={() => setEditingId(null)} />
+          editing?.id === r.id ? (
+            <EditRhythmForm key={r.id} row={editing} personId={personId} onDone={() => { setEditing(null); reload(); }} onCancel={() => setEditing(null)} />
           ) : (
             <div key={r.id} data-testid="person-rhythm" style={{ display: 'flex', gap: spacing.md, alignItems: 'flex-start' }}>
               <span aria-hidden style={{ fontSize: 20, lineHeight: '24px' }}>🔁</span>
@@ -108,7 +124,7 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.lg, marginTop: spacing.xs }}>
-                    <TextButton onClick={() => { setConfirmingRemove(null); setEditingId(r.id); }}>Edit</TextButton>
+                    <TextButton onClick={() => { setConfirmingRemove(null); setEditing(Object.freeze({ ...r })); }}>Edit</TextButton>
                     <TextButton disabled={busy === r.id} onClick={() => act(r, r.paused ? 'RESUME' : 'PAUSE')}>{r.paused ? 'Resume' : 'Pause'}</TextButton>
                     <TextButton onClick={() => setConfirmingRemove(r.id)}>Remove</TextButton>
                   </div>
@@ -120,7 +136,7 @@ export function KeepInTouchSection({ personId, personName }: { personId: string;
       </div>
       {adding && <NewRhythmForm personId={personId} personName={personName} onDone={() => { setAdding(false); reload(); }} onCancel={() => setAdding(false)} />}
       {!adding && rows !== null && (
-        <SecondaryButton onClick={() => { setEditingId(null); setAdding(true); }} style={{ marginTop: spacing.md, width: '100%' }}>
+        <SecondaryButton onClick={() => { setEditing(null); setAdding(true); }} style={{ marginTop: spacing.md, width: '100%' }}>
           + Keep in touch with {personName}
         </SecondaryButton>
       )}
@@ -138,20 +154,22 @@ function TargetSelect({ id, value, onChange }: { id: string; value: number; onCh
 }
 
 function NewRhythmForm({ personId, personName, onDone, onCancel }: { personId: string; personName: string; onDone: () => void; onCancel: () => void }) {
-  const [choice, setChoice] = useState<RelationshipRhythmChoice>('CALL');
-  const [title, setTitle] = useState(relationshipRhythmChoice('CALL')!.titleFor(personName));
-  const [titleTouched, setTitleTouched] = useState(false);
-  const [target, setTarget] = useState(1);
-  const [goalMode, setGoalMode] = useState<'NEW' | 'EXISTING'>('NEW');
-  const [goalTitle, setGoalTitle] = useState(defaultRelationshipGoalTitle(personName));
-  const [goals, setGoals] = useState<Array<{ id: string; title: string }>>([]);
-  const [goalId, setGoalId] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [choice, setChoice] = useSessionState<RelationshipRhythmChoice>('CALL');
+  const [title, setTitle] = useSessionState(relationshipRhythmChoice('CALL')!.titleFor(personName));
+  const [titleTouched, setTitleTouched] = useSessionState(false);
+  const [target, setTarget] = useSessionState(1);
+  const [goalMode, setGoalMode] = useSessionState<'NEW' | 'EXISTING'>('NEW');
+  const [goalTitle, setGoalTitle] = useSessionState(defaultRelationshipGoalTitle(personName));
+  const [goals, setGoals] = useSessionState<Array<{ id: string; title: string }>>([]);
+  const [goalId, setGoalId] = useSessionState('');
+  const [saving, setSaving] = useSessionState(false);
+  const [error, setError] = useSessionState('');
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/goals')
+    apiFetch('/api/goals')
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => { if (!cancelled && Array.isArray(data)) setGoals(data.map((g: any) => ({ id: g.id, title: g.title }))); })
       .catch(() => {});
@@ -171,7 +189,7 @@ function NewRhythmForm({ personId, personName, onDone, onCancel }: { personId: s
     if (goalMode === 'EXISTING' && !goalId) { setError('Choose a goal.'); return; }
     setSaving(true);
     try {
-      await send('POST', `/api/people/${personId}/rhythms`, {
+      await send(apiFetch, 'POST', `/api/people/${personId}/rhythms`, {
         choice,
         title: title.trim(),
         targetPerWeek: target,
@@ -232,17 +250,19 @@ function NewRhythmForm({ personId, personName, onDone, onCancel }: { personId: s
   );
 }
 
-function EditRhythmForm({ row, personId, onDone, onCancel }: { row: PersonRhythmRow; personId: string; onDone: () => void; onCancel: () => void }) {
-  const [target, setTarget] = useState(row.targetPerWeek ?? 1);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+function EditRhythmForm({ row, personId, onDone, onCancel }: { row: PersonRhythmRow; personId: string; onDone: () => void; onCancel: () => void }) {  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
+
+  const [target, setTarget] = useSessionState(row.targetPerWeek ?? 1);
+  const [saving, setSaving] = useSessionState(false);
+  const [error, setError] = useSessionState('');
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (target === row.targetPerWeek) { onDone(); return; }
     setSaving(true);
     setError('');
     try {
-      await send('PATCH', `/api/goals/${row.goalId}/activities/${row.id}/rhythm`, { rhythm: { kind: 'N_PER_WEEK', targetPerWeek: target }, savedPersonId: personId });
+      await send(apiFetch, 'PATCH', `/api/goals/${row.goalId}/activities/${row.id}/rhythm`, { rhythm: { kind: 'N_PER_WEEK', targetPerWeek: target }, savedPersonId: personId });
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save. Nothing was changed.');

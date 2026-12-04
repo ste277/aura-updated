@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
@@ -48,14 +50,16 @@ function activityIcon(activityId: string): string | undefined {
 }
 
 export function ActivityDurationPreferences() {
-  const [mode, setMode] = useState<ViewMode>({ kind: 'LIST' });
-  const [preferences, setPreferences] = useState<ActivityPreferenceRow[] | null>(null);
-  const [error, setError] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [mode, setMode] = useSessionState<ViewMode>({ kind: 'LIST' });
+  const [preferences, setPreferences] = useSessionState<ActivityPreferenceRow[] | null>(null);
+  const [error, setError] = useSessionState('');
 
   const loadPreferences = async () => {
     setError('');
     try {
-      const res = await fetch('/api/activity-preferences');
+      const res = await apiFetch('/api/activity-preferences');
       if (!res.ok) throw new Error('Unable to load your preferred durations.');
       setPreferences(await res.json());
     } catch (err) {
@@ -164,15 +168,17 @@ function ActivityDurationForm({
   onCleared?: (activityId: string) => void;
   onCancel: () => void;
 }) {
-  const [activityId, setActivityId] = useState(initialActivityId ?? '');
-  const [filter, setFilter] = useState('');
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const [activityId, setActivityId] = useSessionState(initialActivityId ?? '');
+  const [filter, setFilter] = useSessionState('');
   const initialIsCustom = initialDuration !== undefined && !DURATION_PRESETS.includes(initialDuration);
-  const [usingCustom, setUsingCustom] = useState(initialIsCustom);
-  const [preset, setPreset] = useState<number | ''>(initialIsCustom ? '' : initialDuration ?? '');
-  const [customDuration, setCustomDuration] = useState(initialIsCustom ? String(initialDuration) : '');
-  const [saving, setSaving] = useState(false);
-  const [clearing, setClearing] = useState(false);
-  const [error, setError] = useState('');
+  const [usingCustom, setUsingCustom] = useSessionState(initialIsCustom);
+  const [preset, setPreset] = useSessionState<number | ''>(initialIsCustom ? '' : initialDuration ?? '');
+  const [customDuration, setCustomDuration] = useSessionState(initialIsCustom ? String(initialDuration) : '');
+  const [saving, setSaving] = useSessionState(false);
+  const [clearing, setClearing] = useSessionState(false);
+  const [error, setError] = useSessionState('');
 
   const availableActivities = useMemo(() => {
     const lowerFilter = filter.trim().toLowerCase();
@@ -191,7 +197,7 @@ function ActivityDurationForm({
     setSaving(true);
     setError('');
     try {
-      const res = await fetch(`/api/activity-preferences/${activityId}`, {
+      const res = await apiFetch(`/api/activity-preferences/${activityId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ preferredDurationMinutes: resolvedDuration }),
@@ -213,7 +219,7 @@ function ActivityDurationForm({
     setClearing(true);
     setError('');
     try {
-      const res = await fetch(`/api/activity-preferences/${activityId}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/activity-preferences/${activityId}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to clear this preference.');
       onCleared(activityId);
     } catch (err) {

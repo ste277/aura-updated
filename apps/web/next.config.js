@@ -1,5 +1,7 @@
 const { applyPalmistryExclusion } = require('./palmistry-build-exclusion');
 const { applyPalmImageInputExclusion } = require('./palm-image-input-build-exclusion');
+const { applyNumerologyExclusion } = require('./numerology-build-exclusion');
+const { applyStyleExclusion } = require('./style-build-exclusion');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -38,7 +40,11 @@ const nextConfig = {
   // MediaPipe) is excluded from every production build independently of the
   // content approval (see palm-image-input-build-exclusion.js).
   webpack(config, { dev, webpack }) {
-    return applyPalmImageInputExclusion(applyPalmistryExclusion(config, { dev, webpack }), { dev, webpack });
+    // AURA-NUM-C3 (53025): production builds withhold the generated numerology interpretations while the
+    // numerology review gate is not APPROVED (see numerology-build-exclusion.js). `next dev` is unaffected.
+    // AURA-STYLE-BUNDLE-01: likewise for Personal Style content while its review gate is not APPROVED
+    // (see style-build-exclusion.js).
+    return applyStyleExclusion(applyNumerologyExclusion(applyPalmImageInputExclusion(applyPalmistryExclusion(config, { dev, webpack }), { dev, webpack }), { dev, webpack }), { dev, webpack });
   },
 };
 

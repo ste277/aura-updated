@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { useSessionFetch } from '../../../lib/sessionOperation';
 
 interface Connection {
   clientId: string;
@@ -11,13 +12,16 @@ interface Connection {
 type State = { kind: 'loading' } | { kind: 'signed_out' } | { kind: 'error' } | { kind: 'ready'; connections: Connection[] };
 
 export function ConnectedAppsClient() {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/mcp/connections', { cache: 'no-store' });
+      const res = await sessionFetch('/api/mcp/connections', { cache: 'no-store' });
       if (res.status === 401) return setState({ kind: 'signed_out' });
       if (!res.ok) return setState({ kind: 'error' });
       const data = (await res.json()) as { connections: Connection[] };
@@ -35,7 +39,7 @@ export function ConnectedAppsClient() {
     setBusy(c.clientId);
     setNotice(null);
     try {
-      const res = await fetch('/api/mcp/connections', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: c.clientId }) });
+      const res = await sessionFetch('/api/mcp/connections', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: c.clientId }) });
       setNotice(res.ok ? `${c.label} was disconnected. It can no longer use your Aura account.` : 'Disconnecting failed. Try again.');
     } catch {
       setNotice('Disconnecting failed. Check your connection and try again.');

@@ -153,7 +153,8 @@ function catchOnlyReturnsAllowlistedRejections(catchBlock: string, schedulingEli
   if (overlapBranches === 0 && literalStatuses.length > 0) return false;
   if (overlapBranches === 1) {
     if (literalStatuses.length !== 1 || literalStatuses[0] !== 'status: 409') return false;
-    if (!/err instanceof PlanOverlapRejection\) \{\s*return NextResponse\.json\(\{ error: 'That time overlaps another plan\.', code: PLAN_OVERLAP_CODE[^;]*\{ status: 409 \}\);\s*\}/.test(catchBlock)) return false;
+    // AURA-PLAN-WRITE-01-I1: the same response, optionally wrapped by the rollback-gated not-applied attestation.
+    if (!/err instanceof PlanOverlapRejection\) \{\s*return (attest\()?NextResponse\.json\(\{ error: 'That time overlaps another plan\.', code: PLAN_OVERLAP_CODE[^;]*\{ status: 409 \}\)\)?;\s*\}/.test(catchBlock)) return false;
   }
   const codeKeys = [...schedulingEligibilityErrorSrc.matchAll(/^\s*([A-Z_]+):\s*\d+,?$/gm)].map((m) => m[1]);
   return codeKeys.length === SCHEDULING_ELIGIBILITY_CODES.length && SCHEDULING_ELIGIBILITY_CODES.every((c) => codeKeys.includes(c));
@@ -204,7 +205,7 @@ function allNonTransactionScopedChecksPrecedeBeginTransaction(post: string, catc
 
 // ---- transaction, lock, order, client ----
 const catchBlock = braceBlock(post, '} catch (err) {');
-check('TRANSACTION: the plan insert runs inside a transaction (one beginTransaction in POST, COMMIT on success, a rollback-first catch block, release in finally)', count(/await beginTransaction\(\)/g, post) === 1 && /await client\.query\('COMMIT'\);/.test(post) && rollbackIsFirstInCatch(catchBlock) && /finally \{\s*client\.release\(\);/.test(post));
+check('TRANSACTION: the plan insert runs inside a transaction (one beginTransaction in POST, COMMIT on success, a rollback-first catch block, release in finally)', count(/await beginTransaction\(\)/g, post) === 1 && /await client\.query\('COMMIT'\);/.test(post) && rollbackIsFirstInCatch(catchBlock) && /finally \{\s*client\.release\((discard)?\);/.test(post)); // AURA-PLAN-WRITE-01-I1: release(discard) destroys a connection whose ROLLBACK failed (AUTH TransactionRollbackError rule)
 check('ROLLBACK ALWAYS PRECEDES EVERY EXIT FROM THE CATCH BLOCK: no return or re-throw -- typed or not -- can happen before the transaction is rolled back', rollbackPrecedesEveryExit(catchBlock));
 check('THE CATCH BLOCK ONLY EVER TYPES THE CLOSED SET OF TRANSACTION-SCOPED BUSINESS-RULE REJECTIONS (now a single typed SchedulingEligibilityError branch over its own closed 5-code map) -- a new, undeclared status branch here fails this check rather than being silently permitted', catchOnlyReturnsAllowlistedRejections(catchBlock, schedulingEligibilityErrorSrc));
 check('AN UNCLASSIFIED ERROR ALWAYS PROPAGATES: the catch block\'s last statement is `throw err;` -- nothing is ever silently swallowed into an unintended response', catchEndsWithRethrow(catchBlock));
@@ -221,7 +222,10 @@ check(
   'PRE-TRANSACTION validation and authentication (cheap, input-shape checks) stay BEFORE the transaction; the only checks that legitimately follow beginTransaction are the allowlisted, locked-state business-rule rejections proven above -- arbitrary validation cannot move into the transaction unnoticed',
   allNonTransactionScopedChecksPrecedeBeginTransaction(post, catchBlock)
 );
-check('idempotency claims stay outside the transaction (before it) and the claim fills stay after it: unchanged behavior', post.indexOf('claimPlanCreation(') < beginAt && post.indexOf('fillPlanCreationClaim(') > post.indexOf("client.query('COMMIT')"));
+// AURA-PLAN-WRITE-01-I1 (F3/F4, owner-authorized): the clientRequestId claim moved INSIDE the save transaction, after the
+// per-user lock, so a refusal rolls it back (and may be attested) and a concurrent duplicate waits for the first; it is
+// filled before COMMIT. The guest-conversion claim (a separate, signed token) is unchanged: before the transaction.
+check('idempotency: the clientRequestId claim and its fill run inside the transaction after the lock and before COMMIT; the guest claim stays before it', post.indexOf('claimPlanCreation(') > lockAt && post.indexOf('claimPlanCreation(') < commitAt && post.indexOf('fillPlanCreationClaim(') > lockAt && post.lastIndexOf('fillPlanCreationClaim(') < commitAt && post.indexOf('claimGuestConversionToken(') < beginAt && post.indexOf('fillGuestConversionRedemption(') > commitAt);
 
 // ============================================================
 // Mutation proofs: each of the five concrete regressions this correction
@@ -348,9 +352,13 @@ function POST(req) {
 check('MUTATION 5 -- a successful response returned from INSIDE the catch block (after a failed transaction): detected', !successResponseIsOutsideTryCatchFinally(SUCCESS_AFTER_FAILURE_SNIPPET));
 
 // ---- authority and lock domain ----
-check('SERVER AUTHORITY: the lock identity is the authenticated session user and nothing from the request body or query', /const session = getSessionFromRequest\(req\);/.test(post) && !/body/.test(post.slice(lockAt, lockAt + 160)) && !/searchParams|params\./.test(post.slice(lockAt, lockAt + 160)));
+check('SERVER AUTHORITY: the lock identity is the authenticated session user and nothing from the request body or query', /const session = await getSession(WithUser)?FromRequest\(req(?:, \{ enforceExpectedAccount: false \})?\);(?: \/\/[^\n]*)?\s*if \(session === SESSION_UNAVAILABLE\) return sessionUnavailableResponse\(\);/.test(post) && !/body/.test(post.slice(lockAt, lockAt + 160)) && !/searchParams|params\./.test(post.slice(lockAt, lockAt + 160)));
 const keyLiterals = production.flatMap((x) => Array.from(x.src.matchAll(/`(day-constructor-accept:\$\{[^}]+\})`/g)).map((m) => ({ f: x.f, key: m[1].replace(/session\.userId/, 'userId') })));
-check('NO NEW LOCK DOMAIN: every advisory-lock key in production code is the same `day-constructor-accept:${userId}` construction (acceptance, Move, Recomposition acceptance, and now the manual writer)', keyLiterals.length === 4 && new Set(keyLiterals.map((k) => k.key)).size === 1 && keyLiterals.map((k) => k.f).sort().join() === ['apps/web/app/api/plans/route.ts', 'apps/web/lib/dayConstructorAcceptancePersistence.ts', 'apps/web/lib/planMove.ts', 'apps/web/lib/remainingDayRecompositionAcceptance.ts'].sort().join());
+// AURA-PLAN-WRITE-01 (removal tombstone) -- updated deliberately: explicit plan removal (lib/db.ts
+// deletePlannedActivity) takes the SAME key, so a replay of a keyed save and a removal serialise. Still one
+// lock domain; the new site is pinned to that one file (and, by dayConstructorAcceptanceFreshOverlapArchitecture,
+// to that one function).
+check('NO NEW LOCK DOMAIN: every advisory-lock key in production code is the same `day-constructor-accept:${userId}` construction (acceptance, Move, Recomposition acceptance, the manual writer, and now explicit plan removal)', keyLiterals.length === 5 && new Set(keyLiterals.map((k) => k.key)).size === 1 && keyLiterals.map((k) => k.f).sort().join() === ['apps/web/app/api/plans/route.ts', 'apps/web/lib/dayConstructorAcceptancePersistence.ts', 'apps/web/lib/db.ts', 'apps/web/lib/planMove.ts', 'apps/web/lib/remainingDayRecompositionAcceptance.ts'].sort().join());
 // Onboarding V1 PR 2 -- First-Run Reliability Correction added a FIFTH,
 // unrelated `pg_advisory_xact_lock(hashtext($1))` call (db.ts's own
 // recordVisit, keyed `visit-log:${userId}` -- VisitLog analytics
@@ -371,8 +379,18 @@ const SESSION_STORE_TIMEOUT_MODULE = 'apps/web/lib/authSessionDb.ts';
 // lib/sessionErrors.ts only NAMES the 'statement_timeout' / 'lock_timeout'
 // failure reasons (diagnostic labels); it contains no SQL (asserted below).
 const SESSION_ERROR_LABELS_MODULE = 'apps/web/lib/sessionErrors.ts';
-const I1_TIMEOUT_EXEMPT = [SESSION_STORE_TIMEOUT_MODULE, SESSION_ERROR_LABELS_MODULE];
-check('no NOWAIT, lock_timeout or statement_timeout was introduced (the lock waits under the existing timeout semantics; re-baselined by AURA-AUTH-SESSION-01-I1: only lib/authSessionDb.ts may set timeouts, for session queries; lib/sessionErrors.ts only names the reasons)', !production.some((x) => !I1_TIMEOUT_EXEMPT.includes(x.f) && /NOWAIT|lock_timeout|statement_timeout|SKIP LOCKED/i.test(x.src)) && !production.some((x) => x.f === SESSION_STORE_TIMEOUT_MODULE && /NOWAIT|SKIP LOCKED/i.test(x.src)));
+// AURA-AUTH-SESSION-01-I2: lib/session.ts bounds its own SESSION transactions
+// (sign-in code + AuthSession insert; the B3 FOR SHARE re-check) with SET LOCAL
+// timeouts; it never touches the schedule-write lock (asserted below).
+const SESSION_TRANSACTION_MODULE = 'apps/web/lib/session.ts';
+// AURA-AUTH-SESSION-01-I2-R2 (Rev 4 B3): lib/mcpConsentFinalization.ts bounds its own
+// consent-finalization transactions on the SESSION pool with SET LOCAL timeouts. It never
+// touches the schedule-write lock and takes no NOWAIT / SKIP LOCKED (asserted below).
+const MCP_CONSENT_FINALIZATION_MODULE = 'apps/web/lib/mcpConsentFinalization.ts';
+const I1_TIMEOUT_EXEMPT = [SESSION_STORE_TIMEOUT_MODULE, SESSION_ERROR_LABELS_MODULE, SESSION_TRANSACTION_MODULE, MCP_CONSENT_FINALIZATION_MODULE];
+check('I2-R2: the MCP consent finalization module exists, never touches the schedule-write lock and takes no NOWAIT / SKIP LOCKED', production.some((x) => x.f === MCP_CONSENT_FINALIZATION_MODULE) && !production.some((x) => x.f === MCP_CONSENT_FINALIZATION_MODULE && /pg_advisory|day-constructor-accept:|NOWAIT|SKIP LOCKED/i.test(x.src)));
+check('no NOWAIT, lock_timeout or statement_timeout was introduced (the lock waits under the existing timeout semantics; re-baselined by AURA-AUTH-SESSION-01-I1: only lib/authSessionDb.ts may set timeouts, for session queries; lib/sessionErrors.ts only names the reasons; re-baselined by AURA-AUTH-SESSION-01-I2: lib/session.ts for its own session transactions; by I2-R2: lib/mcpConsentFinalization.ts for consent finalization)', !production.some((x) => !I1_TIMEOUT_EXEMPT.includes(x.f) && /NOWAIT|lock_timeout|statement_timeout|SKIP LOCKED/i.test(x.src)) && !production.some((x) => (x.f === SESSION_STORE_TIMEOUT_MODULE || x.f === SESSION_TRANSACTION_MODULE) && /NOWAIT|SKIP LOCKED/i.test(x.src)));
+check('I2: the session transaction module never touches the schedule-write lock (no advisory lock, no "day-constructor-accept:" key)', production.some((x) => x.f === SESSION_TRANSACTION_MODULE) && !production.some((x) => x.f === SESSION_TRANSACTION_MODULE && /pg_advisory|day-constructor-accept:/.test(x.src)));
 check('the session-store timeout module never touches the schedule-write lock (no advisory lock, no "day-constructor-accept:" key)', !production.some((x) => x.f === SESSION_STORE_TIMEOUT_MODULE && /pg_advisory|day-constructor-accept:/.test(x.src)));
 check('the session error-label module contains no SQL at all (it cannot set a timeout)', !production.some((x) => x.f === SESSION_ERROR_LABELS_MODULE && /SET\s+LOCAL|\.query\s*\(|SELECT\s|UPDATE\s|INSERT\s|DELETE\s/i.test(x.src)));
 check('NO LOCK HELPER / RENAME in this slice: no extracted lock helper, and the key is not renamed', !production.some((x) => /withUserScheduleLock|scheduleWriteLock|acquireScheduleLock|schedule-write:/.test(x.src)));
@@ -392,7 +410,7 @@ check('LOCK ORDER: the manual writer takes no other lock (no FOR UPDATE / FOR SH
   const insertIdx = post.indexOf('plan = await createPlannedActivity(');
   check('NO OVERLAP VALIDATION BY DEFAULT: outside the single opt-in block the manual path has no overlap/blocker query, no conflict logic and no 409 decision', !!optInBlock && !/listPlannedActivitiesOverlappingRange|listPlannedActivitiesForDay|findBlockingPlanForRange\(|intervalsOverlap|isActivePlanBlocker|CONFLICT|OVERLAPS|describeFirstBlockingPlanForRange\(/.test(outsideOptIn));
   check('OPT-IN ONLY (AURA-HPG5-V2-I1): exactly one overlap check, gated on overlapPolicy REJECT_ACTIVE_OVERLAP, using the existing findBlockingPlanForRange on the transaction client, after the lock and before the insert', count(/findBlockingPlanForRange\(/g, route) === 1 && /findBlockingPlanForRange\(client, session\.userId, \[\], plannedStartAt, plannedEndAt, /.test(optInBlock) && lockIdx > 0 && optInIdx > lockIdx && insertIdx > optInIdx);
-  check('OPT-IN ONLY: an absent overlapPolicy resolves to ALLOW (S2 default unchanged) and only one 409 exists in the route', /const overlapPolicy = parseOverlapPolicy\(body\?\.overlapPolicy\);/.test(post) && count(/status: 409/g, route) === 1);
+  check('OPT-IN ONLY: an absent overlapPolicy resolves to ALLOW (S2 default unchanged) and only one 409 exists in the route', /const overlapPolicy = parseOverlapPolicy\(body\?\.overlapPolicy\);/.test(post) && count(/status: 409/g, route) === 2 && /if \(identityRefusal\) \{\s*return rejectBeforeWrite\(NextResponse\.json\([^;]*\{ status: 409 \}\)\);/.test(post)); // AURA-PLAN-WRITE-01-I1: + the attested request-identity refusal (409), answered after the transaction
 }
 check('the transaction client is used ONLY for the lock, COMMIT and ROLLBACK: POST runs no other query of its own (so no overlap/blocker SQL can be added unnoticed), and the route holds no PlannedActivity SQL', count(/client\.query\(/g, post) === 3 && !/FROM "PlannedActivity"|"plannedStartAt"|"plannedEndAt"|SELECT /.test(route.replace("'SELECT pg_advisory_xact_lock(hashtext($1))'", '')));
 check('no availability or lifecycle check was added to manual creation', !/availability|loadFreshBlockers|resolveAvailability/i.test(post));

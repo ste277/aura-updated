@@ -12,6 +12,9 @@
  * guarded against double submission (in-flight ref + disabled button), and
  * every failure leaves the screen showing the server's state.
  */
+import { isNotDispatchedError, isSessionFencedError } from '../lib/apiTransport';
+import { isAttestedRejection, recordValidatorFor } from '../lib/writeOutcomeContract';
+import { CONFIRMED_NOT_SHOWN_MESSAGE, NOT_SENT_MESSAGE, REFRESH_FAILED_MESSAGE, SessionWriteOutcomeError, UNCONFIRMED_WRITE_MESSAGE, isStaleOutcome, isUnconfirmedOutcome, useSessionOperation, useSessionState, useViewDelivery, useViewFetch } from '../lib/sessionOperation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
@@ -42,22 +45,49 @@ type Action = 'create' | 'update' | 'members' | 'delete' | 'load';
 
 /** One request to /api/groups*. Resolves with the JSON body or throws an
  * Error carrying the user-facing message. */
-async function groupsRequest<T>(method: string, url: string, action: Action, body?: unknown): Promise<T> {
+async function groupsRequest<T>(fetchImpl: typeof fetch, method: string, url: string, action: Action, body?: unknown): Promise<T> {
+  // AURA-AUTH-SESSION-01-I2 (write-outcome contract, same classes as Plan): never sent / confirmed failure (a
+  // route-attested rejection) / confirmed success (2xx with the complete record) / UNCONFIRMED (anything else sent). A request is bound
+  // to the caller's session operation: a stale dispatch is refused and a stale completion is withheld, never
+  // turned into a successful null result.
+  const isWrite = method !== 'GET';
   let res: Response;
   try {
-    res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
-  } catch {
+    res = await fetchImpl(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+  } catch (err) {
+    if (isNotDispatchedError(err)) throw new SessionWriteOutcomeError('not_dispatched', NOT_SENT_MESSAGE);
+    // Sent (or possibly sent) with no answer -- network failure, abort, or the session ended: never "nothing changed".
+    if (isWrite) throw new SessionWriteOutcomeError(isSessionFencedError(err) ? 'stale' : 'unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
     throw new Error(groupRequestErrorMessage(null, null, action));
   }
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(groupRequestErrorMessage(res.status, data?.error, action));
+  let data: any = null;
+  let unreadable = false;
+  try {
+    data = await res.json();
+  } catch (err) {
+    // The session ended before the body could be read: the completion is stale -- withheld, never a null success.
+    if (isSessionFencedError(err)) throw new SessionWriteOutcomeError('stale', res.ok ? CONFIRMED_NOT_SHOWN_MESSAGE : UNCONFIRMED_WRITE_MESSAGE);
+    unreadable = true;
+  }
+  // A non-2xx write is a confirmed rejection ONLY when the route attests the mutation did not occur
+  // (lib/writeOutcomeContract.ts). Status or a readable JSON body alone prove nothing: a gateway, a
+  // platform error or a failure after commit can produce either.
+  if (!res.ok && isWrite && !isAttestedRejection(res)) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
+  if (!res.ok) throw new SessionWriteOutcomeError('confirmed_failure', groupRequestErrorMessage(res.status, data?.error, action));
+  // A record is delivered only when complete (every nested entry valid): a 2xx write without one is
+  // UNCONFIRMED; a detail read without one is a load failure, never a malformed render.
+  const validRecord = recordValidatorFor(method, url);
+  if (validRecord && (unreadable || !validRecord(data))) {
+    if (isWrite) throw new SessionWriteOutcomeError('unconfirmed', UNCONFIRMED_WRITE_MESSAGE);
+    throw new Error(groupRequestErrorMessage(res.status, null, action));
+  }
   return data as T;
 }
 
 /** A single in-flight guard per screen: a second tap while a write is running does nothing. */
 function useSingleFlight() {
   const busy = useRef(false);
-  const [running, setRunning] = useState(false);
+  const [running, setRunning] = useSessionState(false);
   const run = async (work: () => Promise<void>) => {
     if (busy.current) return;
     busy.current = true;
@@ -130,15 +160,24 @@ export function MyGroupsList({ groups, error, onNewGroup, onOpenGroup, onRetry }
 
 // ---------------------------------------------------------------- S3 new / edit
 
-export function GroupForm({ mode, group, onSaved, onCancel }: {
+export function GroupForm({ mode, group, onSaved, onPersisted, onCancel }: {
   mode: 'ADD' | 'EDIT';
   group?: GroupDetail;
+  /** Navigation to the saved group: only while this form is still shown. */
   onSaved: (group: GroupDetail) => void;
+  /** A confirmed write changed the collection: reconcile it even if the form was left (while the session lives). */
+  onPersisted?: () => void;
   onCancel: () => void;
 }) {
-  const [name, setName] = useState(group?.name ?? '');
-  const [kind, setKind] = useState<PeopleGroupKind>(group?.kind ?? 'OTHER');
-  const [error, setError] = useState('');
+  // I2-R9: requests bound to this component's originating session operation.
+  const sessionOp = useSessionOperation();
+  // 40725: requests scoped to this view -- never dispatched after it ends, even after a session wait.
+  const viewFetch = useViewFetch();
+  const apiFetch = viewFetch.fetch;
+  const viewDeliver = useViewDelivery();
+  const [name, setName] = useSessionState(group?.name ?? '');
+  const [kind, setKind] = useSessionState<PeopleGroupKind>(group?.kind ?? 'OTHER');
+  const [error, setError] = useSessionState('');
   const { running, run } = useSingleFlight();
 
   const submit = (e: React.FormEvent) => {
@@ -149,15 +188,23 @@ export function GroupForm({ mode, group, onSaved, onCancel }: {
         if (mode === 'ADD') {
           const b = buildGroupCreateBody(name, kind);
           if (!b.ok) { setError(b.error); return; }
-          onSaved(await groupsRequest<GroupDetail>('POST', '/api/groups', 'create', b.body));
+          const created = await groupsRequest<GroupDetail>(apiFetch, 'POST', '/api/groups', 'create', b.body);
+          // Confirmed: the collection is reconciled while the session lives; navigation only while this form is shown.
+          sessionOp.deliver(() => onPersisted?.());
+          viewDeliver(() => onSaved(created));
         } else {
           if (!group) return;
           const b = buildGroupPatchBody(group, name, kind);
           if (!b.ok) { setError(b.error); return; }
           // Nothing changed: nothing is sent.
-          onSaved(b.body ? await groupsRequest<GroupDetail>('PATCH', `/api/groups/${group.id}`, 'update', b.body) : group);
+          const saved = b.body ? await groupsRequest<GroupDetail>(apiFetch, 'PATCH', `/api/groups/${group.id}`, 'update', b.body) : group;
+          if (b.body) sessionOp.deliver(() => onPersisted?.());
+          viewDeliver(() => onSaved(saved));
         }
       } catch (err) {
+        // A stale completion (the session ended or was replaced) is withheld: no callback, no message.
+        // Unconfirmed is reported as such; nothing is retried automatically.
+        if (isStaleOutcome(err)) return;
         setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, mode === 'ADD' ? 'create' : 'update'));
       }
     });
@@ -206,21 +253,35 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
   /** AURA-MG-03: start a new Moment with this group selected. */
   onPlanMoment?: (groupId: string) => void;
 }) {
-  const [group, setGroup] = useState<GroupDetail | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [picking, setPicking] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  // I2-R9: requests bound to this component's originating session operation.
+  const sessionOp = useSessionOperation();
+  // 40725: requests scoped to this view -- never dispatched after it ends, even after a session wait.
+  const viewFetch = useViewFetch();
+  const apiFetch = viewFetch.fetch;
+  const viewDeliver = useViewDelivery();
+  const [group, setGroup] = useSessionState<GroupDetail | null>(null);
+  const [loadError, setLoadError] = useSessionState('');
+  const [error, setError] = useSessionState('');
+  const [notice, setNotice] = useSessionState('');
+  const [picking, setPicking] = useSessionState(false);
+  const [confirmingDelete, setConfirmingDelete] = useSessionState(false);
+  const [reloadKey, setReloadKey] = useSessionState(0);
+  // A failed RECONCILIATION read (after the first load) never replaces the view: the open member picker,
+  // its selection and the write's outcome message stay; only a note says the view may be out of date.
+  const [refreshNote, setRefreshNote] = useSessionState('');
+  const loadedId = useRef<string | null>(null);
   const { running, run } = useSingleFlight();
 
   useEffect(() => {
     let cancelled = false;
     setLoadError('');
-    groupsRequest<GroupDetail>('GET', `/api/groups/${groupId}`, 'load')
-      .then((g) => { if (!cancelled) setGroup(g); })
-      .catch((err: Error) => { if (!cancelled) setLoadError(err.message); });
+    groupsRequest<GroupDetail>(viewFetch.scoped(() => !cancelled), 'GET', `/api/groups/${groupId}`, 'load')
+      .then((g) => { if (cancelled) return; loadedId.current = groupId; setRefreshNote(''); setGroup(g); })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        if (loadedId.current === groupId) setRefreshNote(REFRESH_FAILED_MESSAGE);
+        else setLoadError(err.message);
+      });
     return () => { cancelled = true; };
   }, [groupId, reloadKey]);
 
@@ -229,12 +290,15 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     setError('');
     setNotice('');
     try {
-      const updated = await groupsRequest<GroupDetail>('PUT', `/api/groups/${group.id}/members`, 'members', { memberIds: uniqueSorted(ids) });
-      setGroup(updated);
-      setPicking(false);
-      if (done) setNotice(done);
-      onChanged();
+      const updated = await groupsRequest<GroupDetail>(apiFetch, 'PUT', `/api/groups/${group.id}/members`, 'members', { memberIds: uniqueSorted(ids) });
+      sessionOp.deliver(onChanged);
+      viewDeliver(() => {
+        setGroup(updated);
+        setPicking(false);
+        if (done) setNotice(done);
+      });
     } catch (err) {
+      if (isStaleOutcome(err)) return;
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'members'));
       // Show what the server has now, never a guess.
       setReloadKey((k) => k + 1);
@@ -245,19 +309,30 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
     if (!group) return;
     setError('');
     try {
-      await groupsRequest('DELETE', `/api/groups/${group.id}`, 'delete');
-      onChanged();
-      onDeleted();
+      await groupsRequest(apiFetch, 'DELETE', `/api/groups/${group.id}`, 'delete');
+      sessionOp.deliver(onChanged);
+      // Leaving the deleted group is navigation: never after Back / unmount.
+      viewDeliver(onDeleted);
     } catch (err) {
+      if (isStaleOutcome(err)) return;
       setError(err instanceof Error ? err.message : groupRequestErrorMessage(null, null, 'delete'));
+      // Unconfirmed: show what the server has now (never a guess, never a retry).
+      if (isUnconfirmedOutcome(err)) {
+        setReloadKey((k) => k + 1);
+        sessionOp.deliver(onChanged);
+      }
     }
   });
 
   if (loadError) return <SurfaceCard><div role="alert" style={theme.errorBoxStyle}>{loadError}</div></SurfaceCard>;
   if (!group) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>Loading…</div></SurfaceCard>;
 
+  const refreshStatus = refreshNote ? <div role="status" data-testid="refresh-note" style={{ fontSize: 12, color: colors.textSecondary }}>{refreshNote}</div> : null;
+
   if (picking) {
     return (
+      <>
+      {refreshStatus}
       <MemberPicker
         group={group}
         people={people}
@@ -267,6 +342,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
         onCancel={() => { setPicking(false); setError(''); }}
         onAddPeopleInMyPeople={onAddPeopleInMyPeople}
       />
+      </>
     );
   }
 
@@ -292,6 +368,7 @@ export function GroupDetailView({ groupId, people, onEdit, onDeleted, onOpenPers
 
       {notice && <div role="status" style={{ fontSize: 12, color: colors.positive }}>{notice}</div>}
       {error && <div role="alert" style={theme.errorBoxStyle}>{error}</div>}
+      {refreshStatus}
 
       <SurfaceCard>
         <div style={typography.sectionEyebrow}>People</div>
@@ -342,8 +419,8 @@ function MemberPicker({ group, people, saving, error, onSave, onCancel, onAddPeo
   onAddPeopleInMyPeople: () => void;
 }) {
   const current = useMemo(() => group.members.map((m) => m.id), [group]);
-  const [picked, setPicked] = useState<string[]>(current);
-  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useSessionState<string[]>(current);
+  const [query, setQuery] = useSessionState('');
   const visible = useMemo(() => filterPeople(people ?? [], query), [people, query]);
   const pickedSet = new Set(picked);
   const atLimit = picked.length >= PEOPLE_GROUP_MEMBER_LIMIT;

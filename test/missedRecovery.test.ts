@@ -7,6 +7,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { attested, logBody, planRecord, skipBody } from './planRecordFixtures';
 import { createPlanExecutor, overlayExecutionFacts, agendaWithoutResolvedNext, type ExecutionOutcome } from '../apps/web/lib/homeCompletion';
 import { applyConfirmedSuccessors, hideMovedTimelineItems } from '../apps/web/lib/homeMove';
 import { missedRecoveryPlanId, isMissedPlanItem, overlayElapsedMissed, MISSED_RECOVERY_ACTIONS, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes } from '../apps/web/lib/homeMissedRecovery';
@@ -44,7 +45,8 @@ function home(plans: PlannedActivity[], now: Date, f: ReadonlyMap<string, Execut
 }
 const item = (h: ReturnType<typeof home>, id: string) => h.timeline.find((i) => i.id === `plan:${id}`);
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-const moveBody = (fromId: string, toId: string, start: Date, end: Date) => ({ from: { id: fromId, status: 'MOVED' }, plan: { id: toId, status: 'UPCOMING', title: 'x', plannedStartAt: start.toISOString(), plannedEndAt: end.toISOString(), durationMinutes: Math.round((end.getTime() - start.getTime()) / 60000) } });
+// AURA-PLAN-WRITE-01: complete records (lib/planWriteOutcome.ts validators) from the shared fixtures; the successor names its original.
+const moveBody = (fromId: string, toId: string, start: Date, end: Date) => ({ from: planRecord(fromId, 'MOVED'), plan: planRecord(toId, 'UPCOMING', { title: 'x', plannedStartAt: start.toISOString(), plannedEndAt: end.toISOString(), durationMinutes: Math.round((end.getTime() - start.getTime()) / 60000), rescheduledFromPlanId: fromId }) });
 
 async function main() {
   const now = at('12:00');
@@ -80,7 +82,7 @@ async function main() {
   // ---------- 59. actions use ONLY the existing endpoints ----------
   const calls: { url: string; method: string; body?: string }[] = [];
   const stub = (responder: (url: string) => Response | Promise<Response>): typeof fetch => (async (input: any, init?: any) => { calls.push({ url: String(input), method: init?.method ?? 'GET', body: init?.body }); return responder(String(input)); }) as typeof fetch;
-  const ok = (planId: string) => (url: string) => (url.endsWith('/log') ? json({ plan: { id: planId, status: 'LOGGED' } }) : url.endsWith('/skip') ? json({ plan: { id: planId, status: 'SKIPPED' } }) : json(moveBody(planId, 'm2', at('15:00'), at('16:00'))));
+  const ok = (planId: string) => (url: string) => (url.endsWith('/log') ? new Response(logBody(planId), { status: 200 }) : url.endsWith('/skip') ? new Response(skipBody(planId), { status: 200 }) : json(moveBody(planId, 'm2', at('15:00'), at('16:00'))));
   const ex = createPlanExecutor(stub(ok('m')));
   check('59/7. MISSED Done -> exactly POST /api/plans/m/log (no other endpoint)', (await ex.complete('m')) === 'DONE' && calls.length === 1 && calls[0].url === '/api/plans/m/log' && calls[0].method === 'POST');
   calls.length = 0;
@@ -91,12 +93,14 @@ async function main() {
   check('6/59. the recovery action set is exactly Done, Skip, Move -- no Cancel', MISSED_RECOVERY_ACTIONS.join() === 'DONE,SKIP,MOVE');
 
   // ---------- 60/30/31/32/33. failures leave MISSED recoverable ----------
-  const failing = async (label: string, responder: (u: string) => Response | Promise<Response>, kind: 'complete' | 'skip' | 'move') => {
+  // AURA-PLAN-WRITE-01: `expected` is the executor's outcome -- FAILED only for a route-attested rejection;
+  // an unattested status, a network error or a junk 2xx is UNCONFIRMED. Either way nothing is confirmed.
+  const failing = async (label: string, responder: (u: string) => Response | Promise<Response>, kind: 'complete' | 'skip' | 'move', expected: 'FAILED' | 'UNCONFIRMED') => {
     calls.length = 0;
     const e = createPlanExecutor(stub(responder));
     const run = () => (kind === 'move' ? e.move('m', at('15:00').toISOString()) : e[kind]('m'));
     const r: any = await run();
-    const failed = kind === 'move' ? r.status !== 'MOVED' && r.status !== 'BUSY' : r === 'FAILED';
+    const failed = kind === 'move' ? r.status !== 'MOVED' && r.status !== 'BUSY' && r.status === expected : r === expected;
     // A failure records no confirmed fact, so the plan is still recoverable; the guard is released and a retry issues a fresh request.
     const stillRecoverable = home([M], now).recoverable.join() === 'm';
     const before = calls.length;
@@ -104,14 +108,16 @@ async function main() {
     check(`60. ${label}: not confirmed, MISSED stays recoverable, guard released, retry issues a fresh request`, failed && stillRecoverable && !e.isBusy('m') && calls.length === before + 1);
   };
   for (const [name, kind] of [['Done', 'complete'], ['Skip', 'skip'], ['Move', 'move']] as const) {
-    for (const code of [400, 401, 404, 409, 500]) await failing(`${name} HTTP ${code}`, () => json({ error: 'x' }, code), kind);
-    await failing(`${name} network error`, () => { throw new Error('offline'); }, kind);
-    await failing(`${name} malformed success (200, junk body)`, () => new Response('not json', { status: 200 }), kind);
+    for (const code of [400, 401, 404, 409, 500]) await failing(`${name} HTTP ${code} (unattested) is UNCONFIRMED`, () => json({ error: 'x' }, code), kind, 'UNCONFIRMED');
+    for (const code of [400, 401, 404, 409]) await failing(`${name} HTTP ${code} (attested) is FAILED`, () => attested(code, { error: 'x' }), kind, 'FAILED');
+    await failing(`${name} network error is UNCONFIRMED`, () => { throw new Error('offline'); }, kind, 'UNCONFIRMED');
+    await failing(`${name} malformed success (200, junk body) is UNCONFIRMED`, () => new Response('not json', { status: 200 }), kind, 'UNCONFIRMED');
   }
-  check('31. Done: a 200 whose plan is not LOGGED is FAILED (validation not weakened for MISSED)', (await createPlanExecutor(stub(() => json({ plan: { id: 'm', status: 'UPCOMING' } }))).complete('m')) === 'FAILED');
-  check('32. Skip: a 200 whose plan is not SKIPPED is FAILED', (await createPlanExecutor(stub(() => json({ plan: { id: 'm', status: 'LOGGED' } }))).skip('m')) === 'FAILED');
+  // AURA-PLAN-WRITE-01: a complete record in the wrong state is UNCONFIRMED (never a false Done/Skip, never "failed").
+  check('31. Done: a 200 whose plan is not LOGGED is UNCONFIRMED (validation not weakened for MISSED)', (await createPlanExecutor(stub(() => json({ plan: planRecord('m', 'UPCOMING'), habitLog: { id: 'log-m' } }))).complete('m')) === 'UNCONFIRMED');
+  check('32. Skip: a 200 whose plan is not SKIPPED is UNCONFIRMED', (await createPlanExecutor(stub(() => json({ plan: planRecord('m', 'LOGGED') }))).skip('m')) === 'UNCONFIRMED');
   const good = moveBody('m', 'm2', at('15:00'), at('16:00'));
-  const badBodies = [{ ...good, plan: { ...good.plan, status: 'LOGGED' } }, moveBody('m', 'm', at('15:00'), at('16:00')), { ...good, from: { id: 'm', status: 'UPCOMING' } }];
+  const badBodies = [{ ...good, plan: { ...good.plan, status: 'LOGGED' } }, moveBody('m', 'm', at('15:00'), at('16:00')), { ...good, from: planRecord('m', 'UPCOMING') }];
   check('33. Move: successor not UPCOMING / successor === original / from not MOVED are all FAILED (no fabricated successor)', (await Promise.all(badBodies.map((b) => createPlanExecutor(stub(() => json(b))).move('m', at('15:00').toISOString())))).every((r) => r.status !== 'MOVED'));
 
   // ---------- 61/20. same-plan bursts issue ONE lifecycle request ----------
@@ -231,18 +237,23 @@ async function main() {
     const calls: string[] = [];
     const ex = createPlanExecutor((async (input: any) => { calls.push(String(input)); const id = String(input).split('/')[3]; return responder(id); }) as typeof fetch);
     const outcomes = await collectSkipAllOutcomes(planIds, (id) => ex.isBusy(id), (id) => ex.skip(id));
-    const { succeeded, failed } = summarizeSkipAllOutcome(outcomes);
-    return { calls, succeeded, failed, outcomes };
+    const { succeeded, failed, unconfirmed = 0 } = summarizeSkipAllOutcome(outcomes);
+    return { calls, succeeded, failed, unconfirmed, outcomes };
   };
-  const skipOk = (id: string) => json({ plan: { id, status: 'SKIPPED' } });
+  const skipOk = (id: string) => new Response(skipBody(id), { status: 200 }); // AURA-PLAN-WRITE-01: complete record
   const allOk = await runSkipAll(['m', 'n'], skipOk);
   check('HPG4-2. all-success batch: exactly one POST /skip per eligible id, both SKIPPED, zero failures', allOk.calls.length === 2 && allOk.calls.every((u) => u.endsWith('/skip')) && allOk.succeeded === 2 && allOk.failed === 0);
+  // AURA-PLAN-WRITE-01: an unattested 500 / junk 2xx is UNCONFIRMED (counted apart from failed); attested variants keep FAILED covered.
   const partial = await runSkipAll(['m', 'n'], (id) => (id === 'm' ? skipOk(id) : json({ error: 'x' }, 500)));
-  check('HPG4-2. partial-success batch: each item attempted independently; succeeded/failed counted per item, never all-or-nothing', partial.calls.length === 2 && partial.succeeded === 1 && partial.failed === 1);
+  check('HPG4-2. partial-success batch (unattested 500 -> UNCONFIRMED): each item attempted independently; succeeded/unconfirmed counted per item, never all-or-nothing', partial.calls.length === 2 && partial.succeeded === 1 && partial.unconfirmed === 1 && partial.failed === 0);
+  const partialAttested = await runSkipAll(['m', 'n'], (id) => (id === 'm' ? skipOk(id) : attested(409, { error: 'x' })));
+  check('HPG4-2. partial-success batch (attested 409 -> FAILED): each item attempted independently; succeeded/failed counted per item, never all-or-nothing', partialAttested.calls.length === 2 && partialAttested.succeeded === 1 && partialAttested.failed === 1 && partialAttested.unconfirmed === 0);
   const allFail = await runSkipAll(['m', 'n'], () => json({ error: 'x' }, 500));
-  check('HPG4-2. all-failure batch: every item still attempted, all counted failed, no false success ever claimed', allFail.calls.length === 2 && allFail.succeeded === 0 && allFail.failed === 2);
+  check('HPG4-2. all-UNCONFIRMED batch (unattested 500): every item still attempted, all counted unconfirmed, no false success ever claimed', allFail.calls.length === 2 && allFail.succeeded === 0 && allFail.unconfirmed === 2 && allFail.failed === 0);
+  const allFailAttested = await runSkipAll(['m', 'n'], () => attested(409, { error: 'x' }));
+  check('HPG4-2. all-failure batch (attested 409): every item still attempted, all counted failed, no false success ever claimed', allFailAttested.calls.length === 2 && allFailAttested.succeeded === 0 && allFailAttested.failed === 2 && allFailAttested.unconfirmed === 0);
   const malformed = await runSkipAll(['m', 'n'], () => new Response('not json', { status: 200 }));
-  check('HPG4-2. missing/invalid response body: FAILED for both, never a false success -- same existing single-item contract, unchanged', malformed.succeeded === 0 && malformed.failed === 2);
+  check('HPG4-2. missing/invalid response body: UNCONFIRMED for both, never a false success -- same single-item contract', malformed.succeeded === 0 && malformed.unconfirmed === 2 && malformed.failed === 0);
   const retryAfterPartial = await runSkipAll(missedSkipEligiblePlanIds(home([M, M2], now).timeline, now, new Map([['m', 'SKIPPED']])), skipOk);
   check('HPG4-2. retry after partial success re-derives eligibility fresh (only the still-unresolved item), never replays the original stale id list', retryAfterPartial.calls.length === 1 && retryAfterPartial.calls[0].includes('/n/') && retryAfterPartial.succeeded === 1);
 

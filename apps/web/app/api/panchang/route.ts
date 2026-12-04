@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionFromRequest } from '../../../lib/session';
+import { SESSION_UNAVAILABLE, sessionUnavailableResponse, getSessionWithUserFromRequest } from '../../../lib/session';
 import { getUserById } from '../../../lib/db';
 import { getPanchangForDate } from '../../../../../packages/panchang/src/panchangDay';
 import { isValidCalendarDateString } from '../../../../../packages/panchang/src/localDate';
@@ -23,10 +23,11 @@ const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' } as 
  * `calendar` is null and the day itself is still returned.
  */
 export async function GET(req: NextRequest) {
-  const session = getSessionFromRequest(req);
+  const session = await getSessionWithUserFromRequest(req);
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
   if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
 
-  const user = await getUserById(session.userId);
+  const user = session.user;
   if (!user) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
 
   const date = req.nextUrl.searchParams.get('date');

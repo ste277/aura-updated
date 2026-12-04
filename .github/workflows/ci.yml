@@ -23,6 +23,8 @@ jobs:
         run: npx ts-node test/num02NumerologyCore.test.ts
       - name: Run NUM-03-I1 numerology profile test
         run: npx ts-node test/num03I1Profile.test.ts
+      - name: Run NUM-03-I2 interpretation content gate test
+        run: npx ts-node test/num03I2ContentGate.test.ts
       - name: Run NUM-05-I1 Sepharial Kabala calculation test
         run: npx ts-node test/num05I1SepharialKabala.test.ts
       - name: Run PA-3B solar windows timezone fix test
@@ -155,6 +157,12 @@ jobs:
         run: npx ts-node test/marriageCandidateDiscoveryHardening.test.ts
       - name: Run Ask Aura Marriage routing test
         run: npx ts-node test/askAuraMarriageRouting.test.ts
+      - name: Run UX-01 F1 Ask Aura non-timing intent test
+        run: npx ts-node test/askAuraF1NonTimingIntent.test.ts
+      - name: Run Personal Style Guidance test
+        run: npx ts-node test/num03StyleGuidance.test.ts
+      - name: Run AURA-STYLE-BUNDLE-01 Personal Style build exclusion test
+        run: npx ts-node test/styleBundleExclusion.test.ts
       - name: Run Personal Muhurtham test
         run: npx ts-node test/personalMuhurtham.test.ts
       - name: Run SavedPerson request validation test
@@ -287,6 +295,10 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/palm01I1ExploreJsdom.test.ts
       - name: Run NUM-03-I1 numerology view component test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/num03I1NumerologyJsdom.test.ts
+      - name: Run NUM-03-I2 numerology reading component test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/num03I2ReadingJsdom.test.ts
+      - name: Run Personal Style Guidance component test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/num03StyleGuidanceJsdom.test.ts
       # AURA-PALM-01-P4 -- runs the real apps/web/scripts/vercel-build.sh (what
       # Vercel executes for Preview and Production) in an isolated temp tree
       # with fake next/npx, proving the Palmistry bundle scanner runs after
@@ -1006,15 +1018,283 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ios02LocationErrorsAndPrivacy.test.ts
+      # ---- AURA-ANDROID-REL-04 -- application release readiness (offline only) ----
+      # Backup/device-transfer off, cookie flush, release-build gate, logout attributes.
+      - name: Run REL-04 Android application readiness static test
+        run: node test/androidRel04AppReadiness.test.mjs
+      # Sign-out reports success only when the server removed the cookie; clears the
+      # account-less offline queue (after asking) only then.
+      - name: Run REL-04 sign-out test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/signOutRel04.test.ts
+      # IR-01/IR-03 -- account isolation and the sign-out transition: real client
+      # modules (one instance per tab) against the real logout/session/habit-logs/
+      # plans routes in-process, synthetic accounts A and B, held/failed requests.
+      - name: Run REL-04 account isolation integration test (IR-01/IR-03)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04AccountIsolation.test.ts
+      # 39309/39310 (AUTH + Android convergence, P1): the edge account boundary on AUTH I2's real v2 tokens
+      # (both cookie formats, invalid/expired/missing/malformed statements, legacy-cookie conflicts, fail-closed).
+      - name: Run REL-04 v2 account boundary test (AUTH + Android convergence, P1)
+        run: npx ts-node test/rel04V2AccountBoundary.test.ts
+      # 39309/39310: the ONE client session authority + ONE request layer (sign-out contract, offline replay,
+      # sign-out/transport deadlock regression C10).
+      - name: Run AUTH + Android client convergence test (39309/39310)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04AuthConvergence.test.ts
+      # The real Home page and /find mounted in jsdom across sign-out, sign-in,
+      # late responses, session expiry and another tab's account switch.
+      - name: Run REL-04 Home and /find transition test (IR-01/IR-03)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04HomeFindTransitionJsdom.test.ts
+      # The original cross-account failure reproduces with the reviewed head's code
+      # (a54daf6, vendored verbatim) and is prevented by the corrected head.
+      - name: Run REL-04 reviewed-head reproduction test (IR-01)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04ReviewedHeadReproduction.test.ts
+      # R2 -- plan creation and existing mutations through the real callers
+      # (shared helper, overlap override, fetch wrapper) and the real mounted /find
+      # sign-in-and-save flow, incl. competing sign-in and late completion.
+      # 39314-R1 (M-39314-1): the step verifies COMPLETION, not only the exit code -- test/runCompleteSuite.sh requires
+      # exit 0, the suite's completion sentinel (every declared case ran), a "N passed, 0 failed" summary and no FAIL line.
+      - name: Run REL-04 bound writes and /find flow test (IR-01/IR-03 R2; 39314-R1 completion-verified)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        # 39314-R1 (independent F-3): a hang that starves the event loop beats the in-process watchdog; bound the step.
+        timeout-minutes: 10
+        run: bash test/runCompleteSuite.sh rel04BoundWritesJsdom npx ts-node --project tsconfig.jsdom-tests.json test/rel04BoundWritesJsdom.test.ts
+      - name: Run test execution integrity negative controls (39314-R1)
+        run: npx ts-node test/suiteIntegrityControls.test.ts
+      # AURA-PLAN-WRITE-01-I1 -- Plan write outcomes (every operation x every response class, save identities, list
+      # validation, the 40717 refresh rule), the mounted Plan tab lifecycle, and the real page across Plan / Home /
+      # Ask Aura / account change. Guarded suites: the completion wrapper requires every declared case to run.
+      - name: Run Plan write outcome test (PLAN-WRITE-01-I1)
+        timeout-minutes: 10
+        run: bash test/runCompleteSuite.sh planWriteOutcome npx ts-node --transpile-only test/planWriteOutcome.test.ts
+      - name: Run Plan tab write lifecycle jsdom test (PLAN-WRITE-01-I1)
+        timeout-minutes: 10
+        run: bash test/runCompleteSuite.sh planWriteLifecyclePlanTabJsdom npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/planWriteLifecyclePlanTabJsdom.test.ts
+      - name: Run Plan write reconciliation jsdom test (PLAN-WRITE-01-I1)
+        timeout-minutes: 12
+        run: bash test/runCompleteSuite.sh planWriteReconciliationJsdom npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/planWriteReconciliationJsdom.test.ts
+      # R2 -- the delta review's findings reproduce with the R1 head's code
+      # (d09449b, vendored verbatim) and are prevented by the corrected head,
+      # including the pre-REL-04 client against both routes (mixed-version).
+      - name: Run REL-04 R1-head reproduction and mixed-version test (R2)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R1HeadReproduction.test.ts
+      # R3 -- final independent disposition of 091e3ce: queue durability and auth
+      # transitions; shared account boundary across every surface; overlap-override
+      # binding on the mounted My Day / PlanWithAura flows; 091e3ce reproductions.
+      - name: Run REL-04 R3 queue durability and auth-transition test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R3QueueAuth.test.ts
+      - name: Run REL-04 R3 shared account boundary test (route inventory, surfaces)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R3BoundaryJsdom.test.ts
+      - name: Run REL-04 R3 overlap-override binding test (mounted)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R3OverrideBindingJsdom.test.ts
+      - name: Run REL-04 R2-head (091e3ce) reproduction test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R2HeadReproduction.test.ts
+      # AURA-ANDROID-REL-04 R4 (assessment of b323d2a): IndexedDB queue integrity,
+      # account-bound server-rendered state and downloads, and b323d2a reproductions.
+      - name: Run REL-04 R4 queue integrity test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R4QueueIntegrity.test.ts
+      - name: Run REL-04 R4 server-rendered account agreement and bound download test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R4SsrAgreementJsdom.test.ts
+      - name: Run REL-04 R5 queue lifecycle test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R5QueueLifecycle.test.ts
+      - name: Run REL-04 R6 findings test (R5-head reproductions + corrections)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R6Findings.test.ts
+      - name: Run REL-04 R7 queue ownership test (historical record; R6 head 13d773e vs R7 head 7cae58a)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R7QueueOwnership.test.ts
+      - name: Run REL-04 R8 logical lifecycle test (R7-assessment findings on 7cae58a vs current; retired formats quarantined)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R8LogicalLifecycle.test.ts
+      - name: Run REL-04 R9 lifecycle enforcement test (R8-assessment witnesses on eab072c vs current)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R9LifecycleEnforcement.test.ts
+      - name: Run REL-04 R10 durable discard identity test (39228-R9 witnesses on 513c12b vs current)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R10DurableDiscardIdentity.test.ts
+      - name: Run REL-04 R11 structural queue test (39244 witnesses on 8f3d316 vs current; cross-format matrix)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R11StructuralQueue.test.ts
+      - name: Run REL-04 R12 queue concurrency test (39247 witnesses on abdd9d8 vs current; per-boundary concurrency)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R12QueueConcurrency.test.ts
+      - name: Run REL-04 R13 queue integrity test (39249 witnesses on 02e283e vs current; invariant matrix and negative controls)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R13QueueIntegrity.test.ts
+      - name: Run REL-04 R14 outcome reconciliation test (39252 witnesses on a8a9767 vs current; real Home retry; cleanup matrix)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R14OutcomeReconciliation.test.ts
+      - name: Run REL-04 R15 shared operation contract test (39255 witnesses on 6c69d7d vs current; decoder, receipts, identity; negative controls)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04ActivityOperationContract.test.ts
+      - name: Run REL-04 R16 operation-contract correction test (39258 G4-G6 witnesses on e6a6a66 vs current; negative controls)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R16OperationCorrection.test.ts
+      - name: Run REL-04 R17 recovery-decision test (39260 G7-G9 witnesses on e94a863 vs current; decision matrix; negative controls)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R17RecoveryDecision.test.ts
+      - name: Run REL-04 R18 online-first test (39262 G10/G11 witnesses on ab3c15b vs current; generative consumer agreement; no automatic dispatch)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R18OnlineFirst.test.ts
+      - name: Run REL-04 R19 retired-evidence test (39266 G12/G13 witnesses on 01ac601 vs current; cross-format generative matrix; negative controls)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R19RetiredEvidence.test.ts
+      - name: Run REL-04 R20 retired evidence identity test (jsdom; fingerprint collisions, canonical-content deduplication, permutations, discard, negative controls N17-N19)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R20EvidenceIdentity.test.ts
+      - name: Run REL-04 R21 conservative evidence test (jsdom; bounded canonicalization, uncomparable entries never deduplicated, complete-evidence discard, 39274 witnesses, negative controls N20-N22)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R21ConservativeEvidence.test.ts
+      - name: Run REL-04 R22 bounded recovery test (jsdom; UTF-8 byte limit, node limit before child reads, conservative discard, 39278 witnesses, negative controls N23-N26)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R22BoundedRecovery.test.ts
+      - name: Run REL-04 My Groups write-binding test (jsdom; #392 integration of MG-02 -- originating-account binding, stale completion and dispatch refusal, negative control on the #415 component)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04MyGroupsBinding.test.ts
+      - name: Run AUTH transport method-hold test (39312; every write method -- including null / non-string, fail closed -- is held across A -> unknown -> B; reads follow B3; negative control in history)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04TransportMethodHold.test.ts
+      - name: Run AUTH transition telemetry test (39312; a read crossing A -> unknown -> B is marked and records no "viewed" event; negative controls on f98cead0)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04TransitionTelemetry.test.ts
+      - name: Run REL-04 write-outcome contract test (jsdom; all eight My Groups and Moments write paths -- confirmed, invalid / unreadable body, lost response, unreadable error page, rejection, not sent, account switch pending; negative controls on e71fbd85)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04WriteOutcomes.test.ts
+      - name: Run REL-04 R24 reconciliation test (jsdom; PeopleView + production global wrapper; write-originated refresh bound to its operation on all eight write paths, picker kept on a failed reconciliation, unattested account_mismatch ignored; negative controls on f5a6e211)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R24Reconciliation.test.ts
+      - name: Run REL-04 R25 lifecycle test (jsdom; one operation lifecycle on all eight write paths -- held write + unmount, Back during a write, StrictMode detail loading and stale origins, failed / malformed / unreachable collection refresh, unhandled rejections; negative controls on e9d65bda)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R25Lifecycle.test.ts
+      - name: Run REL-04 R25 account-switch dashboard test (jsdom; REAL app/page.tsx at ?tab=people over the isolation harness -- held initial / recovery GETs across a switch, same-account re-login, a switch inside the wrapper dispatch, rapid transitions, StrictMode; no stale screen state, no request across the session boundary)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R25AccountSwitchDashboard.test.ts
+      - name: Run REL-04 R26 dispatch guard test (boundFetch re-checks the operation's eligibility synchronously right before the transport call, after the Web Locks wait; canceled-before-dispatch vs dispatched; negative control on 98e2d459)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R26DispatchGuard.test.ts
+      - name: Run REL-04 R3-head (b323d2a) reproduction test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04R3HeadReproduction.test.ts
+      # Pending replay reconciliation (was outside CI; structural assertion corrected in R3).
+      - name: Run pending replay reconciliation test
+        run: npx ts-node test/pendingReplayReconciliation.test.ts
+      # S5-A RV-1 in-process: logout clears the cookie; a copied token stays valid
+      # until exp (documents the accepted residual of revocation Option B).
+      - name: Run REL-04 RV-1 token replay test
+        run: npx ts-node test/rel04Rv1TokenReplay.test.ts
+      # An older, slower city-search response never replaces newer results.
+      - name: Run LocationPicker REL-04 search race test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/locationPickerRel04SearchRace.test.ts
       # AURA-AUTH-SESSION-01-I1 -- dormant session store foundation (no auth
       # behaviour change): v2 token, HKDF key, cookie helpers and SQL literal
-      # guards; plus the static guard that nothing in the app imports the I1
-      # modules yet, that they read no env and do no work at import, and that
-      # migration 0055 is additive only. No database.
+      # guards. No database.
       - name: Run session token primitives test (AUTH-SESSION-01-I1)
         run: npx ts-node test/authSessionToken.test.ts
-      - name: Run session store dormancy guard (AUTH-SESSION-01-I1)
-        run: npx ts-node test/authSessionDormancy.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- the I1 dormancy guard is replaced (by design) by
+      # the static session-coverage scanner: no v1 session API, every route /
+      # page / seam / MCP consent path authenticates through lib/session.ts with
+      # the 503 outcome handled, only sign-in issues, PUBLIC routes classified,
+      # no import-time work; with negative fixtures. Plus the client outcome
+      # logic (503 = unknown, sign-out only on 200). No database.
+      - name: Run session coverage guard (AUTH-SESSION-01-I2)
+        run: npx ts-node test/authSessionCoverage.test.ts
+      - name: Run session client outcome test (AUTH-SESSION-01-I2)
+        run: npx ts-node test/authSessionClient.test.ts
+      # AURA-AUTH-SESSION-01-I2-R1 (39247) F5/F6 -- the Home sign-out fence with
+      # overlapping refresh / logout / re-authentication (deferred fetches), and
+      # the real /find client after a session-store 503 (never the guest path on
+      # an unknown session). jsdom; after "Install web deps". No database.
+      - name: Run session client logout-race and unknown-state test (AUTH-SESSION-01-I2-R1)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/authSessionI2R1ClientJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2-R5 (39269) F5 -- the ACTUAL mounted Home page
+      # (app/page.tsx): post-completion refresh, offline replay, delayed
+      # responses, successful / failed (503) logout, unavailable re-check and
+      # recovery around the session boundary. jsdom; no database.
+      - name: Run Home sign-out fencing mounted-page test (AUTH-SESSION-01-I2-R5)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R5HomeJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2-R6 (39271) -- the client session lifecycle contract and the actual
+      # mounted Home / Plan navigation: unverified sign-out, dispatch race, late rejection, queue integrity.
+      - name: Run session lifecycle contract mounted-page test (AUTH-SESSION-01-I2-R6)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R6LifecycleJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2-R8 (39276) -- unified client session architecture: per-tab store, explicit
+      # transport (synchronous dispatch gate, session-bound outcomes), session-keyed Home tree, source guards.
+      - name: Run unified client session transport test (AUTH-SESSION-01-I2-R8)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R8TransportJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2-R9 (39280) -- session operation ownership: verification tickets, operations
+      # bound to their originating generation, effect-point enforcement, Plan write outcomes, AST guards.
+      - name: Run session operation ownership test (AUTH-SESSION-01-I2-R9)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2R9OperationJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- Moments / Groups write outcomes: stale completions withheld, sent-but-unconfirmed
+      # never reported as unchanged (all eight writes, mounted, over the one session store and transport).
+      - name: Run Moments and Groups write-outcome mounted test (AUTH-SESSION-01-I2)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2MomentsWriteOutcomeJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- transaction fault injection behind the eight write routes: a not-applied
+      # attestation only after a successful ROLLBACK; a failed ROLLBACK is a 500 and discards the connection.
+      - name: Run Moments and Groups transaction fault-injection test (AUTH-SESSION-01-I2)
+        run: npx ts-node --transpile-only test/authSessionI2TransactionFaultJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- post-write collection reconciliation stays bound to the originating session
+      # (real PeopleView; account replacement and same-account re-login), with a negative control.
+      - name: Run operation-bound collection reconciliation test (AUTH-SESSION-01-I2)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2ReconciliationJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- Groups / Moments lifecycle on the real PeopleView: no navigation after Back,
+      # StrictMode replay never applies an abandoned load, malformed collections are load failures, and no
+      # unhandled rejection or render error anywhere.
+      - name: Run Groups and Moments lifecycle test (AUTH-SESSION-01-I2)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2LifecycleJsdom.test.ts
+      # AURA-AUTH-SESSION-01-I2 (40725) -- the dispatch boundary: a request is sent only if its originating session
+      # AND its originating view / interaction are still current at the actual dispatch point (after any session
+      # wait); all eight writes, detail / reconciliation reads, Back, unmount, StrictMode, switch and re-login.
+      - name: Run dispatch-boundary test (AUTH-SESSION-01-I2)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/authSessionI2DispatchBoundaryJsdom.test.ts
       # AURA-AUTH-SESSION-01-I1 R1 (39233) -- controlled-clock tests of the single
       # absolute caller deadline / outcome classification / revoke retry, and the
       # compile-time provisional-vs-committed result contract. No database.
@@ -1158,6 +1438,124 @@ jobs:
       # emitting content, LHA, pack, gzip LZH, old-magic gzip; real readers on Ubuntu.
       - name: Run Palm bundle scanner reader-versus-scanner matrix (G5-C17)
         run: npx ts-node test/palmG5C17ReaderMatrix.test.ts
+  rel04-chromium-multitab:
+    # AURA-ANDROID-REL-04 (R3) -- REAL Chromium multi-tab checks: two tabs in one
+    # browser context (real localStorage, Web Locks and cookie jar) running the
+    # actual client modules against the real middleware and route handlers over
+    # HTTP. Synthetic accounts, in-memory db stub, no network beyond localhost.
+    # Chromium only: not WKWebView / Android WebView / device acceptance.
+    name: REL-04 Chromium multi-tab tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install root deps
+        run: npm install
+      - name: Install web deps
+        working-directory: apps/web
+        run: npm install
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Run REL-04 Chromium multi-tab test
+        run: npx ts-node test/rel04Chromium.test.ts
+  rel04-next-app-rendering:
+    # AURA-ANDROID-REL-04 (R5) -- ACTUAL APPLICATION RENDERING evidence: the real
+    # production build (next build + next start) against a fresh Postgres with a
+    # synthetic account. Checks the real HTTP responses of Plan Day, Goals, Goal
+    # detail and Captures carry no account data, the real bootstrap route is
+    # account-scoped, and (real Chromium) data appears only after verification.
+    name: REL-04 Next.js app rendering tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aura_ci
+          POSTGRES_PASSWORD: aura_ci
+          POSTGRES_DB: aura_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aura_ci -d aura_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install root deps
+        run: npm install
+      - name: Install web deps
+        working-directory: apps/web
+        run: npm install
+      - name: Apply the complete migration chain to a fresh database
+        working-directory: apps/web
+        run: npx prisma migrate deploy
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Run REL-04 Next.js app rendering test (builds the app)
+        run: npx ts-node test/rel04R5NextAppRendering.test.ts
+      # AURA-ANDROID-REL-04 R15 (39257) -- the same production build and disposable PostgreSQL: the habit-log
+      # idempotency guarantee plus the client's shared row-binding rule against real persisted rows, then the operation
+      # contract through the real Home "Start now" flow in two real Chromium tabs (G3 ordering, HTML 200 + Retry, a cut
+      # response, an unreadable operations store).
+      - name: Run HabitLog idempotency + R15 row-binding DB test
+        run: npx ts-node test/habitLogIdempotencyDb.test.ts
+      - name: Run REL-04 R15 operation contract Home test (production build, two real Chromium tabs, PostgreSQL)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04ActivityOperationHomeChromiumDb.test.ts
+      - name: Run REL-04 R16 closure test (production build, real Chromium, PostgreSQL; JSON 429, Calendar remount/restart, contradictory receipt)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R16HomeChromiumDb.test.ts
+      - name: Run REL-04 service worker install test (39312; production build, real Chromium with service workers, PostgreSQL; install, upgrade, bridge, privacy)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04ServiceWorkerInstallChromiumDb.test.ts
+      - name: Run REL-04 R17 recovery-decision closure test (production build, real Chromium, PostgreSQL; conflicting marker, held startup, incomplete marker)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R17RecoveryChromiumDb.test.ts
+      - name: Run REL-04 R18 online-first closure test (production build, real Chromium, PostgreSQL; contradictory copy, receipt + conflict, offline, zero automatic POSTs, restart Retry, two tabs)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R18OnlineFirstChromiumDb.test.ts
+      - name: Run REL-04 R19 retired-evidence closure test (production build, real Chromium, PostgreSQL; retired v2 arrays in every order, receipt / discard beside retired copies)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R19RetiredEvidenceChromiumDb.test.ts
+      - name: Run REL-04 R19 cross-account replay test (production build, real Chromium, PostgreSQL; unscoped REL-05 legacy queue + account A operation, account B in the same browser, server binding refusals, negative control)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R19CrossAccountReplayChromiumDb.test.ts
+      - name: Run REL-04 R20 retired evidence identity test (production build, real Chromium, PostgreSQL; colliding retired entries in every order, identical copies, unrelated Save)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R20EvidenceIdentityChromiumDb.test.ts
+      - name: Run REL-04 R21 conservative evidence test (production build, real Chromium, PostgreSQL; deeply nested retired entries in every order, identical deep copies, unrelated Save)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R21ConservativeEvidenceChromiumDb.test.ts
+      - name: Run REL-04 R22 bounded recovery test (production build, real Chromium, PostgreSQL; multibyte and wide retired entries in both orders, unrelated Save)
+        env:
+          REL04_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04R22BoundedRecoveryChromiumDb.test.ts
+      # LAST in this job: it rebuilds apps/web with the My People / My Groups presentation flags on.
+      - name: Run REL-04 My Groups write-binding test (production build with My People + My Groups on, real Chromium, PostgreSQL; every write bound to its originating account, stale completion and dispatch refused)
+        run: npx ts-node test/rel04MyGroupsBindingChromiumDb.test.ts
+      # 39310 combined acceptance on the flagged build above: custom-cities preload, LOCATION-01, My People lifecycle,
+      # unverified reachability, sign-out failure / lost-acknowledgement reconciliation (real v2 sessions).
+      - name: Run AUTH + Android combined acceptance test (production build with My People + My Groups on, real Chromium, PostgreSQL)
+        env:
+          REL04_MG_SKIP_BUILD: '1'
+        run: npx ts-node test/rel04CombinedAcceptanceChromiumDb.test.ts
   web-build:
     name: Next.js production build
     runs-on: ubuntu-latest
@@ -1193,6 +1591,19 @@ jobs:
       - name: Verify the palm reading engine is excluded from the build
         working-directory: apps/web
         run: node scripts/check-palm-engine-bundle.js
+      # AURA-NUM-03-I2 -- synthetic numerology fixtures (dev-only layout preview) and draft
+      # interpretation content must never be bundled; unconditional, sentinels self-checked
+      # by test/num03I2ContentGate.test.ts.
+      - name: Verify synthetic and draft numerology content is excluded from the build
+        working-directory: apps/web
+        run: node scripts/check-numerology-bundle.js
+      # AURA-STYLE-BUNDLE-01 -- while Personal Style's review gate (style-review-status.json) is not APPROVED,
+      # no gated Personal Style text may be in the build (style-build-exclusion.js swaps in content-free
+      # stand-ins); when APPROVED, every reviewed text must be. Sentinels are derived from the gated sources and
+      # the negative controls are in test/styleBundleExclusion.test.ts.
+      - name: Verify Personal Style build content matches its review gate (excluded unless APPROVED; complete when APPROVED)
+        working-directory: apps/web
+        run: node scripts/check-style-bundle.js
       # AURA-PALM-03-E1 -- the personalised interpretation engine and its unreviewed
       # catalogue must never be bundled; unconditional, sentinels self-checked by the
       # E1 package tests.
@@ -1397,6 +1808,71 @@ jobs:
       # raw-id release counts, deterministic barriers and the loopback fault proxy.
       - name: Run session R3 transaction binding and single-use release DB test (AUTH-SESSION-01-I1 R3)
         run: npx ts-node test/authSessionR3Db.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- end-to-end session integration on the same
+      # disposable database: real routes and NextRequest/NextResponse; sign-in
+      # issuance (transactional code + session, single use, concurrency, COMMIT
+      # faults), E1/E3/E4, isolation, tampering, v1 tokens incl. the CURRENT
+      # secret, DB-clock expiry, D8 logout, B1, B3 ordering, DB failure and
+      # timeout (503), the production __Host- cookie contract and the cron cleanup.
+      - name: Run session I2 integration DB test (AUTH-SESSION-01-I2)
+        run: npx ts-node test/authSessionI2Db.test.ts
+      # AURA-AUTH-SESSION-01-I2-R1 (39247) F2 -- ONE 2 s sign-in budget across
+      # acquisition, pre-commit work, COMMIT and release read-back (latency proxy,
+      # real routes); F3 -- a session-store outage is 503 + Retry-After at MCP
+      # consent (real local authorization server) and at E2 pages, never sign-in.
+      - name: Run session I2-R1 shared sign-in deadline DB test (AUTH-SESSION-01-I2-R1)
+        run: npx ts-node test/authSessionI2R1DeadlineDb.test.ts
+      - name: Run session I2-R1 outage outcome DB test (AUTH-SESSION-01-I2-R1)
+        env:
+          # Synthetic, CI-only: the local MCP gate refuses the public development fallback.
+          AUTH_SECRET: ci-i2r1-synthetic-session-secret-0123456789
+        run: npx ts-node test/authSessionI2R1OutageDb.test.ts
+      # AURA-AUTH-SESSION-01-I2-R2 (39250, design Rev 4 B3) -- session-bound MCP
+      # consent finalization across TWO databases, as deployed: the Aura database
+      # (sessions + McpConsentFinalization, migration 0057) and a SEPARATE MCP
+      # OAuth database. Real consent / token / resource handlers; both
+      # finalization-vs-logout orders, connection termination, idle timeout, late
+      # grant commits, expiry, ambiguous COMMIT, outages at consent / token /
+      # resource, a SIGKILLed consent process, retry and resume, scope extension
+      # and reuse, every grant-use path, revocation, account deletion and the
+      # 2 s consent budget at each stage.
+      - name: Create the separate disposable MCP OAuth database (AUTH-SESSION-01-I2-R2)
+        run: PGPASSWORD=aura_ci psql -h localhost -U aura_ci -d aura_ci -v ON_ERROR_STOP=1 -c 'CREATE DATABASE aura_ci_mcp_oauth'
+      - name: Apply the migration chain to the MCP OAuth database (AUTH-SESSION-01-I2-R2)
+        working-directory: apps/web
+        env:
+          DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci_mcp_oauth
+        run: npx prisma migrate deploy
+      - name: Run MCP consent finalization two-database DB test (AUTH-SESSION-01-I2-R2)
+        env:
+          AURA_MCP_OAUTH_DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci_mcp_oauth
+          # Synthetic, CI-only: the local MCP gate refuses the public development fallback.
+          AUTH_SECRET: ci-i2r2-synthetic-session-secret-0123456789
+        run: npx ts-node test/mcpConsentFinalizationDb.test.ts
+      # AURA-AUTH-SESSION-01-I2-R3 (39253): natural session expiry at the
+      # finalization boundary (incl. a row-lock wait), GET /api/mcp/connections
+      # 503 on a listing outage (real route), and the consent body read inside
+      # the 2 s consent deadline (delayed delivery). Same two databases.
+      - name: Run session I2-R3 focused regression DB test (AUTH-SESSION-01-I2-R3)
+        env:
+          AURA_MCP_OAUTH_DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci_mcp_oauth
+          AUTH_SECRET: ci-i2r3-synthetic-session-secret-0123456789
+        run: npx ts-node test/authSessionI2R3Db.test.ts
+      # AURA-AUTH-SESSION-01-I2-R4 (39255): absolute consent deadline rechecked
+      # after body completion (late timer), and the initial session-outage 503
+      # + Retry-After on GET/POST /api/mcp/connections. Same two databases.
+      - name: Run session I2-R4 focused regression DB test (AUTH-SESSION-01-I2-R4)
+        env:
+          AURA_MCP_OAUTH_DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci_mcp_oauth
+          AUTH_SECRET: ci-i2r4-synthetic-session-secret-0123456789
+        run: npx ts-node test/authSessionI2R4Db.test.ts
+      # AURA-AUTH-SESSION-01-I2-R5 (39269) F2: a COMMIT acknowledgement after the
+      # absolute deadline (timer still pending) authorizes nothing; the sign-in
+      # connection is discarded and no session is issued.
+      - name: Run session I2-R5 late COMMIT acknowledgement DB test (AUTH-SESSION-01-I2-R5)
+        env:
+          AUTH_SECRET: ci-i2r5-synthetic-session-secret-0123456789
+        run: npx ts-node test/authSessionI2R5Db.test.ts
       - name: Verify every repository migration was recorded as applied
         run: |
           set -euo pipefail
@@ -1489,6 +1965,18 @@ jobs:
         run: npx prisma migrate deploy
       - name: Run Day Constructor acceptance persistence DB tests
         run: npx ts-node test/dayConstructorAcceptancePersistenceDb.test.ts
+      # AURA-ANDROID-REL-04 (R3) -- five DB suites changed by REL-04 (they call the
+      # account-bound plan route) that were outside this workflow until now.
+      - name: Run plan goal-activity link DB test
+        run: npx ts-node test/planGoalActivityLinkDb.test.ts
+      - name: Run plan goal-activity completion integrity DB test
+        run: npx ts-node test/planGoalActivityCompletionIntegrityDb.test.ts
+      - name: Run plan goal-activity archived lifecycle DB test
+        run: npx ts-node test/planGoalActivityArchivedLifecycleDb.test.ts
+      - name: Run plan status preservation DB test
+        run: npx ts-node test/planStatusPreservationDb.test.ts
+      - name: Run planned activity scheduling mode DB test
+        run: npx ts-node test/plannedActivitySchedulingModeDb.test.ts
       - name: Run Goal demand candidates DB test
         run: npx ts-node test/goalDemandCandidatesDb.test.ts
       # AURA-HPG-FIX-01 -- read-only daily-occupancy loader agrees with the
@@ -1763,6 +2251,17 @@ jobs:
         run: npx ts-node test/missedRecoveryDb.test.ts
       - name: Run Skip planned activity DB test
         run: npx ts-node test/skipPlannedActivityDb.test.ts
+      # AURA-PLAN-WRITE-01-I1 -- the Plan write routes against this job's Postgres: attested refusals (rollback-gated),
+      # idempotent cancel / explicit remove, save identity replay, lost-answer and failed-ROLLBACK fault injection.
+      - name: Run Plan write lifecycle DB test (PLAN-WRITE-01-I1)
+        timeout-minutes: 10
+        run: bash test/runCompleteSuite.sh planWriteLifecycleDb npx ts-node --transpile-only test/planWriteLifecycleDb.test.ts
+      # AURA-PLAN-WRITE-01 removal tombstone -- an explicit hard removal keeps the plan's save identity
+      # (unlinked, no schema change), so a delayed or concurrent replay is refused (attested 409 REMOVED)
+      # and never recreates the plan; Day Constructor / goal-rhythm claims keep their cascade.
+      - name: Run Plan removal tombstone DB test (PLAN-WRITE-01-I1)
+        timeout-minutes: 10
+        run: bash test/runCompleteSuite.sh planRemoveTombstoneDb npx ts-node --transpile-only test/planRemoveTombstoneDb.test.ts
       # HPG3-A4b -- live-DB proof that Recomposition acceptance preserves a
       # genuine scheduling-eligibility conflict's typed code rather than
       # collapsing it into a bare, codeless SAVE_FAILED.
@@ -1829,6 +2328,11 @@ jobs:
       # isolation, deletion cascade and the feature switch.
       - name: Run AURA-MP-2 My People journeys DB test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleMp2Db.test.ts
+      # CI-DEBT-14 -- the special-day editor diffs against the snapshot taken
+      # when "Edit day" opened: a person reload held on a gate and released
+      # while the form is open never re-sends a field the user did not touch.
+      - name: Run CI-DEBT-14 occasion edit baseline DB test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleOccasionEditBaselineDb.test.ts
       # AURA-MP-3 (62018) -- Home card + dismissal route, linked plans, Move
       # keeping the link, deletion, isolation and the switch (real routes + DB).
       - name: Run AURA-MP-3 My People linked plans and Home guidance DB test
@@ -1851,6 +2355,12 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleMp4RhythmsDb.test.ts
       - name: Run AURA-MP-4 Keep in touch screen DB test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleMp4UiDb.test.ts
+      # CI-DEBT-14 -- the "Keep in touch" rhythm editor diffs against the
+      # snapshot taken when "Edit" opened: a rhythms reload held on a gate and
+      # released while the form is open never turns an untouched Save into a
+      # write of the pre-reload target.
+      - name: Run CI-DEBT-14 rhythm edit baseline DB test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/myPeopleRhythmEditBaselineDb.test.ts
       # AURA-MG-01-I1 (63002) -- My Groups with migration 0059: switch-off
       # exposes nothing, CRUD, case-insensitive names, atomic membership
       # replacement, limits under concurrency, same-account ownership (API +
@@ -1881,6 +2391,14 @@ jobs:
       # interleavings in both orders.
       - name: Run AURA-MG-03-I1 Moments DB test
         run: npx ts-node test/myMomentsDb.test.ts
+      # AURA-AUTH-SESSION-01-I2 -- Moments / Groups write-outcome contract, server side: every documented
+      # rejection is attested not-applied (and nothing changed), 2xx records pass the client validators.
+      - name: Run Moments and Groups write-outcome attestation DB test (AUTH-SESSION-01-I2)
+        run: npx ts-node test/authSessionI2WriteAttestationDb.test.ts
+      # 39309/39310 (P1): the account boundary end to end on a real database with real v2 sessions --
+      # cross-account reads/writes refused, revoked/expired sessions, logout binding, database unchanged after refusals.
+      - name: Run REL-04 v2 account boundary DB test (AUTH + Android convergence, P1)
+        run: npx ts-node test/rel04V2AccountBoundaryDb.test.ts
       # AURA-MG-03-I1 -- the Moments screens: real PeopleView in jsdom + real
       # routes + real database.
       - name: Run AURA-MG-03-I1 Moments screens DB test
