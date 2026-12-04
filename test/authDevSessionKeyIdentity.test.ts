@@ -16,6 +16,7 @@
  * No database, no network. Synthetic secrets and ids only; no key material is
  * printed.
  */
+import { spawnSync } from 'child_process';
 import { createHmac, hkdfSync, randomBytes, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -121,6 +122,21 @@ check('N3. a token signed under a different secret is rejected in every instance
 const [body, sig] = tokenA.split('.');
 const tampered = `${Buffer.from(JSON.stringify({ typ: 'aura.session', v: 2, sid: s1.sid, uid: randomUUID(), iat: now, exp: s1.expiresAt.getTime() })).toString('base64url')}.${sig}`;
 check('N4. a tampered token (uid swapped) and a malformed token are rejected', body.length > 0 && [A, B, C].every((i) => i.session.sessionRowRefFromCookieHeader(cookieHeader(i, tampered)) === null && i.session.sessionRowRefFromCookieHeader(cookieHeader(i, 'not.a-token')) === null));
+
+// --- Missing or invalid secret: still fails closed, in every instance -------------
+check('M1. deriveSessionKey refuses a missing, empty or short secret in every instance', [A, B, C].every((i) => [undefined, '', 'x'.repeat(i.tok.MIN_SESSION_SECRET_LENGTH - 1)].every((s) => errorOf(() => i.tok.deriveSessionKey(s as unknown as string)) instanceof TypeError)));
+function loadSessionInChild(env: Record<string, string | undefined>): { status: number | null; out: string } {
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
+  for (const [k, v] of Object.entries(env)) if (v === undefined) delete childEnv[k]; else childEnv[k] = v;
+  const r = spawnSync(process.execPath, ['-r', 'ts-node/register', '-e', `require(${JSON.stringify(SESSION_TS)}); console.log('loaded')`], { env: childEnv, encoding: 'utf8', cwd: path.resolve(__dirname, '..') });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+const prodMissing = loadSessionInChild({ NODE_ENV: 'production', AUTH_SECRET: undefined });
+const prodShort = loadSessionInChild({ NODE_ENV: 'production', AUTH_SECRET: 'too-short-test-secret' });
+check('M2. production refuses to load lib/session.ts with a missing AUTH_SECRET', prodMissing.status !== 0 && /AUTH_SECRET must be set/.test(prodMissing.out), prodMissing.out.slice(0, 200));
+check('M3. production refuses to load lib/session.ts with a short AUTH_SECRET', prodShort.status !== 0 && /AUTH_SECRET must be set/.test(prodShort.out), prodShort.out.slice(0, 200));
+const prodValid = loadSessionInChild({ NODE_ENV: 'production', AUTH_SECRET: SECRET });
+check('M4. control: production loads with a valid AUTH_SECRET', prodValid.status === 0 && prodValid.out.includes('loaded'), prodValid.out.slice(0, 200));
 
 // --- N5 negative control: the pre-fix globalThis cache fails the same scenario -----
 const PREFIX_SESSION_KEY = `function sessionKey(): SessionKey {
