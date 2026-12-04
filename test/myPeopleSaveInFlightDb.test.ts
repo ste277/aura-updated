@@ -9,7 +9,8 @@
  * re-sends the stale chart field and silently reverts the first edit (PATCH /api/people/:id is last-write-wins).
  * In-flight saves are held with a promise gate in the fetch stub and released explicitly -- no timers decide order.
  * Negative control: against the pre-fix component, scenarios A/B/C/H fail (A/B/H end in a lost update). H is the app-tab
- * switch (page.tsx unmounts PeopleView off the People tab): Cancel/Back protection alone does not cover it.
+ * switch (page.tsx unmounts PeopleView off the People tab): Cancel/Back protection alone does not cover it. J: another
+ * person is not blocked. I: registry scope (account + person), newest-entry-wins, and any outcome settles.
  */
 import { React, mount, click, typeInto, act } from './jsdomReactHarness';
 import { Pool } from 'pg';
@@ -21,6 +22,7 @@ const peopleRoute = require('../apps/web/app/api/people/route');
 const personRoute = require('../apps/web/app/api/people/[personId]/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
 const { sessionStore } = require('../apps/web/lib/sessionStore');
+const { trackPersonWrite, unresolvedPersonWrite } = require('../apps/web/lib/personWriteRegistry');
 verifyClientSessionForTests();
 
 let allPassed = true;
@@ -210,6 +212,27 @@ async function main() {
     await h.unmount();
   }
 
+  // ---- J: another person is unaffected while one person's edit is unresolved (registry is per person) ----
+  {
+    const NAME2 = `Other Person ${tag}`;
+    const created2 = await peopleRoute.POST(routeReq({ name: NAME2, relationshipType: 'SIBLING', birthDate: '1985-01-01', birthTime: '05:00', birthTimezone: TZ }, '/api/people'));
+    const id2 = (await created2.json()).id as string;
+    await reset(id);
+    const first = await openEditor(NAME);
+    await typeInto(timeInput(first.root), '06:50');
+    nextPatch = 'hold';
+    await submit(form(first.root)!);
+    await until('PATCH in flight', () => !!release);
+    await first.h.unmount(); // tab switch
+    const other = await openEditor(NAME2); // waits for the form: must appear while the first edit is unresolved
+    check('J1. while one person\'s edit is unresolved, another person\'s editor opens normally with that person\'s values', !!release && timeInput(other.root).value === '05:00' && !/Finishing your last change/.test(other.root.textContent ?? ''), { held: !!release, value: timeInput(other.root)?.value });
+    release?.();
+    await until('first save settles', () => inFlight === 0);
+    check('J2. the held edit still committed', (await rec(id)).birthTime === '06:50');
+    await other.h.unmount();
+    await pool.query(`DELETE FROM "SavedPerson" WHERE id = $1`, [id2]);
+  }
+
   // ---- C: duplicate submission while the first is in flight ----
   {
     await reset(id);
@@ -296,6 +319,34 @@ async function main() {
     try { await until('in-flight save settles', () => inFlight === 0); for (let i = 0; i < 5; i++) await flush(); } catch (e) { threw = e; }
     check(`G. ${change} during the save: no uncaught error and no follow-up request (reload) is dispatched for the old session`, threw === null && requestsAfter(t1).length === 0, { threw: String(threw), after: requestsAfter(t1).map((r) => `${r.method} ${r.url}`) });
     await h.unmount();
+  }
+  // ---- I: registry semantics (account + person scope; an older write never clears a newer one; any outcome settles) ----
+  {
+    const deferred = () => { let resolve!: () => void; let reject!: (e: unknown) => void; const promise = new Promise<void>((r, j) => { resolve = r; reject = j; }); return { promise, resolve, reject }; };
+    const drain = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+    sessionStore.confirmSignedIn({ account: 'registry-account-a' });
+    const w = deferred();
+    trackPersonWrite('person-x', w.promise);
+    const inA = unresolvedPersonWrite('person-x') !== null && unresolvedPersonWrite('person-y') === null;
+    sessionStore.confirmSignedIn({ account: 'registry-account-b' });
+    const inB = unresolvedPersonWrite('person-x') === null;
+    sessionStore.confirmSignedIn({ account: 'registry-account-a' });
+    const backInA = unresolvedPersonWrite('person-x') !== null;
+    check('I1. an unresolved edit is scoped to its account AND person (other person / other account never wait on it)', inA && inB && backInA, { inA, inB, backInA });
+    const newer = deferred();
+    trackPersonWrite('person-x', newer.promise); // a newer edit to the same person in the same account
+    w.resolve();
+    await drain();
+    const stillTracked = unresolvedPersonWrite('person-x') !== null;
+    newer.resolve();
+    await drain();
+    check('I2. completion of an older edit never clears a newer edit\'s entry; the newer one clears its own', stillTracked && unresolvedPersonWrite('person-x') === null, { stillTracked, after: unresolvedPersonWrite('person-x') !== null });
+    const failing = deferred();
+    trackPersonWrite('person-z', failing.promise);
+    failing.reject(new TypeError('Failed to fetch')); // unconfirmed / aborted: the entry settles; the editor then reloads from the server
+    await drain();
+    const settledEntry = unresolvedPersonWrite('person-z');
+    check('I3. a failed or unconfirmed request settles its entry (never rejects) so the editor reloads what the server holds', settledEntry === null);
   }
   verifyClientSessionForTests();
 
