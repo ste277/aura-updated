@@ -1249,6 +1249,12 @@ jobs:
         run: npx ts-node test/authSessionCoverage.test.ts
       - name: Run session client outcome test (AUTH-SESSION-01-I2)
         run: npx ts-node test/authSessionClient.test.ts
+      # AURA-AUTH-DEV-01 -- the client session modules (apiTransport / sessionClient / sessionBootstrap) have no
+      # runtime import cycle and load under native ES-module semantics in every entry order (the next dev
+      # "Cannot access 'SessionOutcomeUnconfirmedError' before initialization" 500); compatibility exports keep
+      # identity. Root deps only; with a negative control. No database.
+      - name: Run session module import-cycle regression test (AUTH-DEV-01)
+        run: npx ts-node test/authDevImportCycle.test.ts
       # AURA-AUTH-SESSION-01-I2-R1 (39247) F5/F6 -- the Home sign-out fence with
       # overlapping refresh / logout / re-authentication (deferred fetches), and
       # the real /find client after a session-store 503 (never the guest path on

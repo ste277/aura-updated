@@ -29,7 +29,8 @@
  * ends), and effects outside React use `sessionStore.runIfCurrent`.
  */
 import { sessionStore, type SessionStore } from './sessionStore';
-import { fetchSessionBootstrap } from './sessionClient';
+// AURA-AUTH-DEV-01: from the import-free leaf, never from lib/sessionClient.ts (which imports this module).
+import { fetchSessionBootstrap } from './sessionBootstrap';
 
 export type ApiOutcome =
   | { readonly kind: 'not_dispatched'; readonly generation: number; readonly reason: NotDispatchedReason }
@@ -340,7 +341,8 @@ export function configureSharedTransport(hooks: TransportHooks): void {
   sharedHooks.preflight = hooks.preflight;
   sharedHooks.observe = hooks.observe;
 }
-// Ownerless verification goes through the ONE designated session check (lib/sessionClient.ts).
+// Ownerless verification goes through the ONE designated session check (lib/sessionBootstrap.ts,
+// re-exported by lib/sessionClient.ts).
 // 39309: the ownerless check also supplies the verified identity (account + session reference).
 sessionStore.setVerifier(async () => {
   const boot = await fetchSessionBootstrap<{ user?: { id?: unknown }; session?: { ref?: unknown } }>((input, init) => globalThis.fetch(input, init));
