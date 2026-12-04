@@ -198,6 +198,7 @@ export function liveSessionUser(token: string | null): string | null {
 export const SESSION_COOKIE = 'as_sid';
 const expectedAccount = require(webPath('lib', 'expectedAccount'));
 const sessionLib = require(webPath('lib', 'session'));
+const writeOutcome = require(webPath('lib', 'writeOutcomeContract'));
 sessionLib.setSessionPoolForTesting({ query: async () => { throw new Error('the harness has no database'); } });
 const middlewareMod = require(webPath('middleware'));
 const { NextRequest } = require(require.resolve('next/server', { paths: [webPath('app', 'api', 'habit-logs')] }));
@@ -224,11 +225,21 @@ export const planStore = {
     const body = await req.json();
     if (planStore.overlapNext && body.overlapPolicy === 'REJECT_ACTIVE_OVERLAP') {
       planStore.overlapNext = false;
-      return Response.json({ code: 'PLAN_OVERLAP', conflict: null }, { status: 409 });
+      // AURA-PLAN-WRITE-01-I1 -- like the real route, a refusal that wrote nothing is attested not-applied.
+      return writeOutcome.markNotApplied(Response.json({ code: 'PLAN_OVERLAP', conflict: null }, { status: 409 }));
     }
     const row = { id: `plan-${++seq}`, userId: session.userId, title: body.title };
     store.plans.push(row);
-    return Response.json({ ...row, activityType: body.title, plannedStartAt: body.plannedStartAt, plannedEndAt: body.plannedEndAt, status: 'UPCOMING' }, { status: 200 });
+    // AURA-PLAN-WRITE-01-I1 -- a complete PlannedActivity record (the client validates the representation; F5).
+    return Response.json({
+      ...row, activityType: body.title, icon: body.icon ?? null, status: 'UPCOMING', activityId: body.activityId ?? null,
+      plannedStartAt: body.plannedStartAt, plannedEndAt: body.plannedEndAt,
+      // the real route refuses a duration that does not match the times (+/-1 min): a stored row always matches them
+      durationMinutes: Math.round((Date.parse(body.plannedEndAt) - Date.parse(body.plannedStartAt)) / 60_000),
+      windowType: body.windowType, windowLabel: body.windowLabel ?? null, matchLabel: body.matchLabel ?? null, score: body.score ?? null,
+      recommendation: body.recommendation ?? null, calendarUrl: body.calendarUrl ?? null, loggedAt: null, skippedAt: null, movedAt: null,
+      habitLogId: null, rescheduledFromPlanId: null, eventTimezone: null, eventLocationName: null, savedPersonId: null,
+    }, { status: 200 });
   },
 };
 export const plansOf = (userId: string) => store.plans.filter((p) => p.userId === userId);

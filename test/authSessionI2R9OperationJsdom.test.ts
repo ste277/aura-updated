@@ -397,7 +397,10 @@ async function mounted() {
     const { h, root } = await freshPage([missed('s1')]);
     await click(btn(root, '✨Plan')!);
     await settle(40);
-    handlers.set('POST /api/plans/:id/skip', () => (variant === 'unconfirmed' ? Promise.reject(new TypeError('Failed to fetch')) : variant === 'confirmed_failure' ? { status: 500, body: {} } : { status: 200, body: { plan: { ...missed('s1'), status: 'SKIPPED' } } }) as any);
+    handlers.set('POST /api/plans/:id/skip', () => (variant === 'unconfirmed' ? Promise.reject(new TypeError('Failed to fetch')) : variant === 'confirmed_failure' ? new Response(JSON.stringify({ error: 'Plan cannot be skipped.' }), { status: 409, headers: { 'content-type': 'application/json', 'X-Aura-Write-Outcome': 'not-applied' } }) : { status: 200, body: { plan: { ...missed('s1'), status: 'SKIPPED', skippedAt: past(28) } } }) as any);
+    // AURA-PLAN-WRITE-01-I1 (owner-approved F2): a DEFINITE Plan write failure is a route-ATTESTED refusal (the skip
+    // route attests its 409); an unattested 500 is unconfirmed. A confirmed SKIPPED record carries skippedAt, as the
+    // route returns it (lib/planWriteOutcome.ts validates the complete record).
     const skip = [...root.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith('Skip') && !(b.textContent ?? '').includes('all')) as HTMLButtonElement | undefined;
     if (skip) await click(skip);
     await settle(40);
@@ -416,7 +419,7 @@ async function mounted() {
     await click(btn(root, '✨Plan')!);
     await settle(40);
     let n = 0;
-    handlers.set('POST /api/plans/:id/skip', () => (++n === 1 ? Promise.reject(new TypeError('Failed to fetch')) : { status: 200, body: { plan: { ...missed('n2'), status: 'SKIPPED' } } }) as any);
+    handlers.set('POST /api/plans/:id/skip', () => (++n === 1 ? Promise.reject(new TypeError('Failed to fetch')) : { status: 200, body: { plan: { ...missed('n2'), status: 'SKIPPED', skippedAt: past(28) } } }) as any); // AURA-PLAN-WRITE-01-I1: complete record
     await click(btnHas(root, 'Skip all missed')!);
     await settle(60);
     const tally = planNotice(root);

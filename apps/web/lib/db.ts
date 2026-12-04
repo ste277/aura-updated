@@ -1518,6 +1518,11 @@ export async function fillPlanCreationClaim(userId: string, clientRequestId: str
   );
 }
 
+/** AURA-PLAN-WRITE-01 (F3) -- removes a claim made in the SAME transaction that did not produce its own plan. */
+export async function releasePlanCreationClaim(userId: string, clientRequestId: string, executor: QueryExecutor = pool): Promise<void> {
+  await executor.query(`DELETE FROM "PlanCreationIdempotency" WHERE "userId" = $1 AND "clientRequestId" = $2 AND "plannedActivityId" IS NULL`, [userId, clientRequestId]);
+}
+
 // ── Day Builder dismissals ("Not today", migration 0026) ─────────────────
 // See that migration's own doc comment for why personId is a '' sentinel
 // rather than nullable.
@@ -2128,6 +2133,14 @@ export async function createPlannedActivityWithClient(client: PoolClient, input:
   return result.rows[0];
 }
 
+/**
+ * AURA-PLAN-WRITE-01 (F1) -- CANCEL intent: UPCOMING -> CANCELLED, one conditional UPDATE (autocommit).
+ * Idempotent: a plan that is ALREADY CANCELLED is returned unchanged (a repeat, a concurrent second
+ * cancel, or a retry after a lost answer all end in the same CANCELLED row -- never in a delete).
+ * Nothing else is touched: every linked record (goal activity, occurrence, execution, capture,
+ * moment, idempotency claim) keeps its link. NOT_FOUND / INVALID_STATE are PlanNotChangedError
+ * (the UPDATE matched no row; nothing was written).
+ */
 export async function cancelPlannedActivity(userId: string, planId: string): Promise<PlannedActivity> {
   const result = await pool.query(
     `UPDATE "PlannedActivity"
@@ -2137,8 +2150,28 @@ export async function cancelPlannedActivity(userId: string, planId: string): Pro
      RETURNING *`,
     [planId, userId]
   );
-  if (result.rows.length === 0) throw new Error('Plan not found or cannot be cancelled.');
-  return result.rows[0];
+  if (result.rows.length === 1) return result.rows[0];
+  const current = await pool.query(`SELECT * FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2`, [planId, userId]);
+  if (current.rows.length === 0) throw new PlanNotChangedError('Plan not found.', 'NOT_FOUND');
+  if (current.rows[0].status === 'CANCELLED') return current.rows[0];
+  throw new PlanNotChangedError(
+    current.rows[0].status === 'LOGGED' ? 'A completed plan is removed, not cancelled.' : 'Plan cannot be cancelled.',
+    current.rows[0].status === 'LOGGED' ? 'REMOVE_INTENT_REQUIRED' : 'INVALID_STATE'
+  );
+}
+
+/**
+ * AURA-PLAN-WRITE-01 -- a Plan write the database REFUSED without changing anything: a conditional
+ * single-statement write that matched no row, or a refusal thrown inside a transaction that was then
+ * rolled back SUCCESSFULLY (rollbackOrDiscard). Only this class may be answered as an attested
+ * not-applied rejection (lib/writeOutcomeContract.ts); any other error -- a driver, pool or COMMIT
+ * failure -- may follow a committed change and is never attested.
+ */
+export class PlanNotChangedError extends Error {
+  constructor(message: string, readonly code: 'NOT_FOUND' | 'INVALID_STATE' | 'REMOVE_INTENT_REQUIRED' = 'INVALID_STATE') {
+    super(message);
+    this.name = 'PlanNotChangedError';
+  }
 }
 
 export class PlanSkipError extends Error {
@@ -2180,13 +2213,66 @@ export async function skipPlannedActivity(userId: string, planId: string): Promi
 /** Permanently removes a plan from the list -- scoped to LOGGED/CANCELLED
  * only, never UPCOMING (that's what cancelPlannedActivity is for). Lets the
  * user actually clear old completed plans instead of them only ever
- * accumulating in "Recently Completed". */
+ * accumulating in "Recently Completed".
+ * AURA-PLAN-WRITE-01 (F1) -- reached ONLY through an explicit removal intent
+ * (DELETE /api/plans/:id?intent=remove), never as a fallback of a cancel. */
 export async function deletePlannedActivity(userId: string, planId: string): Promise<void> {
-  const result = await pool.query(
-    `DELETE FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2 AND status IN ('LOGGED', 'CANCELLED')`,
+  await inReadCommitted(async (client) => {
+    // AURA-PLAN-WRITE-01 (removal tombstone) -- the SAME per-user lock as the keyed save (/api/plans), so
+    // a replay and a removal are serialised: the replay sees either the linked claim (the plan) or the
+    // unlinked one (removed), never a gap.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`day-constructor-accept:${userId}`]);
+    // Keep this plan's save identities: unlink them BEFORE the delete, so the plannedActivityId FK's
+    // ON DELETE CASCADE (migration 0025) no longer removes them. An unlinked /api/plans claim is the
+    // tombstone of a removed plan: a replay of that identity is refused and never recreates it. Day
+    // Constructor / weekly goal-rhythm acceptance claims (`day-constructor:` keys, set-classified by
+    // dayConstructorAcceptancePersistence) keep their established cascade unchanged.
+    await client.query(
+      `UPDATE "PlanCreationIdempotency" SET "plannedActivityId" = NULL
+        WHERE "userId" = $1 AND "plannedActivityId" = $2 AND left("clientRequestId", length($3)) <> $3`,
+      [userId, planId, DAY_CONSTRUCTOR_CLAIM_PREFIX]
+    );
+    const result = await client.query(
+      `DELETE FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2 AND status IN ('LOGGED', 'CANCELLED')`,
+      [planId, userId]
+    );
+    if (result.rowCount === 1) return;
+    // Refused: thrown inside the transaction, so the unlink is rolled back with it (the claims stay
+    // linked to the plan that still exists). Reaches the caller only after a SUCCESSFUL rollback.
+    const current = await client.query(`SELECT status FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2`, [planId, userId]);
+    if (current.rows.length === 0) throw new PlanNotChangedError('Plan not found.', 'NOT_FOUND');
+    throw new PlanNotChangedError('Only a completed or cancelled plan can be removed.', 'INVALID_STATE');
+  });
+}
+
+/** Key prefix of Day Constructor (and weekly goal-rhythm) acceptance claims: `deriveAcceptancePrefix`
+ * (lib/dayConstructorAcceptancePersistence.ts). Kept literal here: db.ts never imports that module. */
+export const DAY_CONSTRUCTOR_CLAIM_PREFIX = 'day-constructor:';
+
+/**
+ * AURA-PLAN-WRITE-01 (F3) -- the goal activities a plan is linked to (the finite GoalActivity pointer
+ * and/or a Rhythm occurrence). Used to decide whether a save request is a REPLAY of the plan it
+ * produced: the requested goal link must be one of these (or none requested and none linked).
+ */
+export async function linkedGoalActivityIdsForPlan(userId: string, planId: string, executor: QueryExecutor = pool): Promise<Set<string>> {
+  const res = await executor.query(
+    `SELECT id AS "goalActivityId" FROM "GoalActivity" WHERE "plannedActivityId" = $1 AND "userId" = $2
+     UNION
+     SELECT "goalActivityId" FROM "GoalActivityOccurrence" WHERE "plannedActivityId" = $1 AND "userId" = $2`,
     [planId, userId]
   );
-  if (result.rowCount === 0) throw new Error('Plan not found or cannot be removed.');
+  return new Set(res.rows.map((r: { goalActivityId: string }) => r.goalActivityId));
+}
+
+/** AURA-PLAN-WRITE-01 (F3) -- the existing soft-dedup lookup of createPlannedActivity, as a read. */
+export async function findIdenticalUpcomingPlan(userId: string, title: string, plannedStartAt: Date, plannedEndAt: Date, executor: QueryExecutor = pool): Promise<PlannedActivity | null> {
+  const existing = await executor.query(
+    `SELECT * FROM "PlannedActivity"
+     WHERE "userId" = $1 AND status = 'UPCOMING' AND lower(title) = lower($2) AND "plannedStartAt" = $3 AND "plannedEndAt" = $4
+     ORDER BY "createdAt" DESC LIMIT 1`,
+    [userId, title, plannedStartAt, plannedEndAt]
+  );
+  return existing.rows[0] ?? null;
 }
 
 // Goals V2 G2.2.2 -- optional, backward-compatible: every existing caller
@@ -2199,6 +2285,7 @@ export interface LogPlannedActivityOptions {
 
 export async function logPlannedActivity(userId: string, planId: string, options?: LogPlannedActivityOptions): Promise<{ plan: PlannedActivity; habitLog: HabitLogRow }> {
   const client = await pool.connect();
+  let discard: Error | undefined;
   try {
     await client.query('BEGIN');
 
@@ -2206,7 +2293,7 @@ export async function logPlannedActivity(userId: string, planId: string, options
       `SELECT * FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2 FOR UPDATE`,
       [planId, userId]
     );
-    if (planRes.rows.length === 0) throw new Error('Plan not found.');
+    if (planRes.rows.length === 0) throw new PlanNotChangedError('Plan not found.');
     const plan: PlannedActivity = planRes.rows[0];
 
     if (plan.status === 'LOGGED' && plan.habitLogId) {
@@ -2232,7 +2319,7 @@ export async function logPlannedActivity(userId: string, planId: string, options
     }
 
     if (plan.status !== 'UPCOMING') {
-      throw new Error('Plan is not available to log.');
+      throw new PlanNotChangedError('Plan is not available to log.');
     }
 
     // Goals V2 G2.2.2 -- resolve Goal linkage and validate actualValue
@@ -2327,7 +2414,7 @@ export async function logPlannedActivity(userId: string, planId: string, options
           });
 
       const actualValueResult = resolveCompletionActualValue(requirement, options?.actualValue);
-      if (!actualValueResult.ok) throw new Error(actualValueResult.error);
+      if (!actualValueResult.ok) throw new PlanNotChangedError(actualValueResult.error);
 
       executionWrite = { goalActivityId: goalActivity.id, occurrenceId, existingExecutionId: existingExecution ? existingExecution.id : null, requirement, currentValue: actualValueResult.value };
     } else if (options?.actualValue !== undefined && options?.actualValue !== null) {
@@ -2336,7 +2423,7 @@ export async function logPlannedActivity(userId: string, planId: string, options
       // than silently discard it, same "never store meaningless numeric
       // progress" principle resolveCompletionActualValue already applies to
       // a DONE-kind Goal activity.
-      throw new Error('actualValue was supplied, but this plan is not linked to a Goal activity.');
+      throw new PlanNotChangedError('actualValue was supplied, but this plan is not linked to a Goal activity.');
     }
 
     // Insights V1 PR6 -- Durable Completion Attribution. `executionWrite`
@@ -2511,10 +2598,12 @@ export async function logPlannedActivity(userId: string, planId: string, options
     await client.query('COMMIT');
     return { plan: updatedPlanRes.rows[0], habitLog: habitLogRes.rows[0] };
   } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
+    // AURA-PLAN-WRITE-01 -- a PlanNotChangedError reaches the route (and may be attested) only after a
+    // SUCCESSFUL rollback; otherwise TransactionRollbackError replaces it and the connection is discarded.
+    discard = await rollbackOrDiscard(client, err);
+    throw discard ?? err;
   } finally {
-    client.release();
+    client.release(discard);
   }
 }
 
@@ -5368,16 +5457,26 @@ async function inReadCommitted<T>(work: (client: PoolClient) => Promise<T>): Pro
     await client.query('COMMIT');
     return out;
   } catch (err) {
-    try {
-      await client.query('ROLLBACK');
-    } catch (rollbackErr) {
-      discard = new TransactionRollbackError(err, rollbackErr);
-      console.error(`[db] rollback failed (${errorTag(err)}; rollback ${errorTag(rollbackErr)}): connection discarded`);
-      throw discard;
-    }
-    throw err;
+    discard = await rollbackOrDiscard(client, err);
+    throw discard ?? err;
   } finally {
     client.release(discard);
+  }
+}
+
+/**
+ * AURA-PLAN-WRITE-01 -- the rollback step of inReadCommitted, extracted unchanged so other
+ * transactions use the SAME rule (no second mechanism): ROLLBACK after `err`; undefined once it
+ * SUCCEEDED (the caller may then treat a domain error as not applied), otherwise the
+ * TransactionRollbackError the caller must throw instead of `err` and release the connection with.
+ */
+export async function rollbackOrDiscard(client: PoolClient, err: unknown): Promise<TransactionRollbackError | undefined> {
+  try {
+    await client.query('ROLLBACK');
+    return undefined;
+  } catch (rollbackErr) {
+    console.error(`[db] rollback failed (${errorTag(err)}; rollback ${errorTag(rollbackErr)}): connection discarded`);
+    return new TransactionRollbackError(err, rollbackErr);
   }
 }
 

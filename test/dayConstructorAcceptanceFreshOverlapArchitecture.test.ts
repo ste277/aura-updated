@@ -95,7 +95,11 @@ check('NO S2: createPlannedActivity (db.ts) takes no lock', !/pg_advisory/.test(
 // are unchanged, no helper was extracted -- without being broken by an
 // unrelated lock elsewhere in the same directory using the same general-
 // purpose Postgres primitive for a different key/purpose.
-check('the schedule-write lock sites (sharing the "day-constructor-accept:" key) are exactly the three existing ones (acceptance, Move, Recomposition acceptance); no helper was extracted', allLib.filter((x) => /day-constructor-accept:/.test(x.src)).map((x) => x.f).sort().join() === 'dayConstructorAcceptancePersistence.ts,planMove.ts,remainingDayRecompositionAcceptance.ts' && !allLib.some((x) => /withUserScheduleLock|scheduleWriteLock|acquireScheduleLock/.test(x.src)));
+// AURA-PLAN-WRITE-01 (removal tombstone) -- updated deliberately, like schedule-write S2 above: an explicit
+// plan removal (db.ts deletePlannedActivity) unlinks the plan's save identities and deletes it under the SAME
+// per-user schedule-write lock as the keyed save, so a replay and a removal are serialised. That is the ONLY
+// new site: db.ts may carry the key exactly once, inside deletePlannedActivity, and nowhere else.
+check('the schedule-write lock sites (sharing the "day-constructor-accept:" key) are exactly the three existing ones (acceptance, Move, Recomposition acceptance) plus explicit plan removal (db.ts deletePlannedActivity only, once); no helper was extracted', allLib.filter((x) => /day-constructor-accept:/.test(x.src)).map((x) => x.f).sort().join() === 'dayConstructorAcceptancePersistence.ts,db.ts,planMove.ts,remainingDayRecompositionAcceptance.ts' && count(/day-constructor-accept:/g, db) === 1 && count(/day-constructor-accept:/g, functionBody(db, 'deletePlannedActivity')) === 1 && !allLib.some((x) => /withUserScheduleLock|scheduleWriteLock|acquireScheduleLock/.test(x.src)));
 // AURA-AUTH-SESSION-01-I1: the dormant session-store module lib/authSessionDb.ts
 // bounds ITS OWN session queries with SET LOCAL lock_timeout (fail closed). It
 // never touches the schedule-write lock, which is asserted here too, so this

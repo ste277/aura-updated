@@ -1,0 +1,4 @@
+JSON 502 gateway: classifyFetchWrite=confirmed_failure homeExecutor.complete=FAILED
+JSON 504 gateway: classifyFetchWrite=confirmed_failure homeExecutor.complete=FAILED
+JSON 500 route failure: classifyFetchWrite=confirmed_failure homeExecutor.complete=FAILED
+2xx malformed plan row: classifyFetchWrite=confirmed_success homeExecutor.complete=FAILED

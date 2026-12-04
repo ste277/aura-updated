@@ -2,11 +2,12 @@
 import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { PageHeader, SectionHeader, SurfaceCard, ActivityChip, DurationChip, PrimaryButton, SecondaryButton, TextButton, EmptyState, StatusBadge } from './ui';
 import { spacing, typography, colors, backButtonStyle } from './theme';
 import { formatPlanTimeRange, RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
+import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import type { ForwardPlannerHorizon } from '../lib/forwardPlanner';
 import type { ForwardPlannerResult, ForwardPlannerOption } from '../lib/forwardPlannerOrchestrator';
@@ -88,6 +89,7 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
   const matchingActivities = activityQuery.trim().length > 0 ? FULL_ACTIVITY_CATALOG.filter((activity) => activity.title.toLowerCase().includes(activityQuery.trim().toLowerCase())).slice(0, 8) : [];
 
   const effectiveDurationMinutes = durationMinutes ?? selectedActivity?.defaultDurationMinutes ?? 30;
+  const saveIdentities = useRef(new PlanSaveIdentities('forward-planner'));
   const canSearch = Boolean(activityId) && (horizon !== 'CUSTOM' || Boolean(customDate)) && !isSearching;
 
   async function handleSearch() {
@@ -123,6 +125,7 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
 
   async function handleSchedule(option: ForwardPlannerOption) {
     if (!activityId || !selectedActivity) return;
+    const actionKey = `${activityId}|${option.start}|${effectiveDurationMinutes}`;
     setSavingRank(option.rank);
     setScheduleError('');
     try {
@@ -135,10 +138,15 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
       const checkBody: TimingSearchResponse = await checkRes.json();
       const candidate = checkBody.requestedCandidate;
       if (!candidate) throw new Error('no-candidate');
-      await saveUpcomingPlanFromCandidate(candidate, effectiveDurationMinutes, { activityId, fetchImpl: apiFetch });
+      // AURA-PLAN-WRITE-01 (F3) -- this option's save identity, kept across its retries until confirmed.
+      await saveUpcomingPlanFromCandidate(candidate, effectiveDurationMinutes, { activityId, fetchImpl: apiFetch, clientRequestId: saveIdentities.current.keyFor(actionKey) });
+      saveIdentities.current.settle(actionKey, 'success');
       setScheduledRanks((current) => new Set(current).add(option.rank));
-    } catch {
-      setScheduleError('Unable to schedule this time. Please try again.');
+    } catch (err) {
+      saveIdentities.current.settleFromError(actionKey, err);
+      // AURA-PLAN-WRITE-01: an unconfirmed save is never "unable to" (it may have been saved); stale shows nothing.
+      const message = planSaveErrorMessage(err, 'Unable to schedule this time. Please try again.');
+      if (message) setScheduleError(message);
     } finally {
       setSavingRank(null);
     }

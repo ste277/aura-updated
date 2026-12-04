@@ -59,7 +59,7 @@ async function main() {
       const res = await handler(fakeReq('cookie' in opts ? opts.cookie : tok, body), { params: { planId: decodeURIComponent(m[1]) } });
       const text = await res.text();
       if (opts.dropResponseOnce && !dropped) { dropped = true; throw new TypeError('Failed to fetch'); }
-      return new Response(text, { status: res.status });
+      return new Response(text, { status: res.status, headers: res.headers }); // AURA-PLAN-WRITE-01: keep the route's write-outcome attestation
     }) as unknown as typeof fetch;
   };
   const mk = async (title: string, startMs: number, durMin = 60) => createPlannedActivity({ userId: U.id, title: `${title} ${Date.now()}-${n++}`, plannedStartAt: new Date(startMs), plannedEndAt: new Date(startMs + durMin * MIN), durationMinutes: durMin, windowType: 'NEUTRAL' });
@@ -142,7 +142,7 @@ async function main() {
     const lossy = createPlanExecutor(homeFetch({ dropResponseOnce: true, cookie: tok }));
     const first = await lossy.move(lost.id, dLost.toISOString());
     const committed = await row(lost.id);
-    check('server COMMITTED the Move but the client never saw it: FAILED locally (nothing confirmed, A still looks actionable)', first.status === 'FAILED' && committed.status === 'MOVED');
+    check('server COMMITTED the Move but the client never saw it: UNCONFIRMED locally (never FAILED; nothing confirmed, A still looks actionable)', first.status === 'UNCONFIRMED' && committed.status === 'MOVED');
     const retry = await lossy.move(lost.id, dLost.toISOString());
     const succ = await sql(`SELECT id FROM "PlannedActivity" WHERE "rescheduledFromPlanId" = $1`, [lost.id]);
     check('the retry of the same request returns the SAME successor (idempotent), one successor exists, and Home can now confirm it', retry.status === 'MOVED' && succ.length === 1 && succ[0].id === (retry as any).successor.id);

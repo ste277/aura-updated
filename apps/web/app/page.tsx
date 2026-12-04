@@ -36,6 +36,8 @@ import { UPGRADE_MESSAGE } from '../lib/activitySync';
 import { submitActivityLog, checkActivityOperation, operationStatusOf, OFFLINE_MESSAGE, type HabitLogPayload } from '../lib/activitySync';
 import { UNVERIFIED_ACTIVITY_MESSAGE, ActivityRecoveryRequiredError, findRecoverableOperation, unresolvedOperations, type ActivityLogResult, type ActivityOperationRequest, type ActivityOperations, type ActivityOperationView, type OperationStatus } from '../lib/pendingReplayReconciliation';
 import { refreshAfterHomeCompletion } from '../lib/homeRefresh';
+import { isPlanList } from '../lib/planWriteOutcome';
+import { createPlanWriteRefreshRule, type PlanWriteRefreshRule } from '../lib/planWriteRefresh';
 import { selectTodaysPendingActivities } from '../lib/myDayPendingOverlay';
 import type { GuidanceUiState } from '../lib/bestForYouViewModel';
 import { buildHomeGoalRhythmSuggestions, type GoalRhythmHomeResponse, type HomeGoalRhythmSuggestion, type HomePausedGoalRhythm } from '../lib/homeGoalRhythmSuggestions';
@@ -158,6 +160,10 @@ const CONFIRMED_LOG_SESSION_ENDED_MESSAGE = 'Logged. You were signed out before 
  * on it is Android's account-epoch remount: no account-scoped state, ref or
  * in-component cache survives an account change.
  */
+/** AURA-PLAN-WRITE-01 (F6) -- the views that show what a Plan write changes: Home (today's agenda, guidance, rhythm)
+ * and every view rendering the activity logs a completion adds (timeline, insights, activity calendar, chart, people). */
+const PLAN_WRITE_DESTINATION_TABS: ReadonlySet<string> = new Set(['home', 'timeline', 'insights', 'activity', 'chart', 'people']);
+
 export default function DashboardPage() {
   const generation = useSyncExternalStore(sessionStore.subscribe, () => sessionStore.generation, () => 0);
   // I2-R9 (39280): ONE session operation per generation; everything in the tree is bound to it.
@@ -679,7 +685,8 @@ function HomeApp() {
       if (plansRes.ok) {
         const plans = await plansRes.json();
         if (!current()) return;
-        setPlannedActivities(plans);
+        // AURA-PLAN-WRITE-01 (F5) -- only a complete, valid list replaces the last valid one.
+        if (isPlanList(plans)) setPlannedActivities(plans as any);
       }
     } catch {
       // AURA-AUTH-SESSION-01-I2 (N7): a failed refresh after the session check
@@ -1990,11 +1997,34 @@ function HomeApp() {
   // are independent GETs, run concurrently, and -- like every other
   // loadMyDay() call site in this file -- only ever invoked after a real
   // server confirmation, never from a catch/failure path.
-  const handlePlanLogged = useCallback(async () => {
+  const refreshAfterPlanWrite = useCallback(async () => {
     // New Aura Home V1 -- loadGuidance() added alongside the existing two
     // refreshes; a logged Plan can change today's eligible-intent set.
     await Promise.all([loadUserDataAndLogs(), loadMyDay(), loadGuidance(), refreshGoalRhythmSuggestions()]);
   }, [loadUserDataAndLogs, loadMyDay, loadGuidance, refreshGoalRhythmSuggestions]);
+  // AURA-PLAN-WRITE-01 (F6) -- the AUTH 40717 refresh rule for a CONFIRMED Plan write (Plan tab, Ask Aura,
+  // Muhurtham), which may complete late (after the user moved on). The data it changes is shown by the
+  // Home-data destinations: refreshed NOW only while one of them is the active view; otherwise marked stale
+  // and loaded fresh ONCE when one becomes active. Bound to the originating session: this tree is keyed by
+  // the session generation, and a late call from an ended session does nothing. Never navigates.
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const refreshAfterPlanWriteRef = useRef(refreshAfterPlanWrite);
+  refreshAfterPlanWriteRef.current = refreshAfterPlanWrite;
+  const planWriteRefresh = useRef<PlanWriteRefreshRule | null>(null);
+  if (planWriteRefresh.current === null) {
+    planWriteRefresh.current = createPlanWriteRefreshRule({
+      isCurrent: () => sessionOp.isCurrent(),
+      isDestinationActive: () => PLAN_WRITE_DESTINATION_TABS.has(activeTabRef.current),
+      refresh: () => refreshAfterPlanWriteRef.current(),
+    });
+  }
+  const handlePlanLogged = useCallback(async () => {
+    await planWriteRefresh.current!.confirmedWrite();
+  }, []);
+  useEffect(() => {
+    void planWriteRefresh.current!.destinationActivated();
+  }, [activeTab]);
 
   // New Aura Home V1 -- passed to HomeDashboard as onMyDayChanged in
   // place of the bare loadMyDay reference, so both of its own existing
@@ -2014,7 +2044,7 @@ function HomeApp() {
         fetchImpl: authFetch,
         applyLogs: (json) => applyConfirmedLogs(json as any[]),
         applyHabits: (json) => setHabits(json as any),
-        applyPlans: (json) => setPlannedActivities(json as any),
+        applyPlans: (json) => { if (isPlanList(json)) setPlannedActivities(json as any); }, // AURA-PLAN-WRITE-01 (F5)
         refreshMyDay: loadMyDay,
         refreshGuidance: loadGuidance,
         refreshAuraUpdates: loadAuraUpdates,

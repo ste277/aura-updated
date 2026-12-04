@@ -130,9 +130,24 @@ export function summarizeSkipAllOutcome(outcomes: readonly string[]): { succeede
     if (outcome === 'SKIPPED') succeeded += 1;
     else if (outcome === 'UNCONFIRMED') unconfirmed += 1;
     else if (outcome === 'NOT_SENT') notSent += 1;
+    else if (outcome === 'STALE') continue; // AURA-PLAN-WRITE-01-I1: the originating session ended -- nothing to report
     else failed += 1;
   }
   return { succeeded, failed, ...(unconfirmed ? { unconfirmed } : {}), ...(notSent ? { notSent } : {}) };
+}
+
+/**
+ * I2-R9 (39280): the bulk-skip notice when some items are UNCONFIRMED (sent, no definitive answer) or
+ * NOT SENT -- never reported as failed. Null when every outcome is definitive (the existing texts apply).
+ * AURA-PLAN-WRITE-01-I1: shared by the Plan tab and Home (moved unchanged from PlanWithAuraView.tsx).
+ */
+export function skipAllUnresolvedText(n: { succeeded: number; failed: number; unconfirmed?: number; notSent?: number }): string | null {
+  if (!n.unconfirmed && !n.notSent) return null;
+  const parts = [`Skipped ${n.succeeded}.`];
+  if (n.unconfirmed) parts.push(`Couldn't confirm ${n.unconfirmed}; check before trying again.`);
+  if (n.notSent) parts.push(`${n.notSent} not sent.`);
+  if (n.failed) parts.push(`${n.failed} failed.`);
+  return parts.join(' ');
 }
 
 /**

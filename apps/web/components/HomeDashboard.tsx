@@ -41,10 +41,11 @@ import type { HomeTimelineContextWindow, HomeTimelineItem } from '../lib/homeTim
 import { buildWhyAuraExplanation } from '../lib/whyAuraViewModel';
 import type { GuidanceUiState } from '../lib/bestForYouViewModel';
 import { HomeQuickCapture } from './HomeQuickCapture';
+import { planSaveErrorMessage, planWriteMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId, overlayExecutionFacts, agendaWithoutResolvedNext, visibleCompletionError, type CompletionError, type ExecutionOutcome } from '../lib/homeCompletion';
 import { selectVisibleStartingSoonReminder } from '../lib/reminderConsistency';
 import { createSuccessorFocusController, successorOnAgendaDay, type SuccessorFocusController } from '../lib/homeSuccessorFocus';
-import { missedRecoveryPlanId, overlayElapsedMissed, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes } from '../lib/homeMissedRecovery';
+import { missedRecoveryPlanId, overlayElapsedMissed, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes, skipAllUnresolvedText } from '../lib/homeMissedRecovery';
 import { applyConfirmedSuccessors, hideMovedTimelineItems, defaultMoveSelection, resolveMoveDestination, moveDestinationMessage, moveFailureMessage, formatMoveTime, type MoveSelection } from '../lib/homeMove';
 import type { PlannedActivity } from '../lib/db';
 import { RecompositionCard } from './RecompositionCard';
@@ -723,6 +724,7 @@ export function HomeDashboard({
   const [executionFacts, setExecutionFacts] = useSessionState<ReadonlyMap<string, ExecutionOutcome>>(new Map());
   // One shared execution guard per plan: Done and Skip can never race each other from this client.
   const planExecutor = useRef(createPlanExecutor(apiFetch));
+  const opportunityIdentities = useRef(new PlanSaveIdentities('home-opportunity'));
   // Per-plan in-flight ids and a plan-owned error: A's saving state / error never leak onto B.
   const [completingPlanIds, setCompletingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
   const [skippingPlanIds, setSkippingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
@@ -734,7 +736,7 @@ export function HomeDashboard({
   // not catch; the paired state value only drives the button's own label.
   const skipAllMissedRunningRef = useRef(false);
   const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
-  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number } | null>(null);
+  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
   // same execution-fact map (so Right Now, the reminder filter and the next-item filter
   // treat A as resolved) PLUS the confirmed successor B, so the day is right even if
@@ -967,6 +969,15 @@ export function HomeDashboard({
 
   // `origin` only chooses where focus lands afterwards (Right Now region vs the resolved Timeline row); the lifecycle path is identical.
   const focusTimelineRow = (planId: string) => setTimeout(() => (document.querySelector<HTMLElement>(`[data-timeline-item-id="plan:${planId}"]`) ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus(), 0);
+  // AURA-PLAN-WRITE-01 -- after an UNCONFIRMED Plan write: the existing read-only Home refresh (GET only,
+  // last-known-good on failure, lib/homeRefresh.ts) shows what the server actually holds. Never a write.
+  const reconcileAfterUnconfirmed = async () => {
+    try {
+      await onPlanCompleted?.();
+    } catch {
+      // last valid Home stays
+    }
+  };
   const handleCompleteRightNow = async (planId: string, origin: 'RIGHT_NOW' | 'TIMELINE' = 'RIGHT_NOW') => {
     // planId is captured at click time; every state change below is keyed by it,
     // never by whichever plan Right Now shows when the response arrives. The
@@ -983,9 +994,16 @@ export function HomeDashboard({
       next.delete(planId);
       return next;
     });
+    if (result === 'STALE') return; // the originating session ended: nothing is delivered
     if (result === 'FAILED') {
-      // Pre-commit failure: the completion did not happen; the plan stays actionable.
+      // AURA-PLAN-WRITE-01: an attested rejection -- the completion did not happen; the plan stays actionable.
       setCompleteError({ planId, message: "Couldn't mark that done. Try again." });
+      return;
+    }
+    if (result === 'UNCONFIRMED' || result === 'NOT_SENT') {
+      // Never reported as failed, never retried: the server may have logged it. A read-only refresh reconciles.
+      setCompleteError({ planId, message: planWriteMessage(result === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'marked done', '')! });
+      if (result === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
       return;
     }
     // The server CONFIRMED LOGGED for this plan id: remember it and clear its error.
@@ -1017,9 +1035,15 @@ export function HomeDashboard({
       next.delete(planId);
       return next;
     });
+    if (result === 'STALE') return;
     if (result === 'FAILED') {
-      // Pre-confirmation failure: nothing is recorded; the plan stays actionable.
+      // AURA-PLAN-WRITE-01: an attested rejection -- nothing is recorded; the plan stays actionable.
       setSkipError({ planId, message: "Couldn't skip that. Try again." });
+      return;
+    }
+    if (result === 'UNCONFIRMED' || result === 'NOT_SENT') {
+      setSkipError({ planId, message: planWriteMessage(result === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'skipped', '')! });
+      if (result === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
       return;
     }
     setExecutionFacts((current) => new Map(current).set(planId, 'SKIPPED'));
@@ -1100,8 +1124,15 @@ export function HomeDashboard({
       next.delete(planId);
       return next;
     });
+    if (result.status === 'STALE') return;
+    if (result.status === 'UNCONFIRMED' || result.status === 'NOT_SENT') {
+      // AURA-PLAN-WRITE-01: the picker keeps the chosen time; never retried; a read-only refresh reconciles.
+      setMoveError({ planId, message: planWriteMessage(result.status === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'moved', '')! });
+      if (result.status === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
+      return;
+    }
     if (result.status !== 'MOVED') {
-      // Nothing is confirmed: A stays actionable, the picker stays open with the chosen time.
+      // An attested rejection: nothing changed. A stays actionable, the picker stays open with the chosen time.
       setMoveError({ planId, message: moveFailureMessage(result.status) });
       if (result.status === 'INVALID_STATE' || result.status === 'ALREADY_MOVED') {
         try {
@@ -1284,9 +1315,13 @@ export function HomeDashboard({
       skipAllMissedRunningRef.current = false;
       setSkipAllMissedBusy(false);
     }
-    const { succeeded, failed } = summarizeSkipAllOutcome(outcomes);
-    setSkipAllMissedNotice({ succeeded, failed });
-    if (succeeded > 0) {
+    // AURA-PLAN-WRITE-01-I1 -- the full tally: an unconfirmed or never-sent skip is never reported as failed
+    // (shared copy with the Plan tab), and an unconfirmed one is reconciled by the read-only refresh below.
+    const summary = summarizeSkipAllOutcome(outcomes);
+    const { succeeded } = summary;
+    if (outcomes.length > 0 && outcomes.every((o) => o === 'STALE')) return; // the originating session ended: nothing
+    setSkipAllMissedNotice(summary);
+    if (succeeded > 0 || summary.unconfirmed) {
       recompositionStore.invalidate();
       try {
         await onPlanCompleted?.();
@@ -1454,7 +1489,9 @@ export function HomeDashboard({
       // AURA-ANDROID-REL-04 IR-01 (R2) -- the binding captured at the tap
       // (above) travels in `options`, so the explicit overlap override re-sends
       // for the SAME account.
-      const options = { activityId: item.metadata.activityId, clientRequestId: `home-opportunity:${item.id}`, binding };
+      // AURA-PLAN-WRITE-01 (F3/F4) -- the identity of THIS planning action for this opportunity: kept across
+      // its retries and "Save anyway", ended by a confirmed save, so a later re-plan is a new identity.
+      const options = { activityId: item.metadata.activityId, clientRequestId: opportunityIdentities.current.keyFor(item.id), binding };
       try {
         // AURA-HPG5-V2-I3 (I3-B) -- a Home opportunity is a recommended time
         // computed earlier: opt in to REJECT_ACTIVE_OVERLAP so a slot that
@@ -1468,11 +1505,15 @@ export function HomeDashboard({
         }
         throw saveErr;
       }
+      opportunityIdentities.current.settle(item.id, 'success');
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
-      setOpportunityError('Could not plan this. Try again.');
+      opportunityIdentities.current.settleFromError(item.id, err);
+      // AURA-PLAN-WRITE-01: an unconfirmed save is never "could not" (it may have been saved); stale: nothing.
+      const message = planSaveErrorMessage(err, 'Could not plan this. Try again.');
+      if (message) setOpportunityError(message);
     } finally {
       planningOpportunityRef.current = false;
       setPlanningOpportunityId(null);
@@ -1496,11 +1537,15 @@ export function HomeDashboard({
     try {
       await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
+      opportunityIdentities.current.settle(pending.itemId, 'success');
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
-      setOpportunityError('Could not plan this. Try again.');
+      opportunityIdentities.current.settleFromError(pending.itemId, err);
+      // AURA-PLAN-WRITE-01: an unconfirmed save is never "could not" (it may have been saved); stale: nothing.
+      const message = planSaveErrorMessage(err, 'Could not plan this. Try again.');
+      if (message) setOpportunityError(message);
     } finally {
       planningOpportunityRef.current = false;
       setPlanningOpportunityId(null);
@@ -2040,12 +2085,12 @@ export function HomeDashboard({
             // outcome (zero successes, matching DayPlanPreview.tsx's own
             // alert-vs-status convention); success and partial-success
             // stay role="status", unchanged.
-            <span role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: colors.textMuted }}>
-              {skipAllMissedNotice.failed === 0
+            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: colors.textMuted }}>
+              {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
                 ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
                 : skipAllMissedNotice.succeeded === 0
                   ? "Couldn't skip those. Try again."
-                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`}
+                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
             </span>
           )}
         </div>

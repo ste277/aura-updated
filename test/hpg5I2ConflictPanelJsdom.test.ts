@@ -9,6 +9,8 @@
  * returns REAL runTimingSearch candidates. Server-side behaviour (409,
  * rollback, lock) is covered by hpg5I2MyDaySaveDb.test.ts and the I1 DB suite.
  */
+import { getActivityDefinition } from '../packages/recommendation/src/activityDefinitions';
+import { attested } from './planRecordFixtures';
 import { React, mount, click, flush, act } from './jsdomReactHarness';
 import { runTimingSearch, type TimingSearchRequest } from '../packages/recommendation/src/timingSearch';
 import { resolveTzOffsetMinutes, localDateTimeToUTC, getDatePartsInTimezone, addDaysToDateStr } from '../apps/web/lib/timezone';
@@ -64,7 +66,7 @@ const json = (status: number, body: unknown) => ({ ok: status >= 200 && status <
 };
 (global as any).requestAnimationFrame = (cb: () => void) => setTimeout(cb, 0);
 
-const savedRow = (body: any, n: number) => ({ id: `plan-${n}`, userId: 'u', title: body.title, activityType: body.activityType, icon: null, plannedStartAt: body.plannedStartAt, plannedEndAt: body.plannedEndAt, durationMinutes: body.durationMinutes, windowType: body.windowType, windowLabel: body.windowLabel ?? null, matchLabel: body.matchLabel ?? null, score: body.score ?? null, recommendation: body.recommendation ?? null, calendarUrl: null, status: 'UPCOMING', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), activityId: null });
+const savedRow = (body: any, n: number) => ({ id: `plan-${n}`, userId: 'u', title: body.title, activityType: body.activityType, icon: null, plannedStartAt: body.plannedStartAt, plannedEndAt: body.plannedEndAt, durationMinutes: body.durationMinutes, windowType: body.windowType, windowLabel: body.windowLabel ?? null, matchLabel: body.matchLabel ?? null, score: body.score == null ? null : Math.round(body.score) /* POST /api/plans parseScore: an Int */, recommendation: body.recommendation ?? null, calendarUrl: null, status: 'UPCOMING', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), activityId: null });
 const conflictAt = (date: string, s: string, e: string, title = 'Team call') => ({ error: 'That time overlaps another plan.', code: 'PLAN_OVERLAP', conflict: { title, plannedStartAt: localDateTimeToUTC(date, s, TZ).toISOString(), plannedEndAt: localDateTimeToUTC(date, e, TZ).toISOString() } });
 const withoutPolicy = (b: any) => { const { overlapPolicy: _p, ...rest } = b; return rest; };
 
@@ -111,7 +113,7 @@ async function planTab() {
   const saveAnyway = () => panel()?.querySelector('button[aria-label^="Save anyway"]') as HTMLButtonElement | null;
 
   // ---- refuse the SECOND card (an "Other option"), not the Best Match ----
-  postQueue.push(() => json(409, conflictAt(D1, '19:30', '20:00')));
+  postQueue.push(() => attested(409, conflictAt(D1, '19:30', '20:00')));
   await click(useButtons()[1]);
   await settle();
   const refused = posts[0];
@@ -160,7 +162,7 @@ async function planTab() {
   // (the success above consumed the link, so this refusal carries none)
   await click(byTextIncludes(root, 'button', 'Find My Best Time')[0]);
   await settle();
-  postQueue.push(() => json(409, conflictAt(D1, '19:30', '20:00')));
+  postQueue.push(() => attested(409, conflictAt(D1, '19:30', '20:00')));
   await click(useButtons()[0]);
   await settle();
   check('R1-04 stale setup: unlinked refusal visible', !!panel() && posts[posts.length - 1].goalActivityId === null);
@@ -171,7 +173,7 @@ async function planTab() {
   // ---- stale invalidation: a new search clears it (even if the slot recurs) ----
   await click(byTextIncludes(root, 'button', 'Find My Best Time')[0]);
   await settle();
-  postQueue.push(() => json(409, conflictAt(D1, '19:30', '20:00')));
+  postQueue.push(() => attested(409, conflictAt(D1, '19:30', '20:00')));
   await click(useButtons()[0]);
   await settle();
   check('R1-04 conflict visible for the new link', !!panel() && posts[posts.length - 1].goalActivityId === 'ga-read');
@@ -181,7 +183,7 @@ async function planTab() {
 
   // ---- same-tick double submit: "Use this time" and "Save anyway" ----
   const beforeTick = posts.length;
-  postQueue.push(() => json(409, conflictAt(D1, '19:30', '20:00')));
+  postQueue.push(() => attested(409, conflictAt(D1, '19:30', '20:00')));
   holdNextPost = true;
   await clickTwiceSameTick(useButtons()[0]);
   await settle();
@@ -189,7 +191,7 @@ async function planTab() {
   await act(async () => { held.shift()!.resolve(); });
   await settle();
   check('R1-04 same-tick setup: conflict visible', !!panel());
-  postQueue.push(() => json(409, conflictAt(D1, '19:30', '20:00')));
+  postQueue.push(() => attested(409, conflictAt(D1, '19:30', '20:00')));
   holdNextPost = true;
   await clickTwiceSameTick(saveAnyway()!);
   await settle();
@@ -200,7 +202,7 @@ async function planTab() {
   // ---- Choose another time ----
   await click(byTextIncludes(root, 'button', 'Find My Best Time')[0]);
   await settle();
-  postQueue.push(() => json(409, conflictAt(D1, '19:30', '20:00')));
+  postQueue.push(() => attested(409, conflictAt(D1, '19:30', '20:00')));
   await click(useButtons()[0]);
   await settle();
   const before = posts.length;
@@ -214,7 +216,10 @@ async function planTab() {
 async function myDay() {
   const story = { phase: 'MORNING', headline: 'Good morning', narrative: 'A calm day.', suggestedIntentions: [{ groupId: 'SELF', label: 'Me time', icon: '🌿' }] };
   const start = localDateTimeToUTC(D1, '18:00', TZ).toISOString();
-  const end = localDateTimeToUTC(D1, '18:45', TZ).toISOString();
+  // AURA-PLAN-WRITE-01: the candidate lasts the duration My Day searches and saves with (the activity's default),
+  // as the real engine's would -- a saved record's durationMinutes must match its times.
+  const myDayMinutes = getActivityDefinition('workout')?.experience.defaultDurationMinutes ?? getActivityDefinition('workout')?.experience.suggestedDurations?.[0] ?? 45;
+  const end = new Date(Date.parse(start) + myDayMinutes * 60_000).toISOString();
   const base = runTimingSearch({ mode: 'FIND', activityId: 'workout', durationMinutes: 45, horizon: 'TOMORROW', limit: 1, timePreference: 'ANY', context: { now, latitude: 13.0827, longitude: 80.2707, timezone: TZ, tzOffsetMinutes: resolveTzOffsetMinutes(TZ, now) } } as TimingSearchRequest).candidates[0];
   myDayCandidate = { ...base, start, end };
   let created = 0;
@@ -228,7 +233,7 @@ async function myDay() {
   check('MD setup: My Day FIND ran and shows Add to my day', findBodies.length === 1 && findBodies[0].mode === 'FIND' && byText(root, 'button', 'Add to my day').length === 1);
 
   const postsStart = posts.length;
-  postQueue.push(() => json(409, conflictAt(D1, '18:15', '19:00', 'Dentist')));
+  postQueue.push(() => attested(409, conflictAt(D1, '18:15', '19:00', 'Dentist')));
   await click(byText(root, 'button', 'Add to my day')[0]);
   await settle();
   const refused = posts[postsStart];
@@ -246,7 +251,7 @@ async function myDay() {
   check('R1-05 Choose another time runs a fresh FIND for the same activity and writes nothing', findBodies.length === 2 && findBodies[1].activityId === 'workout' && posts.length === postsStart + 1 && !panel());
 
   // refuse again, then Save anyway with a rapid triple-click
-  postQueue.push(() => json(409, conflictAt(D1, '18:15', '19:00', 'Dentist')));
+  postQueue.push(() => attested(409, conflictAt(D1, '18:15', '19:00', 'Dentist')));
   await click(byText(root, 'button', 'Add to my day')[0]);
   await settle();
   const refused2 = posts[posts.length - 1];
@@ -273,7 +278,7 @@ async function myDay() {
   await click(byTextIncludes(root, 'button', 'Workout')[0]);
   await settle();
   const beforeMdTick = posts.length;
-  postQueue.push(() => json(409, conflictAt(D1, '18:15', '19:00', 'Dentist')));
+  postQueue.push(() => attested(409, conflictAt(D1, '18:15', '19:00', 'Dentist')));
   holdNextPost = true;
   await clickTwiceSameTick(byText(root, 'button', 'Add to my day')[0]);
   await settle();
@@ -296,7 +301,7 @@ async function myDay() {
   await settle();
   await click(byTextIncludes(root, 'button', 'Workout')[0]);
   await settle();
-  postQueue.push(() => json(500, { error: 'boom' }));
+  postQueue.push(() => attested(400, { error: 'boom' })); // AURA-PLAN-WRITE-01: a definite failure is attested
   await click(byText(root, 'button', 'Add to my day')[0]);
   await settle();
   check('R1-05 a non-overlap failure shows the existing generic error and no conflict panel', !panel() && byTextIncludes(root, 'div', 'Could not add this to your day').length >= 1);
