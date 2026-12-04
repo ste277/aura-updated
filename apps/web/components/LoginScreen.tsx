@@ -113,7 +113,7 @@ export function LoginScreen({ onLoggedInCheck }: { onLoggedInCheck: () => void }
         padding: 20,
       }}
     >
-      <h1 style={{ fontFamily: 'var(--as-font-display)', fontSize: 24, marginBottom: 4 }}>AuraSchedule</h1>
+      <h1 style={{ fontFamily: 'var(--as-font-display)', fontSize: 24, marginBottom: 4 }}>Aura</h1>
 
       {onEmailStep && (
         // AURA-READY-02-F3 -- say what Aura is before asking for an email.

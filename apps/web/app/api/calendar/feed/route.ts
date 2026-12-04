@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
     'PRODID:-//AuraSchedule//Panchang Windows//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
-    `X-WR-CALNAME:AuraSchedule (${user.cityName ?? 'Local'})`,
+    `X-WR-CALNAME:Aura (${user.cityName ?? 'Local'})`,
     `X-WR-TIMEZONE:${timezone}`,
   ];
 
@@ -117,7 +117,7 @@ export async function GET(req: NextRequest) {
       `DTEND:${endStr}`,
       `SUMMARY:${escapeICSText(`✨ ${plan.title}`)}`,
       `DESCRIPTION:${escapeICSText(description)}`,
-      'CATEGORIES:AuraSchedule,Planned Activity',
+      'CATEGORIES:Aura,Planned Activity',
       'END:VEVENT'
     );
   }

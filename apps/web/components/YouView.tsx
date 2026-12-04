@@ -330,7 +330,7 @@ export function YouView({
           {downloadNotice && (
             <div role="status" style={{ padding: '8px 14px', color: '#fbbf24', fontSize: 12 }}>{downloadNotice}</div>
           )}
-          <SettingsRow icon="❔" title="Help & FAQ" detail="Learn more about myAuraMoment" expanded={openSettingsPanel === 'help'} onClick={() => toggleSettingsPanel('help')} />
+          <SettingsRow icon="❔" title="Help & FAQ" detail="Learn more about Aura" expanded={openSettingsPanel === 'help'} onClick={() => toggleSettingsPanel('help')} />
           {openSettingsPanel === 'help' && (
             <div style={settingsPanelStyle}>
               <HelpItem
@@ -354,7 +354,7 @@ export function YouView({
           <SettingsRow icon="ℹ️" title="About Aura" detail="Version 1.0.0" expanded={openSettingsPanel === 'about'} onClick={() => toggleSettingsPanel('about')} />
           {openSettingsPanel === 'about' && (
             <div style={settingsPanelStyle}>
-              <div style={{ color: colors.textPrimary, fontSize: 13, fontWeight: 850 }}>myAuraMoment</div>
+              <div style={{ color: colors.textPrimary, fontSize: 13, fontWeight: 850 }}>Aura</div>
               <div style={{ color: colors.textMuted, fontSize: 12, lineHeight: 1.45, marginTop: 6 }}>
                 A personal timing assistant that turns Panchang and Muhurtham calculations into simple decisions: what to do now, when to plan something, and what your patterns are teaching you.
               </div>

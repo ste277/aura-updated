@@ -23,8 +23,9 @@ import { formatMuhurtaReason } from '../../../packages/muhurta/src/muhurtaReason
 import { localDateTimeToUTC, getDatePartsInTimezone, getMinuteOfDayInTimezone } from '../lib/timezone';
 import { useCurrentMinuteOfDay } from '../lib/useCurrentMinuteOfDay';
 import { triggerHaptic } from '../lib/haptics';
+import { DEFAULT_FIND_TIME_PREFERENCE, activityDefaultTimePreference, describeTodayOnlySearch, findATimeClock, resolveAutomaticTimePreference, searchIsTodayOnly, type TodayOnlySearchDescription } from '../lib/findATimeDefaults';
 import { trackEvent } from '../lib/trackEvent';
-import { isKnownSchedulingEligibilityCode, presentSchedulingEligibilityError, type SchedulingEligibilityPresentation, isPlanOverlapResponse, parsePlanOverlapConflict, presentProposedPlanOverlap, presentFindATimeEmptyReason, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
+import { isKnownSchedulingEligibilityCode, presentSchedulingEligibilityError, type SchedulingEligibilityPresentation, isPlanOverlapResponse, parsePlanOverlapConflict, presentProposedPlanOverlap, presentFindATimeEmptyReason, type FindATimeEmptyContext, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { FindTimeError, FIND_TIME_ERROR_COPY, assertFindTimeCandidates, classifyFindTimeError, withFindTimeTimeout, type FindTimeErrorKind } from '../lib/findTimeErrors';
 // Event Location Plan Persistence V1 closeout: pure plan display/formatting
@@ -521,7 +522,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   const [selectedGoalActivityTitle, setSelectedGoalActivityTitle] = useSessionState<string | undefined>(undefined);
   const [horizon, setHorizon] = useSessionState<PlanningHorizon>('TODAY');
   const [durationMinutes, setDurationMinutes] = useSessionState(30);
-  const [timePreference, setTimePreference] = useSessionState<TimePreference>('AFTERNOON');
+  const [timePreference, setTimePreference] = useSessionState<TimePreference>(DEFAULT_FIND_TIME_PREFERENCE);
   const [customStartDate, setCustomStartDate] = useSessionState('');
   const [customEndDate, setCustomEndDate] = useSessionState('');
   const [findResult, setFindResult] = useSessionState<TimingSearchResponseWithDailyRhythm | null>(null);
@@ -677,6 +678,46 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // for data instead of guessing from a stale/empty missedPlans.
   const pendingFocusRef = useRef<{ planId: string | null; isAwaitingConfirmation: boolean } | null>(null);
   const plansLoadedRef = useRef(false);
+  // AURA-UX-P0 -- Find a Time's time-of-day default. An explicit tile pick
+  // (timePreferenceChosenRef) is never overridden by an activity change;
+  // otherwise the activity's suggestion (or ANYTIME) is applied, adjusted
+  // for a today-only search whose window has already passed
+  // (lib/findATimeDefaults.ts). A fresh handoff or reschedule starts over.
+  const timePreferenceChosenRef = useRef(false);
+  const suggestedTimePreferenceRef = useRef<TimePreference>(DEFAULT_FIND_TIME_PREFERENCE);
+  const [lastFindTimeOfDay, setLastFindTimeOfDay] = useSessionState<TodayOnlySearchDescription>({ noTimeLeftToday: false, preferenceWindowPassedToday: false });
+  // The resolved catalog activity's own time of day: the engine applies it to
+  // any request that says ANY, so the automatic tile shows it (same
+  // resolution as resolveCurrentActivitySelection below).
+  const activityTimeOfDay = useMemo(
+    () => activityDefaultTimePreference(getActivityDefinition((prefillActivityId ? { activityId: prefillActivityId } : resolveActivitySelection(taskTitle)).activityId ?? '')),
+    [taskTitle, prefillActivityId]
+  );
+  const clockTimezone = timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const resolveTimePreference = (suggestion: TimePreference, overrides?: { horizon?: PlanningHorizon; durationMinutes?: number }): TimePreference => {
+    const clock = findATimeClock(new Date(), clockTimezone);
+    return resolveAutomaticTimePreference({
+      suggestion,
+      activityDefault: activityTimeOfDay,
+      todayOnly: searchIsTodayOnly(overrides?.horizon ?? horizon, clock.today, customStartDate, customEndDate),
+      minuteOfDay: clock.minuteOfDay,
+      durationMinutes: overrides?.durationMinutes ?? durationMinutes,
+    });
+  };
+  const suggestTimePreference = (title: string, options?: { resetExplicitChoice?: boolean; horizon?: PlanningHorizon; durationMinutes?: number }) => {
+    if (options?.resetExplicitChoice) timePreferenceChosenRef.current = false;
+    // The catalog's own window is authoritative; the title heuristic is only
+    // for activities without one (never inferred over a catalog window).
+    suggestedTimePreferenceRef.current = activityDefaultTimePreference(getActivityDefinition(resolveActivitySelection(title).activityId ?? '')) ?? recommendedPreference(title);
+    if (!timePreferenceChosenRef.current) setTimePreference(resolveTimePreference(suggestedTimePreferenceRef.current, options));
+  };
+  // Re-apply the automatic preference when the searched dates, duration or
+  // resolved activity change (e.g. Today at 10 PM -> Tomorrow restores a
+  // Morning suggestion; picking a catalog activity shows its own window).
+  useEffect(() => {
+    if (!timePreferenceChosenRef.current) setTimePreference(resolveTimePreference(suggestedTimePreferenceRef.current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [horizon, customStartDate, customEndDate, durationMinutes, clockTimezone, activityTimeOfDay]);
 
   useEffect(() => {
     // initialHorizon (e.g. Tomorrow Preview's TOMORROW handoff) must apply
@@ -705,7 +746,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     // picker only); clears defensively so a prior selection can never
     // survive onto a newly-handed-off activity.
     clearGoalActivitySelection();
-    setTimePreference(recommendedPreference(resolved.taskTitle));
+    suggestTimePreference(resolved.taskTitle, { resetExplicitChoice: true });
     setFindResult(null);
     setError('');
     setSchedulingConflict(null);
@@ -879,7 +920,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     setPrefillActivityId(activity.activityId ?? undefined);
     setSelectedGoalActivityId(activity.id);
     setSelectedGoalActivityTitle(activity.title);
-    setTimePreference(recommendedPreference(activity.title));
+    suggestTimePreference(activity.title);
     setFindResult(null);
     setError('');
     setSchedulingConflict(null);
@@ -1243,7 +1284,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     setDurationMinutes(minutesFromDuration(plan.duration));
     setCheckDurationMinutes(minutesFromDuration(plan.duration));
     setCompareDurationMinutes(minutesFromDuration(plan.duration));
-    setTimePreference(recommendedPreference(plan.title));
+    suggestTimePreference(plan.title, { resetExplicitChoice: true, horizon: 'SEVEN_DAYS' });
     setHorizon('SEVEN_DAYS');
     setCustomStartDate('');
     setCustomEndDate('');
@@ -1472,6 +1513,13 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     // target -- has bumped the generation again before it resolves.
     bumpRequestGeneration();
     const myRequestGeneration = requestGenerationRef.current;
+    // AURA-UX-P0 -- an automatic preference is re-checked against the clock
+    // at search time (a tab left open can cross out of the suggested
+    // window); an explicit pick is sent exactly as chosen.
+    const searchTimePreference = timePreferenceChosenRef.current ? timePreference : resolveTimePreference(suggestedTimePreferenceRef.current);
+    if (searchTimePreference !== timePreference) setTimePreference(searchTimePreference);
+    const searchClock = findATimeClock(new Date(), clockTimezone);
+    setLastFindTimeOfDay(describeTodayOnlySearch({ preference: searchTimePreference, activityDefault: activityTimeOfDay, explicit: timePreferenceChosenRef.current, todayOnly: searchIsTodayOnly(horizon, searchClock.today, customStartDate, customEndDate), minuteOfDay: searchClock.minuteOfDay, durationMinutes }));
     try {
       const selection = resolveCurrentActivitySelection();
       // Product Structure V2 (brief section 12): a person is selected AND
@@ -1491,7 +1539,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
             horizon,
             customStartDate: horizon === 'CUSTOM' ? customStartDate : undefined,
             customEndDate: horizon === 'CUSTOM' ? customEndDate : undefined,
-            timePreference: toTimingPreference(timePreference),
+            timePreference: toTimingPreference(searchTimePreference),
             limit: 3,
             savedPersonId: selectedPersonId,
           }),
@@ -1509,7 +1557,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
           horizon,
           customStartDate: horizon === 'CUSTOM' ? customStartDate : undefined,
           customEndDate: horizon === 'CUSTOM' ? customEndDate : undefined,
-          timePreference: toTimingPreference(timePreference),
+          timePreference: toTimingPreference(searchTimePreference),
           limit: 3,
         })));
         if (myRequestGeneration !== requestGenerationRef.current) return;
@@ -1705,7 +1753,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       setIsCustomTask(true);
       setPrefillActivityId(undefined); // HPG1 -- free-text voice input, never a validated id
       clearGoalActivitySelection(); // HPG2 -- same reasoning
-      setTimePreference(recommendedPreference(transcript));
+      suggestTimePreference(transcript);
       setFindResult(null);
       bumpRequestGeneration();
     };
@@ -1967,7 +2015,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 setPrefillActivityId(undefined);
                 clearGoalActivitySelection(); // HPG2 -- a chip pick is not an explicit Goal selection
                 if (task.defaultDurationMinutes) setDurationMinutes(task.defaultDurationMinutes);
-                setTimePreference(recommendedPreference(task.title));
+                suggestTimePreference(task.title, { durationMinutes: task.defaultDurationMinutes || undefined });
                 setFindResult(null);
                 bumpRequestGeneration();
               }}
@@ -2158,9 +2206,16 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
         <div style={{ fontSize: 13, color: '#b6c2d1', marginTop: 10 }}>When would you like to do this?</div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 8, marginTop: 14 }}>
           {TIME_PREFERENCES.map((item) => (
-            <TimeTile key={item.value} item={item} active={timePreference === item.value} onClick={() => { setTimePreference(item.value); bumpRequestGeneration(); }} />
+            <TimeTile key={item.value} item={item} active={timePreference === item.value} onClick={() => { timePreferenceChosenRef.current = true; setTimePreference(item.value); bumpRequestGeneration(); }} />
           ))}
         </div>
+        {/* AURA-UX-P0 -- Anytime with a catalog activity window: the engine
+            still searches that window, so say so instead of implying all day. */}
+        {timePreference === 'ANYTIME' && activityTimeOfDay && activityTimeOfDay !== 'ANYTIME' && (
+          <p data-testid="activity-window-note" style={{ margin: '8px 0 0', fontSize: 12, color: colors.textSecondary, lineHeight: 1.5 }}>
+            Aura plans this activity for the {activityTimeOfDay.toLowerCase()}, so Anytime still searches the {activityTimeOfDay.toLowerCase()}.
+          </p>
+        )}
         <button type="button" disabled={!canSubmit || isLoading} onClick={handleFindTime} style={{ ...ctaStyle, opacity: canSubmit ? 1 : 0.55 }}>
           {isLoading ? 'Finding...' : '✦ Find My Best Time'}
         </button>
@@ -2224,7 +2279,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
             ) : null;
           })()}
           {findResult.candidates.length === 0 && (
-            <div style={emptyPlansStyle}>{presentFindATimeEmptyReason((findResult as { emptyReason?: unknown }).emptyReason) ?? 'Aura could not find a usable time for this request. Try a shorter duration, a wider date range, or a different preferred time.'}</div>
+            <div style={emptyPlansStyle}>{presentFindATimeEmptyReason((findResult as { emptyReason?: unknown }).emptyReason, { constraints: (findResult as { constraintsApplied?: FindATimeEmptyContext['constraints'] }).constraintsApplied, ...lastFindTimeOfDay }) ?? 'Aura could not find a usable time for this request. Try a shorter duration, a wider date range, or a different preferred time.'}</div>
           )}
           {findResult.candidates[0] && (
             <TimingResultCard
@@ -2771,6 +2826,7 @@ function TimeTile({ item, active, onClick }: { item: typeof TIME_PREFERENCES[num
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       style={{
         minHeight: 76,
