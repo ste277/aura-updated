@@ -25,6 +25,8 @@ import {
   presentFindATimeEmptyReason,
 } from '../apps/web/lib/schedulingEligibilityPresentation';
 import { runTimingSearch, type TimingSearchRequest, type TimingCandidate } from '../packages/recommendation/src/timingSearch';
+import { DEFAULT_FIND_TIME_PREFERENCE, activityDefaultTimePreference, describeTodayOnlySearch, findATimeClock, preferenceHasTimeLeftToday, resolveAutomaticTimePreference, searchIsTodayOnly } from '../apps/web/lib/findATimeDefaults';
+import { getActivityDefinition } from '../packages/recommendation/src/activityDefinitions';
 import { runTimingSearchWithDailyRhythm } from '../apps/web/lib/timingSearchDailyRhythm';
 import type { DailyAssistantContext } from '../packages/recommendation/src/dailyAssistant';
 import type { AvailabilityConfiguration } from '../apps/web/lib/availabilityContext';
@@ -337,6 +339,126 @@ check('overlapPolicy unknown/garbage -> null (400)', parseOverlapPolicy('reject'
   check('presentPlanOverlap Save anyway label names the conflict for screen readers', p.saveAnywayLabel === 'Save anyway, overlapping Running');
   const g = presentPlanOverlap(null, IST);
   check('presentPlanOverlap without details (deleted/raced plan) still renders a safe message', /another plan/.test(g.detail) && g.saveAnywayLabel.length > 0);
+}
+
+// ============================================================
+// AURA-UX-P0 -- Find a Time time-of-day default + empty-result copy
+// ============================================================
+{
+  const at = (hh: number, mm: number) => hh * 60 + mm;
+  const MORNING = at(8, 0), AFTERNOON = at(13, 0), EVENING = at(19, 0), NEAR_MIDNIGHT = at(23, 45);
+  check('UX-P0 default is ANYTIME, not AFTERNOON', DEFAULT_FIND_TIME_PREFERENCE === 'ANYTIME');
+
+  // No activity suggestion: ANYTIME at every time of day, today or future.
+  for (const [label, minute] of [['morning', MORNING], ['afternoon', AFTERNOON], ['evening', EVENING], ['near-midnight', NEAR_MIDNIGHT]] as const) {
+    check(`UX-P0 ${label}: no suggestion -> ANYTIME (today)`, resolveAutomaticTimePreference({ suggestion: 'ANYTIME', todayOnly: true, minuteOfDay: minute, durationMinutes: 30 }) === 'ANYTIME');
+    check(`UX-P0 ${label}: no suggestion -> ANYTIME (future)`, resolveAutomaticTimePreference({ suggestion: 'ANYTIME', todayOnly: false, minuteOfDay: minute, durationMinutes: 30 }) === 'ANYTIME');
+  }
+
+  // Activity suggestion (Workout -> MORNING) for today.
+  check('UX-P0 morning: Morning suggestion kept for today', resolveAutomaticTimePreference({ suggestion: 'MORNING', todayOnly: true, minuteOfDay: MORNING, durationMinutes: 30 }) === 'MORNING');
+  check('UX-P0 afternoon: passed Morning suggestion -> remaining day (ANYTIME)', resolveAutomaticTimePreference({ suggestion: 'MORNING', todayOnly: true, minuteOfDay: AFTERNOON, durationMinutes: 30 }) === 'ANYTIME');
+  check('UX-P0 evening: Evening suggestion kept (19:00 still inside 17-21)', resolveAutomaticTimePreference({ suggestion: 'EVENING', todayOnly: true, minuteOfDay: EVENING, durationMinutes: 30 }) === 'EVENING');
+  check('UX-P0 evening: passed Afternoon suggestion -> ANYTIME', resolveAutomaticTimePreference({ suggestion: 'AFTERNOON', todayOnly: true, minuteOfDay: EVENING, durationMinutes: 30 }) === 'ANYTIME');
+  check('UX-P0 near-midnight: Night suggestion kept while a start remains', resolveAutomaticTimePreference({ suggestion: 'NIGHT', todayOnly: true, minuteOfDay: at(23, 0), durationMinutes: 30 }) === 'NIGHT');
+  check('UX-P0 near-midnight: Night with no room before midnight -> ANYTIME', resolveAutomaticTimePreference({ suggestion: 'NIGHT', todayOnly: true, minuteOfDay: NEAR_MIDNIGHT, durationMinutes: 30 }) === 'ANYTIME');
+  check('UX-P0 boundary: Morning at 11:59 with 30 min still has a start (11:59)', resolveAutomaticTimePreference({ suggestion: 'MORNING', todayOnly: true, minuteOfDay: at(11, 59), durationMinutes: 30 }) === 'MORNING');
+  check('UX-P0 boundary: Morning at 12:00 -> ANYTIME', resolveAutomaticTimePreference({ suggestion: 'MORNING', todayOnly: true, minuteOfDay: at(12, 0), durationMinutes: 30 }) === 'ANYTIME');
+
+  // Future dates keep the activity suggestion untouched at any clock time.
+  for (const minute of [MORNING, AFTERNOON, EVENING, NEAR_MIDNIGHT]) {
+    check(`UX-P0 future (${minute}): Morning suggestion unchanged`, resolveAutomaticTimePreference({ suggestion: 'MORNING', todayOnly: false, minuteOfDay: minute, durationMinutes: 30 }) === 'MORNING');
+  }
+
+  // Today-only detection never treats a future or multi-day range as today.
+  check('UX-P0 TODAY horizon is today-only', searchIsTodayOnly('TODAY', '2026-12-01'));
+  check('UX-P0 TOMORROW / WEEKEND / SEVEN_DAYS are not today-only', !searchIsTodayOnly('TOMORROW', '2026-12-01') && !searchIsTodayOnly('WEEKEND', '2026-12-01') && !searchIsTodayOnly('SEVEN_DAYS', '2026-12-01'));
+  check('UX-P0 CUSTOM today..today is today-only', searchIsTodayOnly('CUSTOM', '2026-12-01', '2026-12-01', '2026-12-01'));
+  check('UX-P0 CUSTOM today..tomorrow and future single day are not', !searchIsTodayOnly('CUSTOM', '2026-12-01', '2026-12-01', '2026-12-02') && !searchIsTodayOnly('CUSTOM', '2026-12-01', '2026-12-03', '2026-12-03'));
+
+  // Remaining-time arithmetic.
+  check('UX-P0 23:45 has no room for 30 min', !preferenceHasTimeLeftToday('ANYTIME', NEAR_MIDNIGHT, 30));
+  check('UX-P0 23:45 has room for 15 min', preferenceHasTimeLeftToday('ANYTIME', NEAR_MIDNIGHT, 15));
+
+  // describeTodayOnlySearch drives the empty-result copy.
+  const late = describeTodayOnlySearch({ preference: 'ANYTIME', todayOnly: true, minuteOfDay: NEAR_MIDNIGHT, durationMinutes: 30 });
+  check('UX-P0 near-midnight today -> noTimeLeftToday', late.noTimeLeftToday && !late.preferenceWindowPassedToday);
+  const passed = describeTodayOnlySearch({ preference: 'MORNING', todayOnly: true, minuteOfDay: EVENING, durationMinutes: 30 });
+  check('UX-P0 explicit Morning at 19:00 today -> preferenceWindowPassedToday', !passed.noTimeLeftToday && passed.preferenceWindowPassedToday);
+  const future = describeTodayOnlySearch({ preference: 'MORNING', todayOnly: false, minuteOfDay: NEAR_MIDNIGHT, durationMinutes: 30 });
+  check('UX-P0 future search never reports clock limits', !future.noTimeLeftToday && !future.preferenceWindowPassedToday);
+
+  // Catalog activities with their own time of day (engine applies it to ANY).
+  const dinnerDefault = activityDefaultTimePreference(getActivityDefinition('family-dinner'));
+  check('UX-P0 family-dinner carries EVENING; walk-together has none', dinnerDefault === 'EVENING' && activityDefaultTimePreference(getActivityDefinition('walk-together')) === undefined && activityDefaultTimePreference(undefined) === undefined);
+  check('UX-P0 activity default is shown as-is today and future (never hidden behind Anytime)', resolveAutomaticTimePreference({ suggestion: 'ANYTIME', activityDefault: 'EVENING', todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 }) === 'EVENING' && resolveAutomaticTimePreference({ suggestion: 'ANYTIME', activityDefault: 'EVENING', todayOnly: false, minuteOfDay: at(22, 0), durationMinutes: 60 }) === 'EVENING');
+  const dinnerLate = describeTodayOnlySearch({ preference: 'ANYTIME', activityDefault: 'EVENING', todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 Anytime + activity Evening at 22:00 -> activity window passed', dinnerLate.preferenceWindowPassedToday && dinnerLate.activityWindowPassed === 'EVENING' && !dinnerLate.noTimeLeftToday);
+  const dinnerAuto = describeTodayOnlySearch({ preference: 'EVENING', activityDefault: 'EVENING', explicit: false, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 automatic Evening from the activity at 22:00 -> activity window passed (not "choose Anytime")', dinnerAuto.activityWindowPassed === 'EVENING');
+  const dinnerExplicitEvening = describeTodayOnlySearch({ preference: 'EVENING', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 explicit Evening at 22:00 -> the user\'s own window passed, and Anytime cannot help (it searches the same evening)', dinnerExplicitEvening.preferenceWindowPassedToday && dinnerExplicitEvening.activityWindowPassed === undefined && dinnerExplicitEvening.anytimeCanHelpToday === false);
+  const evCopy = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 0 }, ...dinnerExplicitEvening }) ?? '';
+  check('UX-P0 copy: passed explicit window + passed activity window offers only Tomorrow (no Anytime)', /already passed today/.test(evCopy) && /Tomorrow/.test(evCopy) && !/Anytime/.test(evCopy));
+  const dinnerExplicitMorning = describeTodayOnlySearch({ preference: 'MORNING', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(19, 0), durationMinutes: 60 });
+  const mCopy = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 0 }, ...dinnerExplicitMorning }) ?? '';
+  check('UX-P0 explicit Morning at 19:00 for an Evening activity -> Anytime can help (evening still open) and is offered', dinnerExplicitMorning.anytimeCanHelpToday === true && /Choose Anytime/.test(mCopy));
+  const plainMorning = describeTodayOnlySearch({ preference: 'MORNING', explicit: true, todayOnly: true, minuteOfDay: at(19, 0), durationMinutes: 30 });
+  check('UX-P0 explicit Morning at 19:00 with no activity window -> Anytime can help', plainMorning.anytimeCanHelpToday === true);
+
+  // AURA-UX-P0 55003 -- the three "Night" activities follow the catalog (EVENING).
+  for (const id of ['movie-night', 'family-movie-night', 'game-night']) {
+    const def = activityDefaultTimePreference(getActivityDefinition(id));
+    check(`UX-P0 ${id}: catalog window is EVENING and is the automatic preference (today and future)`, def === 'EVENING' && resolveAutomaticTimePreference({ suggestion: def!, activityDefault: def, todayOnly: true, minuteOfDay: at(10, 0), durationMinutes: 120 }) === 'EVENING' && resolveAutomaticTimePreference({ suggestion: def!, activityDefault: def, todayOnly: false, minuteOfDay: at(23, 0), durationMinutes: 120 }) === 'EVENING');
+  }
+  {
+    // Engine (unchanged): Anytime -> catalog evening; explicit Night -> night window.
+    const nowMorning = localDateTimeToUTC('2026-11-18', '09:00', IST);
+    const hourOf = (c: TimingCandidate) => Number(localHHMM(c.start).slice(11, 13));
+    for (const id of ['movie-night', 'family-movie-night', 'game-night']) {
+      const anyR = runTimingSearch({ mode: 'FIND', activityId: id, durationMinutes: 60, timePreference: 'ANY', horizon: 'TOMORROW', limit: 3, context: ctx(nowMorning) } as TimingSearchRequest);
+      const nightR = runTimingSearch({ mode: 'FIND', activityId: id, durationMinutes: 60, timePreference: 'NIGHT', horizon: 'TOMORROW', limit: 3, context: ctx(nowMorning) } as TimingSearchRequest);
+      check(`UX-P0 engine ${id}: Anytime searches the catalog evening (17-21 starts)`, anyR.candidates.length > 0 && anyR.candidates.every((c) => hourOf(c) >= 17 && hourOf(c) < 21));
+      check(`UX-P0 engine ${id}: explicit Night searches the night window (21-05 starts)`, nightR.candidates.length > 0 && nightR.candidates.every((c) => hourOf(c) >= 21 || hourOf(c) < 5));
+    }
+  }
+  const dinnerExplicitAnytime = describeTodayOnlySearch({ preference: 'ANYTIME', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 explicit Anytime + activity Evening at 22:00 -> activity window passed (engine applies Evening)', dinnerExplicitAnytime.activityWindowPassed === 'EVENING');
+  const dinnerExplicitNight = describeTodayOnlySearch({ preference: 'NIGHT', activityDefault: 'EVENING', explicit: true, todayOnly: true, minuteOfDay: at(22, 0), durationMinutes: 60 });
+  check('UX-P0 explicit Night wins over the activity default (engine rule)', !dinnerExplicitNight.preferenceWindowPassedToday && dinnerExplicitNight.activityWindowPassed === undefined);
+  const dinnerCopy = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 0 }, ...dinnerLate }) ?? '';
+  check('UX-P0 copy: activity window passed names it and suggests Tomorrow', /plans this activity for the evening/.test(dinnerCopy) && /Tomorrow/.test(dinnerCopy) && !/availability/.test(dinnerCopy));
+  {
+    // Engine-level: the reviewer's case. 22:00 IST, TODAY, family-dinner, 'ANY'.
+    const now22 = localDateTimeToUTC('2026-11-18', '22:00', IST);
+    const base = { mode: 'FIND' as const, activityId: 'family-dinner', durationMinutes: 60, timePreference: 'ANY' as const, limit: 3 };
+    const today = runTimingSearch({ ...base, horizon: 'TODAY', context: ctx(now22) } as TimingSearchRequest);
+    const tomorrow = runTimingSearch({ ...base, horizon: 'TOMORROW', context: ctx(now22) } as TimingSearchRequest);
+    check('UX-P0 engine: family-dinner ANY at 22:00 today -> 0 (evening passed); tomorrow -> evening results', today.candidates.length === 0 && tomorrow.candidates.length > 0 && tomorrow.candidates.every((c) => { const h = Number(localHHMM(c.start).slice(11, 13)); return h >= 17 && h < 21; }));
+  }
+
+  // Clock in the user's timezone (not the runtime's).
+  const clock = findATimeClock(new Date('2026-12-01T18:15:00.000Z'), 'Asia/Kolkata');
+  check('UX-P0 clock: 18:15Z is 23:45 on Dec 1 in Kolkata', clock.today === '2026-12-01' && clock.minuteOfDay === NEAR_MIDNIGHT);
+  const clockNY = findATimeClock(new Date('2026-12-01T18:15:00.000Z'), 'America/New_York');
+  check('UX-P0 clock: same instant is 13:15 in New York', clockNY.today === '2026-12-01' && clockNY.minuteOfDay === at(13, 15));
+
+  // Empty-result copy names the limit that actually applied.
+  const unconfigured = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 0 } }) ?? '';
+  check('UX-P0 copy: unconfigured availability never claims saved availability', !/your (saved )?availability/.test(unconfigured) && /haven’t set availability/.test(unconfigured) && !/existing plans/.test(unconfigured));
+  const unconfiguredPlans = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 2 } }) ?? '';
+  check('UX-P0 copy: unconfigured + plans names existing plans', /existing plans/.test(unconfiguredPlans) && /haven’t set availability/.test(unconfiguredPlans));
+  const configured = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'CONFIGURED', blockedPlanCount: 0 } }) ?? '';
+  check('UX-P0 copy: configured names saved availability, not plans', /saved availability/.test(configured) && !/existing plans/.test(configured));
+  const configuredPlans = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'CONFIGURED', blockedPlanCount: 1 } }) ?? '';
+  check('UX-P0 copy: configured + plans names both', /saved availability/.test(configuredPlans) && /existing plans/.test(configuredPlans));
+  const noTime = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'UNCONFIGURED', blockedPlanCount: 0 }, noTimeLeftToday: true }) ?? '';
+  check('UX-P0 copy: no time left today says so and suggests Tomorrow', /time left today/.test(noTime) && /Tomorrow/.test(noTime) && !/availability/.test(noTime));
+  const windowPassed = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME', { constraints: { availability: 'CONFIGURED', blockedPlanCount: 0 }, preferenceWindowPassedToday: true }) ?? '';
+  check('UX-P0 copy: passed preferred window says so', /already passed today/.test(windowPassed) && /Anytime/.test(windowPassed));
+  check('UX-P0 copy: NO_AVAILABILITY_IN_RANGE unchanged', presentFindATimeEmptyReason('NO_AVAILABILITY_IN_RANGE', { constraints: { availability: 'CONFIGURED' } }) === presentFindATimeEmptyReason('NO_AVAILABILITY_IN_RANGE'));
+  const legacy = presentFindATimeEmptyReason('NO_ELIGIBLE_TIME') ?? '';
+  check('UX-P0 copy: without a summary it describes rules without asserting availability was set', /any availability you’ve set/.test(legacy) && !/inside your availability/.test(legacy));
 }
 
 console.log(`\n${count} checks`);
