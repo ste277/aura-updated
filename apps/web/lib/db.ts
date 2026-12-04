@@ -2217,15 +2217,37 @@ export async function skipPlannedActivity(userId: string, planId: string): Promi
  * AURA-PLAN-WRITE-01 (F1) -- reached ONLY through an explicit removal intent
  * (DELETE /api/plans/:id?intent=remove), never as a fallback of a cancel. */
 export async function deletePlannedActivity(userId: string, planId: string): Promise<void> {
-  const result = await pool.query(
-    `DELETE FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2 AND status IN ('LOGGED', 'CANCELLED')`,
-    [planId, userId]
-  );
-  if (result.rowCount === 1) return;
-  const current = await pool.query(`SELECT status FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2`, [planId, userId]);
-  if (current.rows.length === 0) throw new PlanNotChangedError('Plan not found.', 'NOT_FOUND');
-  throw new PlanNotChangedError('Only a completed or cancelled plan can be removed.', 'INVALID_STATE');
+  await inReadCommitted(async (client) => {
+    // AURA-PLAN-WRITE-01 (removal tombstone) -- the SAME per-user lock as the keyed save (/api/plans), so
+    // a replay and a removal are serialised: the replay sees either the linked claim (the plan) or the
+    // unlinked one (removed), never a gap.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`day-constructor-accept:${userId}`]);
+    // Keep this plan's save identities: unlink them BEFORE the delete, so the plannedActivityId FK's
+    // ON DELETE CASCADE (migration 0025) no longer removes them. An unlinked /api/plans claim is the
+    // tombstone of a removed plan: a replay of that identity is refused and never recreates it. Day
+    // Constructor / weekly goal-rhythm acceptance claims (`day-constructor:` keys, set-classified by
+    // dayConstructorAcceptancePersistence) keep their established cascade unchanged.
+    await client.query(
+      `UPDATE "PlanCreationIdempotency" SET "plannedActivityId" = NULL
+        WHERE "userId" = $1 AND "plannedActivityId" = $2 AND left("clientRequestId", length($3)) <> $3`,
+      [userId, planId, DAY_CONSTRUCTOR_CLAIM_PREFIX]
+    );
+    const result = await client.query(
+      `DELETE FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2 AND status IN ('LOGGED', 'CANCELLED')`,
+      [planId, userId]
+    );
+    if (result.rowCount === 1) return;
+    // Refused: thrown inside the transaction, so the unlink is rolled back with it (the claims stay
+    // linked to the plan that still exists). Reaches the caller only after a SUCCESSFUL rollback.
+    const current = await client.query(`SELECT status FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2`, [planId, userId]);
+    if (current.rows.length === 0) throw new PlanNotChangedError('Plan not found.', 'NOT_FOUND');
+    throw new PlanNotChangedError('Only a completed or cancelled plan can be removed.', 'INVALID_STATE');
+  });
 }
+
+/** Key prefix of Day Constructor (and weekly goal-rhythm) acceptance claims: `deriveAcceptancePrefix`
+ * (lib/dayConstructorAcceptancePersistence.ts). Kept literal here: db.ts never imports that module. */
+export const DAY_CONSTRUCTOR_CLAIM_PREFIX = 'day-constructor:';
 
 /**
  * AURA-PLAN-WRITE-01 (F3) -- the goal activities a plan is linked to (the finite GoalActivity pointer

@@ -2256,6 +2256,12 @@ jobs:
       - name: Run Plan write lifecycle DB test (PLAN-WRITE-01-I1)
         timeout-minutes: 10
         run: bash test/runCompleteSuite.sh planWriteLifecycleDb npx ts-node --transpile-only test/planWriteLifecycleDb.test.ts
+      # AURA-PLAN-WRITE-01 removal tombstone -- an explicit hard removal keeps the plan's save identity
+      # (unlinked, no schema change), so a delayed or concurrent replay is refused (attested 409 REMOVED)
+      # and never recreates the plan; Day Constructor / goal-rhythm claims keep their cascade.
+      - name: Run Plan removal tombstone DB test (PLAN-WRITE-01-I1)
+        timeout-minutes: 10
+        run: bash test/runCompleteSuite.sh planRemoveTombstoneDb npx ts-node --transpile-only test/planRemoveTombstoneDb.test.ts
       # HPG3-A4b -- live-DB proof that Recomposition acceptance preserves a
       # genuine scheduling-eligibility conflict's typed code rather than
       # collapsing it into a bare, codeless SAVE_FAILED.

@@ -260,11 +260,13 @@ export function planRemovalUrl(planId: string, intent: 'cancel' | 'remove'): str
 
 // ---------------------------------------------------------------- save identity (F3 / F4)
 
-/** Refusals of a request identity, nothing changed: REUSED (server 409, attested), SUPERSEDED (sendPlanSave). */
+/** Refusals of a request identity, nothing changed: REUSED (server 409, attested); SUPERSEDED -- sendPlanSave (a 200
+ * replay no longer UPCOMING) or the server (409, attested, planStatus REMOVED: the plan was explicitly removed). */
 export const PLAN_REQUEST_SUPERSEDED = 'PLAN_REQUEST_SUPERSEDED';
 export const PLAN_REQUEST_REUSED = 'PLAN_REQUEST_REUSED';
 
-const STATUS_WORD: Record<string, string> = { CANCELLED: 'cancelled', LOGGED: 'completed', SKIPPED: 'skipped', MOVED: 'moved' };
+// REMOVED: the server's 409 for a replay of a plan that was explicitly removed (its identity is kept unlinked).
+const STATUS_WORD: Record<string, string> = { CANCELLED: 'cancelled', LOGGED: 'completed', SKIPPED: 'skipped', MOVED: 'moved', REMOVED: 'removed' };
 
 /** Copy for an identity refusal, or null for any other code. */
 export function planRequestRefusalMessage(code: string | null | undefined, body?: unknown): string | null {

@@ -233,6 +233,22 @@ async function main() {
     }
     const bad = await sendPlanSave(fetchOf(json(200, { ...base(), status: 'DONE' })), saveInit);
     check('save: a 200 with an unusable record stays unconfirmed (never success, never superseded)', bad.kind === 'unconfirmed');
+    // AURA-PLAN-WRITE-01 (removal tombstone) -- the server's attested 409 for a replay of an explicitly removed plan.
+    let removedCalls = 0;
+    const removedFetch = (async () => { removedCalls++; return new Response(JSON.stringify({ error: 'This plan was already removed. Nothing was changed.', code: 'PLAN_REQUEST_SUPERSEDED', planStatus: 'REMOVED' }), { status: 409, headers: headersFor(true) }); }) as unknown as typeof fetch;
+    const removedReplay = await sendPlanSave(removedFetch, saveInit);
+    check('save: an attested 409 SUPERSEDED (REMOVED) is an identity refusal, sent exactly once (no automatic retry)', removedReplay.kind === 'rejected' && removedReplay.code === 'PLAN_REQUEST_SUPERSEDED' && (removedReplay.body as any)?.planStatus === 'REMOVED' && removedCalls === 1, { removedReplay, removedCalls });
+    check('save: the REMOVED refusal copy says it was removed, nothing new was saved, and a tap re-plans', /removed since/.test(planRequestRefusalMessage('PLAN_REQUEST_SUPERSEDED', { planStatus: 'REMOVED' })!) && /Nothing new was saved/.test(planRequestRefusalMessage('PLAN_REQUEST_SUPERSEDED', { planStatus: 'REMOVED' })!) && /removed since/.test(planSaveErrorMessage(new PlanWriteOutcomeError('rejected', 'x', 'PLAN_REQUEST_SUPERSEDED', 409, { planStatus: 'REMOVED' }), 'fallback')!));
+    const unattestedRemoved = await sendPlanSave(fetchOf(json(409, { code: 'PLAN_REQUEST_SUPERSEDED', planStatus: 'REMOVED' })), saveInit);
+    check('save: the same 409 WITHOUT attestation stays unconfirmed (never ends the identity)', unattestedRemoved.kind === 'unconfirmed');
+    const tomb = new PlanSaveIdentities('t');
+    const kr = tomb.keyFor('r');
+    tomb.settleFromError('r', new PlanWriteOutcomeError('rejected', 'x', 'PLAN_REQUEST_SUPERSEDED', 409, { planStatus: 'REMOVED' }));
+    check('identity: a REMOVED refusal ends the identity; no new one exists until the user saves again (never regenerated to bypass the refusal)', tomb.peek('r') === undefined && tomb.keyFor('r') !== kr);
+    const tombUnconfirmed = new PlanSaveIdentities('t');
+    const ku = tombUnconfirmed.keyFor('u');
+    tombUnconfirmed.settleFromError('u', new PlanWriteOutcomeError('unconfirmed', ''));
+    check('identity: an unattested refusal keeps the identity (the retry is still recognised by the server)', tombUnconfirmed.peek('u') === ku);
     for (const name of ['AccountUnavailableError', 'DispatchCanceledError', 'StaleAccountCompletionError']) {
       const e = Object.assign(new Error(`${name} copy`), { name, reason: 'stale' });
       const thrown = await sendPlanSave(fetchOf(throws(e)), saveInit).then(() => null, (x) => x);

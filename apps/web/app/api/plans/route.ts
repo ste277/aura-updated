@@ -324,7 +324,7 @@ export async function POST(req: NextRequest) {
   // refuses, writes nothing: it is decided inside the transaction (after the lock), COMMITted (nothing to
   // commit) and answered only after the transaction has ended, like every other outcome.
   let replayOf: Awaited<ReturnType<typeof createPlannedActivity>> | null = null;
-  let identityRefusal: { code: 'PLAN_REQUEST_REUSED'; error: string } | null = null;
+  let identityRefusal: { code: 'PLAN_REQUEST_REUSED' | 'PLAN_REQUEST_SUPERSEDED'; error: string; planStatus?: 'REMOVED' } | null = null;
   let discard: Error | undefined;
   try {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`day-constructor-accept:${session.userId}`]);
@@ -348,9 +348,17 @@ export async function POST(req: NextRequest) {
         // status -- a cancelled / skipped / completed / moved plan is never recreated or changed. The client
         // (lib/planWriteOutcome.ts sendPlanSave) never reports a non-UPCOMING replay as newly scheduled.
         replayOf = prior;
+      } else if (claim) {
+        // AURA-PLAN-WRITE-01 (removal tombstone) -- an UNLINKED claim is the identity of a plan that was explicitly
+        // removed (deletePlannedActivity unlinks its claims, then deletes it, under this same per-user lock). A
+        // replay of that identity is refused and never recreates the plan; scheduling it again is a NEW identity
+        // (lib/planWriteOutcome.ts: the client ends this identity on PLAN_REQUEST_SUPERSEDED). This route never
+        // leaves an unlinked claim of its own at rest (a claim is filled, released or rolled back in its own
+        // transaction), so a pre-I1 orphan is the only other case: refused alike, nothing written.
+        identityRefusal = { code: 'PLAN_REQUEST_SUPERSEDED', planStatus: 'REMOVED', error: 'This plan was already removed. Nothing was changed.' };
       } else {
-        // No claim yet (or a legacy unfilled one): this request claims it in THIS transaction.
-        if (!claim) await claimPlanCreation(session.userId, clientRequestId, client);
+        // No claim yet: this request claims it in THIS transaction.
+        await claimPlanCreation(session.userId, clientRequestId, client);
         claimToFill = true;
       }
     }
@@ -484,7 +492,7 @@ export async function POST(req: NextRequest) {
     client.release(discard);
   }
   if (identityRefusal) {
-    return rejectBeforeWrite(NextResponse.json({ error: identityRefusal.error, code: identityRefusal.code }, { status: 409 }));
+    return rejectBeforeWrite(NextResponse.json({ error: identityRefusal.error, code: identityRefusal.code, ...(identityRefusal.planStatus ? { planStatus: identityRefusal.planStatus } : {}) }, { status: 409 }));
   }
   if (replayOf) plan = replayOf;
 
