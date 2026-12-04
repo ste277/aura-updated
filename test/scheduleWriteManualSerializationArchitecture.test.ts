@@ -354,7 +354,11 @@ check('MUTATION 5 -- a successful response returned from INSIDE the catch block 
 // ---- authority and lock domain ----
 check('SERVER AUTHORITY: the lock identity is the authenticated session user and nothing from the request body or query', /const session = await getSession(WithUser)?FromRequest\(req(?:, \{ enforceExpectedAccount: false \})?\);(?: \/\/[^\n]*)?\s*if \(session === SESSION_UNAVAILABLE\) return sessionUnavailableResponse\(\);/.test(post) && !/body/.test(post.slice(lockAt, lockAt + 160)) && !/searchParams|params\./.test(post.slice(lockAt, lockAt + 160)));
 const keyLiterals = production.flatMap((x) => Array.from(x.src.matchAll(/`(day-constructor-accept:\$\{[^}]+\})`/g)).map((m) => ({ f: x.f, key: m[1].replace(/session\.userId/, 'userId') })));
-check('NO NEW LOCK DOMAIN: every advisory-lock key in production code is the same `day-constructor-accept:${userId}` construction (acceptance, Move, Recomposition acceptance, and now the manual writer)', keyLiterals.length === 4 && new Set(keyLiterals.map((k) => k.key)).size === 1 && keyLiterals.map((k) => k.f).sort().join() === ['apps/web/app/api/plans/route.ts', 'apps/web/lib/dayConstructorAcceptancePersistence.ts', 'apps/web/lib/planMove.ts', 'apps/web/lib/remainingDayRecompositionAcceptance.ts'].sort().join());
+// AURA-PLAN-WRITE-01 (removal tombstone) -- updated deliberately: explicit plan removal (lib/db.ts
+// deletePlannedActivity) takes the SAME key, so a replay of a keyed save and a removal serialise. Still one
+// lock domain; the new site is pinned to that one file (and, by dayConstructorAcceptanceFreshOverlapArchitecture,
+// to that one function).
+check('NO NEW LOCK DOMAIN: every advisory-lock key in production code is the same `day-constructor-accept:${userId}` construction (acceptance, Move, Recomposition acceptance, the manual writer, and now explicit plan removal)', keyLiterals.length === 5 && new Set(keyLiterals.map((k) => k.key)).size === 1 && keyLiterals.map((k) => k.f).sort().join() === ['apps/web/app/api/plans/route.ts', 'apps/web/lib/dayConstructorAcceptancePersistence.ts', 'apps/web/lib/db.ts', 'apps/web/lib/planMove.ts', 'apps/web/lib/remainingDayRecompositionAcceptance.ts'].sort().join());
 // Onboarding V1 PR 2 -- First-Run Reliability Correction added a FIFTH,
 // unrelated `pg_advisory_xact_lock(hashtext($1))` call (db.ts's own
 // recordVisit, keyed `visit-log:${userId}` -- VisitLog analytics
