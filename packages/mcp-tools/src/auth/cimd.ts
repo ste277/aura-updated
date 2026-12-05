@@ -127,11 +127,15 @@ for (const [net, prefix] of [
   ['2002::', 16], ['2620:4f:8000::', 48], ['3fff::', 20], ['5f00::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
 ] as const) BLOCKED_V6.addSubnet(net, prefix, 'ipv6');
 
+// Review P3-2: IPv6 must also be inside global unicast 2000::/3 (closes ::ffff:0:0:0/96 and other unassigned space).
+const GLOBAL_UNICAST_V6 = new BlockList();
+GLOBAL_UNICAST_V6.addSubnet('2000::', 3, 'ipv6');
+
 /** True when `address` is not a plain public unicast IP (or is not an IP at all). Fail closed. */
 export function isBlockedAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return BLOCKED_V4.check(address, 'ipv4');
-  if (family === 6) return BLOCKED_V6.check(address, 'ipv6');
+  if (family === 6) return !GLOBAL_UNICAST_V6.check(address, 'ipv6') || BLOCKED_V6.check(address, 'ipv6');
   return true;
 }
 
@@ -309,6 +313,7 @@ export interface ResolvedCimdClient {
   tokenEndpointAuthMethod?: string;
   grantTypes?: readonly string[];
   responseTypes?: readonly string[];
+  responseModes?: readonly string[];
 }
 
 /**
@@ -328,6 +333,8 @@ export function cimdClientProblem(client: ResolvedCimdClient, allowlist: Readonl
   const grants = client.grantTypes ?? [];
   if (!grants.includes('authorization_code')) return 'authorization_code grant required';
   for (const g of grants) if (g !== 'authorization_code' && !(g === 'refresh_token' && entry.allow_refresh)) return `grant type ${g} not allowed`;
+  // Review P2-1: query response mode only (set by negotiateCimdAuthMethod; re-checked on every use).
+  if (!Array.isArray(client.responseModes) || client.responseModes.length !== 1 || client.responseModes[0] !== 'query') return 'response mode must be query';
   const responses = client.responseTypes ?? [];
   if (responses.length === 0 || responses.some((r) => r !== 'code')) return 'response type must be code';
   const uris = client.redirectUris ?? [];
@@ -388,6 +395,11 @@ export function negotiateCimdAuthMethod(document: unknown): CimdNegotiation {
     return { ok: false, reason: singular === undefined ? 'token endpoint auth method not declared' : 'unsupported token endpoint auth method' };
   }
   for (const f of JWT_AUTH_ONLY_FIELDS) delete doc[f];
+  // Review P2-1: like static clients (I2b-S11), codes are issued only in a query redirect, so
+  // form_post / fragment are refused by the provider before consent. A document that declares
+  // response modes without "query" cannot be used at all.
+  if (doc.response_modes !== undefined && !(Array.isArray(doc.response_modes) && doc.response_modes.includes('query'))) return { ok: false, reason: 'response_modes must include query' };
+  doc.response_modes = ['query'];
   return { ok: true, document: doc };
 }
 

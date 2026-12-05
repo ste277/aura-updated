@@ -63,7 +63,7 @@ PKCE S256 stays mandatory. The provider narrows grant types to the server's own 
 
 | Suite | Result |
 |---|---|
-| **mcpStg01 (new)** | **149/149** (R1 adds 28 negotiation, PKCE and live-document checks) |
+| **mcpStg01 (new)** | **157/157**. R1 added 28 negotiation, PKCE and live-document checks; R2 added 8 for the review findings |
 | mcpRemoteTransport | 69/69 |
 | mcpOAuthLocal | 119/119. Four F15 wiring regexes were updated to the new literal guard; the invariant is unchanged |
 | mcpOAuthSecurityRegression | 34/34 |
@@ -112,7 +112,34 @@ No origins are hard-coded. The allowlist is configuration only (STG-02).
    - The first DNS answer is used and there is no fallback across addresses.
 7. Live checks V1–V6 (edge headers, pooler, multi-instance, load, rotation, COMMIT after hand-off) are unchanged and still open.
 
-## 5. Merge recommendation
+## 5. Independent review (head 16922dae)
+
+- **Reviewer:** a fresh Claude subagent, not a human or non-Anthropic reviewer. It read the code only, and ran the offline suites, 3 `next build` variants with the standalone check, bundle greps, and its own probes.
+- **Verdict:** CONDITIONAL GO for a disabled merge.
+
+| Area | Verdict |
+|---|---|
+| A. staging gate | PASS with notes |
+| B. Production bundle exclusion | PASS. A Production project ID + staging opt-in build has no authorization-server code |
+| C. CIMD fetch | PASS with notes |
+| D. negotiation | PASS with notes |
+| E. client policy | FAIL on P2-1 (fails closed); the rest PASS |
+| F. preserved assertions | PASS. All 4 rewritten regexes still require the exact literal guards; the 4 original standalone scenarios are kept verbatim |
+| G. reminders dependency | PASS. Pre-existing, unchanged, no Provider or endpoints |
+
+| ID | Finding | Disposition (R2) |
+|---|---|---|
+| P2-1 | CIMD clients were not limited to `response_mode=query`. A form_post or fragment request reached consent and saved a finalized grant (a phantom connection); the S12 finish hook then scrubbed the code (503). | **Fixed.** Negotiation sets `response_modes: ['query']`, and refuses documents whose modes exclude it. `allowClient` requires exactly `['query']`. Tests: N4c/N4d, I18b, N13 (refused before consent, no grant). Reverting the fix fails 4 checks |
+| P3-1 | The staging-remote build path did not re-check the runtime opt-in. | **Fixed.** `resolveStagingRemote` refuses without `AURA_MCP_AUTH_MODE=staging-remote`. Tests G13, G13b, G13c; reverting fails 2 |
+| P3-2 | IPv6 denylist gaps (`::ffff:0:0:0/96`, space outside 2000::/3). | **Fixed.** IPv6 must also be in global unicast `2000::/3`. A1 extended |
+| P3-3 | The fetch hook matched on origin, not on the exact client_id. | **Fixed.** The hook refuses any input that is not an allowlisted client_id |
+| P3-4 | Rewrite growth could exceed the provider's 5 KiB limit (fails closed). | **Fixed.** The provider limit is 5 KiB + 512; the source stays capped at 5 KiB |
+| P3-5 | A failed CIMD fetch is not cached, so each request refetches (≤ 2 s, bounded by the pre-auth limiter). | Accepted; noted for STG-03 load observation |
+| P3-6 | Project pins rely on `VERCEL_PROJECT_ID`. | Accepted. Runtime is still blocked by the DB digest (S6) and the origin pin (S4) |
+
+**After R2:** all 10 offline suites pass (mcpStg01 157/157), `tsc` reports 0 errors, and `next build` plus the standalone check pass 6/6 with the bundle scan clean. The R2 fixes have not been re-reviewed independently.
+
+## 6. Merge recommendation
 
 **GO for a controlled, disabled merge, once required CI passes and an independent review is done.**
 - Production remains reject-all by project pin, build marker and the runtime gate.

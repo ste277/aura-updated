@@ -125,6 +125,8 @@ export function resolveStagingRemote(env: Env, config: RemoteMcpConfig | null, d
   const reject = (reason: string): McpAuthMode => ({ mode: 'reject_all', reason });
   const projectId = env.VERCEL_PROJECT_ID;
   if (projectId === PRODUCTION_PROJECT_ID || STAGING_PROJECT_IDS.includes(PRODUCTION_PROJECT_ID)) return reject('production_project');
+  // Review P3-1: the runtime opt-in is re-checked here too (a staging-remote BUILD alone is not consent).
+  if (env.AURA_MCP_AUTH_MODE !== STAGING_REMOTE_OPT_IN) return reject('staging_remote_opt_in_missing');
   if (!projectId || projectId !== STAGING_PROJECT_IDS[0]) return reject('staging_remote_project_not_pinned');
   if (env.VERCEL_ENV !== 'production' || env.NODE_ENV !== 'production') return reject('staging_remote_not_deployment');
   if (unsafeSessionSecret(env.AUTH_SECRET)) return reject('unsafe_session_secret');

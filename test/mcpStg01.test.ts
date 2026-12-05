@@ -26,7 +26,7 @@ import { ephemeralOAuthKeys } from '../packages/mcp-tools/src/auth/keys';
 import { MCP_SCOPE } from '../packages/mcp-tools/src/http/remoteMcpHandler';
 import { createRedactingAuditSink } from '../packages/mcp-tools/src/security/audit';
 import { assessRemoteMcpReadiness } from '../apps/web/lib/mcpRemoteReadiness';
-import { PRODUCTION_PROJECT_ID, resolveMcpAuthMode, resolveRuntimeMcpAuthMode, STAGING_PROJECT_IDS, STAGING_REMOTE_ORIGIN, type McpAuthMode } from '../apps/web/lib/mcpAuthGate';
+import { PRODUCTION_PROJECT_ID, resolveMcpAuthMode, resolveRuntimeMcpAuthMode, resolveStagingRemote, STAGING_PROJECT_IDS, STAGING_REMOTE_ORIGIN, type McpAuthMode } from '../apps/web/lib/mcpAuthGate';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const buildFlag = require('../apps/web/mcpRemoteBuild') as { mcpRemoteBuildFlag(env: Record<string, string | undefined>): string; PRODUCTION_PROJECT_ID: string; STAGING_PROJECT_ID: string };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -142,6 +142,12 @@ function gateTests(): void {
   check('G11h OAuth store on the staging pooled endpoint (same database) -> staging_remote', gate(stagingEnv({ AURA_MCP_OAUTH_DATABASE_URL: stagingPooledUrl })).mode === 'staging_remote');
   check('G11i OAuth store URL with a redirecting parameter (host=) -> reject_all', gate(stagingEnv({ AURA_MCP_OAUTH_DATABASE_URL: `${stagingUrl}&host=${PROD_DB_HOST}` })).mode === 'reject_all');
 
+  // Review P3-1: resolveStagingRemote (what a staging-remote BUILD calls) re-checks the runtime opt-in itself.
+  const direct = (env: Record<string, string | undefined>) => resolveStagingRemote(env, cfg(env), { evaluateDbIdentity: testDbIdentity });
+  check('G13 staging-remote build path: opt-in unset -> reject_all (opt-in re-checked, not implied by the build)', reason(direct(stagingEnv({ AURA_MCP_AUTH_MODE: undefined }))) === 'staging_remote_opt_in_missing');
+  check('G13b staging-remote build path: opt-in local-dev -> reject_all', reason(direct(stagingEnv({ AURA_MCP_AUTH_MODE: 'local-dev' }))) === 'staging_remote_opt_in_missing');
+  check('G13c staging-remote build path: complete env -> staging_remote (positive control)', direct(stagingEnv()).mode === 'staging_remote');
+
   // Runtime wrapper (process.env; in a next build these literals are inlined).
   const saved = { ...process.env };
   try {
@@ -219,7 +225,7 @@ function registryTests(): void {
 // ------------------------------------------------------------------ A: address policy
 function addressTests(): void {
   const blocked = ['0.0.0.0', '10.0.0.1', '100.64.0.1', '127.0.0.1', '169.254.169.254', '172.16.0.1', '172.31.255.255', '192.0.0.1', '192.0.2.1', '192.168.1.1', '198.18.0.1', '198.51.100.1', '203.0.113.1', '224.0.0.1', '240.0.0.1', '255.255.255.255',
-    '::', '::1', '::ffff:127.0.0.1', '::ffff:8.8.8.8', '::127.0.0.1', '64:ff9b::808:808', '100::1', '2001::1', '2001:db8::1', '2002:c000:0204::1', 'fc00::1', 'fd12:3456::1', 'fe80::1', 'fec0::1', 'ff02::1', 'not-an-ip', ''];
+    '::', '::1', '::ffff:127.0.0.1', '::ffff:8.8.8.8', '::127.0.0.1', '64:ff9b::808:808', '100::1', '2001::1', '2001:db8::1', '2002:c000:0204::1', '::ffff:0:7f00:1', '::ffff:0:a00:1', '4000::1', '1000::1', 'fc00::1', 'fd12:3456::1', 'fe80::1', 'fec0::1', 'ff02::1', 'not-an-ip', ''];
   const allowed = ['93.184.216.34', '8.8.8.8', '1.1.1.1', '2606:4700:4700::1111', '2a00:1450:4001::200e'];
   const wrongB = blocked.filter((a) => !isBlockedAddress(a));
   const wrongA = allowed.filter((a) => isBlockedAddress(a));
@@ -563,7 +569,8 @@ async function integrationTests(): Promise<void> {
   await refusal('document is not an object', [entry], () => ['not', 'an', 'object']);
   // policy function on its own
   const allow = new Map([[CIMD_ID, entry]]);
-  const base = { clientId: CIMD_ID, redirectUris: [CB], tokenEndpointAuthMethod: 'none', grantTypes: ['authorization_code'], responseTypes: ['code'] };
+  const base = { clientId: CIMD_ID, redirectUris: [CB], tokenEndpointAuthMethod: 'none', grantTypes: ['authorization_code'], responseTypes: ['code'], responseModes: ['query'] };
+  check('I18b cimdClientProblem: response modes other than exactly [query] refused (review P2-1)', [undefined, [], ['query', 'form_post'], ['fragment']].every((m) => cimdClientProblem({ ...base, responseModes: m as string[] | undefined }, allow) !== null));
   check('I18 cimdClientProblem: compliant client accepted; 11 redirect URIs refused; fragment refused', cimdClientProblem(base, allow) === null && cimdClientProblem({ ...base, redirectUris: Array.from({ length: 11 }, (_, i) => `${CB}${i}`) }, allow) !== null && cimdClientProblem({ ...base, redirectUris: [`${CB}#x`] }, allow) !== null);
   // static clients keep working alongside CIMD
   {
@@ -623,6 +630,8 @@ async function negotiationTests(): Promise<void> {
     const r = n(d);
     check(`N4 refused: ${label}`, !r.ok, r);
   }
+  check('N4c negotiated documents are restricted to response_modes [query] (review P2-1)', live.ok && JSON.stringify(live.document.response_modes) === '["query"]' && n(doc({ token_endpoint_auth_method: 'none', response_modes: ['query', 'form_post'] })).ok);
+  check('N4d a document whose response_modes exclude query is refused', !n(doc({ token_endpoint_auth_method: 'none', response_modes: ['form_post'] })).ok && !n(doc({ token_endpoint_auth_method: 'none', response_modes: 'query' })).ok);
   check('N4b case-sensitive: "None" is not "none"', !n(doc({ token_endpoint_auth_method: 'None', token_endpoint_auth_methods_supported: ['None'] })).ok);
 
   // End to end with the live ChatGPT document (served in memory by the injected fetch).
@@ -670,6 +679,15 @@ async function negotiationTests(): Promise<void> {
       const r = await authorizeFlow(h, new Browser(h.origin, USER_A), clean);
       const rcb = r.location ? new URL(r.location, h.origin) : null;
       check(`N10 PKCE S256 mandatory for the negotiated client: ${label} -> no code`, !rcb?.searchParams.get('code'), r.location);
+    }
+    // Review P2-1: form_post / fragment refused BEFORE consent (no grant, no phantom connection).
+    for (const mode of ['form_post', 'fragment']) {
+      const pm = pkce();
+      const before = (await h.as.listUserConnections(USER_B)).length;
+      const r = await authorizeFlow(h, new Browser(h.origin, USER_B), { client_id: CHATGPT_ID, redirect_uri: CHATGPT_CB, response_type: 'code', response_mode: mode, scope: MCP_SCOPE, resource: h.resource, code_challenge: pm.challenge, code_challenge_method: 'S256', state: 'rm' });
+      const after = (await h.as.listUserConnections(USER_B)).length;
+      const leaked = !!r.location && /[?#&]code=/.test(r.location);
+      check(`N13 response_mode=${mode} refused before consent: no consent page, no grant, no code`, !r.consentHtml && before === 0 && after === 0 && !leaked && !h.audit.some((l) => l.includes('"event":"oauth.grant"') && l.includes('"outcome":"ok"') && l.includes(USER_B)), { status: r.status, consent: !!r.consentHtml, after, location: r.location });
     }
     check('N11 metadata fetched once for the whole sequence (cache)', h.fetches.length === 1, h.fetches.length);
   } finally {

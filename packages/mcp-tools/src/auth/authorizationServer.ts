@@ -456,6 +456,8 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
     cookies: { keys: keys.cookieKeys },
     fetch: async (input: string | URL, init?: { signal?: AbortSignal }) => {
       if (cimdById.size === 0) throw new TypeError('outbound fetch disabled');
+      // Review P3-3: only an exact allowlisted client_id is ever fetched (no other fetch purpose).
+      if (!cimdById.has(String(input))) throw new CimdFetchError('not an allowlisted client_id');
       const res = await cimdFetch(input, init);
       if (res.status !== 200) return res;
       // STG-01 R1: negotiate the token endpoint auth method before the provider parses the document.
@@ -471,7 +473,8 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
       if (!negotiated.ok) throw new CimdFetchError(negotiated.reason);
       return new Response(JSON.stringify(negotiated.document), { status: 200, headers: res.headers });
     },
-    fetchResponseBodyLimits: { 'client_id metadata document': CIMD_MAX_BYTES, jwks_uri: 0, sector_identifier_uri: 0 },
+    // Review P3-4: the source is capped at CIMD_MAX_BYTES before negotiation; the rewrite may add a few bytes.
+    fetchResponseBodyLimits: { 'client_id metadata document': CIMD_MAX_BYTES + 512, jwks_uri: 0, sector_identifier_uri: 0 },
     routes: OAUTH_ROUTES,
     responseTypes: ['code'],
     clientAuthMethods: ['none'],
