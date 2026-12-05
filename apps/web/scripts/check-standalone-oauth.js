@@ -59,13 +59,59 @@ const localOptIns = (port) => ({
   AUTH_SECRET: SYNTHETIC_SECRET,
 });
 
+// AURA-MCP-STG-01: every staging-remote opt-in (synthetic). In a build that is NOT a
+// staging-remote build (CI, Production, local) the authorization server is not even in
+// the bundle, so these must 404 exactly like the scenarios above.
+const PRODUCTION_PROJECT_ID = 'prj_iY4xteQOWUNsV85NnbyIylBAba6t';
+const STAGING_PROJECT_ID = 'prj_0wR8cnuX0dphdd3ExRGOT0AqcuEa';
+const STAGING_ORIGIN = 'https://aura-staging-aura-56a1.vercel.app';
+const stagingOptIns = (projectId) => ({
+  NODE_ENV: 'production',
+  VERCEL: '1',
+  VERCEL_ENV: 'production',
+  VERCEL_PROJECT_ID: projectId,
+  AURA_MCP_AUTH_MODE: 'staging-remote',
+  AURA_MCP_REMOTE_ENABLED: '1',
+  AURA_MCP_RESOURCE_URL: `${STAGING_ORIGIN}/api/mcp`,
+  AURA_MCP_AUTHORIZATION_SERVER: STAGING_ORIGIN,
+  AURA_MCP_OAUTH_STORE: 'postgres',
+  AURA_MCP_CLIENT_ADDRESS_SOURCE: 'header:x-vercel-forwarded-for',
+  AURA_MCP_OAUTH_CIMD_CLIENTS: JSON.stringify([{ client_id: 'https://assistant.aura-test.example/oauth/client.json', label: 'Synthetic' }]),
+  AURA_MCP_REMOTE_BUILD: 'staging-remote', // a runtime value cannot re-enable code the build removed
+  AUTH_SECRET: SYNTHETIC_SECRET,
+});
+
 // expectMcp: status /api/mcp must return for a Bearer token and for no token.
 const SCENARIOS = [
   { name: 'Docker defaults (NODE_ENV=production, remote MCP off)', env: () => ({ NODE_ENV: 'production', AUTH_SECRET: SYNTHETIC_SECRET }), expectMcp: 404 },
   { name: 'Production + every local opt-in', env: (p) => ({ NODE_ENV: 'production', ...localOptIns(p) }), expectMcp: 401 },
   { name: 'every local opt-in + runtime NODE_ENV=test', env: (p) => ({ NODE_ENV: 'test', ...localOptIns(p) }), expectMcp: 401 },
   { name: 'Preview-like (VERCEL=1, VERCEL_ENV=preview) + every local opt-in', env: (p) => ({ NODE_ENV: 'production', VERCEL: '1', VERCEL_ENV: 'preview', ...localOptIns(p) }), expectMcp: 401 },
+  { name: 'STG-01: Production project + every staging-remote opt-in', env: () => stagingOptIns(PRODUCTION_PROJECT_ID), expectMcp: 401 },
+  { name: 'STG-01: staging project + every staging-remote opt-in, non-staging build', env: () => stagingOptIns(STAGING_PROJECT_ID), expectMcp: 401 },
 ];
+
+// AURA-MCP-STG-01: Aura's authorization-server and staging-gate code must be absent from a
+// build that is not a staging-remote build (the server bundle is scanned for literals that
+// only those modules contain). The oidc-provider LIBRARY itself is not checked here: it is
+// reachable through lib/mcpConsentFinalization -> oauthStore (pre-existing, #407).
+const AS_SENTINELS = ['aura-mcp-consent-csrf-v1', 'aura-oauth-cimd/1', 'staging_remote_db_unverified', 'staging_remote_origin_mismatch'];
+function scanServerBundle(dir) {
+  const hits = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (e.name !== 'node_modules') walk(p);
+      } else if (e.name.endsWith('.js')) {
+        const text = fs.readFileSync(p, 'utf8');
+        for (const s of AS_SENTINELS) if (text.includes(s)) hits.push(`${path.relative(dir, p)}: ${s}`);
+      }
+    }
+  };
+  walk(path.join(dir, '.next', 'server'));
+  return hits;
+}
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -145,6 +191,14 @@ async function runScenario(dir, scenario) {
   const dir = isolatedCopy();
   let failed = 0;
   try {
+    const hits = scanServerBundle(dir);
+    if (hits.length) {
+      failed += hits.length;
+      console.log('FAIL authorization-server code present in a non-staging-remote build');
+      for (const h of hits) console.log(`       ${h}`);
+    } else {
+      console.log(`OK   authorization-server code absent from the server bundle (${AS_SENTINELS.length} sentinels)`);
+    }
     for (const scenario of SCENARIOS) {
       const failures = await runScenario(dir, scenario);
       if (failures.length) {

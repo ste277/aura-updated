@@ -4,9 +4,8 @@ import type { AuraOAuthClient } from './authorizationServer';
  * AURA-MCP-02-I2b -- client registration and authorization policy.
  *
  * Aura registers OAuth clients STATICALLY (configuration reviewed by a
- * person). Dynamic Client Registration and Client ID Metadata Documents stay
- * disabled -- enabling either is an owner decision (it lets any party mint a
- * client and put its own name on the consent screen).
+ * person), or (AURA-MCP-STG-01, D2) as allowlisted Client ID Metadata
+ * Document clients (cimd.ts). Dynamic Client Registration stays disabled.
  *
  * Every client is public (PKCE S256, token_endpoint_auth_method "none") and
  * is validated here before the provider sees it:
@@ -39,9 +38,11 @@ export function validateRedirectUri(value: unknown): string | null {
   return 'redirect_uri must be https, or http on a loopback host with an explicit port';
 }
 
-export function validateClientRegistry(input: unknown): { clients: AuraOAuthClient[]; errors: string[] } {
+export function validateClientRegistry(input: unknown, options: { allowEmpty?: boolean } = {}): { clients: AuraOAuthClient[]; errors: string[] } {
   const errors: string[] = [];
-  if (!Array.isArray(input) || input.length === 0) return { clients: [], errors: ['at least one client is required'] };
+  if (!Array.isArray(input)) return { clients: [], errors: ['at least one client is required'] };
+  // STG-01: an empty static registry is valid only when CIMD clients are configured instead.
+  if (input.length === 0) return options.allowEmpty ? { clients: [], errors: [] } : { clients: [], errors: ['at least one client is required'] };
   if (input.length > MAX_CLIENTS) errors.push(`at most ${MAX_CLIENTS} clients`);
   const seen = new Set<string>();
   const clients: AuraOAuthClient[] = [];
@@ -69,11 +70,11 @@ export function validateClientRegistry(input: unknown): { clients: AuraOAuthClie
   return { clients: errors.length ? [] : clients, errors };
 }
 
-/** Parses AURA_MCP_OAUTH_CLIENTS (JSON array). */
-export function parseClientRegistry(raw: string | undefined): { clients: AuraOAuthClient[]; errors: string[] } {
-  if (!raw) return { clients: [], errors: ['AURA_MCP_OAUTH_CLIENTS is required'] };
+/** Parses AURA_MCP_OAUTH_CLIENTS (JSON array). With allowEmpty, unset means no static clients. */
+export function parseClientRegistry(raw: string | undefined, options: { allowEmpty?: boolean } = {}): { clients: AuraOAuthClient[]; errors: string[] } {
+  if (!raw) return options.allowEmpty ? { clients: [], errors: [] } : { clients: [], errors: ['AURA_MCP_OAUTH_CLIENTS is required'] };
   try {
-    return validateClientRegistry(JSON.parse(raw));
+    return validateClientRegistry(JSON.parse(raw), options);
   } catch {
     return { clients: [], errors: ['AURA_MCP_OAUTH_CLIENTS is not valid JSON'] };
   }
