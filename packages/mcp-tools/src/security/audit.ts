@@ -113,6 +113,11 @@ export function auditUserRef(userId: string, key?: string): string {
 function ident(value: unknown): string | undefined {
   return typeof value === 'string' && SAFE_IDENT.test(value) ? value : undefined;
 }
+/** STG-01: a CIMD client_id (an https URL of the cimd.ts shape) is a client identifier too. */
+const SAFE_CIMD_CLIENT_ID = /^https:\/\/[A-Za-z0-9.-]{1,253}(?::\d{1,5})?\/[A-Za-z0-9._~\-/]{1,180}$/;
+function clientIdent(value: unknown): string | undefined {
+  return ident(value) ?? (typeof value === 'string' && value.length <= 200 && SAFE_CIMD_CLIENT_ID.test(value) ? value : undefined);
+}
 
 export function sanitizeAuditEvent(event: McpAuditEvent, now: () => Date = () => new Date(), knownTools: ReadonlySet<string> = new Set(), userRefKey?: string): SanitizedAuditEvent {
   const out: SanitizedAuditEvent = {
@@ -121,7 +126,7 @@ export function sanitizeAuditEvent(event: McpAuditEvent, now: () => Date = () =>
     outcome: ident(event.outcome) ?? 'unknown',
   };
   if (Number.isInteger(event.status)) out.status = event.status;
-  const clientId = ident(event.clientId);
+  const clientId = clientIdent(event.clientId);
   if (clientId) out.clientId = clientId;
   if (typeof event.userId === 'string' && event.userId.length > 0) out.userRef = auditUserRef(event.userId, userRefKey);
   if (typeof event.rpcMethod === 'string') out.rpcMethod = KNOWN_RPC_METHODS.has(event.rpcMethod) ? event.rpcMethod : 'other';

@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { remoteMcpConfigFromEnv } from '../../../lib/mcpRemoteConfig';
-import { resolveRuntimeMcpAuthMode } from '../../../lib/mcpAuthGate';
+import { isMcpAuthEnabled, resolveRuntimeMcpAuthMode } from '../../../lib/mcpAuthGate';
 import { safeOAuthReturnTo } from '../../../lib/mcpConnectReturn';
 import { ConnectSignInClient } from './ConnectSignInClient';
 
@@ -12,8 +12,9 @@ import { ConnectSignInClient } from './ConnectSignInClient';
 export const dynamic = 'force-dynamic';
 
 export default function ConnectSignInPage({ searchParams }: { searchParams: { returnTo?: string | string[] } }) {
-  if (process.env.NODE_ENV === 'production') notFound();
-  if (resolveRuntimeMcpAuthMode(remoteMcpConfigFromEnv()).mode !== 'local') notFound();
+  // STG-01: production builds serve this only when built as a staging-remote build (literal, inlined).
+  if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote') notFound();
+  if (!isMcpAuthEnabled(resolveRuntimeMcpAuthMode(remoteMcpConfigFromEnv()))) notFound();
   const returnTo = safeOAuthReturnTo(searchParams.returnTo);
   return <ConnectSignInClient returnTo={returnTo} />;
 }
