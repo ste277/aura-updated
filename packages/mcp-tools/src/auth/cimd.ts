@@ -341,3 +341,53 @@ export function cimdClientProblem(client: ResolvedCimdClient, allowlist: Readonl
   }
   return null;
 }
+
+/* ------------------------------------------------------------------ */
+/* Token endpoint authentication method negotiation                     */
+/* ------------------------------------------------------------------ */
+
+/** The only token endpoint authentication method Aura accepts for CIMD clients (public client + PKCE). */
+export const AURA_CIMD_AUTH_METHODS: readonly string[] = Object.freeze(['none']);
+/** Metadata that only serves a JWT-based client authentication method; dropped once `none` is negotiated. */
+const JWT_AUTH_ONLY_FIELDS = ['token_endpoint_auth_signing_alg', 'jwks_uri', 'jwks'] as const;
+
+export type CimdNegotiation = { ok: true; document: Record<string, unknown> } | { ok: false; reason: string };
+
+/**
+ * AURA-MCP-STG-01 (R1) -- choose the token endpoint authentication method for
+ * a CIMD document, before oidc-provider parses it (oidc-provider reads only
+ * the singular `token_endpoint_auth_method`, as binding).
+ *
+ *   - Plural `token_endpoint_auth_methods_supported` present (current ChatGPT
+ *     documents): it must be a non-empty array of strings. Aura picks from the
+ *     intersection with AURA_CIMD_AUTH_METHODS (`none`); the singular field is
+ *     then only the client's legacy preference and is replaced by the
+ *     negotiated method. Empty intersection -> refused.
+ *   - Plural absent (legacy singular-only metadata): the singular method must
+ *     itself be `none`. Absent (RFC 7591 default client_secret_basic) or any
+ *     other method -> refused.
+ *   - When `none` is negotiated, the fields that only serve JWT client
+ *     authentication (signing alg, jwks_uri, jwks) are dropped, so no
+ *     assertion key material is ever loaded for the client.
+ * PKCE S256 stays mandatory for every client (provider configuration); this
+ * function cannot relax it. Non-object documents are passed through for the
+ * provider to refuse.
+ */
+export function negotiateCimdAuthMethod(document: unknown): CimdNegotiation {
+  if (!document || typeof document !== 'object' || Array.isArray(document)) return { ok: true, document: document as Record<string, unknown> };
+  const doc = { ...(document as Record<string, unknown>) };
+  const plural = doc.token_endpoint_auth_methods_supported;
+  const singular = doc.token_endpoint_auth_method;
+  if (plural !== undefined) {
+    if (!Array.isArray(plural) || plural.length === 0 || plural.some((m) => typeof m !== 'string')) return { ok: false, reason: 'token_endpoint_auth_methods_supported malformed' };
+    if (singular !== undefined && typeof singular !== 'string') return { ok: false, reason: 'token_endpoint_auth_method malformed' };
+    const common = AURA_CIMD_AUTH_METHODS.filter((m) => (plural as string[]).includes(m));
+    if (common.length === 0) return { ok: false, reason: 'no supported token endpoint auth method' };
+    doc.token_endpoint_auth_method = common[0];
+  } else if (singular !== 'none') {
+    return { ok: false, reason: singular === undefined ? 'token endpoint auth method not declared' : 'unsupported token endpoint auth method' };
+  }
+  for (const f of JWT_AUTH_ONLY_FIELDS) delete doc[f];
+  return { ok: true, document: doc };
+}
+

@@ -48,13 +48,22 @@
 - **Cache:** `oidc-provider` LRU, 100 entries, `max-age` clamped to 60–3600 s.
 - **Other outbound fetches:** every other outbound fetch the provider could make (`jwks_uri`, `sector_identifier_uri`) is refused.
 
+**Token endpoint authentication negotiation (R1).** `oidc-provider` reads only the singular `token_endpoint_auth_method`, and treats it as binding. Before R1, the live ChatGPT document was therefore refused (`token_endpoint_auth_method must be 'none'`).
+
+`negotiateCimdAuthMethod` (cimd.ts) runs before the provider parses the document:
+- **Plural `token_endpoint_auth_methods_supported` present:** Aura picks from its intersection with `['none']`. The singular field is only the client's legacy preference and is replaced. An empty, malformed or non-intersecting plural list is refused.
+- **Plural absent (legacy):** the singular method must be `none`. A missing singular (RFC 7591 default `client_secret_basic`) or any other method is refused.
+- **After negotiation:** the JWT-only fields (`token_endpoint_auth_signing_alg`, `jwks_uri`, `jwks`) are dropped.
+
+PKCE S256 stays mandatory. The provider narrows grant types to the server's own set, so the document's `jwt-bearer` and `refresh_token` are unusable. This follows OpenAI's rule: *"accept any method in the intersection unless local security policy disallows that method"* (developers.openai.com/plugins/build/auth). Aura advertises only `none`, so ChatGPT selects `none`. No JWT assertion verification was added.
+
 **RFC 9207.** `oidc-provider` adds `iss` (equal to the issuer) to every authorization response: success in `respond.js`, errors in `authorization_error_handler.js`. Aura's issuance guard keeps it intact. Tests confirm it for a success redirect and an `access_denied` redirect, so continuing to advertise `authorization_response_iss_parameter_supported` is correct. With it, ChatGPT uses its stable callback `https://chatgpt.com/connector_platform_oauth_redirect`.
 
 ## 2. Test results (local, Node 26.5; CI runs Node 24)
 
 | Suite | Result |
 |---|---|
-| **mcpStg01 (new)** | **121/121** |
+| **mcpStg01 (new)** | **149/149** (R1 adds 28 negotiation, PKCE and live-document checks) |
 | mcpRemoteTransport | 69/69 |
 | mcpOAuthLocal | 119/119. Four F15 wiring regexes were updated to the new literal guard; the invariant is unchanged |
 | mcpOAuthSecurityRegression | 34/34 |
@@ -67,7 +76,7 @@
 | `apps/web` `tsc --noEmit` | 0 errors |
 | `next build` (CI env) and `check-standalone-oauth.js` | **PASS.** 6 scenarios, including the two new STG-01 cases (Production project with every staging opt-in, and staging opt-ins on a non-staging build). All 15 OAuth paths return 404. The new bundle scan finds no authorization-server code. |
 | Negative control: `next build` as a staging-remote build | Authorization-server code is present in 2 server files, and the scan flags it. At runtime all 6 scenarios still return 404, because the synthetic environment does not pass the reviewed DB pin. No module-resolution errors. |
-| Mutation controls (7) | All caught: `allowFetch` always true, same-origin redirect rule removed, address policy removed, store-identity check removed, origin pin removed, label taken from the document, DB guard bypassed. |
+| Mutation controls (7 + 5 in R1) | All caught. R1: negotiation skipped, `private_key_jwt` accepted, legacy singular not enforced, JWT fields kept, PKCE optional. Original 7: `allowFetch` always true, same-origin redirect rule removed, address policy removed, store-identity check removed, origin pin removed, label taken from the document, DB guard bypassed. |
 
 The DB suites are unchanged and run in CI; they were not run locally. Main CI status is in the PR.
 
@@ -76,7 +85,9 @@ The DB suites are unchanged and run in CI; they were not run locally. Main CI st
 **ChatGPT** (developers.openai.com/apps-sdk/build/auth; `https://chatgpt.com/oauth/client.json` fetched):
 - It prefers CIMD, then DCR, then a "predefined OAuth client".
 - PKCE S256, the `resource` parameter, and AS metadata through RFC 8414 or OIDC are all supported by Aura.
-- **Its CIMD document declares `token_endpoint_auth_method: "private_key_jwt"`** (RS256, `jwks_uri: https://chatgpt.com/oauth/jwks.json`). It also lists `none` in `token_endpoint_auth_methods_supported`.
+- Its CIMD document (live, verbatim in `test/mcpStg01.test.ts`) declares the legacy singular `"private_key_jwt"` and the plural `["none","private_key_jwt"]`.
+- Per OpenAI, the plural list is authoritative and the AS should accept any method in the intersection. **R1 negotiates `none`**, and the live document completes the full flow (code, iss, PKCE exchange, token) in tests.
+- Stable client_id `https://chatgpt.com/oauth/client.json`. Stable redirect `https://chatgpt.com/connector_platform_oauth_redirect`, used because Aura meets RFC 9207.
 
 **Claude** (support.claude.com/en/articles/11175166; claude.com/docs/connectors/building/authentication.md):
 - It supports CIMD by default, then DCR, then "Your own OAuth client". A user-entered client ID with a blank secret is a public client.
@@ -88,17 +99,13 @@ No origins are hard-coded. The allowlist is configuration only (STG-02).
 
 ## 4. Remaining limitations
 
-1. **ChatGPT through CIMD will be refused as built.** Its document requires `private_key_jwt`; Aura's CIMD policy (D2 as approved) accepts public clients only. Options needing an owner decision:
-   - **(a)** support `private_key_jwt` for CIMD clients, which means fetching `jwks_uri` through the same pinned fetch and validating client assertions;
-   - **(b)** confirm and use ChatGPT's "predefined OAuth client" with a static registration.
-
-   Not implemented, because it widens the authentication surface.
+1. **ChatGPT through CIMD:** resolved in R1 by negotiating `none` (the public-client policy is kept). Only a live ChatGPT connection in STG-03 confirms ChatGPT's own behaviour. `private_key_jwt` is a separate future security enhancement: trusted JWKS retrieval, algorithm restrictions, claim validation, expiry, replay prevention and key rotation. It is not in this PR.
 2. **Claude** can connect today through a **static** client ("Your own OAuth client", public, callback above). Claude CIMD waits on a documented `client_id` URL.
 3. The positive staging runtime path has not been run end to end, because the reviewed DB pin cannot be satisfied off staging. These are first exercised in STG-02/03:
    - the authorization server serving from a real staging-remote deployment;
    - `VERCEL_PROJECT_ID` being present at runtime (if it is absent, the gate fails closed).
 4. Staging **deployment protection** (`ssoProtection: all`) still blocks external clients. Both vendors require public reachability. This is a separate owner decision (reconciliation B3); this PR does not change it.
-5. **Pre-existing, not changed here:** the `oidc-provider` *library* is bundled into `/api/internal/reminders/dispatch`, via `lib/mcpConsentFinalization` → `postgresAdapter` → `oauthStore` (runtime `errors` import, #407). Aura's authorization-server code is not (scan above). The F15 claim "no oidc-provider in Production bundles" is therefore stricter than what `main` delivers; the reachable authorization server is still absent.
+5. **Pre-existing, not changed here** (recorded separately outside this PR): the `oidc-provider` *library* is bundled into `/api/internal/reminders/dispatch`, via `lib/mcpConsentFinalization` → `postgresAdapter` → `oauthStore` (runtime `errors` import, #407). Aura's authorization-server code is not (scan above). The F15 claim "no oidc-provider in Production bundles" is therefore stricter than what `main` delivers; the reachable authorization server is still absent.
 6. **CIMD cache and DNS:**
    - The CIMD cache is per instance.
    - A revoked allowlist entry takes effect on the next request, because the policy is re-checked; a changed document takes up to `max-age` (≤ 1 h).
@@ -112,4 +119,4 @@ No origins are hard-coded. The allowlist is configuration only (STG-02).
 - The authorization server is absent from non-staging builds.
 - Every new boundary has tests and mutation controls.
 
-The merge does **not** make ChatGPT connectable: limitation 1 needs a decision before STG-03.
+ChatGPT and Claude connectivity are proven only in STG-03.

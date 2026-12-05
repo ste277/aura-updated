@@ -10,7 +10,7 @@ import { grantAuthorizationItems, withConsentFinalization, type ConsentFinalizat
 import { buildPreAuthRules, type BucketHasher } from '../security/preAuthRules';
 import type { McpRateLimiter } from '../security/rateLimit';
 import { validateClientRegistry } from './clientPolicy';
-import { CIMD_CACHE, CIMD_MAX_BYTES, cimdClientProblem, createCimdFetch, validateCimdRegistry, type CimdClient, type ResolvedCimdClient } from './cimd';
+import { CIMD_CACHE, CIMD_MAX_BYTES, CimdFetchError, cimdClientProblem, createCimdFetch, negotiateCimdAuthMethod, validateCimdRegistry, type CimdClient, type ResolvedCimdClient } from './cimd';
 import { ephemeralOAuthKeys, type OAuthKeyMaterial } from './keys';
 import { createMemoryAdapterStore } from './memoryAdapter';
 import type { IssuedActivation, OAuthStore } from './oauthStore';
@@ -456,7 +456,20 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
     cookies: { keys: keys.cookieKeys },
     fetch: async (input: string | URL, init?: { signal?: AbortSignal }) => {
       if (cimdById.size === 0) throw new TypeError('outbound fetch disabled');
-      return cimdFetch(input, init);
+      const res = await cimdFetch(input, init);
+      if (res.status !== 200) return res;
+      // STG-01 R1: negotiate the token endpoint auth method before the provider parses the document.
+      const text = await res.text();
+      if (Buffer.byteLength(text) > CIMD_MAX_BYTES) throw new CimdFetchError('too large');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        return new Response(text, { status: 200, headers: res.headers }); // the provider refuses it
+      }
+      const negotiated = negotiateCimdAuthMethod(parsed);
+      if (!negotiated.ok) throw new CimdFetchError(negotiated.reason);
+      return new Response(JSON.stringify(negotiated.document), { status: 200, headers: res.headers });
     },
     fetchResponseBodyLimits: { 'client_id metadata document': CIMD_MAX_BYTES, jwks_uri: 0, sector_identifier_uri: 0 },
     routes: OAUTH_ROUTES,

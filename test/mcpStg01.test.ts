@@ -21,7 +21,7 @@ import { execFileSync } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import type { AddressInfo } from 'net';
 import { createAuraOAuthServer, type AuraOAuthServer } from '../packages/mcp-tools/src/auth/authorizationServer';
-import { CIMD_MAX_BYTES, cimdClientProblem, createCimdFetch, createPinnedHttpsTransport, isBlockedAddress, parseCimdRegistry, validateCimdRegistry, type CimdClient, type CimdTransport } from '../packages/mcp-tools/src/auth/cimd';
+import { CIMD_MAX_BYTES, cimdClientProblem, createCimdFetch, createPinnedHttpsTransport, isBlockedAddress, negotiateCimdAuthMethod, parseCimdRegistry, validateCimdRegistry, type CimdClient, type CimdTransport } from '../packages/mcp-tools/src/auth/cimd';
 import { ephemeralOAuthKeys } from '../packages/mcp-tools/src/auth/keys';
 import { MCP_SCOPE } from '../packages/mcp-tools/src/http/remoteMcpHandler';
 import { createRedactingAuditSink } from '../packages/mcp-tools/src/security/audit';
@@ -593,6 +593,99 @@ async function integrationTests(): Promise<void> {
   }
 }
 
+// ------------------------------------------------------------------ N: token endpoint auth method negotiation (R1)
+// Verbatim from https://chatgpt.com/oauth/client.json, fetched 2026-12-05 (used in memory only; no network).
+const CHATGPT_DOC = {"client_id":"https://chatgpt.com/oauth/client.json","client_uri":"https://chatgpt.com/","redirect_uris":["https://chatgpt.com/connector_platform_oauth_redirect"],"token_endpoint_auth_method":"private_key_jwt","token_endpoint_auth_methods_supported":["none","private_key_jwt"],"grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"],"response_types":["code"],"client_name":"ChatGPT","logo_uri":"https://persistent.oaistatic.com/sonic/misc/openai-logo.png","token_endpoint_auth_signing_alg":"RS256","jwks_uri":"https://chatgpt.com/oauth/jwks.json"};
+const CHATGPT_ID = CHATGPT_DOC.client_id;
+const CHATGPT_CB = CHATGPT_DOC.redirect_uris[0];
+async function negotiationTests(): Promise<void> {
+  const n = (d: unknown) => negotiateCimdAuthMethod(d);
+  const live = n(CHATGPT_DOC);
+  check('N1 plural metadata with both methods (live ChatGPT document): none negotiated, legacy singular preference replaced', live.ok && live.document.token_endpoint_auth_method === 'none', live);
+  check('N1b JWT-only fields dropped (no assertion key material kept); other fields untouched', live.ok && !('jwks_uri' in live.document) && !('token_endpoint_auth_signing_alg' in live.document) && JSON.stringify(live.document.redirect_uris) === JSON.stringify(CHATGPT_DOC.redirect_uris) && live.document.client_id === CHATGPT_ID);
+  check('N1c input document is not mutated', CHATGPT_DOC.token_endpoint_auth_method === 'private_key_jwt' && 'jwks_uri' in CHATGPT_DOC);
+  const both = n({ ...doc(), token_endpoint_auth_method: undefined, token_endpoint_auth_methods_supported: ['private_key_jwt', 'none'] });
+  check('N2 plural only (no singular), both methods, any order -> none', both.ok && both.document.token_endpoint_auth_method === 'none');
+  const legacyNone = n(doc({ token_endpoint_auth_method: 'none' }));
+  check('N3 legacy singular-only metadata "none" -> accepted', legacyNone.ok && legacyNone.document.token_endpoint_auth_method === 'none');
+  for (const [label, d] of [
+    ['legacy singular-only private_key_jwt', doc({ token_endpoint_auth_method: 'private_key_jwt' })],
+    ['legacy singular-only client_secret_basic', doc({ token_endpoint_auth_method: 'client_secret_basic' })],
+    ['legacy singular-only client_secret_post', doc({ token_endpoint_auth_method: 'client_secret_post' })],
+    ['no method declared at all (RFC 7591 default client_secret_basic)', doc({ token_endpoint_auth_method: undefined })],
+    ['plural with no intersection: private_key_jwt only', doc({ token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_methods_supported: ['private_key_jwt'] })],
+    ['plural with no intersection: shared-secret methods only', doc({ token_endpoint_auth_method: 'client_secret_basic', token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'tls_client_auth'] })],
+    ['plural empty array', doc({ token_endpoint_auth_methods_supported: [] })],
+    ['plural not an array', doc({ token_endpoint_auth_methods_supported: 'none' })],
+    ['plural with a non-string member', doc({ token_endpoint_auth_methods_supported: ['none', 1] })],
+    ['singular not a string beside plural', doc({ token_endpoint_auth_method: ['none'], token_endpoint_auth_methods_supported: ['none'] })],
+  ] as const) {
+    const r = n(d);
+    check(`N4 refused: ${label}`, !r.ok, r);
+  }
+  check('N4b case-sensitive: "None" is not "none"', !n(doc({ token_endpoint_auth_method: 'None', token_endpoint_auth_methods_supported: ['None'] })).ok);
+
+  // End to end with the live ChatGPT document (served in memory by the injected fetch).
+  const h = await startAs([{ client_id: CHATGPT_ID, label: 'ChatGPT (Aura label)' }], () => CHATGPT_DOC);
+  try {
+    const meta = await (await fetch(`${h.origin}/.well-known/oauth-authorization-server`)).json();
+    check('N5 AS metadata advertises only "none" (so ChatGPT selects none from the intersection) and S256 only', JSON.stringify(meta.token_endpoint_auth_methods_supported) === '["none"]' && JSON.stringify(meta.code_challenge_methods_supported) === '["S256"]');
+    const p = pkce();
+    const out = await authorizeFlow(h, new Browser(h.origin, USER_A), { client_id: CHATGPT_ID, redirect_uri: CHATGPT_CB, response_type: 'code', scope: MCP_SCOPE, resource: h.resource, code_challenge: p.challenge, code_challenge_method: 'S256', state: 'cg-1' });
+    const cb = out.location ? new URL(out.location) : null;
+    check('N6 live ChatGPT document: consent shows Aura label; code + iss delivered to the stable ChatGPT callback', !!out.consentHtml?.includes('Connect ChatGPT (Aura label) to Aura?') && !!cb && `${cb.origin}${cb.pathname}` === CHATGPT_CB && !!cb.searchParams.get('code') && cb.searchParams.get('iss') === h.origin, out);
+    const tokenReq = (body: Record<string, string>) => fetch(`${h.origin}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+    const code = cb?.searchParams.get('code') ?? '';
+    const noVerifier = await tokenReq({ grant_type: 'authorization_code', code, redirect_uri: CHATGPT_CB, client_id: CHATGPT_ID, resource: h.resource });
+    check('N7 PKCE preserved: token exchange without code_verifier refused', noVerifier.status === 400, noVerifier.status);
+    // The code was consumed by the failed attempt? Use a fresh authorization for the positive exchange.
+    const p2 = pkce();
+    const out2 = await authorizeFlow(h, new Browser(h.origin, USER_A), { client_id: CHATGPT_ID, redirect_uri: CHATGPT_CB, response_type: 'code', scope: MCP_SCOPE, resource: h.resource, code_challenge: p2.challenge, code_challenge_method: 'S256', state: 'cg-2' });
+    const code2 = out2.location ? new URL(out2.location).searchParams.get('code') ?? '' : '';
+    const wrong = await tokenReq({ grant_type: 'authorization_code', code: code2, redirect_uri: CHATGPT_CB, client_id: CHATGPT_ID, code_verifier: pkce().verifier, resource: h.resource });
+    check('N7b PKCE preserved: wrong code_verifier refused', wrong.status === 400, wrong.status);
+    const p3 = pkce();
+    const out3 = await authorizeFlow(h, new Browser(h.origin, USER_A), { client_id: CHATGPT_ID, redirect_uri: CHATGPT_CB, response_type: 'code', scope: MCP_SCOPE, resource: h.resource, code_challenge: p3.challenge, code_challenge_method: 'S256', state: 'cg-3' });
+    const code3 = out3.location ? new URL(out3.location).searchParams.get('code') ?? '' : '';
+    const good = await tokenReq({ grant_type: 'authorization_code', code: code3, redirect_uri: CHATGPT_CB, client_id: CHATGPT_ID, code_verifier: p3.verifier, resource: h.resource });
+    const gj = await good.json();
+    check('N8 public-client exchange (no client assertion) + PKCE issues an access token; no refresh token (server refresh off)', good.status === 200 && typeof gj.access_token === 'string' && gj.refresh_token === undefined, gj);
+    const v = await h.as.verifyAccessToken(gj.access_token, h.resource);
+    check('N8b verifier: token bound to the exact ChatGPT client_id', v?.clientId === CHATGPT_ID && v?.userId === USER_A, v);
+    const assertion = await tokenReq({ grant_type: 'authorization_code', code: 'x', redirect_uri: CHATGPT_CB, client_id: CHATGPT_ID, code_verifier: p3.verifier, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: 'eyJhbGciOiJSUzI1NiJ9.e30.sig' });
+    check('N9 a client assertion is not accepted as authentication (private_key_jwt not enabled)', assertion.status === 400 || assertion.status === 401, assertion.status);
+    const jwtGrant = await tokenReq({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: 'eyJhbGciOiJSUzI1NiJ9.e30.sig', client_id: CHATGPT_ID });
+    check('N9b jwt-bearer grant listed by the document is unusable', jwtGrant.status === 400 || jwtGrant.status === 401, jwtGrant.status);
+    for (const [label, params] of [
+      ['no code_challenge', { code_challenge: undefined, code_challenge_method: undefined }],
+      ['code_challenge_method=plain', { code_challenge_method: 'plain' }],
+    ] as const) {
+      const pp = pkce();
+      const base: Record<string, string | undefined> = { client_id: CHATGPT_ID, redirect_uri: CHATGPT_CB, response_type: 'code', scope: MCP_SCOPE, resource: h.resource, state: 'cg-x' };
+      base.code_challenge = pp.challenge;
+      base.code_challenge_method = 'S256';
+      Object.assign(base, params);
+      const clean: Record<string, string> = {};
+      for (const [k, val] of Object.entries(base)) if (val !== undefined) clean[k] = val;
+      const r = await authorizeFlow(h, new Browser(h.origin, USER_A), clean);
+      const rcb = r.location ? new URL(r.location, h.origin) : null;
+      check(`N10 PKCE S256 mandatory for the negotiated client: ${label} -> no code`, !rcb?.searchParams.get('code'), r.location);
+    }
+    check('N11 metadata fetched once for the whole sequence (cache)', h.fetches.length === 1, h.fetches.length);
+  } finally {
+    await h.close();
+  }
+  // End to end refusal: no intersection.
+  const r = await startAs([{ client_id: CHATGPT_ID, label: 'ChatGPT' }], () => ({ ...CHATGPT_DOC, token_endpoint_auth_methods_supported: ['private_key_jwt'] }));
+  try {
+    const p = pkce();
+    const out = await authorizeFlow(r, new Browser(r.origin, USER_A), { client_id: CHATGPT_ID, redirect_uri: CHATGPT_CB, response_type: 'code', scope: MCP_SCOPE, resource: r.resource, code_challenge: p.challenge, code_challenge_method: 'S256', state: 's' });
+    check('N12 end to end: no method intersection -> refused, nothing sent to the client', out.status >= 400 && !out.location, { status: out.status, location: out.location });
+  } finally {
+    await r.close();
+  }
+}
+
 async function main(): Promise<void> {
   gateTests();
   buildTests();
@@ -601,6 +694,7 @@ async function main(): Promise<void> {
   await fetchTests();
   await transportTests();
   await integrationTests();
+  await negotiationTests();
   if (failed) {
     console.log(`\nAURA-MCP-STG-01 test FAILED (${failed} of ${count} checks)`);
     process.exit(1);

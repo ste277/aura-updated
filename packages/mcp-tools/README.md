@@ -125,7 +125,7 @@ AURA_MCP_OAUTH_DATABASE_URL=postgresql://user@127.0.0.1:5432/aura_local \
 | Signing keys | `AURA_MCP_OAUTH_JWKS`: private RSA ≥ 2048 or EC P-256 JWKs with unique `kid`; first signs |
 | Cookie keys | `AURA_MCP_OAUTH_COOKIE_KEYS`: comma-separated, ≥ 32 characters each; first signs |
 | Pairwise salt / audit key | `AURA_MCP_OAUTH_PAIRWISE_SALT`, `AURA_MCP_AUDIT_KEY` (≥ 32 characters, all different) |
-| Clients | `AURA_MCP_OAUTH_CLIENTS` (static, `clientPolicy.ts`) and/or `AURA_MCP_OAUTH_CIMD_CLIENTS` (exact CIMD `client_id` URLs + Aura label, `cimd.ts`); at least one overall. CIMD clients must be public (`none`), code flow only, redirect URIs https on the `client_id` origin. DCR stays disabled |
+| Clients | `AURA_MCP_OAUTH_CLIENTS` (static, `clientPolicy.ts`) and/or `AURA_MCP_OAUTH_CIMD_CLIENTS` (exact CIMD `client_id` URLs + Aura label, `cimd.ts`); at least one overall. CIMD clients must be public (`none`, negotiated from `token_endpoint_auth_methods_supported` when present), code flow only, redirect URIs https on the `client_id` origin. DCR stays disabled |
 | Issuer / resource | https, same origin, `AURA_MCP_REMOTE_ENABLED=1` |
 
 **Key rotation:** put the new key first and keep the old one for at least the longest lifetime it protects, then remove it.
