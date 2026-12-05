@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useSessionFetch } from '../lib/sessionOperation';
 
 interface PanchangElement {
   name: string;
@@ -22,10 +23,13 @@ function formatEndsAt(iso: string | null): string {
 }
 
 export function TodayOverview() {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [data, setData] = useState<PanchangToday | null>(null);
 
   useEffect(() => {
-    fetch('/api/panchang/today')
+    sessionFetch('/api/panchang/today')
       .then((res) => (res.ok ? res.json() : null))
       .then(setData);
   }, []);

@@ -1,0 +1,22 @@
+$ npx ts-node --project tsconfig.jsdom-tests.json test/rel04MyGroupsBinding.test.ts
+# job=math-core-tests step=Run REL-04 My Groups write-binding test (jsdom; #392 integration of MG-02 -- originating-account binding, stale completion and dispatch refusal, negative control on the #415 component) env={"TS_NODE_COMPILER_OPTIONS":"{\"jsx\":\"react-jsx\"}"}
+OK   fixture mg02-head/MyGroups.tsx.txt == 3b6c5ecb apps/web/components/MyGroups.tsx
+OK   fixture mg03-head/MyMoments.tsx.txt == 4f6c8642 apps/web/components/MyMoments.tsx
+BIND My Groups {"cur":{"h":{"sent":[{"method":"POST","url":"/api/groups","account":"mg-bind-account-a"}],"saved":1},"c":{"sent":1,"saved":0,"alert":""},"d":{"sent":0,"saved":0,"alert":"Not sent: you were signed out. Nothing was changed."}},"old":{"h":{"sent":[{"method":"POST","url":"/api/groups","account":null}],"saved":1},"c":{"sent":1,"saved":1,"alert":""},"d":{"sent":1,"saved":1,"alert":""}}}
+OK   H My Groups: a write carries the ORIGINATING account (X-Aura-Expected-Account) and completes
+OK   C My Groups: stale completion -- the account changed while the write was in flight -> NO result (no onSaved, no error shown)
+OK   D My Groups: stale dispatch -- without a current verified account the write is refused BEFORE dispatch (no request), with the agreed NOT-SENT message
+OK   N My Groups negative control (unchanged component): the write is sent WITHOUT the originating account; a stale completion is reported as a result; it dispatches with no verified account
+OK   source My Groups: every write call passes the captured binding (POST, PATCH, PUT, DELETE)
+BIND Moments {"cur":{"h":{"sent":[{"method":"PATCH","url":"/api/moments/m1","account":"mg-bind-account-a"}],"saved":1},"c":{"sent":1,"saved":0,"alert":""},"d":{"sent":0,"saved":0,"alert":"Not sent: you were signed out. Nothing was changed."}},"old":{"h":{"sent":[{"method":"PATCH","url":"/api/moments/m1","account":null}],"saved":1},"c":{"sent":1,"saved":1,"alert":""},"d":{"sent":1,"saved":1,"alert":""}}}
+OK   H Moments: a write carries the ORIGINATING account (X-Aura-Expected-Account) and completes
+OK   C Moments: stale completion -- the account changed while the write was in flight -> NO result (no onSaved, no error shown)
+OK   D Moments: stale dispatch -- without a current verified account the write is refused BEFORE dispatch (no request), with the agreed NOT-SENT message
+OK   N Moments negative control (unchanged component): the write is sent WITHOUT the originating account; a stale completion is reported as a result; it dispatches with no verified account
+OK   source Moments: every write call passes the captured binding (POST, PATCH, PUT, DELETE)
+
+12 passed, 0 failed
+(node:37002) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+# exit=0 signal=

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FULL_ACTIVITY_CATALOG } from '../../../../packages/recommendation/src/personalizedTasks';
 import { getActivityDefinition } from '../../../../packages/recommendation/src/activityDefinitions';
 import { formatMuhurtaReason } from '../../../../packages/muhurta/src/muhurtaReasonFormat';
@@ -9,7 +9,9 @@ import type { PlanningHorizon } from '../../../../packages/recommendation/src/da
 import { RESULT_LABEL_TEXT, saveUpcomingPlanFromCandidate } from '../../components/PlanWithAuraView';
 import { CITY_OPTIONS } from '../../lib/cities';
 import { trackEvent } from '../../lib/trackEvent';
-import { requestSignInCode } from '../../lib/signInCode';
+import { fetchVerifiedSession, subscribeAccount, getAccountEpoch, getVerifiedAccount, startForegroundReverification } from '../../lib/accountSession';
+import { captureAccountBinding, installAccountBoundFetch, StaleAccountCompletionError, type AccountBinding } from '../../lib/accountBoundFetch';
+import { requestSignInCode, verifySignInCode } from '../../lib/signInCode';
 import { SignInCodeActions } from '../../components/SignInCodeActions';
 import { colors, spacing, radius, typography } from '../../components/theme';
 import { PrimaryButton, SecondaryButton, TextButton, ActivityChip, DurationChip, StatusBadge, EmptyState, TextInput, SelectInput, FieldLabel, type StatusTone } from '../../components/ui';
@@ -32,6 +34,8 @@ import {
  * Plan flow uses) and lib/guestState.ts for how a chosen result survives
  * the magic-link auth round trip.
  */
+
+type FindAuthState = 'unknown' | 'signed_in' | 'signed_out';
 
 type Phase =
   | 'CHECKING_SESSION'
@@ -100,11 +104,51 @@ function formatCandidateWhen(startIso: string, endIso: string, timezone: string)
   return `${dayLabel} · ${timeFmt(start)}–${timeFmt(end)}`;
 }
 
+// AURA-ANDROID-REL-04 (R2) -- same account-bound fetch as Home.
+if (typeof window !== 'undefined') installAccountBoundFetch();
+
 export function GuestFindClient({ initialSource, initialRestoreToken }: { initialSource: 'AURA_MOMENT' | 'DIRECT'; initialRestoreToken: string | null }) {
   useAndroidBackToHome();
   const [phase, setPhase] = useState<Phase>('CHECKING_SESSION');
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  // AURA-AUTH-SESSION-01-I2-R1 (39246-05/N7): 'unknown' after a session-store
+  // 503 or no network -- never read as signed out. Every decision that depends
+  // on it (guest search / signup vs. the signed-in Plan flow) re-checks first.
+  const [authState, setAuthState] = useState<FindAuthState>('unknown');
+  const [authNotice, setAuthNotice] = useState(false);
+  const setIsAuthenticated = (authed: boolean) => setAuthState(authed ? 'signed_in' : 'signed_out');
+
+  /** The known state, or a fresh check while it is unknown (null = still unknown). */
+  async function resolveAuthState(): Promise<'signed_in' | 'signed_out' | null> {
+    if (authState !== 'unknown') return authState;
+    // 39309: through the designated check, so the one session store holds the verified identity the save binds to.
+    const check = await fetchVerifiedSession();
+    if (check.status === 'error' || check.status === 'stale') {
+      setAuthNotice(true);
+      return null;
+    }
+    const next = check.status === 'current' ? 'signed_in' : 'signed_out';
+    setAuthState(next);
+    setAuthNotice(false);
+    return next;
+  }
   const [error, setError] = useState('');
+  // AURA-ANDROID-REL-04 IR-01 (R2) -- the account-sensitive flow (candidate,
+  // guest token, sign-in step, save) belongs to one account. `flowGenRef`
+  // retires it when the account changes; `ownSignInRef` marks this page's own
+  // sign-in, so the account change it causes doesn't reset the flow it is
+  // completing.
+  const flowGenRef = useRef(0);
+  const ownSignInRef = useRef(false);
+  // R3 -- account changes observed while this page's own sign-in runs. Its own
+  // confirmed sign-in causes exactly one; any other is a competing change.
+  const ownSignInChangesRef = useRef(0);
+  // R3 -- aborts every in-flight request of the current flow when it is retired.
+  const flowAbortRef = useRef<AbortController>(new AbortController());
+  const retireFlow = () => {
+    flowGenRef.current++;
+    flowAbortRef.current.abort();
+    flowAbortRef.current = new AbortController();
+  };
 
   const [activityQuery, setActivityQuery] = useState('');
   const [activityId, setActivityId] = useState<string | null>(null);
@@ -161,10 +205,12 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/auth/session');
-        const data = await res.json().catch(() => ({ user: null }));
+        // AURA-ANDROID-REL-04 IR-03 + AUTH I2-R1 (39309): the designated session check (lib/accountSession.ts, applied
+        // to the one session store). 'error' / 'stale' = unknown -- never read as signed out.
+        const check = await fetchVerifiedSession();
         if (cancelled) return;
-        const authed = Boolean(data?.user);
+        if (check.status === 'error' || check.status === 'stale') throw new Error('session check unavailable');
+        const authed = check.status === 'current';
         setIsAuthenticated(authed);
 
         if (initialRestoreToken) {
@@ -187,14 +233,60 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // AURA-ANDROID-REL-04 IR-01 / IR-03 (R2) -- an account change made
+  // elsewhere (sign-out, another sign-in, switch, expiry, another tab)
+  // re-verifies the session and RESETS the account-sensitive flow: no pending
+  // candidate, guest token, code step or save result carries over to the next
+  // account. This page's own sign-in is excluded (ownSignInRef).
+  useEffect(() => {
+    let active = true;
+    let seenEpoch = getAccountEpoch();
+    // 39309: the session store's FIRST definitive answer is not an account change. 39314-R1: "first" means no answer
+    // was EVER seen -- a sign-in transition passes through `unverified` (account undefined), and the account it then
+    // confirms is a real change (this page's own sign-in, counted below), not a first answer.
+    let answered = getVerifiedAccount() !== undefined;
+    const unsubscribe = subscribeAccount(() => {
+      const epoch = getAccountEpoch();
+      const account = getVerifiedAccount();
+      const firstVerification = !answered;
+      if (account !== undefined) answered = true;
+      if (epoch === seenEpoch) return;
+      seenEpoch = epoch;
+      if (firstVerification) return;
+      if (ownSignInRef.current) { ownSignInChangesRef.current++; return; }
+      retireFlow();
+      setPhase((p) => (p === 'SAVING' || p === 'SAVED' || p === 'SAVE_ERROR' || p === 'SIGNUP' ? 'ACTIVITY' : p));
+      setGuestStateToken(null);
+      setSignupStep('EMAIL');
+      setSentTo(null);
+      setCode('');
+      setError('');
+      fetchVerifiedSession().then((check) => {
+        if (!active || check.status === 'stale') return;
+        setIsAuthenticated(check.status === 'current');
+      });
+    });
+    const stopForeground = startForegroundReverification();
+    return () => {
+      active = false;
+      unsubscribe();
+      stopForeground();
+    };
+  }, []);
+
   async function restoreGuestState(token: string, authed: boolean) {
+    const flowGen = flowGenRef.current;
+    const signal = flowAbortRef.current.signal;
+    const live = () => flowGen === flowGenRef.current;
     try {
-      const res = await fetch(`/api/guest/state?token=${encodeURIComponent(token)}`);
+      const res = await fetch(`/api/guest/state?token=${encodeURIComponent(token)}`, { signal });
+      if (!live()) return;
       if (!res.ok) {
         setPhase('EXPIRED');
         return;
       }
       const restored = await res.json();
+      if (!live()) return;
       setActivityId(restored.activityId);
       setHorizon(restored.horizon);
       setTimePreference(restored.timePreference);
@@ -217,7 +309,8 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
         timePreference: restored.timePreference,
         durationMinutes: restored.durationMinutes,
         cityName: restored.cityName,
-      });
+      }, signal);
+      if (!live()) return;
       if (!searchRes || searchRes.candidates.length === 0) {
         setPhase('EXPIRED');
         return;
@@ -233,7 +326,7 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
       trackEvent('GUEST_RESULT_RESTORED', { metadata: { activityId: restored.activityId, source: restored.source } });
       setPhase('RESULT');
     } catch {
-      setPhase('EXPIRED');
+      if (live()) setPhase('EXPIRED');
     }
   }
 
@@ -243,22 +336,26 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
     timePreference: TimingTimePreference;
     durationMinutes: number;
     cityName: string;
-  }): Promise<{ candidates: TimingCandidate[] } | null> {
+  }, signal?: AbortSignal): Promise<{ candidates: TimingCandidate[] } | null> {
     const res = await fetch('/api/guest/timing-search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
+      signal,
     });
     if (!res.ok) return null;
     return res.json();
   }
 
-  const handleSelectActivity = (id: string) => {
+  const handleSelectActivity = async (id: string) => {
     const found = FULL_ACTIVITY_CATALOG.find((a) => a.id === id);
+    // I2-R1: never take the guest path on an unknown session.
+    const auth = await resolveAuthState();
+    if (auth === null) return;
     // Section 8: an already-signed-in visitor never enters guest search --
     // straight into the authenticated Plan flow, activity prefilled, their
     // acquisition intent preserved instead of thrown away.
-    if (isAuthenticated) {
+    if (auth === 'signed_in') {
       routeExistingUserToPlan(found?.title ?? id);
       return;
     }
@@ -274,8 +371,10 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
     setPhase('SEARCHING');
     setError('');
     trackEvent('GUEST_TIMING_SEARCH_STARTED', { metadata: { activityId, horizon, timePreference, source: initialSource } });
+    const flowGen = flowGenRef.current;
     try {
-      const result = await runGuestSearch({ activityId, horizon, timePreference, durationMinutes, cityName });
+      const result = await runGuestSearch({ activityId, horizon, timePreference, durationMinutes, cityName }, flowAbortRef.current.signal);
+      if (flowGen !== flowGenRef.current) return;
       if (!result) {
         setPhase('SEARCH_ERROR');
         return;
@@ -290,7 +389,7 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
       trackEvent('GUEST_TIMING_RESULT_VIEWED', { metadata: { activityId, resultCount: result.candidates.length, source: initialSource } });
       setPhase('RESULT');
     } catch {
-      setPhase('SEARCH_ERROR');
+      if (flowGen === flowGenRef.current) setPhase('SEARCH_ERROR');
     }
   };
 
@@ -299,16 +398,28 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
   const handleSaveClick = async () => {
     if (!selectedCandidate || !activityId) return;
 
-    if (isAuthenticated) {
-      await performSave();
+    // I2-R1: never offer guest signup on an unknown session.
+    const auth = await resolveAuthState();
+    if (auth === null) return;
+    if (auth === 'signed_in') {
+      // AURA-ANDROID-REL-04 IR-01 (R2): bound to the account the user is acting under, at this tap.
+      let binding: AccountBinding;
+      try {
+        binding = captureAccountBinding();
+      } catch {
+        setPhase('SAVE_ERROR');
+        return;
+      }
+      await performSave(binding);
       return;
     }
 
     setPhase('SIGNUP');
   };
 
-  const performSave = async () => {
+  const performSave = async (binding: AccountBinding) => {
     if (!selectedCandidate || !activityId) return;
+    const flowGen = flowGenRef.current;
     setPhase('SAVING');
     try {
       // Recipient Conversion V1 Hardening (brief section 10) -- the same
@@ -317,11 +428,22 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
       // verification, or a re-visited magic link all resolve to the SAME
       // token, so POST /api/plans returns the already-created Plan instead
       // of creating a second one.
-      await saveUpcomingPlanFromCandidate(selectedCandidate, durationMinutes, { guestConversionToken: guestStateToken ?? undefined });
+      // AURA-ANDROID-REL-04 IR-01 (R2) -- saved only for `binding` (the
+      // account the user acted under / the code verified): refused once that
+      // account is no longer current; the lease's abort reaches the actual
+      // request; the server refuses it under any other session.
+      await saveUpcomingPlanFromCandidate(selectedCandidate, durationMinutes, {
+        guestConversionToken: guestStateToken ?? undefined,
+        binding,
+      });
+      // A completion for a retired flow (the account changed meanwhile) must
+      // not show its success here.
+      if (flowGen !== flowGenRef.current) return;
       trackEvent('GUEST_RESULT_SAVED', { metadata: { activityId, source: initialSource } });
       trackEvent('ONBOARDING_HANDOFF_VIEWED', { metadata: { activityId, source: initialSource } });
       setPhase('SAVED');
-    } catch {
+    } catch (err) {
+      if (flowGen !== flowGenRef.current || err instanceof StaleAccountCompletionError) return;
       setPhase('SAVE_ERROR');
     }
   };
@@ -340,6 +462,9 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
     setSignupBusy(true);
     setError('');
     trackEvent('GUEST_SIGNUP_STARTED', { metadata: { source: initialSource } });
+    const flowGen = flowGenRef.current;
+    const signal = flowAbortRef.current.signal;
+    const live = () => flowGen === flowGenRef.current;
     try {
       // ONE token, minted once, reused for both the magic-link-click path
       // (embedded in the email) and the same-tab code-entry path below
@@ -359,12 +484,15 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
           candidateEnd: selectedCandidate?.end,
           source: initialSource,
         }),
+        signal,
       });
       const guestStateData = await guestStateRes.json().catch(() => ({}));
+      if (!live()) return;
       if (guestStateData?.token) setGuestStateToken(guestStateData.token);
 
       const target = email.trim();
-      const result = await requestSignInCode({ email: target, guestStateToken: guestStateData?.token });
+      const result = await requestSignInCode({ email: target, guestStateToken: guestStateData?.token }, (i, n) => fetch(i, { ...n, signal }));
+      if (!live()) return;
       if (result.kind !== 'SENT') {
         setError(result.message);
         return;
@@ -375,7 +503,7 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
       setDevLoginCode(result.devLoginCode);
       setSignupStep('CODE');
     } catch {
-      setError("Couldn't reach the server. Check your connection and try again.");
+      if (live()) setError("Couldn't reach the server. Check your connection and try again.");
     } finally {
       setSignupBusy(false);
     }
@@ -396,23 +524,42 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
     if (!sentTo) return;
     setSignupBusy(true);
     setError('');
+    const flowGen = flowGenRef.current;
+    ownSignInRef.current = true;
+    ownSignInChangesRef.current = 0;
     try {
-      const res = await fetch('/api/auth/verify-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: sentTo, code }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.error ?? 'That code did not work. Try again.');
+      // AURA-ANDROID-REL-04 IR-01 / IR-03 (R2) -- coordinated sign-in that
+      // names the account THIS code signed in and confirms it with a fresh
+      // session answer (lib/signInCode.ts). A competing sign-in elsewhere
+      // makes it UNCONFIRMED instead of rebinding the pending save.
+      const result = await verifySignInCode({ email: sentTo, code });
+      if (flowGen !== flowGenRef.current) return;
+      if (result.kind !== 'VERIFIED') {
+        setError(result.message);
+        return;
+      }
+      let binding: AccountBinding;
+      try {
+        binding = captureAccountBinding();
+      } catch {
+        setError("Signed in, but Aura couldn't confirm your account. Try again.");
+        return;
+      }
+      // Exactly one account change (this sign-in's own) may have happened.
+      if (binding.account !== result.userId || ownSignInChangesRef.current !== 1) {
+        ownSignInRef.current = false;
+        retireFlow();
+        setError('Another sign-in happened on this device. Nothing was saved. Try again.');
         return;
       }
       trackEvent('GUEST_SIGNUP_COMPLETED', { metadata: { source: initialSource } });
       setIsAuthenticated(true);
-      await performSave();
+      ownSignInRef.current = false;
+      await performSave(binding);
     } catch {
       setError("Couldn't reach the server. Check your connection and try again.");
     } finally {
+      ownSignInRef.current = false;
       setSignupBusy(false);
     }
   };
@@ -422,6 +569,11 @@ export function GuestFindClient({ initialSource, initialRestoreToken }: { initia
   return (
     <div style={{ minHeight: '100vh', background: 'var(--as-bg)', color: colors.textPrimary, fontFamily: 'var(--as-font-body)', display: 'flex', justifyContent: 'center', padding: `${spacing.xxxl}px ${spacing.lg}px` }}>
       <div style={{ width: '100%', maxWidth: 420 }}>
+        {authNotice && (
+          <p role="status" data-testid="find-session-unknown" style={{ ...typography.body, color: colors.textSecondary, textAlign: 'center', marginBottom: spacing.lg }}>
+            We couldn't check whether you're signed in just now. Try again in a moment.
+          </p>
+        )}
         {phase === 'EXPIRED' && (
           <EmptyState
             title="Your previous search expired."

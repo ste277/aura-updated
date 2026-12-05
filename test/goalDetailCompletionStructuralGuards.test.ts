@@ -43,13 +43,15 @@ check('formatGoalActivityCompletion itself never references execution id/source/
 // was added -- the one new endpoint is Rhythm, a wholly separate
 // dimension (this ticket's own section 24).
 check('no new progress-write fetch/POST was added to GoalDetailClient.tsx (still exactly the pre-existing load/dismiss/add/archive/delete endpoints, plus Rhythm R5\'s own single, separate rhythm-edit endpoint)', (() => {
-  const fetchCalls = detailSrc.match(/fetch\(`[^`]*`/g) ?? [];
+  // 39310 (AUTH + Android convergence): Goal Detail requests go through its session operation's fetch
+  // (`sessionFetch`, lib/sessionOperation useSessionFetch) -- the same five endpoints, counted either way.
+  const fetchCalls = detailSrc.match(/\b(?:fetch|sessionFetch)\(`[^`]*`/g) ?? [];
   // AURA-MR3 re-baseline: the rhythm-edit PATCH moved to
   // components/RhythmSettingsEditor.tsx (its only fetch), so Goal Detail now
   // has the 5 pre-existing endpoints and no progress-write endpoint exists
   // in either file.
   const editorSrc = read('../apps/web/components/RhythmSettingsEditor.tsx');
-  const editorFetches = editorSrc.match(/fetch\(/g) ?? [];
+  const editorFetches = editorSrc.match(/\b(?:fetch|sessionFetch)\(/g) ?? []; // 39310: the session operation's fetch
   return fetchCalls.length === 5 && fetchCalls.every((call) => /\/api\/goals\/\$\{goalId\}`|\/dismiss`|\/activities`|\/archive`|\/api\/goals\/\$\{goal\.id\}`/.test(call))
     && editorFetches.length === 1 && /\/activities\/\$\{goalActivityId\}\/rhythm`/.test(editorSrc) && !/progress|currentValue|complete/i.test(editorSrc.match(/const send = [\s\S]*?\n  \};/)?.[0] ?? 'x');
 })());

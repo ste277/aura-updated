@@ -10,12 +10,15 @@ import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/pers
 import type { TimingCandidate } from '../../../packages/recommendation/src/timingSearch';
 import type { EverydaySharedCandidate } from '../../../packages/recommendation/src/everydayTimingFit';
 import { RESULT_LABEL_TEXT, EVERYDAY_SHARED_RATING_TEXT, saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
+import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { RELATIONSHIP_ICON, SavedPersonRow } from './PeopleView';
 import { trackEvent } from '../lib/trackEvent';
 import { colors, spacing, radius, typography } from './theme';
 import { PrimaryButton, SecondaryButton, TextButton, ActivityChip, StatusBadge, type StatusTone } from './ui';
+import { captureAccountBinding, type AccountBinding } from '../lib/accountBoundFetch';
+import { useSessionFetch } from '../lib/sessionOperation';
 
 /**
  * My Day V1 -- the Daily Story narrative card + inline intention-discovery
@@ -102,6 +105,9 @@ export function MyDayStoryCard({
    * an activity preselected) -- never creates a Plan itself. */
   onPlanTomorrow?: (activityTitle?: string) => void;
 }) {
+  // 39309 (AUTH + Android convergence): account-scoped requests go through the ONE transport, bound to the session
+  // generation this component mounted in (it states the account; a continuation after an account change is refused).
+  const sessionFetch = useSessionFetch();
   const [phase, setPhase] = useState<Phase>('STORY');
   const [broadChoice, setBroadChoice] = useState<DailyIntentionBroadChoice | null>(null);
   const [groupId, setGroupId] = useState<DailyIntentionGroupId | null>(null);
@@ -126,11 +132,12 @@ export function MyDayStoryCard({
   const [error, setError] = useState('');
   // AURA-HPG5-V2-I2 (R1-05) -- the refused save: the exact candidate whose
   // payload was rejected, and the conflict the server named (or null).
-  const [overlap, setOverlap] = useState<{ candidate: TimingCandidate; conflict: PlanOverlapConflictView | null; proposed: { title: string; plannedStartAt: string; plannedEndAt: string } } | null>(null);
+  const [overlap, setOverlap] = useState<{ candidate: TimingCandidate; conflict: PlanOverlapConflictView | null; proposed: { title: string; plannedStartAt: string; plannedEndAt: string }; binding?: AccountBinding } | null>(null);
   const overlapHeadingRef = useRef<HTMLDivElement | null>(null);
   // Synchronous double-submit guard (state updates are async; a second click
   // in the same tick must never send a second POST).
   const savingRef = useRef(false);
+  const saveIdentities = useRef(new PlanSaveIdentities('my-day'));
   const [tomorrowBroadChoice, setTomorrowBroadChoice] = useState<DailyIntentionBroadChoice | null>(null);
   const [tomorrowGroupId, setTomorrowGroupId] = useState<DailyIntentionGroupId | null>(null);
 
@@ -194,7 +201,7 @@ export function MyDayStoryCard({
     if (people === null) {
       setPeopleLoading(true);
       try {
-        const res = await fetch('/api/people');
+        const res = await sessionFetch('/api/people');
         const data = await res.json().catch(() => []);
         setPeople(res.ok && Array.isArray(data) ? data : []);
       } catch {
@@ -244,7 +251,7 @@ export function MyDayStoryCard({
 
     try {
       if (selectedPerson) {
-        const res = await fetch('/api/timing-search/shared', {
+        const res = await sessionFetch('/api/timing-search/shared', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ activityId: activity.activityId, durationMinutes, horizon: 'TODAY', savedPersonId: selectedPerson.id }),
@@ -256,7 +263,7 @@ export function MyDayStoryCard({
         }
         setCandidate({ kind: 'SHARED', shared: data.candidates[0] });
       } else {
-        const res = await fetch('/api/timing-search', {
+        const res = await sessionFetch('/api/timing-search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'FIND', activityId: activity.activityId, durationMinutes, horizon: 'TODAY', limit: 3 }),
@@ -280,13 +287,24 @@ export function MyDayStoryCard({
   // inside the save transaction instead of being saved over silently. Only an
   // explicit "Save anyway" re-sends the SAME candidate's payload with ALLOW.
   // Never retried automatically.
-  const saveCandidate = async (target: TimingCandidate, overlapPolicy: 'ALLOW' | 'REJECT_ACTIVE_OVERLAP') => {
+  const saveCandidate = async (target: TimingCandidate, overlapPolicy: 'ALLOW' | 'REJECT_ACTIVE_OVERLAP', originalBinding?: AccountBinding) => {
     if (savingRef.current) return;
     savingRef.current = true;
     setPhase('CREATING');
     setError('');
     try {
-      await saveUpcomingPlanFromCandidate(target, selectedDurationMinutes, { overlapPolicy });
+      // AURA-ANDROID-REL-04 IR-01 (R2/R3) -- bound at the first tap; an
+      // explicit "Save anyway" re-sends for that ORIGINAL account.
+      const binding = originalBinding ?? captureAccountBinding();
+      // AURA-PLAN-WRITE-01 (F3) -- this candidate's save identity, kept across its retries and "Save anyway".
+      const actionKey = `${target.start}|${target.end}|${selectedDurationMinutes}`;
+      try {
+        await saveUpcomingPlanFromCandidate(target, selectedDurationMinutes, { overlapPolicy, binding, clientRequestId: saveIdentities.current.keyFor(actionKey) });
+      } catch (saveErr) {
+        saveIdentities.current.settleFromError(actionKey, saveErr);
+        throw saveErr;
+      }
+      saveIdentities.current.settle(actionKey, 'success');
       // Product Journey / E2E Hardening V1 (brief section 26) -- the
       // My Day intention flow's own doc comment already claimed this
       // reuses PLAN_RESULT_SELECTED "via the existing reused APIs", but
@@ -302,10 +320,10 @@ export function MyDayStoryCard({
       setPhase('DONE');
     } catch (err) {
       if (err instanceof PlanOverlapSaveError) {
-        setOverlap({ candidate: target, conflict: err.conflict, proposed: { title: err.proposed.title, plannedStartAt: err.proposed.plannedStartAt, plannedEndAt: err.proposed.plannedEndAt } });
+        setOverlap({ candidate: target, conflict: err.conflict, proposed: { title: err.proposed.title, plannedStartAt: err.proposed.plannedStartAt, plannedEndAt: err.proposed.plannedEndAt }, binding: err.binding });
         setPhase('CONFLICT');
       } else {
-        setError('Could not add this to your day. Try again.');
+        setError(planSaveErrorMessage(err, 'Could not add this to your day. Try again.') ?? '');
         setPhase(overlap ? 'CONFLICT' : 'RESULT');
       }
     } finally {
@@ -324,7 +342,7 @@ export function MyDayStoryCard({
       setOverlap(null);
       return;
     }
-    await saveCandidate(overlap.candidate, 'ALLOW');
+    await saveCandidate(overlap.candidate, 'ALLOW', overlap.binding);
   };
 
   // "Choose another time": a fresh search for the same activity -- the
@@ -342,7 +360,7 @@ export function MyDayStoryCard({
     if (!candidate?.shared || !selectedActivity || !selectedPerson) return;
     setPhase('CREATING');
     try {
-      const res = await fetch('/api/aura-moments', {
+      const res = await sessionFetch('/api/aura-moments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -1,3 +1,4 @@
+import { ambientApiFetch } from './apiTransport';
 /**
  * Daily Experience V1 PR B -- complete a committed plan from Home.
  *
@@ -12,6 +13,7 @@ import type { HomeTimelineItem } from './homeTimelineTypes';
 import type { RightNowState } from './rightNowSelection';
 import type { DailyAgenda, DailyAgendaItem } from './dailyAgenda';
 import { parseMoveResponse, type MoveOutcome } from './homeMove';
+import { acceptLoggedPlan, acceptMovedPlan, acceptSkippedPlan, sendPlanWrite, type PlanWriteResult } from './planWriteOutcome';
 
 /** DailyAgenda projects a plan as `plan:<PlannedActivity.id>` (dailyAgenda.ts). Returns null for anything else. */
 export function planIdFromTimelineItem(item: HomeTimelineItem): string | null {
@@ -95,51 +97,72 @@ export function visibleCompletionError(error: CompletionError | null, currentPla
   return error && currentPlanId !== null && error.planId === currentPlanId ? error.message : null;
 }
 
-export type CompletePlanResult = 'DONE' | 'FAILED' | 'BUSY';
-export type SkipPlanResult = 'SKIPPED' | 'FAILED' | 'BUSY';
+/**
+ * AURA-PLAN-WRITE-01 -- a definitive FAILED is now ONLY a route-attested rejection (nothing changed).
+ * UNCONFIRMED: sent with no definitive answer (network loss, an unattested non-2xx such as a gateway 502/504,
+ * or a 2xx without a valid record) -- the server may have applied it. NOT_SENT: never dispatched. STALE: the
+ * originating session ended first -- deliver nothing. None is retried automatically.
+ */
+export type UnresolvedPlanWrite = 'UNCONFIRMED' | 'NOT_SENT' | 'STALE';
+export type CompletePlanResult = 'DONE' | 'FAILED' | 'BUSY' | UnresolvedPlanWrite;
+export type SkipPlanResult = 'SKIPPED' | 'FAILED' | 'BUSY' | UnresolvedPlanWrite;
+
+function unresolved(kind: PlanWriteResult<unknown>['kind']): UnresolvedPlanWrite | null {
+  if (kind === 'unconfirmed') return 'UNCONFIRMED';
+  if (kind === 'not_dispatched') return 'NOT_SENT';
+  // Confirmed, but the session ended before it could be shown: nothing may be delivered to this view.
+  if (kind === 'stale' || kind === 'confirmed_not_shown') return 'STALE';
+  return null;
+}
 
 /**
  * One execution-action submitter per Home instance, shared by Done and Skip.
  * `inFlight` is a single closure Set keyed by plan id, so a second action --
  * of EITHER kind -- for the same plan in the SAME task sees the first (React
  * state would not) and never issues a competing request. Success requires
- * the server to report the plan in the expected terminal state (LOGGED for
- * Done, SKIPPED for Skip); anything else is FAILED.
+ * the server to return the complete record of THIS plan in the expected
+ * terminal state (lib/planWriteOutcome.ts); FAILED only for an attested rejection.
  */
-export function createPlanExecutor(fetchImpl: typeof fetch = (...args) => fetch(...args)) {
+export function createPlanExecutor(fetchImpl: typeof fetch = ambientApiFetch) {
   const inFlight = new Set<string>();
-  const run = async <R extends string>(planId: string, action: 'log' | 'skip', expectedStatus: 'LOGGED' | 'SKIPPED', success: R): Promise<R | 'FAILED' | 'BUSY'> => {
+  const run = async <R extends string>(planId: string, action: 'log' | 'skip', success: R): Promise<R | 'FAILED' | 'BUSY' | UnresolvedPlanWrite> => {
     if (inFlight.has(planId)) return 'BUSY';
     inFlight.add(planId);
     try {
-      const res = await fetchImpl(`/api/plans/${encodeURIComponent(planId)}/${action}`, { method: 'POST' });
-      if (!res.ok) return 'FAILED';
-      const body = await res.json().catch(() => null);
-      return body?.plan?.status === expectedStatus ? success : 'FAILED';
+      const accept = action === 'log' ? acceptLoggedPlan(planId) : acceptSkippedPlan(planId);
+      const outcome = await sendPlanWrite(fetchImpl, `/api/plans/${encodeURIComponent(planId)}/${action}`, { method: 'POST' }, accept);
+      if (outcome.kind === 'success') return success;
+      if (outcome.kind === 'rejected') return 'FAILED';
+      return unresolved(outcome.kind) ?? 'UNCONFIRMED';
     } catch {
-      return 'FAILED';
+      return 'UNCONFIRMED';
     } finally {
       inFlight.delete(planId);
     }
   };
   return {
     isBusy: (planId: string) => inFlight.has(planId),
-    complete: (planId: string): Promise<CompletePlanResult> => run(planId, 'log', 'LOGGED', 'DONE'),
-    skip: (planId: string): Promise<SkipPlanResult> => run(planId, 'skip', 'SKIPPED', 'SKIPPED'),
+    complete: (planId: string): Promise<CompletePlanResult> => run(planId, 'log', 'DONE'),
+    skip: (planId: string): Promise<SkipPlanResult> => run(planId, 'skip', 'SKIPPED'),
     /** Move shares the SAME synchronous per-plan guard as Done and Skip. */
-    move: async (planId: string, newStartAt: string): Promise<MoveOutcome | { status: 'BUSY' }> => {
+    move: async (planId: string, newStartAt: string): Promise<MoveOutcome | { status: 'BUSY' } | { status: UnresolvedPlanWrite }> => {
       if (inFlight.has(planId)) return { status: 'BUSY' };
       inFlight.add(planId);
       try {
-        const res = await fetchImpl(`/api/plans/${encodeURIComponent(planId)}/move`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ newStartAt }),
-        });
-        const body = await res.json().catch(() => null);
-        return parseMoveResponse(planId, res.ok, body);
+        const outcome = await sendPlanWrite(
+          fetchImpl,
+          `/api/plans/${encodeURIComponent(planId)}/move`,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ newStartAt }) },
+          (body) => {
+            const parsed = acceptMovedPlan(planId)(body, 200);
+            return parsed ? parseMoveResponse(planId, true, body) : null;
+          },
+        );
+        if (outcome.kind === 'success') return outcome.value.status === 'MOVED' ? outcome.value : { status: 'UNCONFIRMED' };
+        if (outcome.kind === 'rejected') return parseMoveResponse(planId, false, outcome.body);
+        return { status: unresolved(outcome.kind) ?? 'UNCONFIRMED' };
       } catch {
-        return { status: 'FAILED' };
+        return { status: 'UNCONFIRMED' };
       } finally {
         inFlight.delete(planId);
       }

@@ -90,9 +90,16 @@ export async function collectSkipAllOutcomes<T>(
   items: readonly T[],
   isBusy: (item: T) => boolean,
   skipOne: (item: T) => Promise<string>,
+  // I2-R9 (39280): the originating session operation; once it is no longer current the sequence ENDS
+  // (every remaining item is 'NOT_SENT') -- it never continues under another session.
+  canContinue: () => boolean = () => true,
 ): Promise<string[]> {
   const outcomes: string[] = [];
   for (const item of items) {
+    if (!canContinue()) {
+      outcomes.push('NOT_SENT');
+      continue;
+    }
     if (isBusy(item)) {
       outcomes.push('BUSY');
       continue;
@@ -112,14 +119,35 @@ export async function collectSkipAllOutcomes<T>(
  * even attempted -- counts as failed). Pure: no side effects, no knowledge
  * of the timeline/executor itself.
  */
-export function summarizeSkipAllOutcome(outcomes: readonly string[]): { succeeded: number; failed: number } {
+export function summarizeSkipAllOutcome(outcomes: readonly string[]): { succeeded: number; failed: number; unconfirmed?: number; notSent?: number } {
   let succeeded = 0;
   let failed = 0;
+  // I2-R9: a dispatched skip with no definitive answer is UNCONFIRMED (the server may have committed it),
+  // and one never sent is NOT_SENT -- neither is a definite failure. Present only when non-zero.
+  let unconfirmed = 0;
+  let notSent = 0;
   for (const outcome of outcomes) {
     if (outcome === 'SKIPPED') succeeded += 1;
+    else if (outcome === 'UNCONFIRMED') unconfirmed += 1;
+    else if (outcome === 'NOT_SENT') notSent += 1;
+    else if (outcome === 'STALE') continue; // AURA-PLAN-WRITE-01-I1: the originating session ended -- nothing to report
     else failed += 1;
   }
-  return { succeeded, failed };
+  return { succeeded, failed, ...(unconfirmed ? { unconfirmed } : {}), ...(notSent ? { notSent } : {}) };
+}
+
+/**
+ * I2-R9 (39280): the bulk-skip notice when some items are UNCONFIRMED (sent, no definitive answer) or
+ * NOT SENT -- never reported as failed. Null when every outcome is definitive (the existing texts apply).
+ * AURA-PLAN-WRITE-01-I1: shared by the Plan tab and Home (moved unchanged from PlanWithAuraView.tsx).
+ */
+export function skipAllUnresolvedText(n: { succeeded: number; failed: number; unconfirmed?: number; notSent?: number }): string | null {
+  if (!n.unconfirmed && !n.notSent) return null;
+  const parts = [`Skipped ${n.succeeded}.`];
+  if (n.unconfirmed) parts.push(`Couldn't confirm ${n.unconfirmed}; check before trying again.`);
+  if (n.notSent) parts.push(`${n.notSent} not sent.`);
+  if (n.failed) parts.push(`${n.failed} failed.`);
+  return parts.join(' ');
 }
 
 /**

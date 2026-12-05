@@ -10,7 +10,7 @@ import {
   upsertUserByEmail, updateBirthProfile, createPlannedActivity, createCapture, getCaptureWithLinkedPlanStatus, createGoalWithActivities, addGoalActivity, deleteGoal,
   listGoalActivitiesWithLinkedPlanStatus, listPlannedActivitiesForDay, beginTransaction,
 } from '../apps/web/lib/db';
-import { createSessionToken } from '../apps/web/lib/auth';
+
 import { persistAcceptedConstructedDay } from '../apps/web/lib/dayConstructorAcceptancePersistence';
 import type { AcceptConstructedDayRequest, AcceptedProposedItem } from '../apps/web/lib/dayConstructorAcceptance';
 import { deriveCaptureState } from '../apps/web/lib/captures';
@@ -22,6 +22,7 @@ import { buildHomeTimeline } from '../apps/web/lib/homeTimelineComposer';
 import { selectRightNowState } from '../apps/web/lib/rightNowSelection';
 import { POST as moveRoute } from '../apps/web/app/api/plans/[planId]/move/route';
 import { POST as logRoute } from '../apps/web/app/api/plans/[planId]/log/route';
+import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
 
 let allPassed = true;
 function check(label: string, condition: boolean) {
@@ -31,7 +32,7 @@ function check(label: string, condition: boolean) {
 const TZ = 'Asia/Kolkata';
 const MIN = 60000; const HOUR = 3600000; const DAY = 86400000;
 const minute = (ms: number) => Math.floor(ms / MIN) * MIN;
-const fakeReq = (cookie: string | undefined, body: unknown): any => ({ cookies: { get: (n: string) => (cookie !== undefined && n === 'as_session' ? { value: cookie } : undefined) }, json: async () => body, headers: new Headers() });
+const fakeReq = (cookie: string | undefined, body: unknown): any => ({ cookies: { get: (n: string) => (cookie !== undefined && n === TEST_SESSION_COOKIE ? { value: cookie } : undefined) }, json: async () => body, headers: new Headers() });
 async function sql(t: string, p: unknown[] = []): Promise<any[]> {
   const c = await beginTransaction();
   try { const r = await c.query(t, p); await c.query('COMMIT'); return r.rows; } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
@@ -43,7 +44,7 @@ const request = (day: string, items: AcceptedProposedItem[]): AcceptConstructedD
 async function main() {
   const U = await upsertUserByEmail({ email: 'test-home-move@example.com', cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: TZ });
   await updateBirthProfile(U.id, { birthDate: '1990-06-15', birthTime: '08:30', birthCityName: 'Chennai', birthLatitude: 13.0827, birthLongitude: 80.2707, birthTimezone: TZ });
-  const tok = createSessionToken(U.id, U.email);
+  const tok = await createTestSessionToken(U.id, U.email);
   const goalIds: string[] = [];
   let n = 0; let day = 0;
   const routeCalls: string[] = [];
@@ -58,7 +59,7 @@ async function main() {
       const res = await handler(fakeReq('cookie' in opts ? opts.cookie : tok, body), { params: { planId: decodeURIComponent(m[1]) } });
       const text = await res.text();
       if (opts.dropResponseOnce && !dropped) { dropped = true; throw new TypeError('Failed to fetch'); }
-      return new Response(text, { status: res.status });
+      return new Response(text, { status: res.status, headers: res.headers }); // AURA-PLAN-WRITE-01: keep the route's write-outcome attestation
     }) as unknown as typeof fetch;
   };
   const mk = async (title: string, startMs: number, durMin = 60) => createPlannedActivity({ userId: U.id, title: `${title} ${Date.now()}-${n++}`, plannedStartAt: new Date(startMs), plannedEndAt: new Date(startMs + durMin * MIN), durationMinutes: durMin, windowType: 'NEUTRAL' });
@@ -141,7 +142,7 @@ async function main() {
     const lossy = createPlanExecutor(homeFetch({ dropResponseOnce: true, cookie: tok }));
     const first = await lossy.move(lost.id, dLost.toISOString());
     const committed = await row(lost.id);
-    check('server COMMITTED the Move but the client never saw it: FAILED locally (nothing confirmed, A still looks actionable)', first.status === 'FAILED' && committed.status === 'MOVED');
+    check('server COMMITTED the Move but the client never saw it: UNCONFIRMED locally (never FAILED; nothing confirmed, A still looks actionable)', first.status === 'UNCONFIRMED' && committed.status === 'MOVED');
     const retry = await lossy.move(lost.id, dLost.toISOString());
     const succ = await sql(`SELECT id FROM "PlannedActivity" WHERE "rescheduledFromPlanId" = $1`, [lost.id]);
     check('the retry of the same request returns the SAME successor (idempotent), one successor exists, and Home can now confirm it', retry.status === 'MOVED' && succ.length === 1 && succ[0].id === (retry as any).successor.id);

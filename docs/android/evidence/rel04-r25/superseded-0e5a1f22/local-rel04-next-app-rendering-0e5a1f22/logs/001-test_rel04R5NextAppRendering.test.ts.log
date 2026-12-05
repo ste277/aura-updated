@@ -1,0 +1,23 @@
+$ npx ts-node test/rel04R5NextAppRendering.test.ts
+# job=rel04-next-app-rendering step=Run REL-04 Next.js app rendering test (builds the app) env={}
+building apps/web (next build)…
+PrismaClientKnownRequestError: 
+Invalid `prisma.user.create()` invocation in
+/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R5NextAppRendering.test.ts:54:34
+
+  51 const email = `r5render-${tag}@example.invalid`;
+  52 const city = `AliceRenderTown${tag}`;
+  53 const goalTitle = `AliceRenderGoal${tag}`;
+→ 54 const user = await prisma.user.create(
+The table `public.User` does not exist in the current database.
+    at $n.handleRequestError (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:121:7315)
+    at $n.handleAndLogRequestError (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:121:6623)
+    at $n.request (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:121:6307)
+    at async l (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/apps/web/node_modules/@prisma/client/runtime/library.js:130:9633)
+    at async main (/Users/stephen/Desktop/Claude/auraschedule-math-core/.claude/worktrees/android-rel-04-app/test/rel04R5NextAppRendering.test.ts:54:16) {
+  code: 'P2021',
+  clientVersion: '5.22.0',
+  meta: { modelName: 'User', table: 'public.User' }
+}
+
+# exit=1 signal=

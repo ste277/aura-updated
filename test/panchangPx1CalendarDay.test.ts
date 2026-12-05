@@ -33,7 +33,15 @@ const BASE_USER = {
   birthLongitude: null as number | null,
 };
 let currentUser: typeof BASE_USER | null = { ...BASE_USER };
-installMock('../../../lib/session', apiDir, { getSessionFromRequest: () => ({ userId: 'px1-user' }) });
+// AURA-AUTH-SESSION-01-I2: the routes use the database-backed session (user joined, 503 on outage);
+// the stub keeps this test's own user (including null -> 404) behind that contract.
+const PX1_SESSION_UNAVAILABLE = Symbol('px1.session.unavailable');
+installMock('../../../lib/session', apiDir, {
+  getSessionFromRequest: async () => ({ userId: 'px1-user' }),
+  getSessionWithUserFromRequest: async () => ({ userId: 'px1-user', user: currentUser }),
+  SESSION_UNAVAILABLE: PX1_SESSION_UNAVAILABLE,
+  sessionUnavailableResponse: () => new Response(JSON.stringify({ error: 'Session verification is temporarily unavailable.' }), { status: 503 }),
+});
 installMock('../../../lib/db', apiDir, { getUserById: async () => currentUser });
 
 // The month route: allow the test to swap in a throwing month builder.

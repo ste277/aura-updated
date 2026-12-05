@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { LocationPicker } from './LocationPicker';
 import { NotificationSettings } from './NotificationSettings';
@@ -13,6 +14,7 @@ import type { NotificationPrefs } from '../lib/windowNotifications';
 import * as theme from './theme';
 import { colors, spacing, typography, radius } from './theme';
 import { PageHeader, SectionHeader, SurfaceCard, DestructiveButton } from './ui';
+import { downloadBound, downloadResultMessage } from '../lib/boundDownload';
 import { isMyPeoplePresentationEnabled } from '../lib/myPeopleGate';
 
 interface YouViewProps {
@@ -65,6 +67,16 @@ interface YouViewProps {
    * Your Moments section, a redirect rather than a dead end. */
   onOpenSharedMoments: () => void;
   onSignOut: () => void;
+  /** AURA-AUTH-SESSION-01-I2 (D8): a sign-out request is in flight. */
+  signingOut?: boolean;
+  /** AURA-AUTH-SESSION-01-I2 (D8): shown when the server could not confirm the sign-out. */
+  signOutError?: string | null;
+  /**
+   * AURA-AUTH-SESSION-01-I2-R6 (39271): the session is not verified (a sign-out is pending or could not
+   * be confirmed). Everything on this screen stays visible but inert -- no setting, panel or link can
+   * start an authenticated request -- except Sign out, the designated recovery path.
+   */
+  sessionLocked?: boolean;
   /** Aura Updates V1 -- unread moment-response count (brief section 9: "a
    * subtle unread indicator... a small dot" on the existing Shared Moments
    * entry, NOT a new nav item). Omitted or 0 renders no badge at all. */
@@ -96,8 +108,13 @@ export function YouView({
   onOpenPeople,
   onOpenSharedMoments,
   onSignOut,
+  signingOut = false,
+  signOutError = null,
+  sessionLocked = false,
   sharedMomentsUnreadCount,
 }: YouViewProps) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const sessionOp = useSessionOperation();
   // AURA-PREF-01: `/?tab=you&section=availability|work-hours` (from Find a
   // Time and Plan My Day) opens You scrolled to that settings card.
   useEffect(() => {
@@ -110,10 +127,27 @@ export function YouView({
     const timers = [window.setTimeout(scroll, 0), window.setTimeout(scroll, 800)];
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, []);
-  const [openSettingsPanel, setOpenSettingsPanel] = useState<
+  const [openSettingsPanel, setOpenSettingsPanel] = useSessionState<
     'location' | 'calendar' | 'checkIn' | 'help' | 'about' | null
   >(initialOpenPanel ?? null);
-  const [calendarCopyState, setCalendarCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [calendarCopyState, setCalendarCopyState] = useSessionState<'idle' | 'copied' | 'failed'>('idle');
+  // AURA-ANDROID-REL-04 IR-01 (R4): in-app downloads are bound to the account
+  // tapped under (lib/boundDownload.ts), never an ambient-cookie navigation.
+  const [downloadNotice, setDownloadNotice] = useSessionState<string | null>(null);
+  const [downloading, setDownloading] = useSessionState<'export' | 'calendar' | null>(null);
+  const runDownload = async (kind: 'export' | 'calendar') => {
+    if (downloading) return;
+    setDownloading(kind);
+    setDownloadNotice(null);
+    try {
+      const r = kind === 'export'
+        ? await downloadBound('/api/users/export', 'myauramoment-export.json')
+        : await downloadBound('/api/calendar/feed', 'auraschedule.ics');
+      setDownloadNotice(downloadResultMessage(r));
+    } finally {
+      setDownloading(null);
+    }
+  };
   const calendarFeedUrl = useMemo(() => {
     if (typeof window === 'undefined') return '/api/calendar/feed';
     return `${window.location.origin}/api/calendar/feed`;
@@ -137,6 +171,15 @@ export function YouView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
       <PageHeader title="You" subtitle="Your profile and Aura preferences." />
+      {/* I2-R6: inert while the session is not verified (see `sessionLocked`); Sign out below stays live. */}
+      <div
+        data-session-locked={sessionLocked ? 'true' : undefined}
+        aria-disabled={sessionLocked || undefined}
+        onClickCapture={sessionLocked ? blockWhileLocked : undefined}
+        onKeyDownCapture={sessionLocked ? blockActivationKeyWhileLocked : undefined}
+        style={sessionLockedRegionStyle}
+      >
+      <fieldset disabled={sessionLocked} style={sessionLockedFieldsetStyle}>
 
       {/* Profile (brief section 56) -- identity first: avatar, name,
        * location (secondary), email (muted, tertiary). */}
@@ -164,9 +207,9 @@ export function YouView({
       <div>
         <SectionHeader label="Goals" />
         <SurfaceCard padding={0} style={{ overflow: 'hidden' }}>
-          <SettingsRow icon="🎯" title="Goals" detail="Track what you're working toward" onClick={() => { window.location.href = '/goals'; }} />
+          <SettingsRow icon="🎯" title="Goals" detail="Track what you're working toward" onClick={() => { sessionOp.navigate('/goals'); }} />
           {/* Quick Capture V1 PR B -- one row, alongside Goals: a bare navigation to /captures, same pattern as Goals above. */}
-          <SettingsRow icon="✍️" title="Things you want to do" detail="Capture it now, plan it when you're ready" onClick={() => { window.location.href = '/captures'; }} />
+          <SettingsRow icon="✍️" title="Things you want to do" detail="Capture it now, plan it when you're ready" onClick={() => { sessionOp.navigate('/captures'); }} />
         </SurfaceCard>
       </div>
 
@@ -212,9 +255,9 @@ export function YouView({
                 Export your upcoming Aura plans and today&apos;s Panchang windows as an `.ics` calendar file.
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
-                <a href="/api/calendar/feed" target="_blank" rel="noreferrer" style={calendarPrimaryActionStyle}>
-                  Open calendar
-                </a>
+                <button type="button" onClick={() => void runDownload('calendar')} disabled={downloading !== null} style={calendarPrimaryActionStyle}>
+                  {downloading === 'calendar' ? 'Downloading…' : 'Download calendar'}
+                </button>
                 <button type="button" onClick={handleCopyCalendarFeed} style={calendarSecondaryActionStyle}>
                   {calendarCopyState === 'copied' ? 'Copied' : calendarCopyState === 'failed' ? 'Copy failed' : 'Copy link'}
                 </button>
@@ -283,8 +326,11 @@ export function YouView({
       <div>
         <div style={{ ...typography.caption, marginBottom: spacing.sm }}>Data &amp; Support</div>
         <div style={{ border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, overflow: 'hidden' }}>
-          <SettingsLinkRow icon="⬇️" title="Export Data" detail="Download your timing data" href="/api/users/export" />
-          <SettingsRow icon="❔" title="Help & FAQ" detail="Learn more about myAuraMoment" expanded={openSettingsPanel === 'help'} onClick={() => toggleSettingsPanel('help')} />
+          <SettingsLinkRow icon="⬇️" title="Export Data" detail={downloading === 'export' ? 'Preparing your download…' : 'Download your timing data'} onClick={() => void runDownload('export')} />
+          {downloadNotice && (
+            <div role="status" style={{ padding: '8px 14px', color: '#fbbf24', fontSize: 12 }}>{downloadNotice}</div>
+          )}
+          <SettingsRow icon="❔" title="Help & FAQ" detail="Learn more about Aura" expanded={openSettingsPanel === 'help'} onClick={() => toggleSettingsPanel('help')} />
           {openSettingsPanel === 'help' && (
             <div style={settingsPanelStyle}>
               <HelpItem
@@ -308,7 +354,7 @@ export function YouView({
           <SettingsRow icon="ℹ️" title="About Aura" detail="Version 1.0.0" expanded={openSettingsPanel === 'about'} onClick={() => toggleSettingsPanel('about')} />
           {openSettingsPanel === 'about' && (
             <div style={settingsPanelStyle}>
-              <div style={{ color: colors.textPrimary, fontSize: 13, fontWeight: 850 }}>myAuraMoment</div>
+              <div style={{ color: colors.textPrimary, fontSize: 13, fontWeight: 850 }}>Aura</div>
               <div style={{ color: colors.textMuted, fontSize: 12, lineHeight: 1.45, marginTop: 6 }}>
                 A personal timing assistant that turns Panchang and Muhurtham calculations into simple decisions: what to do now, when to plan something, and what your patterns are teaching you.
               </div>
@@ -322,12 +368,31 @@ export function YouView({
         </div>
       </div>
 
-      <DestructiveButton onClick={onSignOut} style={{ width: '100%' }}>
-        Sign out
+      </fieldset>
+      </div>
+
+      {signOutError && (
+        <div role="alert" style={{ color: colors.textPrimary, fontSize: 13, marginBottom: spacing.sm, textAlign: 'center' }}>
+          {signOutError}
+        </div>
+      )}
+      <DestructiveButton onClick={signingOut ? undefined : onSignOut} disabled={signingOut} style={{ width: '100%' }}>
+        {signingOut ? 'Signing out…' : 'Sign out'}
       </DestructiveButton>
     </div>
   );
 }
+
+// I2-R6: capture-phase block for the locked region (covers buttons, links and keyboard activation).
+function blockWhileLocked(event: React.SyntheticEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+function blockActivationKeyWhileLocked(event: React.KeyboardEvent) {
+  if (event.key === 'Enter' || event.key === ' ') blockWhileLocked(event);
+}
+const sessionLockedRegionStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 16 };
+const sessionLockedFieldsetStyle: React.CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 };
 
 const settingsPanelStyle: React.CSSProperties = {
   borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
@@ -409,11 +474,12 @@ function SettingsRow({
   );
 }
 
-function SettingsLinkRow({ icon, title, detail, href }: { icon: string; title: string; detail: string; href: string }) {
+function SettingsLinkRow({ icon, title, detail, onClick }: { icon: string; title: string; detail: string; onClick: () => void }) {
   return (
-    <a
-      href={href}
-      style={{ width: '100%', minHeight: 58, borderBottom: '1px solid rgba(255, 255, 255, 0.06)', background: 'transparent', color: '#f8fafc', display: 'grid', gridTemplateColumns: '28px 1fr auto', alignItems: 'center', gap: 10, padding: '10px 14px', textAlign: 'left', cursor: 'pointer', boxSizing: 'border-box', textDecoration: 'none' }}
+    <button
+      type="button"
+      onClick={onClick}
+      style={{ width: '100%', minHeight: 58, border: 'none', borderBottom: '1px solid rgba(255, 255, 255, 0.06)', background: 'transparent', color: '#f8fafc', display: 'grid', gridTemplateColumns: '28px 1fr auto', alignItems: 'center', gap: 10, padding: '10px 14px', textAlign: 'left', cursor: 'pointer', boxSizing: 'border-box', textDecoration: 'none', font: 'inherit' }}
     >
       <span style={{ fontSize: 16 }}>{icon}</span>
       <span style={{ minWidth: 0 }}>
@@ -421,7 +487,7 @@ function SettingsLinkRow({ icon, title, detail, href }: { icon: string; title: s
         <span style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{detail}</span>
       </span>
       <span style={{ color: '#94a3b8', fontSize: 16 }}>›</span>
-    </a>
+    </button>
   );
 }
 

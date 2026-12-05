@@ -94,6 +94,9 @@ const place = (name: string) => ({ displayName: name, cityName: name, latitude: 
 
 const { LocationPicker } = require('../apps/web/components/LocationPicker');
 const NL = require('../apps/web/lib/nativeLocationRequest');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let passed = 0, failed = 0;
 function check(label: string, ok: boolean) { ok ? passed++ : failed++; console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}`); }

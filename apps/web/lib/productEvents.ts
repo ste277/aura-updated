@@ -375,6 +375,8 @@ const ASK_INTENT_VALUES = new Set([
   'PANCHANG_QUERY', 'PANCHANG_EXPLAIN', 'MUHURTHAM_SEARCH', 'PLAN_OPEN', 'UNKNOWN',
   // Ask Aura V1 -- TODAY_GUIDANCE/FORWARD_PLAN.
   'TODAY_GUIDANCE', 'FORWARD_PLAN',
+  // UX-01 F1 -- non-timing intents (no prompt text is ever recorded).
+  'STYLE_QUESTION', 'OUT_OF_SCOPE',
 ]);
 const ASK_HORIZON_VALUES = new Set([
   'NOW', 'TODAY', 'TOMORROW', 'THIS_WEEKEND', 'NEXT_WEEKEND', 'THIS_WEEK',

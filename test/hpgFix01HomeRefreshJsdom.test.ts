@@ -114,7 +114,9 @@ async function main() {
     const start = page.indexOf(`const ${name} = useCallback(`);
     return start < 0 ? '' : page.slice(start, page.indexOf('\n  );', start) > 0 ? Math.min(page.indexOf('\n  );', start), start + 2500) : start + 2500);
   };
-  check('3. Plan-tab saves/logs/moves/skips (handlePlanLogged) refresh rhythm', /const handlePlanLogged = useCallback\(async \(\) => \{[\s\S]{0,600}refreshGoalRhythmSuggestions\(\)/.test(page));
+  // AURA-PLAN-WRITE-01-I1 (F6): handlePlanLogged applies the AUTH 40717 refresh rule (lib/planWriteRefresh.ts); the
+  // refresh it runs -- now, or once when Home becomes active -- is refreshAfterPlanWrite, which still refreshes rhythm.
+  check('3. Plan-tab saves/logs/moves/skips (handlePlanLogged) refresh rhythm', /const refreshAfterPlanWrite = useCallback\(async \(\) => \{[\s\S]{0,600}refreshGoalRhythmSuggestions\(\)/.test(page) && /refresh: \(\) => refreshAfterPlanWriteRef\.current\(\)/.test(page) && /const handlePlanLogged = useCallback\(async \(\) => \{\s*await planWriteRefresh\.current!\.confirmedWrite\(\);/.test(page));
   check('3. Home complete/skip/move/skip-all (handleHomePlanCompleted) refresh rhythm', bodyOf('handleHomePlanCompleted').includes('refreshGoalRhythmSuggestions()'));
   check('3. My Day / Day Builder changes (handleMyDayOrGuidanceChanged) refresh rhythm', /const handleMyDayOrGuidanceChanged = useCallback\(\(\) => \{[\s\S]{0,200}refreshGoalRhythmSuggestions\(\)/.test(page));
   check('3. weekly-review close is wired page -> Home -> card', page.includes('onGoalRhythmChanged={handleMyDayOrGuidanceChanged}') && home.includes('onWeeklyReviewClosed={onGoalRhythmChanged}'));

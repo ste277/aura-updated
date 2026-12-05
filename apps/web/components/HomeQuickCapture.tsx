@@ -1,5 +1,6 @@
 'use client';
 
+import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useRef, useState } from 'react';
 import { colors, spacing, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, TextButton, FieldLabel, FieldError, TextInput } from './ui';
@@ -29,10 +30,12 @@ export function HomeQuickCapture({
   /** The existing "+ Add something" behavior (Day Builder suggestions / Explore), kept reachable. */
   onSeeSuggestions?: () => void;
 }) {
-  const [title, setTitle] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submitter = useRef(createQuickCaptureSubmitter());
+  // I2-R9: requests bound to this component's originating session operation.
+  const apiFetch = useSessionFetch();
+  const [title, setTitle] = useSessionState('');
+  const [submitting, setSubmitting] = useSessionState(false);
+  const [error, setError] = useSessionState<string | null>(null);
+  const submitter = useRef(createQuickCaptureSubmitter(apiFetch));
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {

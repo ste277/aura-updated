@@ -1,0 +1,4 @@
+FAIL L7: the live load applied
+FAIL L7: the abandoned load is never applied
+{"afterGroupsRetry":["GET /api/groups"],"afterEnteringMoments":["GET /api/moments"],"momentsView":"←YouMy PeopleThe people who matter most.PeopleGroupsMomentsMoments✨Dinnerwith Asha›+ New Moment"}
+Groups/Moments lifecycle: 121 passed, 2 failed (unhandled rejections: 0, render errors: 0)

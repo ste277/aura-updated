@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useRef, useState } from 'react';
 import { swapSuggestion, type IntentionalDaySuggestion } from '../lib/dayBuilder';
@@ -7,11 +9,13 @@ import type { EverydaySharedCandidate } from '../../../packages/recommendation/s
 import type { DailyStoryPhase } from '../lib/dailyStory';
 import type { DailyIntentionGroupId } from '../lib/dailyIntentions';
 import { RESULT_LABEL_TEXT, EVERYDAY_SHARED_RATING_TEXT, saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
+import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { trackEvent } from '../lib/trackEvent';
 import { colors, spacing, radius, typography } from './theme';
 import { PrimaryButton, SecondaryButton, TextButton, StatusBadge } from './ui';
+import { captureAccountBinding, type AccountBinding } from '../lib/accountBoundFetch';
 
 /**
  * Intentional Day Builder V1 -- Daily Story's proactive suggestion cards
@@ -77,17 +81,20 @@ export function DayBuilderCard({
    * link after a dismissal simply doesn't render. */
   onMuteGroup?: (groupId: DailyIntentionGroupId) => void;
 }) {
-  const [suggestions, setSuggestions] = useState<IntentionalDaySuggestion[] | null>(null);
-  const [visibleIds, setVisibleIds] = useState<string[]>([]);
-  const [stateById, setStateById] = useState<Record<string, SuggestionState>>({});
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const [suggestions, setSuggestions] = useSessionState<IntentionalDaySuggestion[] | null>(null);
+  const [visibleIds, setVisibleIds] = useSessionState<string[]>([]);
+  const [stateById, setStateById] = useSessionState<Record<string, SuggestionState>>({});
   // "Show me less like this" -- a quiet, ephemeral follow-up to the MOST
   // RECENT dismissal only (not per-card state, since the dismissed card
   // itself is already gone by the time this would render).
-  const [lastDismissed, setLastDismissed] = useState<{ groupId: DailyIntentionGroupId; label: string } | null>(null);
+  const [lastDismissed, setLastDismissed] = useSessionState<{ groupId: DailyIntentionGroupId; label: string } | null>(null);
   // AURA-HPG5-V2-I3 (I3-B) -- an Add refused at save time (409 PLAN_OVERLAP).
   // Holds the EXACT refused save so "Save anyway" re-sends it with only the
   // overlap policy changed. Nothing was written.
-  const [dbOverlap, setDbOverlap] = useState<{
+  const [dbOverlap, setDbOverlap] = useSessionState<{
     suggestionId: string;
     candidate: TimingCandidate;
     durationMinutes: number;
@@ -98,6 +105,7 @@ export function DayBuilderCard({
   const dbOverlapHeadingRef = useRef<HTMLDivElement | null>(null);
   // Synchronous in-flight guard (state flags only apply after a re-render).
   const addingRef = useRef(false);
+  const addIdentities = useRef(new PlanSaveIdentities('daybuilder'));
 
   /** Personalized Daily Story V2 (brief section 10) -- the ONE place this
    * component talks to GET /api/my-day/suggestions, reused by both the
@@ -107,7 +115,7 @@ export function DayBuilderCard({
    * MyDayStoryCard always remains available regardless). */
   const fetchSuggestions = async (): Promise<IntentionalDaySuggestion[] | null> => {
     try {
-      const res = await fetch('/api/my-day/suggestions');
+      const res = await apiFetch('/api/my-day/suggestions');
       const data = await res.json().catch(() => null);
       if (!res.ok || !Array.isArray(data?.suggestions)) return null;
       return data.suggestions;
@@ -167,7 +175,7 @@ export function DayBuilderCard({
   };
 
   const swap = (suggestion: IntentionalDaySuggestion) => {
-    trackEvent('DAY_BUILDER_ANOTHER_IDEA', { metadata: { intentionCategory: suggestion.groupId, dayPhase } });
+    sessionOp.track('DAY_BUILDER_ANOTHER_IDEA', { metadata: { intentionCategory: suggestion.groupId, dayPhase } });
     // Pure array recombination over the ALREADY-fetched suggestion set --
     // see swapSuggestion's own doc comment for why this can never trigger
     // a new search/scoring call or create a Plan/Moment.
@@ -193,17 +201,22 @@ export function DayBuilderCard({
     setState(suggestion.id, { selectedCandidateIndex: index });
     // AURA-HPG5-V2-I3 -- a pending conflict belongs to the previously selected slot.
     setDbOverlap((current) => (current && current.suggestionId === suggestion.id ? null : current));
-    trackEvent('DAY_BUILDER_SLOT_SELECTED', { metadata: { activityId: suggestion.activityId, candidateRank: index, dayPhase, hasPerson: suggestion.candidate.kind === 'SHARED' } });
+    sessionOp.track('DAY_BUILDER_SLOT_SELECTED', { metadata: { activityId: suggestion.activityId, candidateRank: index, dayPhase, hasPerson: suggestion.candidate.kind === 'SHARED' } });
   };
 
-  const performAdd = async (suggestion: IntentionalDaySuggestion, candidate: TimingCandidate, durationMinutes: number, options: { clientRequestId: string; activityId: string }, overlapPolicy: 'ALLOW' | 'REJECT_ACTIVE_OVERLAP') => {
+  const addActionKey = (suggestion: IntentionalDaySuggestion) => `${suggestion.id}:${localDate}`;
+  const performAdd = async (suggestion: IntentionalDaySuggestion, candidate: TimingCandidate, durationMinutes: number, rawOptions: { clientRequestId: string; activityId: string; binding?: AccountBinding }, overlapPolicy: 'ALLOW' | 'REJECT_ACTIVE_OVERLAP') => {
     if (addingRef.current) return;
     addingRef.current = true;
     setState(suggestion.id, { addStatus: 'SAVING', error: undefined });
+    // AURA-ANDROID-REL-04 IR-01 (R2) -- bound at the first Add; an explicit
+    // override re-sends the stored options, so it keeps the SAME account.
+    let options: { clientRequestId: string; activityId: string; binding?: AccountBinding } = rawOptions;
     try {
-      const plan = await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { ...options, overlapPolicy });
-      trackEvent('DAY_BUILDER_SUGGESTION_ADDED', { metadata: { intentionCategory: suggestion.groupId, activityId: suggestion.activityId, dayPhase } });
+      const plan = await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { ...options, overlapPolicy, fetchImpl: apiFetch });
+      sessionOp.track('DAY_BUILDER_SUGGESTION_ADDED', { metadata: { intentionCategory: suggestion.groupId, activityId: suggestion.activityId, dayPhase } });
       setDbOverlap(null);
+      addIdentities.current.settle(addActionKey(suggestion), 'success');
       setState(suggestion.id, { addStatus: 'DONE', addedPlannedActivityId: plan.id });
       onCreated();
       await refreshAfterCreate();
@@ -213,7 +226,10 @@ export function DayBuilderCard({
         setDbOverlap({ suggestionId: suggestion.id, candidate, durationMinutes, options, conflict: err.conflict, proposed: { title: err.proposed.title, plannedStartAt: err.proposed.plannedStartAt, plannedEndAt: err.proposed.plannedEndAt } });
         setState(suggestion.id, { addStatus: 'IDLE', error: undefined });
       } else {
-        setState(suggestion.id, { addStatus: 'ERROR', error: 'Could not add this to your day. Try again.' });
+        addIdentities.current.settleFromError(addActionKey(suggestion), err);
+        // AURA-PLAN-WRITE-01: unconfirmed/not-sent copy (clientRequestId dedups a manual retry); stale: nothing.
+        const message = planSaveErrorMessage(err, 'Could not add this to your day. Try again.');
+        if (message) setState(suggestion.id, { addStatus: 'ERROR', error: message });
       }
     } finally {
       addingRef.current = false;
@@ -224,7 +240,10 @@ export function DayBuilderCard({
     setDbOverlap(null);
     // Brief section 20 -- a stable id per (suggestion, local date), so a
     // double-tap or a benign re-render can never create a second Plan.
-    const clientRequestId = `daybuilder:${suggestion.id}:${localDate}`;
+    // AURA-PLAN-WRITE-01 (F3/F4) -- the identity of THIS Add action: kept across its retries and "Save
+    // anyway", ended by a confirmed save (a later re-plan after a Cancel is a NEW identity, never a replay
+    // of the cancelled plan).
+    const clientRequestId = addIdentities.current.keyFor(addActionKey(suggestion));
     // Planned Activity Canonical Identity Propagation V1 -- suggestion.activityId
     // is already a genuine, validated FULL_ACTIVITY_CATALOG id (every
     // IntentionalDaySuggestion that reaches the UI has one, see
@@ -254,7 +273,7 @@ export function DayBuilderCard({
     const person = suggestion.candidate.person;
     setState(suggestion.id, { inviteStatus: 'SAVING', error: undefined });
     try {
-      const res = await fetch('/api/aura-moments', {
+      const res = await apiFetch('/api/aura-moments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -275,7 +294,7 @@ export function DayBuilderCard({
         }),
       });
       if (!res.ok) throw new Error('failed');
-      trackEvent('DAY_BUILDER_INVITE_SENT', { metadata: { intentionCategory: suggestion.groupId, activityId: suggestion.activityId, dayPhase } });
+      sessionOp.track('DAY_BUILDER_INVITE_SENT', { metadata: { intentionCategory: suggestion.groupId, activityId: suggestion.activityId, dayPhase } });
       setState(suggestion.id, { inviteStatus: 'DONE' });
       onCreated();
       await refreshAfterCreate();
@@ -311,12 +330,12 @@ export function DayBuilderCard({
   const handleDismiss = async (suggestion: IntentionalDaySuggestion) => {
     if (stateFor(suggestion.id).dismissStatus === 'SAVING') return; // guards a rapid double-click -- TextButton has no disabled prop to rely on
     const sharedPerson = suggestion.candidate.kind === 'SHARED' ? suggestion.candidate.person : null;
-    trackEvent('DAY_BUILDER_SUGGESTION_DISMISSED', {
+    sessionOp.track('DAY_BUILDER_SUGGESTION_DISMISSED', {
       metadata: { activityId: suggestion.activityId, intentionCategory: suggestion.groupId, hasPerson: sharedPerson !== null, dayPhase },
     });
     setState(suggestion.id, { dismissStatus: 'SAVING', error: undefined });
     try {
-      const res = await fetch('/api/my-day/suggestions/dismiss', {
+      const res = await apiFetch('/api/my-day/suggestions/dismiss', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ activityId: suggestion.activityId, ...(sharedPerson ? { personId: sharedPerson.id } : {}) }),

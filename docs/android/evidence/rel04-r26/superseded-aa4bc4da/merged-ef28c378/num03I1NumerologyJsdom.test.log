@@ -1,0 +1,101 @@
+OK   A1. Birth number 6
+OK   A2. Destiny number 1 with chain 37 → 10 → 1
+OK   A3. Chaldean name number 8 (35 direct shown)
+OK   A4. Pythagorean life path 1 and expression 8 (44)
+OK   A5. Personal year 3, month 3, day 8
+OK   A6. today shown in the user time zone (14 September 2026, Asia/Kolkata)
+OK   A7. Lo Shu cells follow 4-9-2 / 3-5-7 / 8-1-6 with counts
+OK   A8. Lo Shu complete lines
+OK   A9. Indian section holds only Indian methods
+OK   A10. Pythagorean section holds only Pythagorean methods
+OK   A11. Indian/Chaldean group is shown first (G1)
+OK   A12. every number card has a "How this was calculated" trace
+OK   A13. trace shows the actual NUM-02 steps and method id
+OK   A14. component calculation available in the name trace (G3)
+OK   A15. master number 11 preserved in the trace, not interpreted (G4)
+OK   A16. nine-year cycle 2024-2032 with 2026 current
+OK   B1. no fetch / beacon calls
+OK   B2. no XMLHttpRequest
+OK   B3. no localStorage / sessionStorage writes
+OK   B4. no console output from the component
+OK   B5. name field: spellcheck and autocomplete off
+OK   C1. rendered profile contains no banned interpretive wording or percentages
+OK   C2. Explore card copy has no banned wording
+OK   C3. no banned wording in any NumerologyView string literal
+OK   C4. component has no fetch / storage / console use in source
+OK   D1. 29 Feb 2023 -> clear calendar message
+OK   D2. year 1582 -> year range message
+OK   D3. Malayalam script -> Roman-letter guidance
+OK   D4. José -> shows the character and an example
+OK   D5. partial date -> asks for day, month and year
+OK   D6. hyphen structure -> clear message
+OK   D7. invalid name keeps date numbers visible
+OK   D8. nothing entered -> prompt
+OK   D9. every NUM-02 error code maps to user copy (no raw codes)
+OK   E1. two names compared side by side (26 -> 8, 34 -> 7)
+OK   E2. neutral comparison note, no ranking
+OK   E3. same instant in UTC -> 13 September, personal day 7
+OK   F1. PENDING + production -> unavailable
+OK   F2. PENDING + development -> available (internal review)
+OK   F3. APPROVED + production -> available
+OK   F4. shipped review status is PENDING
+OK   F5. gate open: Numerology is the fifth card after the existing four
+OK   F6. card opens numerology once
+OK   F7. gate closed (no handler): no Numerology card
+OK   F8. page.tsx refuses the numerology tab when the gate is closed
+OK   F9. page.tsx renders the view only behind the gate, with the user time zone
+OK   F10. page.tsx passes the card handler only when available
+OK   F11. page.tsx adds no numerology analytics event
+OK   F12. Back returns to Explore
+OK   R1-F1. day "1e1" / year "1988" rejected with a specific message and no results
+OK   R1-F1. day "1." / year "1988" rejected with a specific message and no results
+OK   R1-F1. day "+5" / year "1988" rejected with a specific message and no results
+OK   R1-F1. day "24" / year "2e3" rejected with a specific message and no results
+OK   R1-F1. day "24" / year "9e3" rejected with a specific message and no results
+OK   R1-F1. day "24" / year "19880" rejected with a specific message and no results
+OK   R1-F1. day "24" / year "abcd" rejected with a specific message and no results
+OK   R1-F1. day "24" / year "-198" rejected with a specific message and no results
+OK   R1-F1. no maxLength truncation on date inputs
+OK   R1-F1. "08" and " 24 " are still accepted exactly
+OK   R1-F2. editing the day removes the old results and says why
+OK   R1-F2. editing the name removes the old results
+OK   R1-F2. changing the month removes the old results
+OK   R1-F2. adding a name removes the old results
+OK   R1-F2. removing the second name removes the old results (no stale "Jay Smith")
+OK   R1-F3. 24 May 2030 (today 14 Sep 2026) is rejected as after today
+OK   R1-F3. a birth date equal to today is accepted
+OK   R1-F3. 14 Sep 2026 accepted in Asia/Kolkata (already the 14th)
+OK   R1-F3. 14 Sep 2026 rejected in UTC (still the 13th)
+OK   R1-F3. an impossible future date still gets the calendar message
+OK   R1-F4. no form control overrides its visible label with aria-label
+OK   R1-F4. accessible names match visible labels
+OK   R1-F4. each name group has its own legend (Name 1 / Name 2)
+OK   R1-F5. status region is mounted before results and announces the count
+OK   R1-F5. results are not wrapped in a mount-time aria-live region
+OK   R1-F5. number cards are named groups (no aria-label on <p>)
+OK   R1-F6. every date-row track can shrink (minmax(0, …)) and controls allow min-width 0
+OK   R1-F7. nine-year cycle has a trace with each year's engine steps and method id
+OK   R1-F7. Lo Shu grid has a trace with the engine steps and method id
+OK   R1-F7. every displayed calculation (cards, nine-year, Lo Shu) has a trace
+OK   R1-F8. view root uses the shared sans-serif family
+OK   R1-copy. decomposed "José" (e + U+0301) -> "accent mark", no bare combining mark
+OK   R1-copy. non-breaking space -> "special space character"
+OK   R1-copy. engine notes shown in plain language (no "V1" / "U+" jargon)
+OK   R1-copy. component note no longer claims the totals always differ
+OK   R1-copy. footer makes no promise of interpretations
+OK   R1-copy. duplicate name labels get distinct card titles
+OK   R1-N1. long unbroken name renders
+OK   R1-N1. normalized-name subtitle can wrap (overflow-wrap: anywhere)
+OK   R1-N2. soft hyphen described as an invisible character with its code
+OK   R1-N2. bidi override described as an invisible character with its code
+OK   R1-N2. control char described as an invisible character with its code
+OK   R1-N2. LRM described as an invisible character with its code
+OK   R1-N3. identical recalculation changes the status text so it is re-announced
+OK   R1-N3. a repeated identical error re-mounts the alert (re-announced)
+OK   R1-N4. two-name controls have distinct accessible names that start with the visible label
+OK   R1-N4. single name: no extra hidden text
+OK   R1-N5. nine-year trace shows a plain-language before-birth note once
+OK   Z. privacy spies still clean after all interactions
+
+98 passed, 0 failed
+ALL NUM-03-I1 NUMEROLOGY JSDOM CHECKS PASSED

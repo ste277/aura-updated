@@ -24,7 +24,13 @@ import { runTimingSearch, type TimingSearchRequest } from '../packages/recommend
 import { resolveTzOffsetMinutes, getDatePartsInTimezone, addDaysToDateStr } from '../apps/web/lib/timezone';
 
 process.env.NEXT_PUBLIC_AURA_MY_PEOPLE = '1';
+// AURA-ANDROID-REL-04 (R2 pattern, as findATimeConflictJsdom): plan saves are account-bound -- the client states the
+// verified account it writes for, so the standalone component needs one (what Home's session check sets in the app).
+require('../apps/web/lib/accountSession').setVerifiedAccount('synthetic-test-user', { broadcast: false });
 const { PlanWithAuraView } = require('../apps/web/components/PlanWithAuraView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 let count = 0;

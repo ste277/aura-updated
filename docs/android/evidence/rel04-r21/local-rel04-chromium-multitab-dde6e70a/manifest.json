@@ -1,0 +1,49 @@
+{
+  "head": "dde6e70ae93c42966949111300c3231b45dc2707",
+  "codeTreeClean": true,
+  "node": "v26.5.0",
+  "startedAt": "2026-11-29T08:52:30.976Z",
+  "jobs": [
+    "rel04-chromium-multitab"
+  ],
+  "extraEnvKeys": [
+    "DATABASE_URL"
+  ],
+  "commands": [
+    {
+      "n": 1,
+      "job": "rel04-chromium-multitab",
+      "name": "Run REL-04 Chromium multi-tab test",
+      "run": "npx ts-node test/rel04Chromium.test.ts",
+      "env": {},
+      "exit": 0,
+      "signal": null,
+      "ms": 26244,
+      "log": "logs/001-test_rel04Chromium.test.ts.log",
+      "logSha256": "2df2344ee11d17cbe1f95f1d2b56296ec41d7b974cfea84d121a205899e807ad"
+    }
+  ],
+  "skipped": [
+    {
+      "job": "rel04-chromium-multitab",
+      "name": "Install root deps",
+      "run": "npm install"
+    },
+    {
+      "job": "rel04-chromium-multitab",
+      "name": "Install web deps",
+      "run": "npm install"
+    },
+    {
+      "job": "rel04-chromium-multitab",
+      "name": "Install Chromium for Playwright",
+      "run": "npx playwright install --with-deps chromium"
+    }
+  ],
+  "finishedAt": "2026-11-29T08:52:57.221Z",
+  "summary": {
+    "run": 1,
+    "passed": 1,
+    "failed": []
+  }
+}

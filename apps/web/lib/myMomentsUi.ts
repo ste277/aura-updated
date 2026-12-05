@@ -244,7 +244,10 @@ export function momentRequestErrorMessage(status: number | null, serverMessage: 
   if ((status === 400 || status === 409) && serverMessage) return serverMessage;
   if (status === 404) return action === 'load' ? 'This Moment is no longer available.' : 'This Moment no longer exists. Nothing was changed.';
   if (status === 401) return 'Please sign in again.';
-  if (status === null) return 'You seem to be offline. Nothing was changed.';
+  // 39310: a READ with no answer says nothing about writes -- after an unconfirmed write, "Nothing was changed" would
+  // contradict the UNCONFIRMED message (the write-outcome contract). Writes never reach here with no answer: the request
+  // funnels classify those as UNCONFIRMED first.
+  if (status === null) return action === 'load' ? 'You seem to be offline. Check your connection and try again.' : 'You seem to be offline. Nothing was changed.';
   switch (action) {
     case 'create': return 'Could not save this Moment. Please try again.';
     case 'update': return 'Could not update this Moment. Nothing was changed.';

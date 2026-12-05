@@ -288,7 +288,7 @@ async function run() {
   check('E3b. the Explore card copy is passed from the guide module (excluded with it in production)', /palmistryCard=\{PALMISTRY_EXPLORE_CARD\}/.test(page));
   check('E4. Palmistry renders inside the shell with Back -> Explore, behind the gate', /activeTab === 'palmistry' && palmistryAvailable && <PalmistryView onBack=\{\(\) => setActiveTab\('explore'\)\} \/>/.test(page));
   check('E5. the Explore dock item stays highlighted on the palmistry tab', /label="Explore"[^\n]*activeTab === 'palmistry'/.test(page));
-  check('E6. GUIDE_OPENED fires from the existing per-tab effect', /activeTab === 'palmistry'\) trackEvent\('PALMISTRY_GUIDE_OPENED'\)/.test(page));
+  check('E6. GUIDE_OPENED fires from the existing per-tab effect', /activeTab === 'palmistry'\) sessionOp\.track\('PALMISTRY_GUIDE_OPENED'\)/.test(page) /* I2-R9: authenticated telemetry through the session operation */);
   check('E7. no new routing framework (no next/navigation router push for palmistry)', !/router\.push\([^)]*palm/i.test(page) && !fs.existsSync(path.join(__dirname, '../apps/web/app/palmistry')));
   check('E8. dock still has six items', (page.match(/<NavButton label=/g) ?? []).length === 6);
 

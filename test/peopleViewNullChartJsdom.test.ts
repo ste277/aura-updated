@@ -15,6 +15,9 @@ import { React, mount, click, typeInto, act } from './jsdomReactHarness';
 
 process.env.NEXT_PUBLIC_AURA_MY_PEOPLE = '0'; // the rollback state: My People switched off
 const { PeopleView, personHasChartDetails, RELATIONSHIP_LABEL } = require('../apps/web/components/PeopleView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 function check(label: string, condition: boolean, detail?: unknown) {

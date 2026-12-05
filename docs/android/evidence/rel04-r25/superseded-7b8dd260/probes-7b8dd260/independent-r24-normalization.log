@@ -1,0 +1,18 @@
+OK   fixture rel04-e71fbd85/MyGroups.tsx.txt == e71fbd85 apps/web/components/MyGroups.tsx
+OK   fixture rel04-e71fbd85/MyMoments.tsx.txt == e71fbd85 apps/web/components/MyMoments.tsx
+OK   fixture rel04-c5c496c5/MyGroups.tsx.txt == c5c496c5 apps/web/components/MyGroups.tsx
+OK   fixture rel04-c5c496c5/MyMoments.tsx.txt == c5c496c5 apps/web/components/MyMoments.tsx
+OK   fixture rel04-a76888a1/MyGroups.tsx.txt == a76888a1 apps/web/components/MyGroups.tsx
+OK   fixture rel04-a76888a1/MyMoments.tsx.txt == a76888a1 apps/web/components/MyMoments.tsx
+NFC positive controls true true
+PASS migration NFC invariant Group name { accepted: false }
+PASS migration NFC invariant Moment title { accepted: false }
+PASS migration NFC invariant Moment description { accepted: false }
+(node:70320) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS mounted write with decomposed text Groups POST {"accepted":false,"saved":[],"changed":0,"alert":"Aura couldn't confirm whether this was saved. Check before trying again."}
+PASS mounted write with decomposed text Groups PATCH {"accepted":false,"saved":[],"changed":0,"alert":"Aura couldn't confirm whether this was saved. Check before trying again."}
+PASS mounted write with decomposed text Groups PUT {"accepted":false,"saved":[],"changed":0,"alert":"Aura couldn't confirm whether this was saved. Check before trying again."}
+PASS mounted write with decomposed text Moments POST {"accepted":false,"saved":[],"changed":0,"alert":"Aura couldn't confirm whether this was saved. Check before trying again."}
+PASS mounted write with decomposed text Moments PATCH {"accepted":false,"saved":[],"changed":0,"alert":"Aura couldn't confirm whether this was saved. Check before trying again."}
+PASS mounted write with decomposed text Moments PUT {"accepted":false,"saved":[],"changed":0,"alert":"Aura couldn't confirm whether this was saved. Check before trying again."}

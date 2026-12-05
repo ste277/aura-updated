@@ -1,0 +1,46 @@
+$ npx ts-node --project tsconfig.jsdom-tests.json test/myGroupsMg2UiDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run AURA-MG-02-I1 My Groups screens DB test env={}
+OK   1. public Groups flag off (server on): no Groups tab, no groups UI, and no /api/groups request at all
+OK   1. public Groups flag off (server on): person page has no Groups section
+OK   1. Groups server switch off (public on): no Groups tab, no groups UI
+OK   1. Groups server switch off (public on): person page has no Groups section
+OK   1. My People off on the server (Groups on): no Groups tab, no groups UI, and no /api/groups request at all
+OK   1. everything off: no Groups tab, no groups UI, and no /api/groups request at all
+OK   2a. all switches on: People | Groups control; Groups shows the empty state with + New group
+OK   2b. the form offers Name and the four kinds; Other is preselected
+OK   2c. an invisible-only name is refused in the form, with the server's wording, and nothing is sent
+OK   2d. double tap creates exactly ONE group (one POST), showing Saving… meanwhile; the name is normalized
+OK   2e. after creating, the group page opens: name, kind, "No one yet", the empty-group message and Add people
+OK   2f. a duplicate name (any case) shows "You already have a group with this name." and creates nothing
+OK   2g. Greek final-sigma variant of an existing name is reported as a duplicate (DB Unicode folding)
+OK   2h. Cancel returns to the Groups list: each group shows name, kind and member count
+OK   3a. the picker lists only this account's people (with "what you call them"), none selected
+OK   3b. Save is disabled until something changes
+OK   3c. search filters (case-insensitive)
+OK   3d. search matches "what you call them" too (அம்மா via Amma)
+OK   3e. no match shows a message
+OK   3f. Save sends one PUT; the group now has Priya and Ravi; the page shows them and the new count
+OK   3g. Remove takes one person out (one PUT), says so, and keeps Ravi
+OK   3h. opening Ravi from the group shows his groups on his page (chip "Cricket friends"); Back says "Group"
+OK   3i. Back returns to the group
+OK   3j. a person in no group sees "isn't in a group yet"
+OK   4a. saving an unchanged group sends nothing
+OK   4b. rename + change kind: one PATCH, saved, shown on the group page
+OK   4c. renaming onto another group's name (case variant) shows the duplicate message and changes nothing
+OK   5a. delete asks first and says the people stay in My People
+OK   5b. Cancel deletes nothing
+OK   5c. Yes deletes the group only (people kept) and returns to the Groups list, which no longer shows it
+OK   6-setup. 52 people in this account
+OK   6a. the picker stops at 50 (the rest disabled) and says why
+OK   6b. saving 50 members works
+OK   6c. at 50 groups, + New group is disabled with an explanation
+OK   6d. if the groups list fails to load, Groups shows a calm error and Try again (People still works)
+OK   6e. Try again recovers
+OK   6f. with no one in My People, the picker says so and offers + Add person (no Save)
+
+37 checks
+ALL MG-02 MY GROUPS UI DB CHECKS PASSED
+(node:83049) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+# exit=0 signal=

@@ -1,0 +1,40 @@
+$ npx ts-node --project tsconfig.jsdom-tests.json test/myMomentsUiDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run AURA-MG-03-I1 Moments screens DB test env={}
+OK   1. My Groups off: no Moments tab and no /api/moments request
+OK   1. everything off: no Moments tab and no /api/moments request
+OK   2a. People | Groups | Moments; Moments shows the empty state with + New Moment
+OK   2b. saving an empty form says what is missing and sends nothing
+OK   2c. a name but no people -> "Add at least one person", nothing sent
+OK   2d. Family + Friends + Ravi chosen -> preview shows 4 people, Ravi once
+OK   2e. "Take out" Appa (came via Family) -> 3 people
+OK   2f. people search filters the list
+OK   2g. double tap creates exactly ONE Moment; saved = the preview (Amma, Meera, Priya, Ravi), not Appa
+OK   2h. after saving, the Moment page opens: title, Family Dinner, 4 people, "Planned with Family, Friends"
+OK   3a. list row: "with Family, Friends · 4 people" (frozen: Family growing changed nothing)
+OK   3b. Change people starts from the frozen list plus current group members (Appa now shown via Family, before saving)
+OK   3c. Save people: one PUT; Moment now Amma, Appa, Priya, Ravi
+OK   4a. Priya (deleted from My People) stays as "Priya · removed from My People"; Friends shows "(removed group)"
+OK   4b. Change people keeps history visible and removable (Priya marked removed; Friends as removed group)
+OK   4c. taking history out and saving drops it
+OK   5a. saving an unchanged Edit sends nothing
+OK   5b. Edit: title + description changed, activity cleared (one PATCH)
+OK   5c. Delete asks first; people and groups stay
+OK   5d. Yes deletes it and returns to the empty Moments list; people untouched
+OK   6a. "Plan a Moment with Family" opens New Moment with Family selected and its members previewed; Back says Group
+OK   6b. Back returns to the group page, nothing saved
+OK   7a. a failing Moments list shows a calm error and Try again
+OK   7b. Try again recovers
+OK   8a. "chosen" is a valid group name (created, not reserved)
+OK   8b. selecting group "chosen" -> preview Amma, Meera (both labelled via the group)
+OK   8c. Take out Meera (only via group "chosen") -> preview Amma only, "Who's in (1)"
+OK   8d. saved Moment = Amma only, planned with group "chosen" (Meera NOT persisted)
+OK   8e0. Change people re-offers Meera via the live group "chosen"
+OK   8e. Change people: Take out Amma and Meera (via "chosen") -> preview Ravi only
+OK   8f. Save people: one PUT; persisted participants = Ravi only
+
+31 checks
+ALL MG-03 MOMENTS UI DB CHECKS PASSED
+(node:41640) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+# exit=0 signal=

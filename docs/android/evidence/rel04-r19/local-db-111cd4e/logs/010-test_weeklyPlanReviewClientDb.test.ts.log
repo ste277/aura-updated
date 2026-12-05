@@ -1,0 +1,7 @@
+$ npx ts-node test/weeklyPlanReviewClientDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run Weekly plan review client DB test env={}
+FAIL precondition: at least one genuinely future date remains in the current local week (today is not Sunday)
+
+SOME WEEKLY PLAN REVIEW CLIENT DB CHECKS FAILED
+
+# exit=1 signal=

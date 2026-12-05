@@ -1,0 +1,30 @@
+$ npx ts-node test/myGroupsCollationDb.test.ts
+# job=day-constructor-acceptance-db-tests step=Run AURA-MG-01-I1-R1 My Groups collation DB test env={}
+OK   1a. fresh database really is C / C
+OK   1b. the database default lower() is ASCII-only here (the 63003 precondition)
+OK   1c. 0059 applied by prisma migrate deploy on C
+OK   1d. NEGATIVE CONTROL: the original lower(name) index accepts Équipe + équipe on C (the defect this suite must catch)
+OK   1d2. NEGATIVE CONTROL (63005 witness): the R1 ICU lower() index accepts Σ + ς, while the R2 folded key refuses the same rows
+OK   1l. all 1454 C+S mappings: key(source) = NFC(target) and key(source) = key(target), in the database
+OK   1m. every one of the 1,110,609 unmapped code points (all planes, surrogates excluded) is left unchanged apart from NFC
+OK   1n. key is NFC after folding (decomposed input, U+212B Angstrom singleton, stored-NFC Α+ypogegrammeni = ᾳ); Σ/σ/ς one key; ß/ss and accents distinct; STRICT
+OK   1o. one function, public.people_group_name_key: SQL, IMMUTABLE, PARALLEL SAFE, STRICT
+OK   1p. the unique index uses no ICU collation; its key column is COLLATE "C"
+OK   1e. C collation, real API: Équipe 201 then équipe / ÉQUIPE / decomposed / éQUIPE all 409
+OK   1f. C collation: Cyrillic, Greek, Turkish and ASCII case variants collide
+OK   1g. C collation: accents stay significant (Equipe is a different name) and the display name is kept
+OK   1h. C collation: account-scoped (another owner may use équipe)
+OK   1h2. C collation, real API: the 63005 witness Σ / ς / σ -> 201, 409, 409
+OK   1i. C collation: 4 concurrent creates of case variants -> exactly one 201
+OK   1j. C collation: 2 concurrent renames to case variants -> one 200, one 409
+OK   1k. C collation: direct SQL duplicate refused by the database index
+OK   2a. populated path starts at the last migration before 0059 (no My Groups tables yet)
+OK   2b. 0059 applies on a populated C database and leaves every existing row unchanged
+OK   2c. populated C database: case duplicate, non-NFC name and cross-account membership are all refused by SQL
+OK   2d. populated C database: another account may still use équipe
+OK   2e. populated C database: deleting the account removes its groups, memberships and people
+
+23 checks
+ALL MG-01-I1-R1 MY GROUPS COLLATION DB CHECKS PASSED
+
+# exit=0 signal=

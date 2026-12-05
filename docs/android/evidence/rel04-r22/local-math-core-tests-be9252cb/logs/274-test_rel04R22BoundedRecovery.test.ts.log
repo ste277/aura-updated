@@ -1,0 +1,33 @@
+$ npx ts-node --project tsconfig.jsdom-tests.json test/rel04R22BoundedRecovery.test.ts
+# job=math-core-tests step=Run REL-04 R22 bounded recovery test (jsdom; UTF-8 byte limit, node limit before child reads, conservative discard, 39278 witnesses, negative controls N23-N26) env={"TS_NODE_COMPILER_OPTIONS":"{\"jsx\":\"react-jsx\"}"}
+OK   fixture rel04-r21-head/offlineHabitQueue.ts.txt == 1162622 apps/web/lib/offlineHabitQueue.ts
+OK   fixture rel04-r21-head/activitySync.ts.txt == 1162622 apps/web/lib/activitySync.ts
+OK   fixture rel04-r21-head/habitLogSyncPolicy.ts.txt == 1162622 apps/web/lib/habitLogSyncPolicy.ts
+OK   fixture rel04-r21-head/pendingReplayReconciliation.ts.txt == 1162622 apps/web/lib/pendingReplayReconciliation.ts
+L-utf8 [{"label":"2-byte é","n":524284,"atOk":true,"atBytes":1048575,"over":"size"},{"label":"3-byte 界","n":349523,"atOk":true,"atBytes":1048576,"over":"size"},{"label":"4-byte 😀","n":262142,"atOk":true,"atBytes":1048575,"over":"size"},{"label":"1-byte a","n":1048569,"atOk":true,"atBytes":1048576,"over":"size"}]
+OK   L the 1 MiB limit is measured in UTF-8 bytes: for 1-, 2-, 3- and 4-byte characters the largest value that fits succeeds (output <= 1 MiB) and one more character fails with `size`
+OK   L the 39278 multibyte value (400,000 x 界, 1,200,007 UTF-8 bytes) fails with `size`
+OK   L object keys and unparseable raw text are counted in UTF-8 bytes too
+OK   L an 8 MiB string fails before it is serialized (0 ms)
+L-nodes {"wa":{"ok":false,"reason":"nodes"},"wideArrayReads":0,"wo":{"ok":false,"reason":"nodes"},"wideObjectValueReads":0,"wn":{"ok":false,"reason":"nodes"},"nestedReads":19800,"atLimit":true,"overLimit":{"ok":false,"reason":"nodes"}}
+OK   L a 25,000-element array fails with `nodes` after ZERO child reads (39278 counted 25,000)
+OK   L a 25,000-key object fails with `nodes` without reading any value
+OK   L nested wide arrays (100 x 300 = 30,100 values) fail with `nodes` after fewer than 20,000 child reads
+OK   L the node boundary (root + 19,999 children succeeds, + 20,000 fails) and depth 64 (64 levels succeed, 65 fail) are unchanged
+L-evidence [{"items":[["unattributed:retired:offline_habit_queue_v2:r22-account-a#u36a0c83721.0.0",["Review jclgtsqbdtkd"]],["unattributed:retired:offline_habit_queue_v2:r22-account-a#u5c89270b21.0.0",["Review sxzufhisgdjn"]]],"withheld":{"Review jclgtsqbdtkd":"recovery-required","Review sxzufhisgdjn":"recovery-required"},"posts":0},{"items":[["unattributed:retired:offline_habit_queue_v2:r22-account-a#u36a0c83721.0.0",["Review jclgtsqbdtkd"]],["unattributed:retired:offline_habit_queue_v2:r22-account-a#u5c89270b21.0.0",["Review sxzufhisgdjn"]]],"withheld":{"Review jclgtsqbdtkd":"recovery-required","Review sxzufhisgdjn":"recovery-required"},"posts":0},{"items":[["unattributed:retired:offline_habit_queue_v2:r22-account-a#u36a0c83721.0.0",["Review jclgtsqbdtkd"]],["unattributed:retired:offline_habit_queue_v2:r22-account-a#u5c89270b21.0.0",["Review sxzufhisgdjn"]]],"withheld":{"Review jclgtsqbdtkd":"recovery-required","Review sxzufhisgdjn":"recovery-required"},"posts":0},{"items":[["unattributed:retired:offline_habit_queue_v2:r22-account-a#u36a0c83721.0.0",["Review jclgtsqbdtkd"]],["unattributed:retired:offline_habit_queue_v2:r22-account-a#u5c89270b21.0.0",["Review sxzufhisgdjn"]]],"withheld":{"Review jclgtsqbdtkd":"recovery-required","Review sxzufhisgdjn":"recovery-required"},"posts":0}]
+OK   L entries failing the byte or node limit stay SEPARATE items with their readable intent in both orders; both matching Saves withheld (0 POSTs, no row); unrelated Save confirmed; bytes / IndexedDB unchanged
+D {"R21-comparable-control":{"decision":"discarded","payload":"exact","otherOpKept":true,"otherOpMarker":false,"posts":0},"R21-retired-conflict-first":{"decision":"discarded","payload":"exact","otherOpKept":true,"otherOpMarker":false,"posts":0},"R21-retired-conflict-last":{"decision":"discarded","payload":"exact","otherOpKept":true,"otherOpMarker":false,"posts":0},"R21-idb-conflict":{"decision":"discarded","payload":"exact","otherOpKept":true,"otherOpMarker":false,"posts":0},"R21-opaque-v2":{"decision":"discarded","payload":"exact","otherOpKept":true,"otherOpMarker":false,"posts":0},"R21-id-less-retired-entry":{"decision":"discarded","payload":"exact","otherOpKept":true,"otherOpMarker":false,"posts":0},"R21-unreadable-idb-record":{"decision":"discarded","payload":"exact","otherOpKept":true,"otherOpMarker":false,"posts":0},"R22-comparable-control":{"decision":"discarded","payload":"exact","otherOpKept":true,"otherOpMarker":false,"posts":0},"R22-retired-conflict-first":{"decision":"discarded","payload":null,"otherOpKept":true,"otherOpMarker":false,"posts":0},"R22-retired-conflict-last":{"decision":"discarded","payload":null,"otherOpKept":true,"otherOpMarker":false,"posts":0},"R22-idb-conflict":{"decision":"discarded","payload":null,"otherOpKept":true,"otherOpMarker":false,"posts":0},"R22-opaque-v2":{"decision":"discarded","payload":null,"otherOpKept":true,"otherOpMarker":false,"posts":0},"R22-id-less-retired-entry":{"decision":"discarded","payload":null,"otherOpKept":true,"otherOpMarker":false,"posts":0},"R22-unreadable-idb-record":{"decision":"discarded","payload":null,"otherOpKept":true,"otherOpMarker":false,"posts":0}}
+OK   D R21 (negative control) reproduces 39278: contradictory retired (both orders), contradictory IndexedDB and unreadable v2 each leave an EXACT payload
+OK   D R22: every uncertain case records a request-level discard with payload UNKNOWN (null); the comparable control keeps the exact payload
+OK   D R22: boundaries unchanged -- the unrelated IndexedDB operation is kept and gets no marker; nothing is sent; the contradictory IndexedDB copy is kept
+OK   D R22: the unreadable v2 bytes are not removed
+D-perm [{"payload":null,"unrelated":true},{"payload":null,"unrelated":true},{"payload":null,"unrelated":true},{"payload":null,"unrelated":true},{"payload":null,"unrelated":true},{"payload":null,"unrelated":true}]
+OK   D order independence: known + contradictory candidate + unrelated request, all six orders -> the target is always unknown (null) and the unrelated request always keeps its EXACT payload
+OK   N23 counting UTF-16 length instead of UTF-8 bytes is detected (the multibyte value is accepted)
+OK   N24 reading children before the node check is detected (child reads > 0)
+OK   N25 ignoring contradictory candidates is detected (exact payload asserted)
+OK   N26 ignoring an unreadable account-scoped source is detected (exact payload asserted)
+
+22 passed, 0 failed
+
+# exit=0 signal=

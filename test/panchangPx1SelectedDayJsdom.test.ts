@@ -19,6 +19,9 @@ import { getDatePartsInTimezone } from '../packages/panchang/src/localDate';
 const { buildPanchangCalendarDay } = require('../apps/web/lib/panchangCalendarDay');
 const { PanchangCalendarView, formatUntil, shiftDateStr, formatDayLength } = require('../apps/web/components/PanchangCalendarView');
 const { PlanWithAuraView } = require('../apps/web/components/PlanWithAuraView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R9: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 let count = 0;

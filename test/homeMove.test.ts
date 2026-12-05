@@ -6,6 +6,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { attested, logBody, planRecord, skipBody } from './planRecordFixtures';
 import { createPlanExecutor, moveablePlanId, skippablePlanId, completablePlanId, overlayExecutionFacts, agendaWithoutResolvedNext, planIdFromTimelineItem, type ExecutionOutcome } from '../apps/web/lib/homeCompletion';
 import { defaultMoveSelection, DEFAULT_MOVE_SEARCH_STEPS, resolveMoveDestination, moveDayDate, parseMoveResponse, moveFailureMessage, moveDestinationMessage, applyConfirmedSuccessors, hideMovedTimelineItems, formatMoveTime } from '../apps/web/lib/homeMove';
 import { presentSchedulingEligibilityError } from '../apps/web/lib/schedulingEligibilityPresentation';
@@ -49,7 +50,8 @@ function home(plans: PlannedActivity[], now: Date, f: ReadonlyMap<string, Execut
   const next = deriveNextMeaningfulThing({ topMomentUpdate: null, startingSoonReminder: visible, agenda: agendaWithoutResolvedNext(forHome, f) });
   return { agenda: forHome, timeline, rightNow, visible, next };
 }
-const moveBody = (fromId: string, toId: string, start: Date, end: Date, extra: Record<string, unknown> = {}) => ({ from: { id: fromId, status: 'MOVED' }, plan: { id: toId, status: 'UPCOMING', title: 'Call John', plannedStartAt: start.toISOString(), plannedEndAt: end.toISOString(), durationMinutes: Math.round((end.getTime() - start.getTime()) / 60000), ...extra } });
+// AURA-PLAN-WRITE-01: complete records (lib/planWriteOutcome.ts validators) from the shared fixtures; the successor names its original.
+const moveBody = (fromId: string, toId: string, start: Date, end: Date, extra: Record<string, unknown> = {}) => ({ from: planRecord(fromId, 'MOVED'), plan: planRecord(toId, 'UPCOMING', { title: 'Call John', plannedStartAt: start.toISOString(), plannedEndAt: end.toISOString(), durationMinutes: Math.round((end.getTime() - start.getTime()) / 60000), rescheduledFromPlanId: fromId, ...extra }) });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 async function main() {
@@ -150,20 +152,25 @@ async function main() {
   check('3/10. Move is POST /api/plans/<id>/move with a JSON body of ONLY { newStartAt } (no other endpoint, no timestamps of the plan)', calls.length === 1 && calls[0].url === '/api/plans/a/move' && calls[0].init.method === 'POST' && calls[0].init.headers['Content-Type'] === 'application/json' && JSON.stringify(JSON.parse(calls[0].init.body)) === JSON.stringify({ newStartAt: at('15:30').toISOString() }));
   check('18. success requires from.status MOVED + a NEW UPCOMING successor; the successor is returned hydrated (real Dates)', ok.status === 'MOVED' && (ok as any).successor.id === 'b' && (ok as any).successor.plannedStartAt instanceof Date);
   const bad: Array<[string, () => Response | Promise<Response>]> = [
-    ['200 with from not MOVED', () => json({ from: { id: 'a', status: 'UPCOMING' }, plan: moveBody('a', 'b', at('15:30'), at('16:30')).plan })],
+    ['200 with from not MOVED', () => json({ from: planRecord('a', 'UPCOMING'), plan: moveBody('a', 'b', at('15:30'), at('16:30')).plan })],
     ['200 with successor not UPCOMING', () => json(moveBody('a', 'b', at('15:30'), at('16:30'), { status: 'MOVED' }))],
     ['200 where the successor IS the original', () => json(moveBody('a', 'a', at('15:30'), at('16:30')))],
     ['200 with a different original id', () => json(moveBody('zzz', 'b', at('15:30'), at('16:30')))],
-    ['200 with missing successor', () => json({ from: { id: 'a', status: 'MOVED' } })],
+    ['200 with missing successor', () => json({ from: planRecord('a', 'MOVED') })],
     ['200 with unusable times', () => json(moveBody('a', 'b', at('15:30'), at('16:30'), { plannedStartAt: 'nope' }))],
     ['200 with a non-JSON body', () => new Response('nope', { status: 200 })],
     ['200 empty object', () => json({})],
   ];
-  for (const [label, impl] of bad) check(`18. malformed success (${label}) is FAILED, never a confirmed move`, (await createPlanExecutor(rec(impl)).move('a', at('15:30').toISOString())).status === 'FAILED');
+  // AURA-PLAN-WRITE-01: a 2xx without the expected complete records is UNCONFIRMED (the server may have moved it), never a confirmed move.
+  for (const [label, impl] of bad) check(`18. malformed success (${label}) is UNCONFIRMED, never a confirmed move`, (await createPlanExecutor(rec(impl)).move('a', at('15:30').toISOString())).status === 'UNCONFIRMED');
   const codes: Array<[string, number, string]> = [['CONFLICT', 409, 'CONFLICT'], ['HAS_LINKED_MOMENT', 409, 'HAS_LINKED_MOMENT'], ['INVALID_STATE', 409, 'INVALID_STATE'], ['ALREADY_MOVED', 409, 'ALREADY_MOVED'], ['INVALID_DESTINATION', 400, 'INVALID_DESTINATION'], ['CAPACITY_EXCEEDED', 409, 'CAPACITY_EXCEEDED'], ['DAILY_CAPACITY_EXCEEDED', 409, 'DAILY_CAPACITY_EXCEEDED'], ['DAILY_ATTRIBUTION_UNRESOLVED', 409, 'DAILY_ATTRIBUTION_UNRESOLVED']];
-  for (const [code, status, expected] of codes) check(`13/14/15. server ${status} ${code} keeps its identity for truthful feedback`, (await createPlanExecutor(rec(() => json({ error: 'x', code }, status))).move('a', at('15:30').toISOString())).status === expected);
-  check('27. a 401 on the Move POST is FAILED (no confirmed fact, no session side effect), like Done/Skip', (await createPlanExecutor(rec(() => json({ error: 'Not authenticated.' }, 401))).move('a', at('15:30').toISOString())).status === 'FAILED');
-  check('45. 404, 500, an unknown 4xx code and a network error are all FAILED', (await createPlanExecutor(rec(() => json({ code: 'NOT_FOUND' }, 404))).move('a', 'x')).status === 'FAILED' && (await createPlanExecutor(rec(() => json({}, 500))).move('a', 'x')).status === 'FAILED' && (await createPlanExecutor(rec(() => json({ code: 'WEIRD' }, 409))).move('a', 'x')).status === 'FAILED' && (await createPlanExecutor(rec(() => Promise.reject(new TypeError('x')))).move('a', 'x')).status === 'FAILED');
+  // AURA-PLAN-WRITE-01: a server code is definite only when the route attests nothing was applied.
+  for (const [code, status, expected] of codes) check(`13/14/15. server ${status} ${code} (attested) keeps its identity for truthful feedback`, (await createPlanExecutor(rec(() => attested(status, { error: 'x', code }))).move('a', at('15:30').toISOString())).status === expected);
+  check('27. an attested 401 on the Move POST is FAILED (no confirmed fact, no session side effect), like Done/Skip', (await createPlanExecutor(rec(() => attested(401, { error: 'Not authenticated.' }))).move('a', at('15:30').toISOString())).status === 'FAILED');
+  check('27. an unattested 401 on the Move POST is UNCONFIRMED (no confirmed fact, no session side effect), like Done/Skip', (await createPlanExecutor(rec(() => json({ error: 'Not authenticated.' }, 401))).move('a', at('15:30').toISOString())).status === 'UNCONFIRMED');
+  // AURA-PLAN-WRITE-01: only an attested rejection is FAILED; 500, an unattested 4xx and a network error are UNCONFIRMED.
+  check('45. an attested 404 and an attested unknown 4xx code are FAILED', (await createPlanExecutor(rec(() => attested(404, { code: 'NOT_FOUND' }))).move('a', 'x')).status === 'FAILED' && (await createPlanExecutor(rec(() => attested(409, { code: 'WEIRD' }))).move('a', 'x')).status === 'FAILED');
+  check('45. 404, 500, an unknown 4xx code (all unattested) and a network error are all UNCONFIRMED', (await createPlanExecutor(rec(() => json({ code: 'NOT_FOUND' }, 404))).move('a', 'x')).status === 'UNCONFIRMED' && (await createPlanExecutor(rec(() => json({}, 500))).move('a', 'x')).status === 'UNCONFIRMED' && (await createPlanExecutor(rec(() => json({ code: 'WEIRD' }, 409))).move('a', 'x')).status === 'UNCONFIRMED' && (await createPlanExecutor(rec(() => Promise.reject(new TypeError('x')))).move('a', 'x')).status === 'UNCONFIRMED');
   check('13/14/15. every failure code has concise, actionable copy', ['CONFLICT', 'HAS_LINKED_MOMENT', 'INVALID_STATE', 'ALREADY_MOVED', 'INVALID_DESTINATION', 'CAPACITY_EXCEEDED', 'DAILY_CAPACITY_EXCEEDED', 'DAILY_ATTRIBUTION_UNRESOLVED', 'FAILED'].every((c) => moveFailureMessage(c as any).length > 0) && /conflicts with another plan\. Choose another time\./.test(moveFailureMessage('CONFLICT')) && /shared/i.test(moveFailureMessage('HAS_LINKED_MOMENT')));
   check('parseMoveResponse is pure: a 2xx with the right shape parses, an error status never parses as success', parseMoveResponse('a', true, moveBody('a', 'b', at('15:30'), at('16:30'))).status === 'MOVED' && parseMoveResponse('a', false, moveBody('a', 'b', at('15:30'), at('16:30'))).status === 'FAILED');
 
@@ -182,15 +189,15 @@ async function main() {
   check('HPG3-A4a. unresolved attribution is specifically distinguishable from ordinary daily-capacity exhaustion (not presented as the same kind of conflict)', /can.?t.*confirm/i.test(moveFailureMessage('DAILY_ATTRIBUTION_UNRESOLVED')) && !/can.?t.*confirm/i.test(moveFailureMessage('DAILY_CAPACITY_EXCEEDED')));
   check('HPG3-A4a. weekly capacity\'s message explicitly rules out "a different time" helping (the conflict is week-wide, not time-of-day-specific)', /a different time won.?t change that/i.test(moveFailureMessage('CAPACITY_EXCEEDED')));
   check('HPG3-A4a. daily capacity\'s message asks for a different day, never implying the SAME day could work on a plain retry', /choose a different day/i.test(moveFailureMessage('DAILY_CAPACITY_EXCEEDED')));
-  check('HPG3-A4a. all 3 codes classify to their OWN status, never falling through to the generic FAILED bucket', (await createPlanExecutor(rec(() => json({ error: 'x', code: 'CAPACITY_EXCEEDED' }, 409))).move('a', at('15:30').toISOString())).status === 'CAPACITY_EXCEEDED' && (await createPlanExecutor(rec(() => json({ error: 'x', code: 'DAILY_CAPACITY_EXCEEDED' }, 409))).move('a', at('15:30').toISOString())).status === 'DAILY_CAPACITY_EXCEEDED' && (await createPlanExecutor(rec(() => json({ error: 'x', code: 'DAILY_ATTRIBUTION_UNRESOLVED' }, 409))).move('a', at('15:30').toISOString())).status === 'DAILY_ATTRIBUTION_UNRESOLVED');
+  check('HPG3-A4a. all 3 codes (attested) classify to their OWN status, never falling through to the generic FAILED bucket', (await createPlanExecutor(rec(() => attested(409, { error: 'x', code: 'CAPACITY_EXCEEDED' }))).move('a', at('15:30').toISOString())).status === 'CAPACITY_EXCEEDED' && (await createPlanExecutor(rec(() => attested(409, { error: 'x', code: 'DAILY_CAPACITY_EXCEEDED' }))).move('a', at('15:30').toISOString())).status === 'DAILY_CAPACITY_EXCEEDED' && (await createPlanExecutor(rec(() => attested(409, { error: 'x', code: 'DAILY_ATTRIBUTION_UNRESOLVED' }))).move('a', at('15:30').toISOString())).status === 'DAILY_ATTRIBUTION_UNRESOLVED');
   check('HPG3-A4a. an unrelated, pre-existing known code (CONFLICT) keeps its exact pre-existing message, unchanged by this ticket', moveFailureMessage('CONFLICT') === 'That time conflicts with another plan. Choose another time.');
-  check('HPG3-A4a. an unknown/unrecognized code still retains the existing safe generic fallback (no new per-code message fabricated for it)', (await createPlanExecutor(rec(() => json({ code: 'SOME_UNKNOWN_CODE' }, 409))).move('a', at('15:30').toISOString())).status === 'FAILED' && moveFailureMessage('FAILED') === "Couldn't move that. Try again.");
+  check('HPG3-A4a. an unknown/unrecognized (attested) code still retains the existing safe generic fallback (no new per-code message fabricated for it)', (await createPlanExecutor(rec(() => attested(409, { code: 'SOME_UNKNOWN_CODE' }))).move('a', at('15:30').toISOString())).status === 'FAILED' && moveFailureMessage('FAILED') === "Couldn't move that. Try again.");
   check('HPG3-A4a. successful Move presentation is unaffected: a real MOVED outcome still requires the same from/plan shape as before this ticket', (await createPlanExecutor(rec(() => json(moveBody('a', 'b', at('15:30'), at('16:30'))))).move('a', at('15:30').toISOString())).status === 'MOVED');
 
   // ---------- 16/17. one shared guard for Done, Skip and Move ----------
   const gate: { release: () => void } = { release: () => {} };
   const slowCalls: string[] = [];
-  const slow = (async (url: any) => { slowCalls.push(String(url)); await new Promise<void>((res) => { gate.release = res; }); const u = String(url); return json(u.endsWith('/move') ? moveBody('a', 'b', at('15:30'), at('16:30')) : u.endsWith('/skip') ? { plan: { status: 'SKIPPED' } } : { plan: { status: 'LOGGED' } }); }) as unknown as typeof fetch;
+  const slow = (async (url: any) => { slowCalls.push(String(url)); await new Promise<void>((res) => { gate.release = res; }); const u = String(url); return json(u.endsWith('/move') ? moveBody('a', 'b', at('15:30'), at('16:30')) : u.endsWith('/skip') ? JSON.parse(skipBody('a')) : JSON.parse(logBody('a'))); }) as unknown as typeof fetch; // AURA-PLAN-WRITE-01: complete records
   type Act = 'move' | 'complete' | 'skip';
   async function burst(first: Act, second: Act) {
     slowCalls.length = 0;
@@ -206,9 +213,13 @@ async function main() {
   check('16/17. Move then Done: only the Move request begins for that plan', md.calls.length === 1 && md.calls[0] === '/api/plans/a/move' && md.results[1] === 'BUSY');
   check('16/17. Move then Skip: only the Move request begins for that plan', ms.calls.length === 1 && ms.calls[0] === '/api/plans/a/move' && ms.results[1] === 'BUSY');
   check('16/17. Done then Move and Skip then Move: only the first action begins (one authority, not independent guards)', dm.calls.length === 1 && dm.calls[0] === '/api/plans/a/log' && dm.results[1] === 'BUSY' && sm.calls.length === 1 && sm.calls[0] === '/api/plans/a/skip' && sm.results[1] === 'BUSY');
+  // AURA-PLAN-WRITE-01: an unattested 500 is UNCONFIRMED; the attested variant keeps the FAILED path covered.
   const retryEx = createPlanExecutor((async () => json({}, 500)) as unknown as typeof fetch);
   const f1 = await retryEx.move('a', 'x'); const busyAfter = retryEx.isBusy('a');
-  check('16. the guard is released after a failed Move so a deliberate retry is possible', f1.status === 'FAILED' && busyAfter === false);
+  check('16. the guard is released after an UNCONFIRMED Move so a deliberate retry is possible', f1.status === 'UNCONFIRMED' && busyAfter === false);
+  const retryAttestedEx = createPlanExecutor((async () => attested(409, { error: 'x', code: 'CONFLICT' })) as unknown as typeof fetch);
+  const f2 = await retryAttestedEx.move('a', 'x'); const busyAfterAttested = retryAttestedEx.isBusy('a');
+  check('16. the guard is released after a failed (attested) Move so a deliberate retry is possible', f2.status === 'CONFLICT' && busyAfterAttested === false);
 
   // ---------- 19-24. confirmed Move projection ----------
   const rA = reminder('a', 'Call John', -20), rB = reminder('b', 'Second', 25);
@@ -261,7 +272,7 @@ async function main() {
   const helper = strip(read('../apps/web/lib/homeMove.ts'));
   const exec = strip(read('../apps/web/lib/homeCompletion.ts'));
   check('4/5. Move renders only under moveablePlanIdNow (ACTIVE or IMMINENT), with an activity-specific accessible name and a real disabled state', /moveablePlanIdNow && \(\s*<TextButton/.test(dash) && /ariaLabel=\{`Move "\$\{spotlightItem\.title\}"`\}/.test(dash) && /disabled=\{movingPlanIds\.has\(moveablePlanIdNow\) \|\| completingPlanIds\.has\(moveablePlanIdNow\) \|\| skippingPlanIds\.has\(moveablePlanIdNow\)( \|\| recompositionAccepting)?\}/.test(dash));
-  check('5. Done and Skip semantics are preserved: same gating and endpoints; Skip is still gated on skippablePlanIdNow only', /skippablePlanIdNow && \(\s*<TextButton/.test(dash) && /completablePlanIdNow && \(\s*<SecondaryButton/.test(dash) && /run\(planId, 'log', 'LOGGED', 'DONE'\)/.test(exec) && /run\(planId, 'skip', 'SKIPPED', 'SKIPPED'\)/.test(exec));
+  check('5. Done and Skip semantics are preserved: same gating and endpoints; Skip is still gated on skippablePlanIdNow only', /skippablePlanIdNow && \(\s*<TextButton/.test(dash) && /completablePlanIdNow && \(\s*<SecondaryButton/.test(dash) && /run\(planId, 'log', 'DONE'\)/.test(exec) && /run\(planId, 'skip', 'SKIPPED'\)/.test(exec) && /action === 'log' \? acceptLoggedPlan\(planId\) : acceptSkippedPlan\(planId\)/.test(exec)); // AURA-PLAN-WRITE-01: the expected state lives in the per-action validator
   check('16. one guard: the Move executor entry uses the SAME inFlight set (no second guard) and the handler checks isBusy synchronously first', (exec.match(/const inFlight = new Set/g) ?? []).length === 1 && /move: async[\s\S]{0,300}inFlight\.has\(planId\)[\s\S]{0,120}inFlight\.add\(planId\)/.test(exec) && /handleMoveRightNow = async[\s\S]{0,120}planExecutor\.current\.isBusy\(planId\)\) return;/.test(dash));
   check('6/8/33. the picker is an accessible form: labelled Day select and time input (htmlFor/id pairs), type="time" step=60 (no seconds), a submit button, a Cancel button, a form label naming the activity', /<FieldLabel htmlFor="home-move-day">Day<\/FieldLabel>/.test(dash) && /id="home-move-day"/.test(dash) && /<FieldLabel htmlFor="home-move-time">Start time<\/FieldLabel>/.test(dash) && /id="home-move-time" type="time" step=\{60\}/.test(dash) && /<PrimaryButton type="submit"/.test(dash) && /aria-label=\{`Move "\$\{title\}" to another time`\}/.test(dash) && !/duration.*<TextInput|type="number"/.test(dash.slice(dash.indexOf('home-move-day'), dash.indexOf('home-move-day') + 1500)));
   check('7. only Today and Tomorrow are offered (no week calendar, no arbitrary date entry)', /<option value="TODAY">Today<\/option>\s*<option value="TOMORROW">Tomorrow<\/option>/.test(dash) && !/type="date"/.test(dash));
@@ -293,7 +304,7 @@ async function main() {
   // reschedule implementation exists; Plan-tab reuses the identical shared
   // Move endpoint, never a duplicate -- is what this now proves.
   const planTabSource = strip(read('../apps/web/components/PlanWithAuraView.tsx'));
-  check('42. the Plan-tab reschedule workflow reuses the SAME shared Move endpoint Home uses (DR4-F1), with no surviving create+delete reschedule path and no second/duplicate reschedule implementation', /fetch\(`\/api\/plans\/\$\{replacedPlanId\}\/move`, \{/.test(planTabSource) && !/fetch\(`\/api\/plans\/\$\{replacedPlanId\}`, \{ method: 'DELETE' \}\)/.test(planTabSource));
+  check('42. the Plan-tab reschedule workflow reuses the SAME shared Move endpoint Home uses (DR4-F1), with no surviving create+delete reschedule path and no second/duplicate reschedule implementation', /\bsendPlanWrite\(apiFetch, `\/api\/plans\/\$\{replacedPlanId\}\/move`, \{[\s\S]{0,200}\}, acceptMovedPlan\(replacedPlanId\)\)/.test(planTabSource) && !/(?:apiFetch|\bfetch)\(`\/api\/plans\/\$\{replacedPlanId\}`, \{ method: 'DELETE' \}\)/.test(planTabSource)); // I2-R8: through the authenticated transport; AURA-PLAN-WRITE-01: classified by the shared sendPlanWrite
   // 43/62. Home Move reuses the existing /api/plans/<id>/move endpoint
   // (line 261 above already proves no new route/write path exists), so
   // it has no schema vocabulary of its own to scan migrations for. The

@@ -88,7 +88,8 @@ const skipFn = db.slice(db.indexOf('export async function skipPlannedActivity'),
 check("7. skipPlannedActivity is one conditional UPDATE (status = 'UPCOMING') with a DB-clock skippedAt; no read-then-write", /UPDATE "PlannedActivity"[\s\S]*status = 'UPCOMING'[\s\S]*RETURNING \*/.test(skipFn) && /"skippedAt" = now\(\)/.test(skipFn));
 check('10/4. skipPlannedActivity writes no HabitLog, Capture or GoalActivity', !/HabitLog|"Capture"|"GoalActivity"/.test(skipFn));
 check("25. deletePlannedActivity is unchanged: still only LOGGED/CANCELLED (SKIPPED stays undeletable in V1)", /status IN \('LOGGED', 'CANCELLED'\)/.test(db));
-check('7. logPlannedActivity/cancelPlannedActivity were not modified (still status-gated to UPCOMING)', /status = 'UPCOMING'\s+RETURNING \*/.test(db) && /if \(plan\.status !== 'UPCOMING'\) \{\s+throw new Error\('Plan is not available to log\.'\)/.test(db));
+// AURA-PLAN-WRITE-01: the refusal now throws PlanNotChangedError (same message, same UPCOMING gate) so routes can attest it.
+check('7. logPlannedActivity/cancelPlannedActivity were not modified (still status-gated to UPCOMING)', /status = 'UPCOMING'\s+RETURNING \*/.test(db) && /if \(plan\.status !== 'UPCOMING'\) \{\s+throw new PlanNotChangedError\('Plan is not available to log\.'\)/.test(db));
 
 // migration is additive only
 const mig = strip(read('../apps/web/prisma/migrations/0037_planned_activity_skipped_at/migration.sql').replace(/--.*$/gm, ''));
@@ -102,7 +103,8 @@ check("15. both source-link UPDATEs may replace a link only over a CANCELLED or 
 // PR B Done regression: Home completion code untouched by C1
 const homeFiles = ['homeCompletion.ts', 'homeRefresh.ts', 'reminderConsistency.ts'].map((f) => read(`../apps/web/lib/${f}`)).join('\n');
 const homeCompletionSrc = read('../apps/web/lib/homeCompletion.ts');
-check("49. Done semantics stay separate from Skip in Home: the refresh module never mentions SKIPPED, and Done is still exactly POST .../log expecting LOGGED (Skip UX lives in C2's own executor entry)", !/SKIPPED|skipPlannedActivity/.test(read('../apps/web/lib/homeRefresh.ts')) && /complete: \(planId: string\): Promise<CompletePlanResult> => run\(planId, 'log', 'LOGGED', 'DONE'\)/.test(homeCompletionSrc));
+// AURA-PLAN-WRITE-01: "expecting LOGGED" is now the acceptLoggedPlan validator chosen for the log action.
+check("49. Done semantics stay separate from Skip in Home: the refresh module never mentions SKIPPED, and Done is still exactly POST .../log expecting LOGGED (Skip UX lives in C2's own executor entry)", !/SKIPPED|skipPlannedActivity/.test(read('../apps/web/lib/homeRefresh.ts')) && /complete: \(planId: string\): Promise<CompletePlanResult> => run\(planId, 'log', 'DONE'\)/.test(homeCompletionSrc) && /action === 'log' \? acceptLoggedPlan\(planId\) : acceptSkippedPlan\(planId\)/.test(homeCompletionSrc));
 
 if (!allPassed) { console.error('SOME SKIP CHECKS FAILED'); process.exit(1); }
 console.log('ALL SKIP CHECKS PASSED');

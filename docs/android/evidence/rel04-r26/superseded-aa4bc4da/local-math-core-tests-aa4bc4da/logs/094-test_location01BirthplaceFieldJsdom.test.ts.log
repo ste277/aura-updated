@@ -1,0 +1,48 @@
+$ npx ts-node --project tsconfig.jsdom-tests.json test/location01BirthplaceFieldJsdom.test.ts
+# job=math-core-tests step=Run AURA-LOCATION-01 birthplace field (jsdom) test env={"TS_NODE_COMPILER_OPTIONS":"{\"jsx\":\"react-jsx\"}"}
+OK   MP add: built-in and saved places stay as quick choices, plus "No location" and "Search or add another place…"
+OK   MP add: choosing a built-in city fills in its time zone
+OK   MP add: a built-in city saves its own name and coordinates
+OK   MP search: a village search calls only the read-only search route
+OK   MP search: the village appears with its region, flagged approximate, with OpenCage attribution
+OK   MP search: Enter in the search box never submits the person form
+OK   MP search: picking a result selects it (coordinates and time zone filled automatically)
+OK   MP search: the low-confidence match keeps the approximate disclosure
+OK   MP search: picking a result writes nothing
+OK   MP search: saving sends the found place with the CORRECTED time zone
+OK   MP search: a confident town match is not flagged approximate
+OK   MP latitude bound: a place beyond 66.5° is refused with a clear message and not chosen
+OK   MP manual: the open manual fields never block the person form's own Save (not marked required)
+OK   MP manual: a latitude beyond the Panchang bound is refused in the form, nothing chosen
+OK   MP manual: a valid manual place is chosen with its typed time zone
+OK   MP manual: saving sends the manual name and parsed coordinates
+OK   fallback: with search unavailable (no OpenCage key) a friendly message offers manual entry
+OK   fallback: a provider error shows the server message and keeps manual entry
+OK   cancel: cancelling search keeps the earlier choice and closes the panel
+OK   cancel: cancelling the form sends nothing but the read-only search
+OK   MP edit: the saved birthplace is shown as the selection
+OK   MP edit: editing an unrelated field sends no birth fields (saved birthplace preserved)
+OK   MP edit: changing the birthplace by search sends the full chart with the new place
+OK   MP edit: "No location" clears the birthplace (chart sent without city or coordinates, time zone kept)
+OK   MP edit: a saved searched village shows as "Puthur (saved)"
+OK   MP edit: renaming a person with a village birthplace leaves the birthplace untouched
+OK   My People never writes the current location or a saved custom place
+OK   BP: the saved birthplace is selected; built-in places and search are offered
+OK   BP: saving without changes keeps the existing behaviour (the saved city and its coordinates)
+OK   BP search: the chosen village shows an editable birth time zone, filled from the result
+OK   BP: an invalid corrected time zone is refused before any request
+OK   BP search: saving sends the village with its coordinates and the CORRECTED time zone
+OK   BP search: saved places are reloaded after the save (the route keeps the own birthplace there)
+OK   BP manual: a manual place is chosen
+OK   BP cancel: cancelling the edit sends nothing
+OK   BP cancel: reopening shows the saved birthplace again, not the discarded one
+OK   BP: a saved name missing from the place list is still shown as selected (never silently swapped)
+OK   BP: saving an unresolvable saved name is refused instead of saving the first city in the list
+OK   Birth Profile never writes the current location or POSTs a custom place (only its own save route)
+OK   mobile: every result and panel action is a 44 px touch target
+
+ALL AURA-LOCATION-01 BIRTHPLACE FIELD CHECKS PASSED
+(node:83559) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+# exit=0 signal=

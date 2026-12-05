@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { colors, spacing, typography, radius } from './theme';
@@ -6,9 +8,12 @@ import { PageHeader, TextButton, SecondaryButton, StatusBadge } from './ui';
 import { trackEvent } from '../lib/trackEvent';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
+import { planSaveErrorMessage, PlanSaveIdentities, PlanWriteOutcomeError, sendPlanSave } from '../lib/planWriteOutcome';
 import { RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import type { TimingCandidateLabel, TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
 import { shouldConsumeAskAuraHandoff, isResponseCurrent, type AskAuraHandoffRequest } from '../lib/homeAskAuraHandoff';
+import { StyleGuidanceBlocks } from './StyleGuidanceBlocks';
+import type { StyleGuidance } from '../../../packages/numerology/src';
 
 /**
  * Ask Aura Orchestration V1 -- this view no longer parses intent or streams
@@ -24,7 +29,7 @@ import { shouldConsumeAskAuraHandoff, isResponseCurrent, type AskAuraHandoffRequ
 // duplicated (not imported) because that module pulls in server-only code
 // (db.ts) that must never end up in a client bundle.
 interface AskAuraCard {
-  type: 'ACTIVITY_OPTIONS' | 'TIMING_RESULT' | 'PANCHANG_SUMMARY' | 'MUHURTHAM_RESULTS' | 'CLARIFICATION' | 'FORWARD_PLAN_RESULT';
+  type: 'ACTIVITY_OPTIONS' | 'TIMING_RESULT' | 'PANCHANG_SUMMARY' | 'MUHURTHAM_RESULTS' | 'CLARIFICATION' | 'FORWARD_PLAN_RESULT' | 'STYLE_GUIDANCE';
   [key: string]: unknown;
 }
 interface AskAuraAction {
@@ -107,10 +112,16 @@ export function AskAuraView({
   pendingHandoffRequest,
   onHandoffConsumed,
 }: AskAuraProps) {
-  const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [actionState, setActionState] = useState<Record<string, 'saving' | 'done' | 'error'>>({});
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
+  const [input, setInput] = useSessionState('');
+  const [loading, setLoading] = useSessionState(false);
+  const [actionState, setActionState] = useSessionState<Record<string, AskAuraActionState>>({});
+  // AURA-PLAN-WRITE-01 -- the outcome text for a plan save that is not a confirmed success, per action key.
+  const [actionNotice, setActionNotice] = useSessionState<Record<string, string>>({});
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const saveIdentities = useRef(new PlanSaveIdentities('ask-aura'));
   // HOME-INTENT-1 -- this surface had no request-generation/staleness
   // guard at all before (handleSend's own `loading` check already
   // prevents two requests from being in flight at once, but nothing
@@ -142,11 +153,11 @@ export function AskAuraView({
   // its own start; a response is only applied if that captured value is
   // still the CURRENT generation when the response arrives.
   const requestGenerationRef = useRef(0);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [greeting] = useState(`Hi ${userName} — I can help you decide what to do now, when to plan something, or what your day looks like.`);
-  const [previousContext, setPreviousContext] = useState<Record<string, unknown> | undefined>(undefined);
-  const [showAllPrompts, setShowAllPrompts] = useState(false);
-  const [isInputFocused, setIsInputFocused] = useState(false);
+  const [messages, setMessages] = useSessionState<Message[]>([]);
+  const [greeting] = useSessionState(`Hi ${userName} — I can help you decide what to do now, when to plan something, or what your day looks like.`);
+  const [previousContext, setPreviousContext] = useSessionState<Record<string, unknown> | undefined>(undefined);
+  const [showAllPrompts, setShowAllPrompts] = useSessionState(false);
+  const [isInputFocused, setIsInputFocused] = useSessionState(false);
   // Brief section 45: the conversation becomes primary the moment the user
   // has actually asked something -- the initial greeting alone still counts
   // as the calm empty state, not a "conversation in progress".
@@ -196,7 +207,7 @@ export function AskAuraView({
     setLoading(true);
 
     try {
-      const res = await fetch('/api/ask-aura', {
+      const res = await apiFetch('/api/ask-aura', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: query, activeWindow, previousContext }),
@@ -254,19 +265,24 @@ export function AskAuraView({
     if (action.type === 'OPEN_MUHURTHAM') return onOpenMuhurthamWithActivity?.(action.activityId ?? '');
     if (action.type === 'OPEN_PLAN') return onOpenPlan?.(activityTitleFor(action.activityId), action.activityId);
 
-    trackEvent('ASK_AURA_RESULT_ACTION', { metadata: { action: action.type } });
+    sessionOp.track('ASK_AURA_RESULT_ACTION', { metadata: { action: action.type } });
     setActionState((prev) => ({ ...prev, [key]: 'saving' }));
+    // The save ACTION: this button and exactly what it saves (a new conversation never inherits an identity).
+    const saveAction = `${key}|${JSON.stringify(action.planPayload ?? action.forwardPlanPayload ?? null)}`;
     try {
       if (action.type === 'PLAN_THIS' && action.planPayload) {
-        const res = await fetch('/api/plans', {
+        // AURA-PLAN-WRITE-01 -- the same classification and record validation as every other Plan save.
+        const outcome = await sendPlanSave(apiFetch, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(action.planPayload),
+          // AURA-PLAN-WRITE-01 (F3) -- this action's save identity: a manual retry is recognised as a replay.
+          body: JSON.stringify({ ...action.planPayload, clientRequestId: saveIdentities.current.keyFor(saveAction) }),
         });
-        if (!res.ok) throw new Error('Unable to save plan.');
+        if (outcome.kind === 'rejected') throw new PlanWriteOutcomeError('rejected', outcome.error ?? 'Unable to save plan.', outcome.code, outcome.status, outcome.body);
+        if (outcome.kind !== 'success') throw new PlanWriteOutcomeError(outcome.kind, '');
         onPlanLogged?.();
       } else if (action.type === 'CREATE_MOMENT' && action.momentPayload) {
-        const res = await fetch('/api/aura-moments', {
+        const res = await apiFetch('/api/aura-moments', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -286,7 +302,7 @@ export function AskAuraView({
         // via CHECK immediately before saving, never a stale/direct save
         // of the ForwardPlannerOption computed earlier in the conversation.
         const { activityId, durationMinutes, candidateStart } = action.forwardPlanPayload;
-        const checkRes = await fetch('/api/timing-search', {
+        const checkRes = await apiFetch('/api/timing-search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'CHECK', activityId, durationMinutes, candidateStart, checkNearbyWindowMinutes: 0 }),
@@ -295,12 +311,29 @@ export function AskAuraView({
         const checkBody: TimingSearchResponse = await checkRes.json();
         const candidate = checkBody.requestedCandidate;
         if (!candidate) throw new Error('Unable to verify this time.');
-        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId });
+        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId, fetchImpl: apiFetch, clientRequestId: saveIdentities.current.keyFor(saveAction) });
         onPlanLogged?.();
       }
+      saveIdentities.current.settle(saveAction, 'success');
       setActionState((prev) => ({ ...prev, [key]: 'done' }));
-    } catch {
+      setActionNotice((prev) => { const next = { ...prev }; delete next[key]; return next; });
+    } catch (err) {
+      saveIdentities.current.settleFromError(saveAction, err);
+      // AURA-PLAN-WRITE-01 -- a sent-but-unconfirmed save is never shown as failed; the read-only refresh shows
+      // what was saved. A manual retry carries the SAME identity (a replay, never a second plan). Stale: nothing.
+      const isPlanSave = action.type === 'PLAN_THIS' || action.type === 'SCHEDULE_FORWARD_PLAN';
+      if (isPlanSave && err instanceof PlanWriteOutcomeError && (err.outcome === 'stale' || err.outcome === 'confirmed_not_shown')) return;
+      if (isPlanSave && err instanceof PlanWriteOutcomeError && err.outcome === 'unconfirmed') {
+        setActionState((prev) => ({ ...prev, [key]: 'unconfirmed' }));
+        setActionNotice((prev) => ({ ...prev, [key]: planSaveErrorMessage(err, '') ?? '' }));
+        onPlanLogged?.();
+        return;
+      }
       setActionState((prev) => ({ ...prev, [key]: 'error' }));
+      if (isPlanSave) {
+        const message = planSaveErrorMessage(err, 'Unable to save this plan.');
+        if (message) setActionNotice((prev) => ({ ...prev, [key]: message }));
+      }
     }
   };
 
@@ -337,6 +370,10 @@ export function AskAuraView({
               {msg.response.cards?.map((card, cardIndex) => (
                 <AskAuraCardView key={cardIndex} card={card} onQuickReply={(text) => handleSend(text)} />
               ))}
+              {msg.response.actions?.map((_, actionIndex) => {
+                const notice = actionNotice[`${index}-${actionIndex}`];
+                return notice ? <div key={`notice-${actionIndex}`} role="status" style={{ fontSize: 12, color: colors.textMuted, marginTop: 6 }}>{notice}</div> : null;
+              })}
               {msg.response.actions && msg.response.actions.length > 0 && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
                   {msg.response.actions.map((action, actionIndex) => {
@@ -489,7 +526,9 @@ function bubbleStyle(sender: 'user' | 'aura'): React.CSSProperties {
   };
 }
 
-function actionButtonStyle(state: 'saving' | 'done' | 'error' | undefined): React.CSSProperties {
+type AskAuraActionState = 'saving' | 'done' | 'error' | 'unconfirmed';
+
+function actionButtonStyle(state: AskAuraActionState | undefined): React.CSSProperties {
   return {
     border: `1px solid ${state === 'done' ? 'rgba(74, 222, 128, 0.4)' : 'rgba(56, 189, 248, 0.3)'}`,
     borderRadius: radius.pill,
@@ -610,6 +649,17 @@ function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickRep
             <strong style={{ color: colors.textPrimary }}>{d.date}</strong> · {d.startLabel}–{d.endLabel} · {d.rating}
           </div>
         ))}
+      </div>
+    );
+  }
+
+  // Personal Style Guidance -- three labelled layers; never a timing window or Plan action.
+  if (card.type === 'STYLE_GUIDANCE') {
+    const guidance = card.guidance as StyleGuidance | undefined;
+    if (!guidance) return null;
+    return (
+      <div style={{ marginTop: 9 }}>
+        <StyleGuidanceBlocks guidance={guidance} />
       </div>
     );
   }

@@ -1,7 +1,11 @@
 'use client';
+import { useSessionFetch, useSessionState, useViewFetch } from '../lib/sessionOperation';
+import { isViewEndedError } from '../lib/apiTransport';
 
-import React, { useEffect, useMemo, useState } from 'react';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CITY_OPTIONS } from '../lib/cities';
+import { trackPersonWrite, unresolvedPersonWrite } from '../lib/personWriteRegistry';
 import type { CityOption } from '../lib/cities';
 import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
@@ -9,8 +13,9 @@ import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, EmptySt
 import { GroupDetailView, GroupForm, MyGroupsList, PersonGroupsSection } from './MyGroups';
 import { MomentDetail, MomentForm, MyMomentsList } from './MyMoments';
 import { momentRequestErrorMessage, type MomentDetailView, type MomentListView } from '../lib/myMomentsUi';
-import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
+import { isMyGroupsClientEffective, isMyGroupsPresentationEnabled, myGroupsCapabilityHeaderValue, MY_GROUPS_CAPABILITY_HEADER } from '../lib/myGroupsGate';
 import { groupRequestErrorMessage, type GroupDetail, type GroupListItem } from '../lib/myGroupsUi';
+import { isGroupList, isMomentList } from '../lib/writeOutcomeContract';
 import { KeepInTouchSection } from './MyPeopleRhythms';
 import { BirthplaceField, BIRTHPLACE_CHOSEN_VALUE, type BirthplacePlace } from './BirthplaceField';
 import { ComingUpList, SpecialDaysSection, KIND_ICON, birthdayFromChartDate, formatSavedDay, occasionTitle, type OccasionRow, type UpcomingRow } from './MyPeopleOccasions';
@@ -116,95 +121,259 @@ type ViewMode =
   | { kind: 'MOMENT_DETAIL'; momentId: string }
   | { kind: 'MOMENT_EDIT'; moment: MomentDetailView };
 type ListTab = 'PEOPLE' | 'GROUPS' | 'MOMENTS';
+type ListLoadStatus = 'unloaded' | 'loading' | 'loaded' | 'failed';
 
 export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
-  const [mode, setMode] = useState<ViewMode>({ kind: 'LIST' });
-  const [people, setPeople] = useState<SavedPersonRow[] | null>(null);
-  const [error, setError] = useState('');
-  const [myPeopleEffective, setMyPeopleEffective] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  // 40725: collection loads are scoped to this view (and to being the latest load) at the dispatch point.
+  const viewFetch = useViewFetch();
+  const [mode, setMode] = useSessionState<ViewMode>({ kind: 'LIST' });
+  // AURA-MP-SAVE-01: a person Add/Edit save is in flight -- the editor cannot be dismissed until it settles, or a
+  // reopened editor would load the pre-save row and a second save could silently overwrite the first.
+  const [personSaving, setPersonSaving] = useSessionState(false);
+  const [people, setPeople] = useSessionState<SavedPersonRow[] | null>(null);
+  const [error, setError] = useSessionState('');
+  const [myPeopleEffective, setMyPeopleEffective] = useSessionState(false);
   // R3: the SERVER's state decides which creations are valid (name-only is
   // valid only when the server has My People enabled); presentation only
   // decides which options are shown.
-  const [serverEnabled, setServerEnabled] = useState(false);
+  const [serverEnabled, setServerEnabled] = useSessionState(false);
   // AURA-MP-2: upcoming special days (My People only): 60 days for the list's
   // leap-day annotation; Coming up shows the first 30.
-  const [upcoming, setUpcoming] = useState<UpcomingRow[]>([]);
+  const [upcoming, setUpcoming] = useSessionState<UpcomingRow[]>([]);
   // AURA-MG-02: My Groups -- effective only with the public flag AND the
   // server's x-aura-my-groups: enabled (the server also requires My People).
   // With the public flag off, nothing here runs: no request, no UI.
-  const [groupsEffective, setGroupsEffective] = useState(false);
-  const [groups, setGroups] = useState<GroupListItem[] | null>(null);
-  const [groupsError, setGroupsError] = useState('');
-  const [listTab, setListTab] = useState<ListTab>('PEOPLE');
+  const [groupsEffective, setGroupsEffective] = useSessionState(false);
+  const [groups, setGroups] = useSessionState<GroupListItem[] | null>(null);
+  const [groupsError, setGroupsError] = useSessionState('');
+  const [listTab, setListTab] = useSessionState<ListTab>('PEOPLE');
   // AURA-MG-03: Moments (loaded only once My Groups is effective).
-  const [moments, setMoments] = useState<MomentListView[] | null>(null);
-  const [momentsError, setMomentsError] = useState('');
+  const [moments, setMoments] = useSessionState<MomentListView[] | null>(null);
+  const [momentsError, setMomentsError] = useSessionState('');
+  /** 39310 (Android R26 F3 wording): Moments answered the server's actual disabled answer -- not loading, not empty, not failed. */
+  const [momentsUnavailable, setMomentsUnavailable] = useSessionState(false);
 
-  const loadMoments = async () => {
-    setMomentsError('');
-    try {
-      const res = await fetch('/api/moments');
-      if (res.status === 404) { setMoments(null); return; }
-      if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return; }
-      setMoments(await res.json());
-    } catch {
-      setMomentsError(momentRequestErrorMessage(null, null, 'load'));
+  // AURA-AUTH-SESSION-01-I2: each collection load applies only while it is the LATEST of its kind and
+  // the view has not been torn down (StrictMode replay, unmount, overlapping refreshes): an abandoned
+  // or overtaken load never writes state. Collections are validated (lib/writeOutcomeContract.ts):
+  // a malformed one is a load failure, never a render. No load ever rejects (callers do not await).
+  const loads = useRef({ people: 0, groups: 0, moments: 0 });
+  // 40721: each collection's load state -- never loaded ('unloaded'), 'loading' (a live, latest request),
+  // 'loaded' (incl. an empty list), 'failed' (error + Try again); "out of date" is staleLists (40717).
+  // The ref decides synchronously (no duplicate requests); the state re-renders and re-runs activation.
+  const listStatusRef = useRef<Record<'GROUPS' | 'MOMENTS', ListLoadStatus>>({ GROUPS: 'unloaded', MOMENTS: 'unloaded' });
+  const [listStatus, setListStatus] = useSessionState(listStatusRef.current);
+  const setStatus = (list: 'GROUPS' | 'MOMENTS', status: ListLoadStatus) => {
+    listStatusRef.current = { ...listStatusRef.current, [list]: status };
+    setListStatus(listStatusRef.current);
+  };
+  /**
+   * 40725: a load refused at dispatch (its view / destination ended) is not a result. A list that had
+   * loaded keeps its data and is marked out of date; any other list (never loaded, loading, or failed --
+   * its error was cleared when this load began) becomes 'unloaded'. Either way its next visit loads it
+   * once: never a "Loading..." without a live request, never an error without Try again.
+   */
+  const settleRefused = (list: 'GROUPS' | 'MOMENTS', previous: ListLoadStatus) => {
+    if (previous === 'loaded') {
+      setStatus(list, 'loaded');
+      setStaleLists((s) => (s[list] ? s : { ...s, [list]: true }));
+    } else {
+      setStatus(list, 'unloaded');
     }
   };
+  /** `whileActive` (a refresh after a write): the Moments list must still be the active view at dispatch. */
+  const loadMoments = async (whileActive = false) => {
+    const n = ++loads.current.moments;
+    const current = () => n === loads.current.moments;
+    const previous = listStatusRef.current.MOMENTS;
+    setStatus('MOMENTS', 'loading');
+    setMomentsError('');
+    let refused = false;
+    const ok = await (async (): Promise<boolean> => {
+      try {
+        const res = await viewFetch.scoped(() => current() && (!whileActive || activeListRef.current === 'MOMENTS'))('/api/moments');
+        if (!current()) return false;
+        // 39310: ONLY the server's actual disabled answer (404 + x-aura-my-groups: disabled) is "switched off": shown as
+        // unavailable in Android's accepted wording -- never an endless "Loading…", never empty or successful data. Any
+        // other 404 is a load failure with Try again.
+        if (res.status === 404 && res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) === myGroupsCapabilityHeaderValue(false)) { setMoments(null); setMomentsUnavailable(true); return true; }
+        if (res.status === 404) { setMoments(null); setMomentsUnavailable(false); setMomentsError(momentRequestErrorMessage(500, null, 'load')); return false; }
+        if (!res.ok) { setMomentsError(momentRequestErrorMessage(res.status, null, 'load')); return false; }
+        let list: unknown;
+        try {
+          list = await res.json();
+        } catch {
+          list = undefined;
+        }
+        if (!current()) return false;
+        // A malformed or unreadable collection is a load failure (not "offline"), never a render.
+        if (!isMomentList(list)) { setMomentsError(momentRequestErrorMessage(500, null, 'load')); return false; }
+        setMoments(list as MomentListView[]);
+        setMomentsUnavailable(false);
+        return true;
+      } catch (err) {
+        // 40725: never sent because this view / load / destination ended first -- not a failure.
+        if (isViewEndedError(err)) { refused = true; return false; }
+        if (current()) setMomentsError(momentRequestErrorMessage(null, null, 'load'));
+        return false;
+      }
+    })();
+    if (!current()) return;
+    if (refused) { settleRefused('MOMENTS', previous); return; }
+    setStatus('MOMENTS', ok ? 'loaded' : 'failed');
+  };
 
-  const loadGroups = async () => {
+  /**
+   * Loads the Groups collection ONLY (40719: no cascade into Moments). Group writes never change the
+   * Moments list (its counts and group names are the Moment's own rows and frozen snapshots), so a
+   * Groups refresh never requests Moments. Resolves true when Groups is effective and loaded.
+   */
+  const loadGroups = async (whileActive = false): Promise<boolean> => {
+    const n = ++loads.current.groups;
+    const current = () => n === loads.current.groups;
+    const previous = listStatusRef.current.GROUPS;
+    setStatus('GROUPS', 'loading');
+    const outcome = await fetchGroups(current, whileActive);
+    if (!current()) return false;
+    if (outcome === 'refused') { settleRefused('GROUPS', previous); return false; }
+    setStatus('GROUPS', outcome === 'ok' ? 'loaded' : 'failed');
+    return outcome === 'ok';
+  };
+  const fetchGroups = async (current: () => boolean, whileActive: boolean): Promise<'ok' | 'failed' | 'refused'> => {
     setGroupsError('');
-    let res: Response;
     try {
-      res = await fetch('/api/groups');
+      let res: Response;
+      try {
+        res = await viewFetch.scoped(() => current() && (!whileActive || activeListRef.current === 'GROUPS'))('/api/groups');
+      } catch (err) {
+        // 40725: never sent because this view / load / destination ended first -- not a failure.
+        if (isViewEndedError(err)) return 'refused';
+        if (current()) setGroupsError(groupRequestErrorMessage(null, null, 'load'));
+        return 'failed';
+      }
+      if (!current()) return 'failed';
+      // 39309 (Android R26 F3 kept in the combined tree): ONLY the server's actual disabled answer
+      // (lib/myGroupsRoutes notFoundWhileDisabled: 404 + x-aura-my-groups: disabled) means "switched off" -- hide Groups.
+      // Any other 404 (a proxy, a gateway) is a load failure below: Groups stays visible with its error and Try again.
+      if (res.status === 404 && res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) === myGroupsCapabilityHeaderValue(false)) { setGroupsEffective(false); setListTab('PEOPLE'); return 'failed'; }
+      // Any other failure came from the ENABLED path (a disabled server answers
+      // 404 before anything else), so keep Groups visible with a retry.
+      if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return 'failed'; }
+      const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
+      setGroupsEffective(effective);
+      if (!effective) { setListTab('PEOPLE'); return 'failed'; }
+      const list = await res.json();
+      if (!current()) return 'failed';
+      if (!isGroupList(list)) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); return 'failed'; }
+      setGroups(list);
+      return 'ok';
     } catch {
-      setGroupsError(groupRequestErrorMessage(null, null, 'load'));
-      return;
+      // An unreadable or fenced body: a load failure, never an unhandled rejection.
+      if (current()) { setGroups(null); setGroupsError(groupRequestErrorMessage(500, null, 'load')); }
+      return 'failed';
     }
-    // 404 = switched off on the server: hide Groups entirely.
-    if (res.status === 404) { setGroupsEffective(false); setListTab('PEOPLE'); return; }
-    // Any other failure came from the ENABLED path (a disabled server answers
-    // 404 before anything else), so keep Groups visible with a retry.
-    if (!res.ok) { setGroupsEffective(true); setGroups(null); setGroupsError(groupRequestErrorMessage(res.status, null, 'load')); return; }
-    const effective = isMyGroupsClientEffective(isMyGroupsPresentationEnabled(), res.headers?.get(MY_GROUPS_CAPABILITY_HEADER) ?? null);
-    setGroupsEffective(effective);
-    if (!effective) { setListTab('PEOPLE'); return; }
-    setGroups(await res.json());
-    await loadMoments();
   };
 
   const loadPeople = async () => {
+    const n = ++loads.current.people;
+    const current = () => n === loads.current.people;
     setError('');
     try {
-      const res = await fetch('/api/people');
+      const res = await viewFetch.scoped(current)('/api/people');
+      if (!current()) return;
       if (!res.ok) throw new Error('Unable to load people.');
       const effective = effectiveFromResponse(res);
       setMyPeopleEffective(effective);
       setServerEnabled(res.headers?.get(MY_PEOPLE_CAPABILITY_HEADER) === 'enabled');
-      setPeople(await res.json());
+      const rows = await res.json();
+      if (!current()) return;
+      setPeople(rows);
       if (effective) {
-        const up = await fetch(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
-        setUpcoming(up && up.ok ? await up.json() : []);
-        if (isMyGroupsPresentationEnabled()) await loadGroups();
+        const up = await viewFetch.scoped(current)(`/api/people/occasions/upcoming?days=${LIST_NEXT_OCCASION_DAYS}`).catch(() => null);
+        const upcomingRows = up && up.ok ? await up.json().catch(() => []) : [];
+        if (!current()) return;
+        setUpcoming(upcomingRows);
+        if (isMyGroupsPresentationEnabled() && (await loadGroups()) && current()) await ensureMoments(); // initial load only: Moments once Groups is effective
       } else {
         setUpcoming([]);
         setGroupsEffective(false);
       }
     } catch (err) {
+      if (!current() || isViewEndedError(err)) return;
       setError(err instanceof Error ? err.message : 'Unable to load people.');
       setPeople([]);
     }
   };
 
   useEffect(() => {
-    loadPeople();
+    void loadPeople();
+    // Torn down (unmount, or StrictMode's replay): every load started so far is abandoned.
+    return () => {
+      loads.current.people++;
+      loads.current.groups++;
+      loads.current.moments++;
+      // 40721: an abandoned load is no longer in flight -- never a 'loading' without a live request.
+      for (const list of ['GROUPS', 'MOMENTS'] as const) if (listStatusRef.current[list] === 'loading') setStatus(list, 'unloaded');
+    };
   }, []);
+
+  // AURA-AUTH-SESSION-01-I2 (40717) -- refresh after a CONFIRMED write: immediately only while this view is
+  // mounted and the destination list is the ACTIVE view (still bound to the originating session through
+  // apiFetch / deliver). Otherwise the list is only marked stale and loads fresh when the user returns to
+  // it. Never navigates, reopens an editor, or changes the chosen tab.
+  const viewMounted = useRef(false);
+  useEffect(() => {
+    viewMounted.current = true;
+    return () => {
+      viewMounted.current = false;
+    };
+  }, []);
+  const activeList: ListTab | null = mode.kind === 'LIST' ? (groupsEffective ? listTab : 'PEOPLE') : null;
+  const activeListRef = useRef(activeList);
+  activeListRef.current = activeList;
+  // 39309 (AUTH + Android convergence): the transport may wait (the cross-tab auth lock) before its final, synchronous
+  // dispatch step, where a list load re-checks that its list is still active. The user's tab choice is therefore
+  // recorded IMMEDIATELY (not only on the next render), so that check never sees the list the user just left.
+  const chooseListTab = (t: ListTab) => {
+    if (mode.kind === 'LIST') activeListRef.current = groupsEffective ? t : 'PEOPLE';
+    setListTab(t);
+  };
+  const [staleLists, setStaleLists] = useSessionState<{ GROUPS: boolean; MOMENTS: boolean }>({ GROUPS: false, MOMENTS: false });
+  const refreshAfterWrite = (list: 'GROUPS' | 'MOMENTS') => {
+    if (!viewMounted.current) return; // PeopleView left: nothing now; the next visit loads fresh
+    if (activeListRef.current === list) void (list === 'MOMENTS' ? loadMoments(true) : loadGroups(true));
+    else setStaleLists((s) => (s[list] ? s : { ...s, [list]: true }));
+  };
+  // Activation (40717 + 40721): a list that becomes active loads ONLY itself, at most once:
+  //   loading -> nothing (no duplicate on tab changes / replay); out of date -> one fresh load;
+  //   never loaded -> its first visit starts its own load; failed -> error + Try again; loaded -> nothing.
+  useEffect(() => {
+    if (activeList !== 'GROUPS' && activeList !== 'MOMENTS') return;
+    const status = listStatusRef.current[activeList];
+    if (status === 'loading') return;
+    // 40725: an activation load is for the list being shown -- refused at dispatch if it is no longer active.
+    if (staleLists[activeList]) {
+      setStaleLists((s) => ({ ...s, [activeList]: false }));
+      void (activeList === 'MOMENTS' ? loadMoments(true) : loadGroups(true));
+      return;
+    }
+    if (status === 'unloaded') void (activeList === 'MOMENTS' ? loadMoments(true) : loadGroups(true));
+  }, [activeList, staleLists, listStatus]);
+  /** Initial path only: load Moments unless it is already loading / loaded (e.g. the user opened it first). */
+  const ensureMoments = async () => {
+    if (listStatusRef.current.MOMENTS === 'unloaded') await loadMoments();
+  };
+  const refreshMoments = () => refreshAfterWrite('MOMENTS');
+  const refreshGroups = () => refreshAfterWrite('GROUPS');
 
   const toGroupsList = () => { setListTab('GROUPS'); setMode({ kind: 'LIST' }); };
   const toMomentsList = () => { setListTab('MOMENTS'); setMode({ kind: 'LIST' }); };
   // Back: a group screen returns to the Groups list; a person opened from a
   // group returns to that group; everything else returns to the list.
   const goBack = () => {
+    if (personSaving) return;
     if (mode.kind === 'LIST') return onBack();
     if (mode.kind === 'GROUP_DETAIL' || mode.kind === 'GROUP_ADD') return toGroupsList();
     if (mode.kind === 'GROUP_EDIT') return setMode({ kind: 'GROUP_DETAIL', groupId: mode.group.id });
@@ -229,7 +398,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <button type="button" onClick={goBack} aria-label="Back" style={backButtonStyle}>
+        <button type="button" onClick={goBack} aria-label="Back" disabled={personSaving} aria-disabled={personSaving} style={personSaving ? { ...backButtonStyle, opacity: 0.5, cursor: 'default' } : backButtonStyle}>
           <span style={{ fontSize: 16, lineHeight: 1 }}>←</span>
           {backLabel}
         </button>
@@ -246,7 +415,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           ariaLabel="My People sections"
           options={[{ value: 'PEOPLE', label: 'People' }, { value: 'GROUPS', label: 'Groups' }, { value: 'MOMENTS', label: 'Moments' }]}
           value={listTab}
-          onChange={setListTab}
+          onChange={chooseListTab}
         />
       )}
 
@@ -256,7 +425,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           error={groupsError}
           onNewGroup={() => setMode({ kind: 'GROUP_ADD' })}
           onOpenGroup={(id) => setMode({ kind: 'GROUP_DETAIL', groupId: id })}
-          onRetry={loadGroups}
+          onRetry={() => void loadGroups()}
         />
       )}
 
@@ -264,10 +433,11 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <MyMomentsList
           moments={moments}
           error={momentsError}
+          unavailable={momentsUnavailable}
           canCreate={(people?.length ?? 0) > 0}
           onNew={() => setMode({ kind: 'MOMENT_ADD' })}
           onOpen={(id) => setMode({ kind: 'MOMENT_DETAIL', momentId: id })}
-          onRetry={loadMoments}
+          onRetry={() => void loadMoments()}
         />
       )}
 
@@ -277,7 +447,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           people={momentPeople}
           groups={groupOptions}
           initialGroupId={mode.fromGroupId}
-          onSaved={(m) => { loadMoments(); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id }); }}
+          onSaved={(m) => setMode({ kind: 'MOMENT_DETAIL', momentId: m.id })}
+          onPersisted={refreshMoments}
           onCancel={() => (mode.fromGroupId ? setMode({ kind: 'GROUP_DETAIL', groupId: mode.fromGroupId }) : toMomentsList())}
         />
       )}
@@ -288,7 +459,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           moment={mode.moment}
           people={momentPeople}
           groups={groupOptions}
-          onSaved={(m) => { loadMoments(); setMode({ kind: 'MOMENT_DETAIL', momentId: m.id }); }}
+          onSaved={(m) => setMode({ kind: 'MOMENT_DETAIL', momentId: m.id })}
+          onPersisted={refreshMoments}
           onCancel={() => setMode({ kind: 'MOMENT_DETAIL', momentId: mode.moment.id })}
         />
       )}
@@ -301,7 +473,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           groups={groupOptions}
           onEdit={(m) => setMode({ kind: 'MOMENT_EDIT', moment: m })}
           onDeleted={toMomentsList}
-          onChanged={loadMoments}
+          onChanged={refreshMoments}
           onOpenPerson={(personId) => setMode({ kind: 'DETAIL', personId })}
         />
       )}
@@ -309,7 +481,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       {mode.kind === 'GROUP_ADD' && (
         <GroupForm
           mode="ADD"
-          onSaved={(g) => { loadGroups(); setMode({ kind: 'GROUP_DETAIL', groupId: g.id }); }}
+          onSaved={(g) => setMode({ kind: 'GROUP_DETAIL', groupId: g.id })}
+          onPersisted={refreshGroups}
           onCancel={toGroupsList}
         />
       )}
@@ -318,7 +491,8 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
         <GroupForm
           mode="EDIT"
           group={mode.group}
-          onSaved={(g) => { loadGroups(); setMode({ kind: 'GROUP_DETAIL', groupId: g.id }); }}
+          onSaved={(g) => setMode({ kind: 'GROUP_DETAIL', groupId: g.id })}
+          onPersisted={refreshGroups}
           onCancel={() => setMode({ kind: 'GROUP_DETAIL', groupId: mode.group.id })}
         />
       )}
@@ -331,7 +505,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
           onEdit={(g) => setMode({ kind: 'GROUP_EDIT', group: g })}
           onDeleted={toGroupsList}
           onOpenPerson={(personId) => setMode({ kind: 'DETAIL', personId, fromGroupId: mode.groupId })}
-          onChanged={loadGroups}
+          onChanged={refreshGroups}
           onAddPeopleInMyPeople={() => setMode({ kind: 'ADD' })}
           onPlanMoment={(groupId) => setMode({ kind: 'MOMENT_ADD', fromGroupId: groupId })}
         />
@@ -350,6 +524,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       {mode.kind === 'ADD' && (
         <PersonForm
           mode="ADD"
+          onSavingChange={setPersonSaving}
           myPeopleEffective={myPeopleEffective}
           serverEnabled={serverEnabled}
           onSaved={() => {
@@ -379,6 +554,7 @@ export function PeopleView({ onBack, onPlanWithPerson }: PeopleViewProps) {
       {mode.kind === 'EDIT' && (
         <PersonForm
           mode="EDIT"
+          onSavingChange={setPersonSaving}
           myPeopleEffective={myPeopleEffective}
           personId={mode.personId}
           onSaved={() => {
@@ -476,19 +652,23 @@ function MyPeopleList({ people, upcoming, onAddPerson, onViewPerson }: { people:
 }
 
 function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson, onOpenGroup }: { personId: string; onEdit: () => void; onDeleted: () => void; onPlanWithPerson?: (handoff: PersonPlanHandoff) => void; onOpenGroup?: (groupId: string) => void }) {
-  const [person, setPerson] = useState<SavedPersonDetail | null>(null);
-  const [error, setError] = useState('');
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  // 40725: the detail read is scoped to this view and its effect run at the dispatch point.
+  const viewFetch = useViewFetch();
+  const [person, setPerson] = useSessionState<SavedPersonDetail | null>(null);
+  const [error, setError] = useSessionState('');
+  const [confirmingDelete, setConfirmingDelete] = useSessionState(false);
+  const [deleting, setDeleting] = useSessionState(false);
   // AURA-MP-2: My People sections only when the server AND presentation flag allow it.
-  const [effective, setEffective] = useState(false);
+  const [effective, setEffective] = useSessionState(false);
   // AURA-MG-02: the person's groups -- only with the public flag AND the server's header.
-  const [groupsEffective, setGroupsEffective] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  const [groupsEffective, setGroupsEffective] = useSessionState(false);
+  const [reloadKey, setReloadKey] = useSessionState(0);
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/people/${personId}`)
+    viewFetch.scoped(() => !cancelled)(`/api/people/${personId}`)
       .then(async (res) => {
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Unable to load this person.');
         if (!cancelled) {
@@ -511,7 +691,7 @@ function PersonDetail({ personId, onEdit, onDeleted, onPlanWithPerson, onOpenGro
   const handleDelete = async () => {
     setDeleting(true);
     try {
-      const res = await fetch(`/api/people/${personId}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/people/${personId}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Unable to delete this person.');
       onDeleted();
     } catch (err) {
@@ -838,35 +1018,46 @@ function timezoneOptions(extra: Array<string | null | undefined>): string[] {
 }
 
 /** Also reused by Plan's "+ Add someone" quick-add (AURA-MP-3), which needs the new person's id. */
-export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffective: listEffective = false, serverEnabled: listServerEnabled = false }: { mode: 'ADD' | 'EDIT'; personId?: string; onSaved: (createdId?: string) => void; onCancel: () => void; myPeopleEffective?: boolean; serverEnabled?: boolean }) {
-  const [customCities, setCustomCities] = useState<CityOption[]>([]);
-  const [name, setName] = useState('');
+export function PersonForm({ mode, personId, onSaved, onCancel, onSavingChange, myPeopleEffective: listEffective = false, serverEnabled: listServerEnabled = false }: { mode: 'ADD' | 'EDIT'; personId?: string; onSaved: (createdId?: string) => void; onCancel: () => void; onSavingChange?: (saving: boolean) => void; myPeopleEffective?: boolean; serverEnabled?: boolean }) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  // 40725: the edit form's preload reads are scoped to this view at the dispatch point.
+  const viewFetch = useViewFetch();
+  const [customCities, setCustomCities] = useSessionState<CityOption[]>([]);
+  const [name, setName] = useSessionState('');
   // AURA-MP-2: optional My People fields (presented only while effective).
-  const [relationshipLabel, setRelationshipLabel] = useState('');
-  const [notes, setNotes] = useState('');
+  const [relationshipLabel, setRelationshipLabel] = useSessionState('');
+  const [notes, setNotes] = useSessionState('');
   // D3: copying the chart birth date into a birthday is ALWAYS an explicit choice (unchecked).
-  const [copyBirthday, setCopyBirthday] = useState(false);
+  const [copyBirthday, setCopyBirthday] = useSessionState(false);
   // R4 P3: no relationship is pre-selected on Add.
-  const [relationshipType, setRelationshipType] = useState<RelationshipType | ''>('');
-  const [birthDate, setBirthDate] = useState('');
-  const [birthTime, setBirthTime] = useState('');
+  const [relationshipType, setRelationshipType] = useSessionState<RelationshipType | ''>('');
+  const [birthDate, setBirthDate] = useSessionState('');
+  const [birthTime, setBirthTime] = useSessionState('');
   // R3: the timezone is its own control; nothing is pre-selected on ADD.
-  const [birthTimezone, setBirthTimezone] = useState('');
+  const [birthTimezone, setBirthTimezone] = useSessionState('');
   // R2 F1 / R3: no city is pre-selected as a silent default.
-  const [birthCity, setBirthCity] = useState<string>(NO_CITY);
+  const [birthCity, setBirthCity] = useSessionState<string>(NO_CITY);
   // AURA-LOCATION-01: a searched/manual place -- held here, saved only with the form.
-  const [birthPlace, setBirthPlace] = useState<BirthplacePlace | null>(null);
-  const [original, setOriginal] = useState<OriginalPerson | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [loaded, setLoaded] = useState(mode === 'ADD');
+  const [birthPlace, setBirthPlace] = useSessionState<BirthplacePlace | null>(null);
+  const [original, setOriginal] = useSessionState<OriginalPerson | null>(null);
+  const [saving, setSaving] = useSessionState(false);
+  // AURA-MP-SAVE-01: a synchronous guard -- two submits in the same turn (before `saving` re-renders the disabled
+  // button) must not send two writes.
+  const savingRef = useRef(false);
+  // The view's Back follows this form's saving state; a form that goes away never leaves Back disabled.
+  useEffect(() => { onSavingChange?.(saving); }, [saving]);
+  useEffect(() => () => onSavingChange?.(false), []);
+  const [error, setError] = useSessionState('');
+  const [loaded, setLoaded] = useSessionState(mode === 'ADD');
+  const [finishingEarlierSave, setFinishingEarlierSave] = useSessionState(false);
   // AURA-MP-1: an EDIT of a person saved without birth details must not
   // demand them -- name/relationship can be changed on their own, and the
   // chart is then left untouched (PATCH is partial).
-  const [hadChart, setHadChart] = useState(false);
+  const [hadChart, setHadChart] = useSessionState(false);
   // R1 F2: My People options only when the public flag is on AND the server
   // confirmed it (list response for ADD, detail response for EDIT).
-  const [detailEffective, setDetailEffective] = useState<boolean | null>(null);
+  const [detailEffective, setDetailEffective] = useSessionState<boolean | null>(null);
   const myPeopleEnabled = detailEffective ?? listEffective;
   // R3: ADD needs birth information only where the SERVER's contract does
   // (My People disabled). An EDIT keeps a chart required only for a person
@@ -874,7 +1065,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
   const chartRequired = mode === 'ADD' ? !listServerEnabled : hadChart;
 
   useEffect(() => {
-    fetch('/api/cities/custom')
+    viewFetch.fetch('/api/cities/custom')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: CityOption[]) => setCustomCities(data))
       .catch(() => {});
@@ -882,7 +1073,11 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
 
   useEffect(() => {
     if (mode !== 'EDIT' || !personId) return;
-    fetch(`/api/people/${personId}`)
+    // AURA-MP-SAVE-01: never build the editor from a row an earlier, still-unresolved edit is about to change.
+    const unresolved = unresolvedPersonWrite(personId);
+    if (unresolved) setFinishingEarlierSave(true);
+    (unresolved ?? Promise.resolve())
+      .then(() => viewFetch.fetch(`/api/people/${personId}`))
       .then(async (res) => {
         if (!res.ok) throw new Error('Unable to load this person.');
         setDetailEffective(effectiveFromResponse(res));
@@ -939,7 +1134,10 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
   };
 
   const save = async (method: 'POST' | 'PATCH', url: string, body: Record<string, unknown>) => {
-    const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const request = apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    // AURA-MP-SAVE-01: an edit stays registered until it settles, even if this view goes away meanwhile.
+    if (method === 'PATCH' && personId) trackPersonWrite(personId, request);
+    const res = await request;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Unable to save this person.');
     return data as { id?: string };
@@ -949,6 +1147,8 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError('');
     const values: PersonFormValues = { name, relationshipType, birthDate, birthTime, birthTimezone, birthCity, birthPlace, ...(myPeopleEnabled ? { relationshipLabel, notes } : {}) };
@@ -978,11 +1178,12 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save this person.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
-  if (!loaded) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>Loading…</div></SurfaceCard>;
+  if (!loaded) return <SurfaceCard><div style={{ fontSize: 12, color: colors.textFaint }}>{finishingEarlierSave ? 'Finishing your last change to this person…' : 'Loading…'}</div></SurfaceCard>;
 
   const relationshipOptions = RELATIONSHIP_OPTIONS.filter((o) => !o.myPeopleOnly || myPeopleEnabled || o.value === relationshipType);
 
@@ -1064,7 +1265,8 @@ export function PersonForm({ mode, personId, onSaved, onCancel, myPeopleEffectiv
         <PrimaryButton type="submit" disabled={saving} style={{ width: '100%', marginTop: 4 }}>
           {saving ? 'Saving…' : 'Save person'}
         </PrimaryButton>
-        <SecondaryButton onClick={onCancel} style={{ width: '100%' }}>
+        {/* AURA-MP-SAVE-01: no dismissal while the save is in flight (see PeopleView.personSaving). */}
+        <SecondaryButton onClick={onCancel} disabled={saving} style={{ width: '100%' }}>
           Cancel
         </SecondaryButton>
         {error && <div style={errorBoxStyle}>{error}</div>}

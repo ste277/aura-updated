@@ -1,0 +1,16 @@
+{
+  "status": "APPROVED",
+  "scope": "NUM-03-I2 personal numerology reading with the 64 Product Owner-approved interpretation entries (Scope A, NUM_CONTENT_R11_PUBLISHED_64). Deferred interpretation content (framings, disclosures, personal cycles, Lo Shu, gaps, Kabala) is not included.",
+  "approvedBy": {
+    "reviewer": "Product Owner",
+    "role": "PRODUCT_OWNER_EDITORIAL_AND_CULTURAL_REVIEW",
+    "licensingRole": "PRODUCT_OWNER_LICENSING_RISK_ACCEPTANCE",
+    "independentScholarlyReview": false,
+    "professionalLegalClearance": false,
+    "basis": "AURA_NUM_C3_DECISION_RECORD.md: Product Owner confirmation of D1-D8 (ticket 53024)",
+    "contentVersion": "NUM_CONTENT_R11_PUBLISHED_64",
+    "readingContentDigest": "646f51105c7fcf881b293fc3126e1fa13f0d5425d26aa17c80bf4bffdd587c87",
+    "contentCommit": "63bc4615",
+    "date": "2026-12-02"
+  }
+}

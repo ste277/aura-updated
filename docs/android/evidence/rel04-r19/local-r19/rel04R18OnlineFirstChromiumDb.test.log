@@ -1,0 +1,15 @@
+OK   S0 the production build serves (next start)
+versions {"chromium":"151.0.7922.34","node":"v26.5.0"}
+R18-G10 {"original":"565ae51c-a87e-4ca7-b4e5-e525dea96425","sent":[],"rows":[{"id":"55055df5-d56b-46ef-9e0d-4ca8a5823793","clientRequestId":"565ae51c-a87e-4ca7-b4e5-e525dea96425","activityTitle":"Review exact original","logTimestamp":"2026-11-27T04:30:00.000Z","durationMinutes":30,"logSource":"MANUAL"}],"retry":0,"separate":1,"records":[{"outer":"565ae51c-a87e-4ca7-b4e5-e525dea96425","nested":"565ae51c-a87e-4ca7-b4e5-e525dea96425-replaced-nested-id"}]}
+OK   G10 contradictory copy after restart: the identical Calendar Save sends NOTHING (1 row, original id); no Retry is offered; a separate entry is; the copy is kept
+R18-G11 {"original":"1eb37f34-96a6-426e-bb7c-3daadfe13dcb","afterText":"Check again · This device holds conflicting copies of this entry, so Aura won't send it.","retryAfter":0,"unchanged":true,"reloadText":"Check again · This device holds conflicting copies of this entry, so Aura won't send it.","sent":0,"rows":1,"records":2}
+OK   G11 valid receipt beside a conflicting copy: after Check again the conflict is still shown with no Retry; storage unchanged; nothing sent; the same after reload; 1 row, both copies kept
+R18-automatic {"automatic":0,"legacyKept":true,"shown":1,"sent":[{"activityTitle":"Review exact original","activeWindow":"ABHIJIT","logMinuteOfDay":600,"logTimestamp":"2026-11-27T04:30:00.000Z","durationMinutes":30,"logSource":"MANUAL","activitySignificance":"MEDIUM","clientRequestId":"b5b4fddb-f366-47d9-96d8-84dd92e94e87"}],"rows":[{"id":"253ffa76-937d-46bf-8232-6b789bb3de48","clientRequestId":"b5b4fddb-f366-47d9-96d8-84dd92e94e87","activityTitle":"Review exact original","logTimestamp":"2026-11-27T04:30:00.000Z","durationMinutes":30,"logSource":"MANUAL"}],"copies":0,"receipt":{"v":2,"kind":"accepted","row":"253ffa76-937d-46bf-8232-6b789bb3de48"}}
+OK   zero automatic activity POSTs: restart, offline->online, visibility and reload with an unresolved activity and an REL-05 legacy queue sent 0 requests; the legacy queue is byte-identical
+OK   ambiguous submission across restart: the shared notice shows it; Retry sends the ORIGINAL id and body; 1 PostgreSQL row; a valid v2 receipt names it; no copy left
+R18-two-tabs {"posts":["8fa2d227-41ef-460b-8989-90452ab1ed23","8fa2d227-41ef-460b-8989-90452ab1ed23"],"rows":[{"id":"d36d8df4-853a-44d3-984a-8c07ea954e5b","clientRequestId":"8fa2d227-41ef-460b-8989-90452ab1ed23","activityTitle":"Review exact original","logTimestamp":"2026-11-27T04:30:00.000Z","durationMinutes":30,"logSource":"MANUAL"}],"copies":0}
+OK   two tabs press Retry together: every request carries the original id; exactly 1 PostgreSQL row; no copy left
+R18-offline {"msg":1,"records":0,"posts":0}
+OK   offline before dispatch (real offline context): the Calendar Save stores nothing and sends nothing; the online-first message is shown; coming back online sends nothing
+
+7 passed, 0 failed

@@ -19,12 +19,15 @@
  */
 import { React, mount, click, typeInto, act } from './jsdomReactHarness';
 import { Pool } from 'pg';
+import { createTestSessionToken, TEST_SESSION_COOKIE } from './authSessionTestSupport';
 
-const { createSessionToken } = require('../apps/web/lib/auth');
 const db = require('../apps/web/lib/db');
 const peopleRoute = require('../apps/web/app/api/people/route');
 const personRoute = require('../apps/web/app/api/people/[personId]/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 
 let allPassed = true;
 let count = 0;
@@ -40,25 +43,32 @@ let token = '';
 let ownerId = '';
 const sent: Array<{ method: string; url: string; body: any; status: number }> = [];
 const routeReq = (body: unknown, url: string): any => ({
-  cookies: { get: (n: string) => (n === 'as_session' ? { value: token } : undefined) },
+  cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE ? { value: token } : undefined) },
   json: async () => body,
   headers: new Headers(),
   nextUrl: new URL(`http://localhost${url}`),
 });
+// AURA-MP-R4-01: requests dispatched by the view and not yet answered (a save is settled only when this is 0).
+let inFlight = 0;
 (global as any).fetch = async (url: string, init: any = {}) => {
   const method = init.method ?? 'GET';
   const body = init.body ? JSON.parse(init.body) : undefined;
-  let res: Response;
-  if (url === '/api/cities/custom') res = new Response(JSON.stringify([CUSTOM_CITY]), { status: 200 });
-  else if (url === '/api/people') res = await (method === 'POST' ? peopleRoute.POST(routeReq(body, url)) : peopleRoute.GET(routeReq(body, url)));
-  else {
-    const m = /^\/api\/people\/([^/]+)$/.exec(url);
-    if (!m) throw new Error(`unrouted ${method} ${url}`);
-    const ctx = { params: { personId: m[1] } };
-    res = await (method === 'PATCH' ? personRoute.PATCH(routeReq(body, url), ctx) : personRoute.GET(routeReq(body, url), ctx));
+  inFlight++;
+  try {
+    let res: Response;
+    if (url === '/api/cities/custom') res = new Response(JSON.stringify([CUSTOM_CITY]), { status: 200 });
+    else if (url === '/api/people') res = await (method === 'POST' ? peopleRoute.POST(routeReq(body, url)) : peopleRoute.GET(routeReq(body, url)));
+    else {
+      const m = /^\/api\/people\/([^/]+)$/.exec(url);
+      if (!m) throw new Error(`unrouted ${method} ${url}`);
+      const ctx = { params: { personId: m[1] } };
+      res = await (method === 'PATCH' ? personRoute.PATCH(routeReq(body, url), ctx) : personRoute.GET(routeReq(body, url), ctx));
+    }
+    if (method !== 'GET') sent.push({ method, url, body, status: res.status });
+    return res;
+  } finally {
+    inFlight--;
   }
-  if (method !== 'GET') sent.push({ method, url, body, status: res.status });
-  return res;
 };
 const apiCreate = async (body: Record<string, unknown>) => {
   const res: Response = await peopleRoute.POST(routeReq(body, '/api/people'));
@@ -122,15 +132,30 @@ async function openForm(mode: 'ADD' | 'EDIT', cardName?: string) {
   await settle();
   return { h, root };
 }
+/**
+ * AURA-MP-R4-01: a submitted save is settled only when the form has left its "Saving…" state (set synchronously by
+ * the submit handler, cleared in its finally after the response) AND no request it dispatched is still unanswered.
+ * The old fixed settle window raced slow PATCHes on loaded runners: the step asserted before its write committed and
+ * the write landed during the NEXT step (runs 46414115061 and 47282423482 att.1). Bounded; fails explicitly.
+ */
+async function settleSave(root: HTMLElement) {
+  for (let i = 0; i < 400 && (inFlight > 0 || /Saving…/.test(root.textContent ?? '')); i++) await flush();
+  if (inFlight > 0 || /Saving…/.test(root.textContent ?? '')) throw new Error(`run(): the save did not settle (inFlight=${inFlight})`);
+}
 async function run(mode: 'ADD' | 'EDIT', steps: Step[], cardName?: string) {
+  // AURA-MP-R4-01: nothing from a previous step may still be in flight when a step starts.
+  if (inFlight !== 0) throw new Error(`run(): ${inFlight} request(s) from a previous step still in flight`);
   const { h, root } = await openForm(mode, cardName);
   const before = view(root);
   await fill(root, steps);
   const n = sent.length;
   await submit(root.querySelector('form') as HTMLFormElement);
+  await settleSave(root);
   await settle();
   const text = root.textContent ?? '';
   await h.unmount();
+  // AURA-MP-R4-01: the step's requests are complete; nothing may be appended after this point.
+  if (inFlight !== 0) throw new Error(`run(): ${inFlight} request(s) still in flight after the save settled`);
   return { requests: sent.slice(n), text, before };
 }
 const COLS = `name, "relationshipType", "birthDate"::date::text AS "birthDate", "birthTime", "birthTimezone", "birthCityName", "birthLatitude", "birthLongitude", notes, interests`;
@@ -158,7 +183,7 @@ async function main() {
   const tag = `mp1r4-${Date.now()}`;
   const user = await db.upsertUserByEmail({ email: `${tag}@mp1.aura.local`, cityName: 'Chicago', latitude: 41.88, longitude: -87.63, timezone: 'America/Chicago' });
   ownerId = user.id;
-  token = createSessionToken(user.id, user.email);
+  token = await createTestSessionToken(user.id, user.email);
   const CHART = ['birthDate', 'birthTime', 'birthTimezone'];
   const CHART_CITY = ['birthCityName', 'birthDate', 'birthLatitude', 'birthLongitude', 'birthTime', 'birthTimezone'];
   const CHART_COORDS = ['birthDate', 'birthLatitude', 'birthLongitude', 'birthTime', 'birthTimezone'];

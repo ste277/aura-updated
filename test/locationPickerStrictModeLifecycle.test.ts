@@ -104,6 +104,9 @@ function reset() {
 
 // M2-D: messages come from the shared table.
 const { LOCATION_ERROR_MESSAGES: MSG } = require('../apps/web/lib/locationErrors');
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+// I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
+verifyClientSessionForTests();
 const DENIED = MSG.permission_denied;
 const UNAVAILABLE = MSG.unavailable;
 const TIMEOUT = MSG.timeout;

@@ -1,4 +1,6 @@
 'use client';
+import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserChartContext, FULL_ACTIVITY_CATALOG, normalizeWindowType } from '../../../packages/recommendation/src/personalizedTasks';
@@ -25,7 +27,7 @@ import type { TomorrowPreview } from '../lib/tomorrowPreview';
 import { deriveNextMeaningfulThing } from '../lib/nextMeaningfulThing';
 import type { PendingActivityPresentationItem } from '../lib/myDayPendingOverlay';
 import { LoggedEntryItem } from './CalendarViewSection';
-import { resolvePendingActivityStatus } from '../lib/pendingReplayReconciliation';
+import { findAttachableOperation, UNVERIFIED_ACTIVITY_MESSAGE, recoveryOperationOf, type ActivityLogResult, type ActivityOperationRequest, type ActivityOperations, type CheckActivity } from '../lib/pendingReplayReconciliation';
 import { DayBuilderCard } from './DayBuilderCard';
 import { PersonalizationPromptCard } from './PersonalizationPromptCard';
 import { saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
@@ -39,10 +41,11 @@ import type { HomeTimelineContextWindow, HomeTimelineItem } from '../lib/homeTim
 import { buildWhyAuraExplanation } from '../lib/whyAuraViewModel';
 import type { GuidanceUiState } from '../lib/bestForYouViewModel';
 import { HomeQuickCapture } from './HomeQuickCapture';
+import { planSaveErrorMessage, planWriteMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
 import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId, overlayExecutionFacts, agendaWithoutResolvedNext, visibleCompletionError, type CompletionError, type ExecutionOutcome } from '../lib/homeCompletion';
 import { selectVisibleStartingSoonReminder } from '../lib/reminderConsistency';
 import { createSuccessorFocusController, successorOnAgendaDay, type SuccessorFocusController } from '../lib/homeSuccessorFocus';
-import { missedRecoveryPlanId, overlayElapsedMissed, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes } from '../lib/homeMissedRecovery';
+import { missedRecoveryPlanId, overlayElapsedMissed, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes, skipAllUnresolvedText } from '../lib/homeMissedRecovery';
 import { applyConfirmedSuccessors, hideMovedTimelineItems, defaultMoveSelection, resolveMoveDestination, moveDestinationMessage, moveFailureMessage, formatMoveTime, type MoveSelection } from '../lib/homeMove';
 import type { PlannedActivity } from '../lib/db';
 import { RecompositionCard } from './RecompositionCard';
@@ -53,6 +56,7 @@ import { GoalRhythmSuggestionsCard } from './GoalRhythmSuggestionsCard';
 import { MyPeopleHomeCard } from './MyPeopleHomeCard';
 import type { PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
 import { excludeGoalRhythmSuggestionsDuplicatingActivities, type HomeGoalRhythmSuggestion, type HomePausedGoalRhythm } from '../lib/homeGoalRhythmSuggestions';
+import { captureAccountBinding } from '../lib/accountBoundFetch';
 
 /** Matches page.tsx's own FALLBACK_TZ -- defensive only, page.tsx always supplies a real value today. */
 const FALLBACK_HOME_TZ = 'Asia/Kolkata';
@@ -144,8 +148,12 @@ interface HomeDashboardProps {
     durationMinutes?: number,
     logSource?: 'AURA_PLANNED' | 'AURA_DO_NOW' | 'MANUAL' | 'OVERRIDE_CAUTION',
     activitySignificance?: 'LOW' | 'MEDIUM' | 'HIGH',
-    activityId?: string
-  ) => Promise<'confirmed' | 'pending'>;
+    activityId?: string,
+    operation?: ActivityOperationRequest
+  ) => Promise<ActivityLogResult>;
+  /** R15: the ID-keyed operation projection (page.tsx) and "Check again". */
+  operations?: ActivityOperations;
+  onCheckActivity?: CheckActivity;
   onSubmitReflection?: (outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW', followedGuidance: boolean) => Promise<void>;
   onNextShiftClick?: () => void;
   /** Cross-tab handoff (DR4-D follow-up) -- Ask Aura's "See all activities"
@@ -449,6 +457,8 @@ export function HomeDashboard({
   todayReflection,
   personalContext,
   onLogActivity,
+  operations,
+  onCheckActivity,
   onSubmitReflection,
   onNextShiftClick,
   focusTimelineKey,
@@ -492,51 +502,54 @@ export function HomeDashboard({
   onPlanWithPerson,
   onOpenMyPeople,
 }: HomeDashboardProps) {
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const apiFetch = useSessionFetch();
+  const sessionOp = useSessionOperation();
   const effectiveTimezone = timezone ?? FALLBACK_HOME_TZ;
 
-  const [askAuraIdeasOpen, setAskAuraIdeasOpen] = useState(false);
+  const [askAuraIdeasOpen, setAskAuraIdeasOpen] = useSessionState(false);
   // HOME-INTENT-1 -- the real, controlled value of the "What would you
   // like to do?" input. Cleared the instant a submission is accepted so
   // a rapid repeated Enter/click reads an already-empty, non-submittable
   // value on any second firing within the same render.
-  const [homeAskAuraInput, setHomeAskAuraInput] = useState('');
+  const [homeAskAuraInput, setHomeAskAuraInput] = useSessionState('');
   const handleHomeAskAuraSubmit = () => {
     const { shouldSubmit, text } = resolveHomeAskAuraSubmission(homeAskAuraInput);
     if (!shouldSubmit) return;
     setHomeAskAuraInput('');
     onAskAuraSubmit?.(text);
   };
-  const [reflectionSaved, setReflectionSaved] = useState(Boolean(todayReflection));
-  const [isEditingReflection, setIsEditingReflection] = useState(false);
-  const [isSavingReflection, setIsSavingReflection] = useState(false);
-  const [reflectionError, setReflectionError] = useState('');
-  const [selectedReflection, setSelectedReflection] = useState<'LOW' | 'MODERATE' | 'PEAK_FLOW' | null>(todayReflection?.outputLevel ?? null);
-  const [showReflectionWhy, setShowReflectionWhy] = useState(false);
+  const [reflectionSaved, setReflectionSaved] = useSessionState(Boolean(todayReflection));
+  const [isEditingReflection, setIsEditingReflection] = useSessionState(false);
+  const [isSavingReflection, setIsSavingReflection] = useSessionState(false);
+  const [reflectionError, setReflectionError] = useSessionState('');
+  const [selectedReflection, setSelectedReflection] = useSessionState<'LOW' | 'MODERATE' | 'PEAK_FLOW' | null>(todayReflection?.outputLevel ?? null);
+  const [showReflectionWhy, setShowReflectionWhy] = useSessionState(false);
   // Home UI V2 -- one expanded timeline item at a time (Why Aura), keyed by
   // HomeTimelineItem.id, generalizing the same single-expansion pattern
   // BestForYouSection.tsx already established for the section it replaces.
-  const [expandedTimelineId, setExpandedTimelineId] = useState<string | null>(null);
+  const [expandedTimelineId, setExpandedTimelineId] = useSessionState<string | null>(null);
   // Home UI V2 -- Day Builder's own intent-setting UI is now reached from
   // Your Day's own empty state or its "+ Add something" toggle, never a
   // permanently-visible top-level module.
-  const [showDayBuilder, setShowDayBuilder] = useState(false);
+  const [showDayBuilder, setShowDayBuilder] = useSessionState(false);
   // Quick Capture V1 PR C -- the Home capture composer (open/closed) and its
   // transient confirmation. No Capture list lives on Home.
-  const [captureOpen, setCaptureOpen] = useState(false);
-  const [captureConfirmed, setCaptureConfirmed] = useState(false);
+  const [captureOpen, setCaptureOpen] = useSessionState(false);
+  const [captureConfirmed, setCaptureConfirmed] = useSessionState(false);
   useEffect(() => {
     if (!captureConfirmed) return;
     const timer = setTimeout(() => setCaptureConfirmed(false), 5000);
     return () => clearTimeout(timer);
   }, [captureConfirmed]);
-  const [planningOpportunityId, setPlanningOpportunityId] = useState<string | null>(null);
-  const [opportunityError, setOpportunityError] = useState('');
+  const [planningOpportunityId, setPlanningOpportunityId] = useSessionState<string | null>(null);
+  const [opportunityError, setOpportunityError] = useSessionState('');
   // AURA-HPG5-V2-I3 (I3-B) -- a Home "Plan" refused at save time (409
   // PLAN_OVERLAP: another plan now overlaps it). Holds the EXACT refused
   // save (candidate + duration + options) so "Save anyway" re-sends it with
   // only the overlap policy changed, and which surface was tapped so the
   // panel renders beside that action.
-  const [homeOverlap, setHomeOverlap] = useState<{
+  const [homeOverlap, setHomeOverlap] = useSessionState<{
     itemId: string;
     itemStart: string;
     source: 'SPOTLIGHT' | 'TIMELINE';
@@ -665,7 +678,7 @@ export function HomeDashboard({
       : `Next shift ${nextShift.startTime}`;
   const remainingText = currentWindow ? `${currentWindow.timeRemaining} left` : nextShift.startsIn;
 
-  const [justLoggedTitles, setJustLoggedTitles] = useState<Set<string>>(() => new Set());
+  const [justLoggedTitles, setJustLoggedTitles] = useSessionState<Set<string>>(() => new Set());
   const handleCardLogged = (title: string) => {
     setJustLoggedTitles((prev) => new Set(prev).add(title.trim().toLowerCase()));
   };
@@ -708,30 +721,31 @@ export function HomeDashboard({
   // Daily Experience V1 PR C2 -- generalized to both confirmed outcomes: Done
   // (COMPLETED) and Skip (SKIPPED). One map, keyed by plan id, never a generic
   // "resolved" state: presentation keeps the outcome distinct.
-  const [executionFacts, setExecutionFacts] = useState<ReadonlyMap<string, ExecutionOutcome>>(new Map());
+  const [executionFacts, setExecutionFacts] = useSessionState<ReadonlyMap<string, ExecutionOutcome>>(new Map());
   // One shared execution guard per plan: Done and Skip can never race each other from this client.
-  const planExecutor = useRef(createPlanExecutor());
+  const planExecutor = useRef(createPlanExecutor(apiFetch));
+  const opportunityIdentities = useRef(new PlanSaveIdentities('home-opportunity'));
   // Per-plan in-flight ids and a plan-owned error: A's saving state / error never leak onto B.
-  const [completingPlanIds, setCompletingPlanIds] = useState<ReadonlySet<string>>(new Set());
-  const [skippingPlanIds, setSkippingPlanIds] = useState<ReadonlySet<string>>(new Set());
-  const [completeError, setCompleteError] = useState<CompletionError | null>(null);
-  const [skipError, setSkipError] = useState<CompletionError | null>(null);
+  const [completingPlanIds, setCompletingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
+  const [skippingPlanIds, setSkippingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
+  const [completeError, setCompleteError] = useSessionState<CompletionError | null>(null);
+  const [skipError, setSkipError] = useSessionState<CompletionError | null>(null);
   // HPG4-2 -- "Skip all missed": a synchronous ref (mirroring the executor's
   // own inFlight-Set idiom, and recomposition's acceptInFlight boolean)
   // guards against a same-tick double click that React state alone could
   // not catch; the paired state value only drives the button's own label.
   const skipAllMissedRunningRef = useRef(false);
-  const [skipAllMissedBusy, setSkipAllMissedBusy] = useState(false);
-  const [skipAllMissedNotice, setSkipAllMissedNotice] = useState<{ succeeded: number; failed: number } | null>(null);
+  const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
+  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
   // same execution-fact map (so Right Now, the reminder filter and the next-item filter
   // treat A as resolved) PLUS the confirmed successor B, so the day is right even if
   // every refresh fails. Nothing here knows about linked sources or HabitLogs.
-  const [confirmedSuccessors, setConfirmedSuccessors] = useState<ReadonlyMap<string, PlannedActivity>>(new Map());
-  const [movePickerFor, setMovePickerFor] = useState<string | null>(null);
-  const [moveSelection, setMoveSelection] = useState<MoveSelection>({ day: 'TODAY', time: '09:00' });
-  const [movingPlanIds, setMovingPlanIds] = useState<ReadonlySet<string>>(new Set());
-  const [moveError, setMoveError] = useState<CompletionError | null>(null);
+  const [confirmedSuccessors, setConfirmedSuccessors] = useSessionState<ReadonlyMap<string, PlannedActivity>>(new Map());
+  const [movePickerFor, setMovePickerFor] = useSessionState<string | null>(null);
+  const [moveSelection, setMoveSelection] = useSessionState<MoveSelection>({ day: 'TODAY', time: '09:00' });
+  const [movingPlanIds, setMovingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
+  const [moveError, setMoveError] = useSessionState<CompletionError | null>(null);
   const moveDayRef = useRef<HTMLSelectElement>(null);
 
   // Remaining-Day Recomposition V1 PR F4 -- an explicit, user-requested proposal. The store (lib/homeRecomposition.ts)
@@ -745,7 +759,7 @@ export function HomeDashboard({
   const recompositionStoreRef = useRef<RecompositionStore | null>(null);
   if (recompositionStoreRef.current === null) {
     recompositionStoreRef.current = createRecompositionStore({
-      fetchImpl: (...args) => fetch(...args),
+      fetchImpl: (...args) => apiFetch(...args),
       // ONE batched transition for the whole confirmed batch: every source resolves and every successor appears together.
       applyConfirmedMoves: (moves: ConfirmedMove[]) => {
         setExecutionFacts((current) => withMovedSources(current, moves));
@@ -762,7 +776,7 @@ export function HomeDashboard({
     });
   }
   const recompositionStore = recompositionStoreRef.current;
-  const [recomposition, setRecomposition] = useState(initialRecompositionState);
+  const [recomposition, setRecomposition] = useSessionState(initialRecompositionState);
   useEffect(() => {
     const detach = recompositionStore.attach();
     const unsubscribe = recompositionStore.subscribe(setRecomposition);
@@ -782,7 +796,7 @@ export function HomeDashboard({
   // touching the weekly target) -- resets on a local-day rollover, the
   // SAME lifecycle the recomposition proposal above already uses, so a
   // suggestion dismissed yesterday is never silently hidden forever.
-  const [dismissedGoalRhythmIds, setDismissedGoalRhythmIds] = useState<ReadonlySet<string>>(new Set());
+  const [dismissedGoalRhythmIds, setDismissedGoalRhythmIds] = useSessionState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     setDismissedGoalRhythmIds(new Set());
   }, [agendaLocalDate]);
@@ -901,7 +915,7 @@ export function HomeDashboard({
     const end = new Date(iso).getTime();
     return Number.isFinite(end) ? end + 60_000 : null;
   }, [dailyBriefing?.peakWindow?.endTimestamp]);
-  const [greenLightExpired, setGreenLightExpired] = useState(
+  const [greenLightExpired, setGreenLightExpired] = useSessionState(
     () => greenLightExpiryMs !== null && Date.now() >= greenLightExpiryMs
   );
   useEffect(() => {
@@ -955,6 +969,15 @@ export function HomeDashboard({
 
   // `origin` only chooses where focus lands afterwards (Right Now region vs the resolved Timeline row); the lifecycle path is identical.
   const focusTimelineRow = (planId: string) => setTimeout(() => (document.querySelector<HTMLElement>(`[data-timeline-item-id="plan:${planId}"]`) ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus(), 0);
+  // AURA-PLAN-WRITE-01 -- after an UNCONFIRMED Plan write: the existing read-only Home refresh (GET only,
+  // last-known-good on failure, lib/homeRefresh.ts) shows what the server actually holds. Never a write.
+  const reconcileAfterUnconfirmed = async () => {
+    try {
+      await onPlanCompleted?.();
+    } catch {
+      // last valid Home stays
+    }
+  };
   const handleCompleteRightNow = async (planId: string, origin: 'RIGHT_NOW' | 'TIMELINE' = 'RIGHT_NOW') => {
     // planId is captured at click time; every state change below is keyed by it,
     // never by whichever plan Right Now shows when the response arrives. The
@@ -971,9 +994,16 @@ export function HomeDashboard({
       next.delete(planId);
       return next;
     });
+    if (result === 'STALE') return; // the originating session ended: nothing is delivered
     if (result === 'FAILED') {
-      // Pre-commit failure: the completion did not happen; the plan stays actionable.
+      // AURA-PLAN-WRITE-01: an attested rejection -- the completion did not happen; the plan stays actionable.
       setCompleteError({ planId, message: "Couldn't mark that done. Try again." });
+      return;
+    }
+    if (result === 'UNCONFIRMED' || result === 'NOT_SENT') {
+      // Never reported as failed, never retried: the server may have logged it. A read-only refresh reconciles.
+      setCompleteError({ planId, message: planWriteMessage(result === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'marked done', '')! });
+      if (result === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
       return;
     }
     // The server CONFIRMED LOGGED for this plan id: remember it and clear its error.
@@ -1005,9 +1035,15 @@ export function HomeDashboard({
       next.delete(planId);
       return next;
     });
+    if (result === 'STALE') return;
     if (result === 'FAILED') {
-      // Pre-confirmation failure: nothing is recorded; the plan stays actionable.
+      // AURA-PLAN-WRITE-01: an attested rejection -- nothing is recorded; the plan stays actionable.
       setSkipError({ planId, message: "Couldn't skip that. Try again." });
+      return;
+    }
+    if (result === 'UNCONFIRMED' || result === 'NOT_SENT') {
+      setSkipError({ planId, message: planWriteMessage(result === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'skipped', '')! });
+      if (result === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
       return;
     }
     setExecutionFacts((current) => new Map(current).set(planId, 'SKIPPED'));
@@ -1088,8 +1124,15 @@ export function HomeDashboard({
       next.delete(planId);
       return next;
     });
+    if (result.status === 'STALE') return;
+    if (result.status === 'UNCONFIRMED' || result.status === 'NOT_SENT') {
+      // AURA-PLAN-WRITE-01: the picker keeps the chosen time; never retried; a read-only refresh reconciles.
+      setMoveError({ planId, message: planWriteMessage(result.status === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'moved', '')! });
+      if (result.status === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
+      return;
+    }
     if (result.status !== 'MOVED') {
-      // Nothing is confirmed: A stays actionable, the picker stays open with the chosen time.
+      // An attested rejection: nothing changed. A stays actionable, the picker stays open with the chosen time.
       setMoveError({ planId, message: moveFailureMessage(result.status) });
       if (result.status === 'INVALID_STATE' || result.status === 'ALREADY_MOVED') {
         try {
@@ -1272,9 +1315,13 @@ export function HomeDashboard({
       skipAllMissedRunningRef.current = false;
       setSkipAllMissedBusy(false);
     }
-    const { succeeded, failed } = summarizeSkipAllOutcome(outcomes);
-    setSkipAllMissedNotice({ succeeded, failed });
-    if (succeeded > 0) {
+    // AURA-PLAN-WRITE-01-I1 -- the full tally: an unconfirmed or never-sent skip is never reported as failed
+    // (shared copy with the Plan tab), and an unconfirmed one is reconciled by the read-only refresh below.
+    const summary = summarizeSkipAllOutcome(outcomes);
+    const { succeeded } = summary;
+    if (outcomes.length > 0 && outcomes.every((o) => o === 'STALE')) return; // the originating session ended: nothing
+    setSkipAllMissedNotice(summary);
+    if (succeeded > 0 || summary.unconfirmed) {
       recompositionStore.invalidate();
       try {
         await onPlanCompleted?.();
@@ -1425,6 +1472,9 @@ export function HomeDashboard({
     setOpportunityError('');
     setHomeOverlap(null);
     try {
+      // AURA-ANDROID-REL-04 IR-01 (R2) -- the account the user acted under,
+      // captured at the tap, before the CHECK request.
+      const binding = captureAccountBinding();
       const durationMinutes = item.metadata.durationMinutes ?? 45;
       const response = await onTimingSearch({ mode: 'CHECK', activityId: item.metadata.activityId, durationMinutes, candidateStart: item.start });
       const candidate: TimingCandidate | undefined = response.requestedCandidate ?? response.candidates[0];
@@ -1436,13 +1486,18 @@ export function HomeDashboard({
       // a contract violation surfaces as a clean failure instead of a
       // silently-wrong save.
       if (candidate.start !== item.start) throw new Error('CHECK returned a different instant than the opportunity displayed');
-      const options = { activityId: item.metadata.activityId, clientRequestId: `home-opportunity:${item.id}` };
+      // AURA-ANDROID-REL-04 IR-01 (R2) -- the binding captured at the tap
+      // (above) travels in `options`, so the explicit overlap override re-sends
+      // for the SAME account.
+      // AURA-PLAN-WRITE-01 (F3/F4) -- the identity of THIS planning action for this opportunity: kept across
+      // its retries and "Save anyway", ended by a confirmed save, so a later re-plan is a new identity.
+      const options = { activityId: item.metadata.activityId, clientRequestId: opportunityIdentities.current.keyFor(item.id), binding };
       try {
         // AURA-HPG5-V2-I3 (I3-B) -- a Home opportunity is a recommended time
         // computed earlier: opt in to REJECT_ACTIVE_OVERLAP so a slot that
         // went stale (another plan created since, e.g. in a second tab) is
         // refused inside the save transaction instead of saved over.
-        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { ...options, overlapPolicy: 'REJECT_ACTIVE_OVERLAP' });
+        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { ...options, overlapPolicy: 'REJECT_ACTIVE_OVERLAP', fetchImpl: apiFetch });
       } catch (saveErr) {
         if (saveErr instanceof PlanOverlapSaveError) {
           setHomeOverlap({ itemId: item.id, itemStart: item.start, source, candidate, durationMinutes, options, activityTitle: item.title, conflict: saveErr.conflict, proposed: { title: saveErr.proposed.title, plannedStartAt: saveErr.proposed.plannedStartAt, plannedEndAt: saveErr.proposed.plannedEndAt } });
@@ -1450,11 +1505,15 @@ export function HomeDashboard({
         }
         throw saveErr;
       }
-      trackEvent('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
+      opportunityIdentities.current.settle(item.id, 'success');
+      sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
-      setOpportunityError('Could not plan this. Try again.');
+      opportunityIdentities.current.settleFromError(item.id, err);
+      // AURA-PLAN-WRITE-01: an unconfirmed save is never "could not" (it may have been saved); stale: nothing.
+      const message = planSaveErrorMessage(err, 'Could not plan this. Try again.');
+      if (message) setOpportunityError(message);
     } finally {
       planningOpportunityRef.current = false;
       setPlanningOpportunityId(null);
@@ -1476,13 +1535,17 @@ export function HomeDashboard({
     setPlanningOpportunityId(pending.itemId);
     setOpportunityError('');
     try {
-      await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW' });
+      await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
-      trackEvent('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
+      opportunityIdentities.current.settle(pending.itemId, 'success');
+      sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
       console.error('Failed to plan opportunity from Home:', err);
-      setOpportunityError('Could not plan this. Try again.');
+      opportunityIdentities.current.settleFromError(pending.itemId, err);
+      // AURA-PLAN-WRITE-01: an unconfirmed save is never "could not" (it may have been saved); stale: nothing.
+      const message = planSaveErrorMessage(err, 'Could not plan this. Try again.');
+      if (message) setOpportunityError(message);
     } finally {
       planningOpportunityRef.current = false;
       setPlanningOpportunityId(null);
@@ -1858,7 +1921,7 @@ export function HomeDashboard({
           ) : (
             goodRightNow[0] && (
               <div style={{ maxWidth: 240 }}>
-                <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} />
+                <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} />
               </div>
             )
           )}
@@ -2022,12 +2085,12 @@ export function HomeDashboard({
             // outcome (zero successes, matching DayPlanPreview.tsx's own
             // alert-vs-status convention); success and partial-success
             // stay role="status", unchanged.
-            <span role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: colors.textMuted }}>
-              {skipAllMissedNotice.failed === 0
+            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: colors.textMuted }}>
+              {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
                 ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
                 : skipAllMissedNotice.succeeded === 0
                   ? "Couldn't skip those. Try again."
-                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`}
+                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
             </span>
           )}
         </div>
@@ -2060,7 +2123,7 @@ export function HomeDashboard({
           ) : captureConfirmed ? (
             <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginBottom: spacing.md }}>
               <span style={{ ...typography.body, color: colors.textSecondary }}>Added to Things you want to do</span>
-              <TextButton onClick={() => { window.location.href = '/captures'; }}>View →</TextButton>
+              <TextButton onClick={() => { sessionOp.navigate('/captures'); }}>View →</TextButton>
             </div>
           ) : null}
           </>
@@ -2249,6 +2312,8 @@ function GoodRightNowCard({
   card,
   activeWindowName,
   onLogActivity,
+  operations,
+  onCheckActivity,
   onPlanClick,
   onLogged,
   logEntries,
@@ -2258,61 +2323,125 @@ function GoodRightNowCard({
   card: ActionCard;
   activeWindowName: string;
   onLogActivity?: HomeDashboardProps['onLogActivity'];
+  operations?: ActivityOperations;
+  onCheckActivity?: CheckActivity;
   onPlanClick?: (activity?: string, activityId?: string) => void;
   onLogged?: (title: string) => void;
   logEntries?: LoggedEntryItem[];
   cautionAppliesNow?: boolean;
   activeCautionWindowNames?: string;
 }) {
-  const [status, setStatus] = useState<'idle' | 'loading' | 'logged' | 'pending' | 'error'>('idle');
-  const [loggedAtLabel, setLoggedAtLabel] = useState('');
-  const [showDurationPicker, setShowDurationPicker] = useState(false);
+  // I2-R9: this component's requests and effects are bound to its originating session operation.
+  const sessionOp = useSessionOperation();
+  const [status, setStatus] = useSessionState<'idle' | 'loading' | 'logged' | 'pending' | 'unresolved' | 'error'>('idle');
+  const [loggedAtLabel, setLoggedAtLabel] = useSessionState('');
+  const [errorText, setErrorText] = useSessionState("Couldn't log. Try again.");
+  const [showDurationPicker, setShowDurationPicker] = useSessionState(false);
   const loggingRef = useRef(false);
+  // AURA-ANDROID-REL-04 R15 -- THE operation this card started (its request id), or the still-open operation it
+  // reattaches to after a remount / refresh / restart. Its state comes ONLY from the ID-keyed projection; a list,
+  // a title match among server rows or an empty queue view never releases it.
+  const [operationId, setOperationId] = useSessionState<string | null>(null);
+  // R16: the user explicitly chose to log a SEPARATE activity although an earlier one is still open.
+  const [separate, setSeparate] = useSessionState(false);
 
   const definition = card.activityId ? getActivityDefinition(card.activityId) : undefined;
   const action: ImmediateAction = definition?.experience.immediateAction ?? card.immediateAction ?? 'LOG_NOW';
   const durationMode: ActivityDurationMode = definition?.experience.durationMode ?? 'USER_SELECTED';
   const catalogTitle = card.activityId ? FULL_ACTIVITY_CATALOG.find((activity) => activity.id === card.activityId)?.title : undefined;
   const planTitle = catalogTitle ?? card.title;
+  const startOfToday = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }, []);
+  const attachable = findAttachableOperation(operations, { activityTitle: planTitle, activityId: card.activityId, logSource: 'AURA_DO_NOW', sinceMs: startOfToday });
+  const operation = operationId ? operations?.[operationId] : undefined;
 
   useEffect(() => {
-    if (status !== 'pending') return;
-    const resolved = resolvePendingActivityStatus(logEntries ?? [], planTitle.trim().toLowerCase());
-    if (resolved === 'confirmed') {
-      setStatus('logged');
-      setLoggedAtLabel(new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
-    } else if (resolved === 'gone') {
+    if (!operationId && !separate && attachable && status === 'idle') setOperationId(attachable.clientRequestId);
+  }, [operationId, separate, attachable, status]);
+
+  // R15 -- the card follows its operation's outcome (by request id).
+  useEffect(() => {
+    if (!operation || status === 'loading') return;
+    if (operation.status === 'confirmed') {
+      if (status !== 'logged') { setStatus('logged'); setLoggedAtLabel(new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })); }
+    } else if (operation.status === 'pending') {
+      if (status !== 'pending') setStatus('pending');
+    } else if (operation.status === 'unresolved') {
+      if (status !== 'unresolved') setStatus('unresolved');
+    } else if (status === 'pending' || status === 'unresolved') {
+      // failed / discarded: resolved by evidence -- a separate operation may now start under a new id.
+      setOperationId(null);
       setStatus('idle');
     }
-  }, [logEntries, status, planTitle]);
+  }, [operation, status]);
 
-  const logWithDuration = async (durationMinutes: number) => {
+  const runLog = async (call: () => Promise<ActivityLogResult>) => {
     if (loggingRef.current || status === 'loading' || !onLogActivity) return;
     loggingRef.current = true;
     setStatus('loading');
     setShowDurationPicker(false);
-    onLogged?.(planTitle);
     try {
-      const outcome = await onLogActivity(planTitle, undefined, undefined, activeWindowName, durationMinutes, 'AURA_DO_NOW', definition?.muhurta.significance, card.activityId);
-      if (outcome === 'pending') {
+      const outcome = await call();
+      if (outcome === 'unresolved') {
+        setStatus('unresolved');
+      } else if (outcome === 'pending') {
         setStatus('pending');
       } else {
         setStatus('logged');
         setLoggedAtLabel(new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
         triggerHaptic('success');
-        trackEvent('ACTIVITY_LOGGED_NOW', {
-          metadata: {
-            ...(card.activityId ? { activityId: card.activityId } : {}),
-            source: 'HOME',
-            windowType: normalizeWindowType(activeWindowName),
-            actionType: action === 'BOTH' ? 'START_NOW' : (action as 'LOG_NOW' | 'START_NOW'),
-            durationMode,
-            durationMinutes,
-          },
-        });
+        return true;
       }
-    } catch {
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      // R16: the shared recovery contract withheld a fresh submission -- follow THAT operation (its original id).
+      const recovered = recoveryOperationOf(err);
+      if (recovered) { setOperationId(recovered); setSeparate(false); }
+      if (message === UNVERIFIED_ACTIVITY_MESSAGE) { setStatus('unresolved'); return; }
+      setErrorText("Couldn't log. Try again.");
+      setOperationId(null);
       setStatus('error');
+    } finally {
+      loggingRef.current = false;
+    }
+    return false;
+  };
+
+  const logWithDuration = async (durationMinutes: number) => {
+    if (!onLogActivity) return;
+    onLogged?.(planTitle);
+    const asSeparate = separate;
+    setSeparate(false);
+    const confirmed = await runLog(() => onLogActivity(planTitle, undefined, undefined, activeWindowName, durationMinutes, 'AURA_DO_NOW', definition?.muhurta.significance, card.activityId, { onOperation: (id) => setOperationId(id), separate: asSeparate }));
+    if (confirmed) {
+      sessionOp.track('ACTIVITY_LOGGED_NOW', {
+        metadata: {
+          ...(card.activityId ? { activityId: card.activityId } : {}),
+          source: 'HOME',
+          windowType: normalizeWindowType(activeWindowName),
+          actionType: action === 'BOTH' ? 'START_NOW' : (action as 'LOG_NOW' | 'START_NOW'),
+          durationMode,
+          durationMinutes,
+        },
+      });
+    }
+  };
+
+  // R15: Retry resumes THIS operation (same request id and body); never a new one.
+  const retryOperation = async () => {
+    if (!onLogActivity || !operationId) return;
+    await runLog(() => onLogActivity(planTitle, undefined, undefined, activeWindowName, undefined, 'AURA_DO_NOW', undefined, card.activityId, { retryOf: operationId }));
+  };
+  const checkOperation = async () => {
+    if (!onCheckActivity || loggingRef.current) return;
+    loggingRef.current = true;
+    try {
+      const next = await onCheckActivity(operationId ?? undefined);
+      if (next === 'confirmed') { setStatus('logged'); setLoggedAtLabel(new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })); }
+      else if (next === 'pending') setStatus('pending');
+      else if (next === 'failed' || next === 'discarded') { setOperationId(null); setStatus('idle'); }
+      else setStatus('unresolved');
+    } catch {
+      setStatus('unresolved');
     } finally {
       loggingRef.current = false;
     }
@@ -2328,6 +2457,22 @@ function GoodRightNowCard({
     }
   };
 
+  if (status === 'unresolved') {
+    return (
+      <div style={goodRightNowCardStyle} data-operation-state="unresolved">
+        <span style={{ fontSize: 20 }}>{card.icon ?? '✨'}</span>
+        <span style={{ marginTop: 8, color: '#f8fafc', fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
+        <span role="status" style={{ marginTop: 'auto', paddingTop: 8, color: '#facc15', fontSize: 11, fontWeight: 850 }}>{UNVERIFIED_ACTIVITY_MESSAGE}</span>
+        <div style={{ display: 'flex', gap: 5, marginTop: 6, width: '100%' }}>
+          <button type="button" onClick={checkOperation} style={{ ...goodRightNowActionButtonStyle, flex: 1 }} aria-label={`Check again ${planTitle}`}>Check again</button>
+          {operationId && operation && operation.retryable !== false && <button type="button" onClick={retryOperation} style={{ ...goodRightNowActionButtonStyle, flex: 1 }} aria-label={`Retry ${planTitle}`}>Retry</button>}
+        </div>
+        {/* R16: a deliberately separate activity (identical intent allowed) -- never a silent replacement */}
+        <button type="button" onClick={() => { setSeparate(true); setOperationId(null); setStatus('idle'); }} style={{ ...goodRightNowSecondaryLinkStyle, marginTop: 4 }} aria-label={`Log ${planTitle} as a separate activity`}>Log as a separate activity</button>
+      </div>
+    );
+  }
+
   if (status === 'logged' || status === 'pending') {
     return (
       <div style={goodRightNowCardStyle}>
@@ -2336,7 +2481,7 @@ function GoodRightNowCard({
         {status === 'logged' ? (
           <span style={{ marginTop: 'auto', paddingTop: 8, color: '#4ade80', fontSize: 11, fontWeight: 850 }}>✓ Logged at {loggedAtLabel}</span>
         ) : (
-          <span style={{ marginTop: 'auto', paddingTop: 8, color: '#facc15', fontSize: 11, fontWeight: 850 }}>⏳ Saved offline · will sync</span>
+          <span style={{ marginTop: 'auto', paddingTop: 8, color: '#facc15', fontSize: 11, fontWeight: 850 }}>⏳ Not confirmed yet</span>
         )}
       </div>
     );
@@ -2405,7 +2550,7 @@ function GoodRightNowCard({
             {status === 'loading' ? 'Logging…' : primaryActionLabel(durationMode)}
           </button>
         )}
-        {status === 'error' && <div style={{ color: '#fb7185', fontSize: 10, marginTop: 5 }}>Couldn&apos;t log. Try again.</div>}
+        {status === 'error' && <div style={{ color: '#fb7185', fontSize: 10, marginTop: 5 }}>{errorText}</div>}
       </div>
     </div>
   );
