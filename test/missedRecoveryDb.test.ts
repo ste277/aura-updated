@@ -63,7 +63,13 @@ async function main() {
     const end = minute(Date.now()) - (2 + (n % 5)) * HOUR - n * MIN; n++;
     return createPlannedActivity({ userId: U.id, title: `${title} ${Date.now()}-${n}`, plannedStartAt: new Date(end - 60 * MIN), plannedEndAt: new Date(end), durationMinutes: 60, windowType: 'NEUTRAL' });
   };
-  const dest = () => new Date(minute(Date.now()) + 60 * DAY + n++ * 3 * HOUR);
+  /**
+   * A future Move destination: 14:00-15:00Z on its own UTC day, >= 60 days out.
+   * Never overlaps another destination or an acceptElapsed slot (10:00-10:30Z on a
+   * fixed day): a clock-relative time of day here once landed on a later
+   * acceptance slot and made it REJECTED/CONFLICT (OVERLAPS_FRESH_BLOCKER).
+   */
+  const dest = () => new Date(Math.floor(Date.now() / DAY) * DAY + (60 + n++) * DAY + 14 * HOUR);
   const row = async (id: string) => (await sql(`SELECT * FROM "PlannedActivity" WHERE id = $1`, [id]))[0];
   const habits = async () => Number((await sql(`SELECT count(*)::int AS n FROM "HabitLog" WHERE "userId" = $1`, [U.id]))[0].n);
   const successorCount = async (id: string) => Number((await sql(`SELECT count(*)::int AS n FROM "PlannedActivity" WHERE "rescheduledFromPlanId" = $1`, [id]))[0].n);
@@ -72,6 +78,7 @@ async function main() {
   const acceptElapsed = async (map: { cap?: string; goal?: string }, title: string) => {
     const d = nextDay();
     const res = (await persistAcceptedConstructedDay(U.id, request(d, [item(d, 'i1', title, 10)]), new Date(`${d}T08:00:00Z`), new Map(map.goal ? [['i1', map.goal]] : []), new Map(map.cap ? [['i1', map.cap]] : []))) as any;
+    if (res.status !== 'SAVED') throw new Error(`fixture acceptance for ${d} was not SAVED: ${JSON.stringify(res)}`);
     const id = res.plans[0].id as string;
     const end = minute(Date.now()) - 3 * HOUR;
     await sql(`UPDATE "PlannedActivity" SET "plannedStartAt" = $2, "plannedEndAt" = $3 WHERE id = $1`, [id, new Date(end - 30 * MIN), new Date(end)]);
