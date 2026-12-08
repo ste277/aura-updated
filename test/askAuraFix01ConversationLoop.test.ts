@@ -24,6 +24,7 @@ import {
   ASK_AURA_ACTIVITY_CHOICES,
   orchestrateAskAura,
   personClarificationResponse,
+  personSlotMissResponse,
   retainContextOnUnknown,
   unknownRequestResponse,
 } from '../apps/web/lib/askAuraOrchestrator';
@@ -279,6 +280,56 @@ async function main() {
     check('9. "Is 6 PM today good for a workout?" is still a direct CHECK', parseTurn('Is 6 PM today good for a workout?').intent === 'TIMING_CHECK');
     check('9. "What should I do right now?" is still GOOD_RIGHT_NOW', parseTurn('What should I do right now?').intent === 'GOOD_RIGHT_NOW');
     check('9. "When is Rahu Kalam today?" is still PANCHANG_QUERY', parseTurn('When is Rahu Kalam today?').intent === 'PANCHANG_QUERY');
+  }
+
+  // ============================================================
+  // 10. Independent review findings (R1-R5).
+  // ============================================================
+  {
+    // R1 -- a stated event location is carried, so the location gate applies.
+    const ask = parseTurn('Check a time');
+    const marriage = parseTurn('Marriage in Chennai', ask);
+    check('R1. "Marriage in Chennai" keeps the location on the pending check', marriage.activityId === 'marriage' && marriage.locationQuery === 'chennai' && marriage.awaiting === 'WHEN');
+    const when = parseTurn('tomorrow 9 am', marriage);
+    check('R1. the completed check still carries the earlier location', when.intent === 'TIMING_CHECK' && when.locationQuery === 'chennai' && when.exactTime === '09:00');
+    const atlantis = parseTurn('tomorrow 9 am in Atlantis', parseTurn('Marriage', ask));
+    check('R1. a location stated with the date is carried too', atlantis.intent === 'TIMING_CHECK' && atlantis.locationQuery === 'atlantis');
+    const gated = await orchestrateAskAura(atlantis, deps);
+    check('R1. an unresolvable location fails closed (event-location gate), never a result', !hasCard(gated, 'MUHURTHAM_RESULTS') && !hasCard(gated, 'TIMING_RESULT') && /couldn't match "atlantis"/.test(gated.message));
+
+    // R2 -- the PERSON slot only accepts a name.
+    const shared: ParsedAskAuraRequest = { intent: 'TIMING_FIND', confidence: 'HIGH', activityId: 'dinner-date', horizonPhrase: 'TODAY', scope: 'SHARED', personNameQuery: 'anna', awaiting: 'PERSON' };
+    for (const reply of ['Why?', 'What about tomorrow?', 'Other times', 'Plan it', 'hmm ok', 'yes']) {
+      const r = parseTurn(reply, shared);
+      check(`R2. "${reply}" in the person slot is not looked up as a name`, r.personNameQuery === 'anna' && r.awaiting === 'PERSON' && r.slotMiss === true);
+    }
+    const miss = parseTurn('Why?', shared);
+    const missResponse = await orchestrateAskAura(miss, deps);
+    check('R2. a non-name reply asks for a name once, with Try General and My People', /didn't catch a name/.test(missResponse.message) && options(missResponse).includes(ASK_AURA_TRY_GENERAL) && Boolean(missResponse.actions?.some((a) => a.type === 'OPEN_PEOPLE')));
+    check('R2. personSlotMissResponse keeps the request context', ctx(personSlotMissResponse(miss)).personNameQuery === 'anna');
+    check('R2. a second non-name reply ends the workflow', parseTurn('hmm ok', ctx(missResponse)).intent === 'UNKNOWN');
+    check('R2. a real name still answers the person slot', parseTurn('Priya Rao', shared).personNameQuery === 'priya rao');
+
+    // R3 -- identical saved names are never offered as an unresolvable option.
+    const dupes = personClarificationResponse('TIMING_FIND', shared, { status: 'AMBIGUOUS', matches: [{ name: 'Anna' }, { name: 'Anna' }, { name: 'Anna Iyer' }] as never });
+    check('R3. identical names are not offered; the distinct one and Try General are', JSON.stringify(options(dupes)) === JSON.stringify(['Anna Iyer', ASK_AURA_TRY_GENERAL]));
+    check('R3. identical names point the user to My People', /Rename one in My People/.test(dupes.message) && Boolean(dupes.actions?.some((a) => a.type === 'OPEN_PEOPLE')));
+
+    // R4 -- a repeated range reply ends the CHECK workflow.
+    const range1 = parseTurn('Workout this weekend', ask);
+    check('R4. "Workout this weekend" keeps the activity and asks for a single day', range1.activityId === 'workout' && range1.awaiting === 'WHEN' && range1.slotMiss === true && !range1.horizonPhrase);
+    check('R4. a second range reply ends the workflow', parseTurn('this weekend', range1).intent === 'UNKNOWN');
+
+    // R5 -- a time-of-day word alone is a miss, not endless progress.
+    const day = parseTurn('tomorrow', parseTurn('Workout', ask));
+    const morning1 = parseTurn('morning', day);
+    check('R5. "morning" alone does not complete the time and counts as a miss', morning1.awaiting === 'WHEN' && morning1.slotMiss === true && morning1.horizonPhrase === 'TOMORROW');
+    check('R5. a second vague reply ends the workflow', parseTurn('morning', morning1).intent === 'UNKNOWN');
+    check('R5. a clock time after one miss still completes', parseTurn('9 AM', morning1).intent === 'TIMING_CHECK');
+    const findTomorrow = parseTurn('tomorrow', parseTurn('Find a time'));
+    check('R5. a day without an activity in Find is a miss that keeps the day', findTomorrow.awaiting === 'ACTIVITY' && findTomorrow.slotMiss === true && findTomorrow.horizonPhrase === 'TOMORROW');
+    const findDone = parseTurn('Workout', findTomorrow);
+    check('R5. the activity then completes Find for the kept day', findDone.intent === 'FORWARD_PLAN' && findDone.activityId === 'workout' && findDone.horizonPhrase === 'TOMORROW' && !findDone.slotMiss);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

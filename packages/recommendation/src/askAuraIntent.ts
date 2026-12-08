@@ -882,6 +882,9 @@ function parseStarter(text: string): ParsedAskAuraRequest | null {
   return null;
 }
 
+/** Replies that are never a person's name in the PERSON slot. */
+const PERSON_REPLY_NON_NAME_RE = /^(yes|yeah|yep|no|nope|ok|okay|sure|hmm+|thanks|thank you|cancel|stop|never mind|nevermind|start over|what|why|when|how|who|where|other|plan|and)\b/;
+
 const ACTIVITY_INTENTS: ReadonlySet<AskAuraIntent> = new Set(['TIMING_FIND', 'TIMING_CHECK', 'FORWARD_PLAN', 'TIMING_COMPARE', 'PLAN_OPEN']);
 const AFFIRMATIVE_RE = /^(yes|yeah|yep|sure|ok|okay|please|go ahead)\b/;
 
@@ -911,35 +914,45 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
   const base = withoutTransientFields(previous);
   const reply = normalizeShortReply(text);
 
+  // A second reply that does not answer the pending question ends the
+  // workflow (UNKNOWN -> the recoverable fallback), so no question repeats forever.
+  const endIfRepeatedMiss = (partial: ParsedAskAuraRequest, awaiting: AskAwaitingSlot | undefined = previous.awaiting): ParsedAskAuraRequest =>
+    previous.slotMiss && previous.awaiting === awaiting ? { intent: 'UNKNOWN', confidence: 'LOW' } : { ...partial, awaiting, slotMiss: true };
+
   if (previous.awaiting === 'PERSON') {
     if (reply === ASK_AURA_TRY_GENERAL.toLowerCase() || reply === 'general') {
       return { ...base, scope: 'GENERAL', personNameQuery: undefined };
     }
+    // Only a name-shaped reply is a person: never a question, a follow-up
+    // ("Why?", "What about tomorrow?", "Other times") or an acknowledgement.
     const name = reply.replace(/^with\s+/, '').trim();
-    if (name && name.split(' ').length <= 4 && /[a-z]/.test(name)) {
-      return { ...base, scope: 'SHARED', personNameQuery: name };
-    }
-    return fresh;
+    const nameShaped =
+      /^[a-z][a-z'.\- ]*$/.test(name) &&
+      name.split(' ').length <= 4 &&
+      !/\?/.test(text) &&
+      !PERSON_REPLY_NON_NAME_RE.test(name) &&
+      !detectFollowUp(name);
+    if (nameShaped) return { ...base, scope: 'SHARED', personNameQuery: name };
+    return endIfRepeatedMiss(base);
   }
 
   // ACTIVITY / WHEN -- the Find a time / Check a time workflows.
-  const missed = (): ParsedAskAuraRequest =>
-    previous.slotMiss ? { intent: 'UNKNOWN', confidence: 'LOW' } : { ...base, awaiting: previous.awaiting, slotMiss: true };
-
   const activity = findActivityIntent(text);
+  // AURA-ASK-FIX-01 review -- a location stated in a slot reply ("tomorrow
+  // 9 AM in Chennai") is carried, so the orchestrator's event-location gate
+  // still applies (an unresolvable location fails closed, never silently
+  // replaced by the user's own Timing Location).
+  const locationQuery = extractLocationQuery(text);
   const { horizonPhrase: relativeHorizon, customDate: relativeCustomDate } = parseHorizonPhrase(text);
   const naturalDate = relativeHorizon ? { status: 'ABSENT' as const } : parseNaturalCalendarDate(text, context.now, context.timezone);
-  if (naturalDate.status === 'INVALID') return missed();
+  if (naturalDate.status === 'INVALID') return endIfRepeatedMiss(base);
   const horizonPhrase = relativeHorizon ?? (naturalDate.status === 'VALID' ? 'CUSTOM_DATE' : undefined);
   const customDate = relativeCustomDate ?? (naturalDate.status === 'VALID' ? naturalDate.customDate : undefined);
-  if (customDate && context.timezone && isPastLocalDate(customDate, context.now, context.timezone)) return missed();
+  if (customDate && context.timezone && isPastLocalDate(customDate, context.now, context.timezone)) return endIfRepeatedMiss(base);
   const clock = parseExactClockTime(text);
-  if (clock.status === 'INVALID') return missed();
+  if (clock.status === 'INVALID') return endIfRepeatedMiss(base);
   const timePreference = parseTimePreference(text);
   const durationMinutes = parseDurationMinutes(text);
-
-  const gotSomething = Boolean(activity || horizonPhrase || clock.status === 'VALID' || timePreference || durationMinutes);
-  if (!gotSomething) return missed();
 
   const merged: ParsedAskAuraRequest = {
     ...base,
@@ -950,17 +963,30 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
     exactTime: clock.status === 'VALID' ? clock.exactTime : base.exactTime,
     timePreference: timePreference ?? base.timePreference,
     durationMinutes: durationMinutes ?? base.durationMinutes,
+    locationQuery: locationQuery ?? base.locationQuery,
     scope: base.scope ?? 'GENERAL',
   };
 
+  // Progress means the awaited detail itself was supplied: an activity for
+  // ACTIVITY, a day or clock time for WHEN. Anything else ("morning", "this
+  // weekend" for a single-instant check) is a miss, keeping what it added.
+  const isCheck = previous.intent === 'TIMING_CHECK';
+  const usableWhen = Boolean(horizonPhrase && (horizonPhrase === 'NOW' || EXACT_CLOCK_USABLE_HORIZONS.has(horizonPhrase))) || clock.status === 'VALID';
+  const progressed = previous.awaiting === 'ACTIVITY' ? Boolean(activity) : isCheck ? usableWhen : Boolean(horizonPhrase || clock.status === 'VALID');
+  if (!progressed) {
+    // A range cannot be checked at one instant: never keep it on a CHECK.
+    const partial = isCheck && horizonPhrase && !usableWhen ? { ...merged, horizonPhrase: base.horizonPhrase, customDate: base.customDate } : merged;
+    return endIfRepeatedMiss(partial);
+  }
+
   if (!merged.activityId) return { ...merged, awaiting: 'ACTIVITY' };
 
-  if (previous.intent === 'TIMING_CHECK') {
+  if (isCheck) {
     if (merged.horizonPhrase === 'NOW') return { ...merged, intent: 'TIMING_CHECK', confidence: 'HIGH', exactTime: undefined };
     const hasUsableDay = Boolean(merged.horizonPhrase && EXACT_CLOCK_USABLE_HORIZONS.has(merged.horizonPhrase));
     if (merged.horizonPhrase && !hasUsableDay) {
-      // A range ("this weekend") cannot be checked at one instant: ask for a single day.
-      return { ...merged, horizonPhrase: undefined, customDate: undefined, awaiting: 'WHEN', slotMiss: true };
+      // A range ("this weekend") stated with the activity: ask for a single day.
+      return endIfRepeatedMiss({ ...merged, horizonPhrase: undefined, customDate: undefined }, 'WHEN');
     }
     if (!hasUsableDay || !merged.exactTime) return { ...merged, awaiting: 'WHEN' };
     return { ...merged, intent: 'TIMING_CHECK', confidence: 'HIGH' };

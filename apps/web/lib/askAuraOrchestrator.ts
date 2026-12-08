@@ -617,10 +617,19 @@ export function unknownRequestResponse(parsed: ParsedAskAuraRequest): AskAuraRes
 export function personClarificationResponse(intent: AskAuraIntent, parsed: ParsedAskAuraRequest, resolution: Exclude<PersonResolution, { status: 'RESOLVED' }>): AskAuraResponse {
   const context: ParsedAskAuraRequest = { ...parsed, followUp: undefined, awaiting: 'PERSON' };
   if (resolution.status === 'AMBIGUOUS') {
+    // Only names that identify exactly one person are offered: an identical
+    // name would resolve AMBIGUOUS again, forever.
+    const counts = new Map<string, number>();
+    for (const m of resolution.matches) counts.set(m.name.trim().toLowerCase(), (counts.get(m.name.trim().toLowerCase()) ?? 0) + 1);
+    const distinct = resolution.matches.filter((m) => counts.get(m.name.trim().toLowerCase()) === 1).map((m) => m.name);
+    const hasDuplicates = distinct.length < resolution.matches.length;
     return {
       intent,
-      message: `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
-      cards: [{ type: 'CLARIFICATION', options: resolution.matches.map((m) => m.name) }],
+      message: hasDuplicates
+        ? `You have more than one person saved with the same name as "${parsed.personNameQuery}". Rename one in My People to tell them apart, or try General instead.`
+        : `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
+      cards: [{ type: 'CLARIFICATION', options: hasDuplicates ? [...distinct, ASK_AURA_TRY_GENERAL] : distinct }],
+      actions: hasDuplicates ? [{ type: 'OPEN_PEOPLE', label: 'Open My People' }] : undefined,
       context,
     };
   }
@@ -630,6 +639,16 @@ export function personClarificationResponse(intent: AskAuraIntent, parsed: Parse
     cards: [{ type: 'CLARIFICATION', options: [ASK_AURA_TRY_GENERAL] }],
     actions: [{ type: 'OPEN_PEOPLE', label: 'Add this person' }],
     context,
+  };
+}
+
+export function personSlotMissResponse(parsed: ParsedAskAuraRequest): AskAuraResponse {
+  return {
+    intent: parsed.intent,
+    message: "I didn't catch a name. Type the person's name as saved in My People, or try General instead.",
+    cards: [{ type: 'CLARIFICATION', options: [ASK_AURA_TRY_GENERAL] }],
+    actions: [{ type: 'OPEN_PEOPLE', label: 'Open My People' }],
+    context: parsed,
   };
 }
 
@@ -649,6 +668,8 @@ export function retainContextOnUnknown(response: AskAuraResponse, previous: Pars
 export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestratorDeps): Promise<AskAuraResponse> {
   // AURA-ASK-FIX-01 -- a guided workflow still needs one detail: ask for it.
   if (parsed.awaiting === 'ACTIVITY' || parsed.awaiting === 'WHEN') return awaitingSlotResponse(parsed);
+  // A reply to "Who did you mean?" that was not a name: ask again once.
+  if (parsed.awaiting === 'PERSON' && parsed.slotMiss) return personSlotMissResponse(parsed);
   // UX-01 F1 -- a follow-up ("Why?", "Other times", "Plan it") after a
   // non-timing reply has no timing result to refer to: repeat the clear
   // non-timing answer instead of timing-result wording.

@@ -61,7 +61,11 @@ export async function POST(req: NextRequest) {
   // call (no async two-pass re-parsing) precisely because this lookup is a
   // synchronous, in-memory CITY_OPTIONS scan, never a remote geocoding
   // round-trip.
-  const preParseLocationQuery = extractLocationQuery(prompt);
+  // AURA-ASK-FIX-01 -- a reply to a pending workflow question inherits the
+  // workflow's activity and stated location, so a ceremonial date reply
+  // ("tomorrow 9 AM") is interpreted in the event location's timezone too.
+  const pendingWorkflow = previous?.awaiting ? previous : undefined;
+  const preParseLocationQuery = extractLocationQuery(prompt) ?? pendingWorkflow?.locationQuery;
   const preParseEventLocation = preParseLocationQuery ? resolveEventLocationQuery(preParseLocationQuery) : undefined;
 
   // Ceremonial-only ceiling on the timezone gate itself (fix for the
@@ -80,7 +84,7 @@ export async function POST(req: NextRequest) {
   // isSupportedMuhurthamActivity() only ever recognizes a real catalog
   // activityId) -- reused here verbatim, pre-parse, rather than adding a
   // second capability list or duplicating any activity-resolution logic.
-  const promptActivity = findActivityIntent(prompt);
+  const promptActivity = findActivityIntent(prompt) ?? (pendingWorkflow?.activityId ? { id: pendingWorkflow.activityId } : undefined);
   const promptTargetsCeremonialActivity = Boolean(promptActivity && isSupportedMuhurthamActivity(promptActivity.id));
   const useEventTimezoneForParse = Boolean(preParseEventLocation) && promptTargetsCeremonialActivity;
   // An unresolved "in X" on a ceremonial prompt still parses fine here --
