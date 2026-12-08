@@ -115,6 +115,9 @@ const deps: AskAuraOrchestratorDeps = { userId: FAKE_USER.id, user: FAKE_USER, c
   check('2e. names with brackets or digits are still a choice ("Priya (work)")', parse('Priya (work)', pending).personNameQuery === 'Priya (work)');
   const dup = ambiguousPersonResponse('TIMING_CHECK', sharedCatalog, ['Priya', 'Priya']);
   check('2f. review F2: identical saved names are explained, not offered as identical buttons (no loop)', !dup.cards && /My People/.test(dup.message) && !(dup.context as ParsedAskAuraRequest).personChoicePending, dup);
+  const mixed = ambiguousPersonResponse('TIMING_CHECK', sharedCatalog, ['Priya K', 'Priya Sharma', 'priya sharma']);
+  const mixedOptions = (mixed.cards?.[0] as unknown as { options?: string[] } | undefined)?.options;
+  check('2f. review N1: a mix names the DUPLICATED person and still offers the unique name', /saved as "Priya Sharma"/.test(mixed.message) && JSON.stringify(mixedOptions) === '["Priya K"]' && (mixed.context as ParsedAskAuraRequest).personChoicePending === true, mixed);
   for (const reply of ['Priya is busy', 'thanks Priya', 'Priya yesterday', 'Totally fine']) {
     check(`2g. review F3: after an ordinary shared turn, "${reply}" is not taken as a person`, parse(reply, sharedCatalog).personNameQuery !== reply);
   }

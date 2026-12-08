@@ -561,12 +561,19 @@ export const FIND_A_TIME_EXAMPLES = Object.freeze(['When should I meditate today
  */
 export function ambiguousPersonResponse(intent: AskAuraIntent, parsed: ParsedAskAuraRequest, names: readonly string[]): AskAuraResponse {
   const query = parsed.personNameQuery ?? '';
-  const distinct = new Set(names.map((n) => n.trim().toLowerCase()));
-  if (distinct.size < names.length) {
+  const count = new Map<string, number>();
+  for (const n of names) count.set(n.trim().toLowerCase(), (count.get(n.trim().toLowerCase()) ?? 0) + 1);
+  const duplicated = names.find((n) => (count.get(n.trim().toLowerCase()) ?? 0) > 1);
+  if (duplicated) {
+    // Review N1: name the duplicated person, and still offer the names that CAN be told apart.
+    const unique = names.filter((n) => count.get(n.trim().toLowerCase()) === 1);
+    const fix = `More than one person is saved as "${duplicated}". Give them different names under You › My People, then ask me again.`;
+    if (unique.length === 0) return { intent, message: fix, context: parsed };
     return {
       intent,
-      message: `You have more than one person saved as "${names[0]}". Give them different names under You › My People, then ask me again.`,
-      context: parsed,
+      message: `${fix} Or did you mean:`,
+      cards: [{ type: 'CLARIFICATION', options: unique }],
+      context: { ...parsed, personChoicePending: true },
     };
   }
   return {
