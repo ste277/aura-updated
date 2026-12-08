@@ -73,6 +73,11 @@ export function dynamicSites(rel: string, text: string): DynamicSite[] {
     if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && /^(eval|Function)$/.test(calleeName(n.expression) ?? '')) add('eval', n);
     // an immediately-invoked `.constructor(...)` builds a function from a string (Function constructor)
     if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && calleeName(n.expression) === 'constructor') add('eval', n);
+    // review 446 S-2: a call or construction through a COMPUTED key (x[a + b](...)) can reach the Function constructor
+    // without naming it; none exists in the real tree, so every such site is refused (literal keys stay allowed)
+    if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && (() => { const e = unwrap(n.expression); return e && ts.isElementAccessExpression(e) && !(isLit(e.argumentExpression) || ts.isNumericLiteral(e.argumentExpression)); })()) add('eval', n);
+    // review 446 R9: a timer given code as a string evaluates it in browsers
+    if (ts.isCallExpression(n) && /^(setTimeout|setInterval)$/.test(calleeName(n.expression) ?? '') && n.arguments[0] && !(ts.isArrowFunction(unwrap(n.arguments[0])) || ts.isFunctionExpression(unwrap(n.arguments[0])) || ts.isIdentifier(unwrap(n.arguments[0])) || ts.isPropertyAccessExpression(unwrap(n.arguments[0])))) add('eval', n);
     if (ts.isMetaProperty(n) && n.keywordToken === ts.SyntaxKind.ImportKeyword) add('import-meta', n);
     if (ts.isIdentifier(n) && (n.text === 'eval' || n.text === 'Function') && !inTypePosition(n)) add('eval-name', n);
     if ((ts.isPropertyAccessExpression(n) && n.name.text === 'constructor') || (ts.isElementAccessExpression(n) && isLit(n.argumentExpression) && n.argumentExpression.text === 'constructor')) add('constructor-access', n);

@@ -86,7 +86,7 @@ function copyTree(tag) {
 }
 function probe(root, name) {
   const R = pathToFileURL(path.join(root, 'v1r')).href;
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const R = ${JSON.stringify(R)};\n${PROBES[name]}`], { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test' } });
+  const r = spawnSync(process.execPath, ['--disallow-code-generation-from-strings', '--input-type=module', '-e', `const R = ${JSON.stringify(R)};\n${PROBES[name]}`], { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test' } });
   return (r.stdout || '').trim() || `ERR ${r.stderr.slice(0, 300)}`;
 }
 

@@ -97,7 +97,7 @@ check('S2. no V1R sentinel occurs anywhere else under apps/ or packages/ (the gu
 // ---------------------------------------------------------------- C. CI wiring
 const ci = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
 const g5 = ci.slice(ci.indexOf('\n  palm-g5-upload-tests:\n'), ci.indexOf('\n  rel04-chromium-multitab:\n'));
-check('C1. the V1R package suite and this file run in the required G5 job, without continue-on-error', /working-directory: packages\/palm-reading-engine\/v1r\n\s+run: node --test test\/\*\.test\.mjs/.test(g5) && g5.includes('npx ts-node test/palmV1rI1Engine.test.ts') && !/continue-on-error/.test(g5));
+check('C1. the V1R package suite and this file run in the required G5 job, without continue-on-error', /working-directory: packages\/palm-reading-engine\/v1r\n\s+#[^\n]*\n\s+run: node --disallow-code-generation-from-strings --test test\/\*\.test\.mjs/.test(g5) && g5.includes('npx ts-node test/palmV1rI1Engine.test.ts') && !/continue-on-error/.test(g5));
 
 console.log(`\nPALM-V1R-I1 root: ${passed} passed, ${failures.length} failed`);
 if (failures.length) { for (const f of failures) console.log(`  FAIL ${f}`); process.exit(1); }

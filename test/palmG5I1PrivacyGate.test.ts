@@ -577,6 +577,42 @@ const LEGACY_FILE_PINS: Record<string, string> = {
 };
 /** Source extensions that are code but outside the scanner's universe (review 446 Q9): refused under apps/ and packages/. */
 const UNSCANNED_CODE_EXT = /\.(cts|ctsx|mtsx|es6|jsm)$/;
+/** Review 446 S-1: static detection of code generation is open-ended (the Function constructor is reachable without
+ *  naming it), so the V1R engine's source and library are pinned BYTE FOR BYTE here, as a required check: any change
+ *  -- including a new file -- fails the gate until it is reviewed and re-pinned. The package suite also runs with
+ *  --disallow-code-generation-from-strings (CI), so eval / Function from strings throws at run time. */
+const V1R_SOURCE_PINS: Record<string, string> = {
+  "packages/palm-reading-engine/v1r/library/approval-register.json": "18fd6729d5d4e26d1970f6f6b528ca1a4f7edd84fe81acf9b5acff1f55bb7422",
+  "packages/palm-reading-engine/v1r/library/dev-parameters.json": "ef18af37a44d0c9ddc09942db86959655cd69bcf865bf201e003b224a0990059",
+  "packages/palm-reading-engine/v1r/library/generate-packaged-content.mjs": "ed0ba96135c5de4ed74338c129ee6494c1944b35817d8a33b424b7caca157648",
+  "packages/palm-reading-engine/v1r/library/packaged-content.mjs": "c02743611069d92a39b8e01c8704b92f9cdd483df1ee289a37f4c5df4c89cde3",
+  "packages/palm-reading-engine/v1r/library/research-catalogue.json": "a750279a3a0157f546c9f17814608fbd139acb472a51d1fcd952ddc4162e8742",
+  "packages/palm-reading-engine/v1r/src/canonical.mjs": "88aae80e59e1dc1186be8bcf4cdb57124e89e18242cf7fcc7c1d7b4ee50b5ae3",
+  "packages/palm-reading-engine/v1r/src/compose.mjs": "199e93891c14f86cdb236167b37b586cb2bc60e13be987b893ddb0cbd9b84d92",
+  "packages/palm-reading-engine/v1r/src/e1-bridge.mjs": "3979db2f54913d2417b87014605eb25490121bdbca8a71d821515433b3c233b7",
+  "packages/palm-reading-engine/v1r/src/eligibility.mjs": "b552abd5cfdcef5896c60d245c1f1d302783d7a08e4055df52bf643ff5ba7e47",
+  "packages/palm-reading-engine/v1r/src/features.mjs": "4906c70e0d392d71a3b74be451ad92eb50e1f9e79584aca62abf31a5991db121",
+  "packages/palm-reading-engine/v1r/src/identity.mjs": "83293379b099c113ba110e29ade30f445814aee81f7dc52bad92cb28b3cbf5a4",
+  "packages/palm-reading-engine/v1r/src/library.mjs": "5ef018c6968e92224fcc3866aca61e3f5979f79d29f4c88d58258411ecfc5299",
+  "packages/palm-reading-engine/v1r/src/origin.mjs": "c16b35c0bc380cebe575b94ed199b30c4e4fca1e7bb2cdefc2c7bc5e027d9828",
+  "packages/palm-reading-engine/v1r/src/packaged.mjs": "f8ae9b6a9fd337f3608c711c532919bf17462f32f26359f8859d8b44ae0b648f",
+  "packages/palm-reading-engine/v1r/src/pipeline.mjs": "78eeee45b64eb4fbc3d86c7a6f6c1ba507f5c0caadea6ac42c2ccd4313b77ba4",
+  "packages/palm-reading-engine/v1r/src/reading.mjs": "fb2e93f62ebe894b4bba7090effe4f7b2997f10104128f9f5f8ccc088356a46b",
+  "packages/palm-reading-engine/v1r/src/sha256.mjs": "3c929e6ed123c898e080220c4680c7d519a1d0ca3f5882471a8816e2a1751708",
+};
+function v1rPinViolations(): string[] {
+  const out: string[] = [];
+  const walkV = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => { const q = path.join(d, e.name); return e.isSymbolicLink() ? [`${toRel(ROOT, q)} (symlink)`] : e.isDirectory() ? walkV(q) : [toRel(ROOT, q)]; });
+  const actual = ['src', 'library'].flatMap((d) => walkV(path.join(ROOT, V1R_PKG, d))).sort();
+  const want = Object.keys(V1R_SOURCE_PINS).sort();
+  if (JSON.stringify(actual) !== JSON.stringify(want)) out.push(`V1R source file set differs: ${JSON.stringify(actual.filter((f) => !want.includes(f)).concat(want.filter((f) => !actual.includes(f))))}`);
+  for (const rel of want) if (fs.existsSync(path.join(ROOT, rel)) && crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, rel))).digest('hex') !== V1R_SOURCE_PINS[rel]) out.push(`${rel}: changed (pinned bytes; review and re-pin)`);
+  return out;
+}
+/** The same pin applied to an in-memory tree (controls): a V1R source/library file whose text differs from its pin. */
+function v1rTreePinViolations(files: Src[]): string[] {
+  return files.filter((f) => /^packages\/palm-reading-engine\/v1r\/(src|library)\//.test(f.rel)).filter((f) => !Object.prototype.hasOwnProperty.call(V1R_SOURCE_PINS, f.rel) || crypto.createHash('sha256').update(f.text).digest('hex') !== V1R_SOURCE_PINS[f.rel]).map((f) => `${f.rel}: not the pinned V1R bytes`);
+}
 const V1R_SRC = `${V1R_PKG}src/`;
 function dynamicLoadViolations(files: Src[]): string[] {
   const out: string[] = [];
@@ -639,6 +675,7 @@ function authoritativeVerdict(prod: Src[], tests: Src[] = testSources, manifests
     ...e1BoundaryViolations(prod).map((x) => `B2e: ${x}`),
     ...v1rIsolationViolations(prod).map((x) => `B2f: ${x}`),
     ...dynamicLoadViolations(prod).map((x) => `B2g: ${x}`),
+    ...v1rTreePinViolations(prod).map((x) => `B2h: ${x}`),
   ];
 }
 const realVerdict = [...[...new Set(scopeProblems)].map((x) => `scope: ${x}`), ...authoritativeVerdict(realSources)]; // a link seen by two scopes is one problem
@@ -806,6 +843,8 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   check('B2f. no module in apps/ or packages/ outside V1R reaches into V1R (no app or package consumer)', v1rIsolationViolations(realSources).length === 0);
   check(`B2g. no computed module loading in apps/ or packages/ outside E1, except the ${Object.values(LEGACY_COMPUTED_LOADS).flat().length} bound legacy development-tooling sites; the V1R source has no dynamic loading and imports only V1R and the bound bridge statements`, dynamicLoadViolations(realSources).length === 0);
   if (dynamicLoadViolations(realSources).length) console.log('  B2g:', dynamicLoadViolations(realSources).slice(0, 8));
+  check(`B2h. the V1R engine source and library are byte-identical to their ${Object.keys(V1R_SOURCE_PINS).length} reviewed pins (exact file set; any change needs review and a re-pin)`, v1rPinViolations().length === 0 && v1rTreePinViolations(realSources).length === 0);
+  if (v1rPinViolations().length) console.log('  B2h:', v1rPinViolations().slice(0, 8));
   if (v1rIsolationViolations(realSources).length) console.log('  B2f:', v1rIsolationViolations(realSources).slice(0, 8));
 
   // ---- negative controls: each variant is rejected by the full authoritative verdict
@@ -851,13 +890,22 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     ['.constructor call in an app', add(realSources, 'apps/web/lib/v1r-ctl.ts', "export const f = (s: string) => (() => 1).constructor(s);")],
     ['Q7: a new caller of a bound legacy loader', add(realSources, 'packages/palm-reading-engine/baseline/check-coverage-contract.mjs', "export const reuse = () => 1;")],
     ['Q9: a .cts file in V1R', add(realSources, 'packages/palm-reading-engine/v1r/src/x.cts', "export const x = 1;")],
+    // review 446 S-1/S-2/R9 witnesses: code generation reached without naming it
+    ['R1: a computed-key Function constructor in the V1R source', add(realSources, V1R_MOD, "export const g = () => (() => {})['constr' + 'uctor']('return 1')();")],
+    ['R2: the Function constructor found via property descriptors (no banned token)', add(realSources, V1R_MOD, "const F = Object.values(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(() => {}))).find((d) => d.value && d.value.name === 'Fun' + 'ction').value;\nexport const g = () => F('return 1')();")],
+    ['R3: Reflect.get of a computed constructor key', add(realSources, V1R_MOD, "const F = Reflect.get(() => {}, 'constr' + 'uctor');\nexport const g = () => Reflect.apply(F, null, ['return 1'])();")],
+    ['a new file in the V1R source', add(realSources, 'packages/palm-reading-engine/v1r/src/extra.mjs', 'export const x = 1;')],
+    ['R5: a computed-key constructor call in an app', add(realSources, 'apps/web/lib/v1r-ctl.ts', "export const f = (p: string) => ((() => 1) as any)['constr' + 'uctor']('p', 'return p')(p);")],
+    ['R6: a computed-key constructor call in a sibling package', add(realSources, 'packages/palm-reading-engine/prototype/src/v1r-ctl.mjs', "export const f = () => (() => 1)['constr' + 'uctor']('return 1')();")],
+    ['R9: a string timer in an app', add(realSources, 'apps/web/lib/v1r-ctl.ts', "export const t = () => setTimeout('imp' + 'ort(1)', 0);")],
   ];
   // the cited reason must be a real finding, never a parse error or incomplete scan of a malformed fixture
-const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e: |^B2f: |^B2g: |V1R target/.test(x) && !/parse-error|parse error|incomplete/.test(x));
-  for (const [name, tree] of controls) check(`V1R-N. negative control: ${name} -> rejected by the authoritative verdict, citing B2e, B2f, B2g or the V1R target`, rejected(tree) && v1rReason(tree));
+const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e: |^B2f: |^B2g: |^B2h: |V1R target/.test(x) && !/parse-error|parse error|incomplete/.test(x));
+  for (const [name, tree] of controls) check(`V1R-N. negative control: ${name} -> rejected by the authoritative verdict, citing B2e, B2f, B2g, B2h or the V1R target`, rejected(tree) && v1rReason(tree));
   // ---- positive controls
   check('V1R-P. positive: literal dynamic imports outside V1R, require.main and require() of a literal are accepted', !rejected(add(realSources, 'apps/web/scripts/v1r-ok.js', "const fs = require('fs');\nif (require.main === module) import('./other.js');")));
-  check('V1R-P. positive: unrelated relative imports inside V1R and unrelated text elsewhere are accepted', !rejected(add(add(realSources, V1R_MOD, "import { V1RError as V } from './identity.mjs';"), 'apps/web/lib/myPeopleRhythms.ts', 'const note = "version one reading";')));
+  check('V1R-P. positive: unrelated relative imports in a sibling package and unrelated text elsewhere are accepted (V1R files themselves are byte-pinned, B2h)', !rejected(add(add(realSources, 'packages/palm-reading-engine/prototype/src/v1r-ok.mjs', "import { x } from './v1r-ok-dep.mjs';\nexport const y = x;"), 'apps/web/lib/myPeopleRhythms.ts', 'const note = "version one reading";')));
+  check('V1R-P. positive: the pinned V1R tree itself is accepted unchanged (B2h binds to exactly the reviewed bytes)', v1rTreePinViolations(realSources).length === 0 && authoritativeVerdict(realSources).length === 0);
   check('V1R-P. positive: the real tree passes B2e, B2f and B2g, and every pre-existing exception still binds', e1BoundaryViolations(realSources).length === 0 && v1rIsolationViolations(realSources).length === 0 && dynamicLoadViolations(realSources).length === 0 && bindingViolations(realSources).length === 0);
   check('V1R-F. every V1R control was built from the real files (each still holds its approved text exactly once)', fixtureProblems.length === 0);
   if (fixtureProblems.length) console.log('  fixtures:', [...new Set(fixtureProblems)]);
