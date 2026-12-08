@@ -472,7 +472,65 @@ const inAppsOrPackages = (rel: string) => /^(apps|packages)\//.test(rel);
 const T_G6: ReferenceTarget = { id: 'G6 target', pattern: /AURA_PALM_G6_D0|palm-g6|reading-engine|g6d0/i, exemptPrefixes: ['packages/palm-reading-engine/'], exemptFiles: [], appliesTo: inAppsOrPackages };
 const T_E1: ReferenceTarget = { id: 'E1 G2 target', pattern: /palm-reading-engine\/e1|aura\.palm\.e1|composeFromObservations|generateE1Reading/, exemptPrefixes: ['packages/palm-reading-engine/'], exemptFiles: ['apps/web/scripts/check-palm-e1-bundle.js'], appliesTo: inAppsOrPackages };
 const T_MANIFEST: ReferenceTarget = { id: 'manifest target', pattern: /palm-reading-engine|reading-engine-prototype/, exemptPrefixes: ['packages/palm-reading-engine/'], exemptFiles: [], appliesTo: (rel) => MANIFEST_NAME.test(path.posix.basename(rel)) };
-const REFERENCE_TARGETS = [T_G6, T_E1, T_MANIFEST];
+// ============================================================ V1R. AURA-PALM-V1R-I1 (owner decision V-1, Option A, 2026-12-08)
+// The V1R engine (packages/palm-reading-engine/v1r) is a separate, development-only package. It may reuse exactly six
+// exported E1 helpers, read-only, through exactly three import statements in exactly one module (the bridge). Each
+// statement is an exception BOUND to its one parsed ImportDeclaration node (file, role, kind, span, exact bytes; the
+// bytes occur once in the raw file, at that node). Authoritatively here:
+//   B2e -- nothing in apps/ or packages/ outside E1 reaches into the E1 package (any module, executable or as import
+//          text at any depth, any spelling) except the bound exception nodes: EX-APP and EX-G6 (D6-I1) and the three
+//          V1R bridge statements. The frozen G6 guard test is SHA-pinned (R4-COV-a); its static-text fixtures are not
+//          occurrences for B2e (its executable occurrences are), and EX-G6 still binds its approved assertion.
+//   B2f -- nothing in apps/ or packages/ outside V1R reaches into V1R (no app or package consumer; tests may).
+const V1R_PKG = 'packages/palm-reading-engine/v1r/';
+const V1R_BRIDGE = 'packages/palm-reading-engine/v1r/src/e1-bridge.mjs';
+const V1R_APPROVED_HELPERS = ['frameFromInput', 'fingerBasesFromInput', 'placeTraceFromInput', 'headSlope', 'heartEndingZone', 'captureOwnData'];
+const V1R_BRIDGE_IMPORTS = [
+  "import { frameFromInput, fingerBasesFromInput, placeTraceFromInput } from '../../e1/src/construction.mjs';",
+  "import { headSlope, heartEndingZone } from '../../e1/src/descriptors.mjs';",
+  "import { captureOwnData } from '../../e1/src/identity.mjs';",
+];
+const EX_V1R: ApprovedException[] = V1R_BRIDGE_IMPORTS.map((line, i) => ({ id: `EX-V1R-${i + 1}`, file: V1R_BRIDGE, role: 'executable', nodeKind: 'ImportDeclaration', nodeBytes: line, anchorBytes: line }));
+const B2E_EXCEPTIONS: ApprovedException[] = [EX_APP, EX_G6, ...EX_V1R];
+const T_V1R: ReferenceTarget = { id: 'V1R target', pattern: /palm-reading-engine\/v1r|aura\.palm\.v1r|generateV1RReading/, exemptPrefixes: [V1R_PKG], exemptFiles: ['apps/web/scripts/check-palm-e1-bundle.js'], appliesTo: inAppsOrPackages };
+/** Occurrences of a file after removing every exception node of that file that BINDS (each exception bound on its own). */
+function afterBoundExceptions(f: Src, exceptions: ApprovedException[]): { occ: Occ[]; unbound: string[] } {
+  const scan = scanOf(f);
+  const bound: Binding[] = [];
+  const unbound: string[] = [];
+  for (const ex of exceptions.filter((e) => e.file === f.rel)) { const b = bindException(scan, ex); if (b.ok) bound.push(b); else unbound.push(b.reason); }
+  const occ = scan.occurrences.filter((o) => !bound.some((b) => (o.start === b.nodeStart && o.end === b.nodeEnd) || (o.start >= b.nodeStart && o.end <= b.nodeEnd && o.start >= 0)));
+  return { occ, unbound };
+}
+const namesV1R = (fromRel: string, spec: string): boolean => {
+  const n = spec.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec)) : path.posix.normalize(spec);
+  return n.startsWith(V1R_PKG) || /(^|\/)palm-reading-engine\/v1r(\/|$)/.test(n);
+};
+/** B2e: unapproved references into the E1 package from apps/ and packages/ outside E1 (bound exceptions removed). */
+function e1BoundaryViolations(files: Src[]): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    if (!inAppsOrPackages(f.rel) || f.rel.startsWith(e1Pkg)) continue;
+    const { occ, unbound } = afterBoundExceptions(f, B2E_EXCEPTIONS);
+    if (f.rel === V1R_BRIDGE) out.push(...unbound);
+    for (const o of occ) {
+      if (f.rel === G6_GUARD_TEST && o.role === 'static-text') continue;
+      if (namesE1Package(f.rel, o.spec)) out.push(`${f.rel}: ${o.role}@${o.depth}:${o.nodeKind}:${o.spec}`);
+    }
+  }
+  for (const ex of EX_V1R) if (!files.some((f) => f.rel === ex.file)) out.push(`${ex.id}: ${ex.file} missing`);
+  return out;
+}
+/** B2f: references into V1R from apps/ and packages/ outside V1R (no app or package consumer). */
+function v1rIsolationViolations(files: Src[]): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    if (!inAppsOrPackages(f.rel) || f.rel.startsWith(V1R_PKG)) continue;
+    for (const o of scanOf(f).occurrences) if (namesV1R(f.rel, o.spec)) out.push(`${f.rel}: ${o.role}@${o.depth}:${o.nodeKind}:${o.spec}`);
+  }
+  return out;
+}
+const REFERENCE_TARGETS = [T_G6, T_E1, T_MANIFEST, T_V1R];
 /** Every manifest in the repository (outside node_modules, .next, .git) -- the manifest checks of both package guards scan the whole repository. */
 function repoManifests(): Src[] {
   return collect(ROOT, (n) => MANIFEST_NAME.test(n));
@@ -502,6 +560,8 @@ function authoritativeVerdict(prod: Src[], tests: Src[] = testSources, manifests
     ...e1Reachers(prod).map((x) => `reaches E1: ${x}`),
     ...(JSON.stringify(consumers) === JSON.stringify(E1_READING_CONSUMERS) ? [] : [`consumers: ${JSON.stringify(consumers)}`]),
     ...referenceViolations([...prod, ...manifests.filter((m) => !prodRels.has(m.rel))]).map((x) => `reference: ${x}`),
+    ...e1BoundaryViolations(prod).map((x) => `B2e: ${x}`),
+    ...v1rIsolationViolations(prod).map((x) => `B2f: ${x}`),
   ];
 }
 const realVerdict = [...[...new Set(scopeProblems)].map((x) => `scope: ${x}`), ...authoritativeVerdict(realSources)]; // a link seen by two scopes is one problem
@@ -594,7 +654,10 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   const sha = (rel: string) => crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, rel))).digest('hex');
   const PINNED: Record<string, string> = {
     'packages/palm-reading-engine/prototype/test/isolation.test.mjs': 'a87e1a810c4dd6c430f0fff86996080b7e55d8125b35eeea47a9be20b41536de',
-    'packages/palm-reading-engine/e1/test/guard.test.mjs': '8226f55c96e65d7155bf07cc0d25a2c3ace54bd0c30d3c75e599dadc5aae5477',
+    // AURA-PALM-V1R-I1 (owner decision V-1): re-pinned after adding G2b (sibling-package resolution check with the bound
+    // V1R bridge exceptions). G2 itself is unchanged; R4-COV-b/c below re-derive coverage from the new bytes, and the
+    // authoritative B2e/B2f checks above enforce the V1R exception.
+    'packages/palm-reading-engine/e1/test/guard.test.mjs': '1243884eda7d54a1026933ae7edbd1dab7a8a59c007b5cd9f4819cd0a53403a6',
     'packages/palm-reading-engine/e1/test/helpers.mjs': '085bb7ccf3e6fa307253d6598bddc4b91547bac5eb8b2ee860b03b1365801cd9',
   };
   check('R4-COV-a. the supplementary guards (G6, E1 G2 and its scope helper) are byte-identical to R3 (coverage below is derived from exactly these sources)', Object.entries(PINNED).every(([rel, h]) => sha(rel) === h));
@@ -641,6 +704,58 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   const jobEnd = ci.slice(jobStart + 1).search(/\n {2}[a-z0-9_-]+:\n/);
   const job = jobEnd < 0 ? ci.slice(jobStart) : ci.slice(jobStart, jobStart + 1 + jobEnd);
   check('R4-CI. the privacy gate (and with it this scanner) runs in the "Palmistry upload pipeline tests (G5)" job with no continue-on-error and no masked exit status; the gate exits non-zero on any failure', jobStart > 0 && /\n {4}name: Palmistry upload pipeline tests \(G5\)\n/.test(job) && /\n {8}run: npx ts-node test\/palmG5I1PrivacyGate\.test\.ts\n/.test(job) && !/continue-on-error/.test(job) && /process\.exit\(failed > 0 \? 1 : 0\);/.test(fs.readFileSync(__filename, 'utf8')));
+}
+// ============================================================ V1R checks (AURA-PALM-V1R-I1, owner decision V-1, Option A)
+{
+  const BS = '\\';
+  const fixtureProblems: string[] = [];
+  const edit = (list: Src[], rel: string, from: string, to: string): Src[] => {
+    const cur = list.find((f) => f.rel === rel);
+    if (!cur || cur.text.split(from).length !== 2) { fixtureProblems.push(`${rel} does not contain the expected text exactly once`); return list; }
+    return [...list.filter((f) => f.rel !== rel), { rel, text: cur.text.replace(from, () => to) }];
+  };
+  const add = (list: Src[], rel: string, text: string): Src[] => { const cur = list.find((f) => f.rel === rel); return [...list.filter((f) => f.rel !== rel), { rel, text: `${cur ? cur.text : ''}\n${text}\n` }]; };
+  const rejected = (prod: Src[]) => authoritativeVerdict(prod).length > 0;
+  const nest = (code: string, levels: number) => { let t = code; for (let i = 0; i < levels; i++) t = `export const v1rn${i} = ${JSON.stringify(t)};`; return t; };
+  const hexEsc = (t: string) => t.replace(/\//g, `${BS}x2f`).replace(/\./g, `${BS}x2e`);
+  const [L1, L2, L3] = V1R_BRIDGE_IMPORTS;
+  const V1R_MOD = 'packages/palm-reading-engine/v1r/src/features.mjs';
+  const bridgeFile = realSources.find((f) => f.rel === V1R_BRIDGE);
+
+  check('V1R-0. the approved V1R exception names exactly the six approved E1 helpers, in exactly three statements, from three E1 modules', JSON.stringify(V1R_BRIDGE_IMPORTS.flatMap((l) => (l.match(/\{([^}]+)\}/) as RegExpMatchArray)[1].split(',').map((x) => x.trim())).sort()) === JSON.stringify([...V1R_APPROVED_HELPERS].sort()) && V1R_BRIDGE_IMPORTS.length === 3);
+  check('V1R-0b. each V1R bridge statement binds to exactly one parsed ImportDeclaration node in the bridge (raw bytes once, at that node)', !!bridgeFile && EX_V1R.every((ex) => bindException(scanOf(bridgeFile), ex).ok));
+  check('B2e. no module in apps/ or packages/ outside E1 reaches into the E1 package except the bound exception nodes (EX-APP, EX-G6, EX-V1R-1..3)', e1BoundaryViolations(realSources).length === 0);
+  if (e1BoundaryViolations(realSources).length) console.log('  B2e:', e1BoundaryViolations(realSources).slice(0, 8));
+  check('B2f. no module in apps/ or packages/ outside V1R reaches into V1R (no app or package consumer)', v1rIsolationViolations(realSources).length === 0);
+  if (v1rIsolationViolations(realSources).length) console.log('  B2f:', v1rIsolationViolations(realSources).slice(0, 8));
+
+  // ---- negative controls: each variant is rejected by the full authoritative verdict
+  const controls: Array<[string, Src[]]> = [
+    ['a seventh helper added to an approved statement', edit(realSources, V1R_BRIDGE, L1, L1.replace('placeTraceFromInput }', 'placeTraceFromInput, verifyConstruction }'))],
+    ['a seventh helper in a fourth statement', add(realSources, V1R_BRIDGE, "import { zoneOf } from '../../e1/src/descriptors.mjs';")],
+    ['a namespace import replacing an approved statement', edit(realSources, V1R_BRIDGE, L3, "import * as identity from '../../e1/src/identity.mjs';")],
+    ['an approved statement duplicated in the bridge', add(realSources, V1R_BRIDGE, L2)],
+    ['approved bytes in a comment while the real statement differs', edit(realSources, V1R_BRIDGE, L2, `// ${L2}\n${L2.replace('import {', 'import  {')}`)],
+    ['an approved statement moved to another V1R module', add(edit(realSources, V1R_BRIDGE, L1, ''), V1R_MOD, L1)],
+    ['an unauthorized V1R module importing an approved helper', add(realSources, V1R_MOD, "import { headSlope } from '../../e1/src/descriptors.mjs';")],
+    ['an unauthorized package importing an approved helper', add(realSources, 'packages/other/v1r-ctl.mjs', "import { frameFromInput } from '../palm-reading-engine/e1/src/construction.mjs';")],
+    ['the E1 reading interface through the bridge', add(realSources, V1R_BRIDGE, "import { generateSyntheticReading } from '../../e1/src/reading.ts';")],
+    ['require() of an E1 module from V1R', add(realSources, V1R_MOD, "const c = require('../../e1/src/construction.mjs');")],
+    ['dynamic import() of an E1 module from V1R', add(realSources, V1R_MOD, "export const load = () => import('../../e1/src/grid.mjs');")],
+    ['re-export from E1 in V1R', add(realSources, V1R_MOD, "export { zoneOf } from '../../e1/src/descriptors.mjs';")],
+    ['escaped import text nested two levels deep in V1R (indirect)', add(realSources, V1R_MOD, nest(`import "${hexEsc('../../e1/src/library.mjs')}";`, 2))],
+    ['an app module importing V1R', add(realSources, 'apps/web/lib/v1r-ctl.ts', "import { generateV1RReading } from '../../../packages/palm-reading-engine/v1r/src/reading.mjs';")],
+    ['an app module reaching the bridge by a relative path (indirect)', add(realSources, 'apps/web/lib/v1r-ctl.ts', "const b = require('../../../packages/palm-reading-engine/v1r/src/e1-bridge.mjs');")],
+    ['another package importing the V1R bridge (indirect bypass)', add(realSources, 'packages/other/v1r-ctl.mjs', "export * from '../palm-reading-engine/v1r/src/e1-bridge.mjs';")],
+    ['an app module naming the V1R entry point', add(realSources, 'apps/web/components/V1rCtl.tsx', 'export const n = "generateV1RReading";')],
+  ];
+  const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e: |^B2f: |V1R target/.test(x));
+  for (const [name, tree] of controls) check(`V1R-N. negative control: ${name} -> rejected by the authoritative verdict, citing B2e, B2f or the V1R target`, rejected(tree) && v1rReason(tree));
+  // ---- positive controls
+  check('V1R-P. positive: unrelated relative imports inside V1R and unrelated text elsewhere are accepted', !rejected(add(add(realSources, V1R_MOD, "import { V1RError as V } from './identity.mjs';"), 'apps/web/lib/myPeopleRhythms.ts', 'const note = "version one reading";')));
+  check('V1R-P. positive: the real tree passes B2e and B2f, and every pre-existing exception still binds', e1BoundaryViolations(realSources).length === 0 && v1rIsolationViolations(realSources).length === 0 && bindingViolations(realSources).length === 0);
+  check('V1R-F. every V1R control was built from the real files (each still holds its approved text exactly once)', fixtureProblems.length === 0);
+  if (fixtureProblems.length) console.log('  fixtures:', [...new Set(fixtureProblems)]);
 }
 // ============================================================ R5. D6-I1-R5 (50384): recursive scope coverage, byte limit
 {

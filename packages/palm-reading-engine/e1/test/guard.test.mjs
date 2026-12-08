@@ -386,6 +386,85 @@ test('G2 nothing outside the engine package imports or names E1; no manifest, al
   for (const m of manifests) assert.ok(!/palm-reading-engine/.test(fs.readFileSync(m, 'utf8')), `${path.relative(REPO, m)} references the engine package`);
 });
 
+// AURA-PALM-V1R-I1 (owner decision V-1, Option A, 2026-12-08) -- G2b: the engine package's SIBLINGS (everything under
+// packages/palm-reading-engine except e1 itself, which G2's scope does not cover) are checked by module RESOLUTION, not
+// only by text: every import / export-from / import() / require() specifier that resolves into e1 -- or names it by
+// path -- is refused. The ONLY exceptions are bound to exact bytes, each occurring exactly once, in exactly one file:
+//   * the three V1R bridge statements (V1R reuses exactly six exported E1 helpers, read-only, from one module);
+//   * two string fixtures inside the frozen G6 isolation test (its approved D6-I1 assertion and one negative
+//     fixture; neither is an import). The authoritative AST check is the privacy gate's B2e.
+export const V1R_BRIDGE_REL = 'v1r/src/e1-bridge.mjs';
+export const V1R_APPROVED_HELPERS = Object.freeze(['frameFromInput', 'fingerBasesFromInput', 'placeTraceFromInput', 'headSlope', 'heartEndingZone', 'captureOwnData']);
+const G2B_EXCEPTIONS = Object.freeze({
+  [V1R_BRIDGE_REL]: [
+    "import { frameFromInput, fingerBasesFromInput, placeTraceFromInput } from '../../e1/src/construction.mjs';",
+    "import { headSlope, heartEndingZone } from '../../e1/src/descriptors.mjs';",
+    "import { captureOwnData } from '../../e1/src/identity.mjs';",
+  ],
+  'prototype/test/isolation.test.mjs': [
+    `line: "import { generateConfirmedScannerReading } from '../../../../packages/palm-reading-engine/e1/src/reading';",`,
+    "const e1 = require('../../../../packages/palm-reading-engine/e1/src/packaged.mjs');",
+  ],
+});
+const MODULE_REF = /\b(?:from|import|require)\s*\(?\s*(['"`])((?:(?!\1)[^\n\\])+)\1/g;
+const resolvesIntoE1 = (file, spec) => {
+  if (/(^|\/)palm-reading-engine\/e1(\/|$)/.test(spec)) return true;
+  if (!spec.startsWith('.')) return false;
+  const r = path.resolve(path.dirname(file), spec);
+  return r === E1 || r.startsWith(E1 + path.sep);
+};
+/** Unapproved references into E1 from one sibling file (absolute path) with the given text. */
+export function siblingE1References(file, text) {
+  const rel = path.relative(PKG, file).split(path.sep).join('/');
+  const problems = [];
+  let t = text;
+  for (const line of G2B_EXCEPTIONS[rel] ?? []) {
+    const n = t.split(line).length - 1;
+    if (n !== 1) problems.push(`${rel}: the approved bytes occur ${n} times (must be exactly once): ${line}`);
+    t = t.split(line).join('');
+  }
+  for (const m of t.matchAll(MODULE_REF)) if (resolvesIntoE1(file, m[2])) problems.push(`${rel}: ${m[0]}`);
+  return problems;
+}
+
+test('G2b sibling packages reach E1 only through the three exact V1R bridge statements (six approved helpers); controls', async () => {
+  const siblings = code(read(PKG)).filter((f) => !f.startsWith(E1 + path.sep));
+  assert.ok(siblings.some((f) => f.endsWith(path.join('v1r', 'src', 'e1-bridge.mjs'))) && siblings.length > 50);
+  assert.deepEqual(siblings.flatMap((f) => siblingE1References(f, fs.readFileSync(f, 'utf8'))), []);
+  // the six approved helpers are real E1 exports, and the bridge exposes exactly them
+  const named = G2B_EXCEPTIONS[V1R_BRIDGE_REL].flatMap((l) => l.match(/\{([^}]+)\}/)[1].split(',').map((x) => x.trim()));
+  assert.deepEqual([...named].sort(), [...V1R_APPROVED_HELPERS].sort());
+  for (const [mod, names] of [['construction.mjs', named.slice(0, 3)], ['descriptors.mjs', named.slice(3, 5)], ['identity.mjs', named.slice(5)]]) {
+    const m = await import(pathToFileURL(path.join(E1, 'src', mod)).href);
+    for (const n of names) assert.equal(typeof m[n], 'function', `${mod} exports ${n}`);
+  }
+  const bridge = await import(pathToFileURL(path.join(PKG, V1R_BRIDGE_REL)).href);
+  assert.deepEqual(Object.keys(bridge).sort(), [...V1R_APPROVED_HELPERS].sort());
+  // negative controls: each variant is refused by the same function (a seventh helper, another module, indirect forms)
+  const bridgeFile = path.join(PKG, V1R_BRIDGE_REL), other = path.join(PKG, 'v1r', 'src', 'features.mjs'), proto = path.join(PKG, 'prototype', 'src', 'x.mjs');
+  const real = fs.readFileSync(bridgeFile, 'utf8');
+  const [L1, L2, L3] = G2B_EXCEPTIONS[V1R_BRIDGE_REL];
+  const controls = {
+    'a seventh helper added to an approved statement': [bridgeFile, real.replace(L1, L1.replace('placeTraceFromInput }', 'placeTraceFromInput, verifyConstruction }'))],
+    'a seventh helper in a fourth statement': [bridgeFile, `${real}\nimport { zoneOf } from '../../e1/src/descriptors.mjs';`],
+    'a namespace import of an approved module': [bridgeFile, real.replace(L3, "import * as identity from '../../e1/src/identity.mjs';")],
+    'an approved statement duplicated': [bridgeFile, `${real}\n${L2}`],
+    'the reading interface through the bridge': [bridgeFile, `${real}\nimport { generateSyntheticReading } from '../../e1/src/reading.ts';`],
+    'an unauthorized V1R module with an approved statement': [other, L1],
+    'an unauthorized sibling package': [proto, "import { frameFromInput } from '../../e1/src/construction.mjs';"],
+    'require()': [other, "const c = require('../../e1/src/construction.mjs');"],
+    'dynamic import()': [other, "const c = await import('../../e1/src/descriptors.mjs');"],
+    're-export from E1': [other, "export { headSlope } from '../../e1/src/descriptors.mjs';"],
+    'export * from E1': [other, "export * from '../../e1/src/index.mjs';"],
+    'a path by name': [other, "import x from 'aura/packages/palm-reading-engine/e1/src/grid.mjs';"],
+    'a side-effect import': [other, "import '../../e1/src/library.mjs';"],
+    'a template-literal specifier': [other, 'const m = await import(`../../e1/src/grid.mjs`);'],
+  };
+  for (const [name, [file, text]] of Object.entries(controls)) assert.ok(siblingE1References(file, text).length > 0, `control not detected: ${name}`);
+  // positive controls: unrelated relative imports inside V1R and in other siblings are accepted
+  assert.deepEqual(siblingE1References(other, "import { V1RError } from './identity.mjs';\nimport x from '../library/packaged-content.mjs';"), []);
+});
+
 test('G3 E1 source has no network, storage, console, camera, process, file-system, clock or randomness access', () => {
   for (const f of read(path.join(E1, 'src'))) {
     let s = fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');

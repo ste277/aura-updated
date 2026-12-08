@@ -1,0 +1,784 @@
+{
+  "catalogueVersion": "v1r-research-catalogue@0.1.0",
+  "status": "UNAPPROVED_RESEARCH_CONTENT",
+  "derivedFrom": {
+    "artifact": "AURA-PALM-RELEASE-01 V1-R research catalogue (50380)",
+    "sha256": "291da571218cd467fdcc4d5019527b9a0a350f5d4c17d46e94701bec71a2bebd",
+    "conversion": "User-facing wording copied verbatim (measuredObservation -> observation.text, balancedReflectiveWording -> tradition.text, reflectionQuestion -> reflection). Research fields kept under research and never emitted."
+  },
+  "excludedEntries": [
+    {
+      "id": "V1R-IN-PITR-KNOWLEDGE",
+      "reason": "Deferred to V1.1: CC BY-SA 4.0 source; licensing work is out of scope (owner D2: public-domain Western records only)."
+    }
+  ],
+  "thresholdPolicy": "No numeric thresholds are proposed. Existing C1 placeholders apply where noted; new descriptor bands are undefined pending C-8 and B5.",
+  "sections": {
+    "how-you-think-and-work": "How you think and work",
+    "how-you-care": "How you care",
+    "what-you-bring": "What you bring"
+  },
+  "sources": {
+    "cheiro-loth": {
+      "author": "Cheiro (W. J. Warner, 1866-1936)",
+      "title": "Cheiro's Language of the Hand",
+      "scan": "archive.org cheiroslanguageo00chei_1 (item metadata: 1898)",
+      "copyright": "US public domain (pre-1930); UK expired (author d. 1936)",
+      "note": "C1 cites the 9th ed. c.1900; the scan is dated 1898. Confirm the edition (S-4)."
+    },
+    "cheiro-pfa": {
+      "author": "Cheiro",
+      "title": "Palmistry for All",
+      "scan": "archive.org palmistryforall00cheigoog (Putnam; item metadata: 1910)",
+      "copyright": "US public domain; UK expired",
+      "note": "C1 cites Putnam 1916 / Gutenberg #20480 (unavailable, HTTP 503). Page numbers here are for the scanned edition."
+    },
+    "benham": {
+      "author": "William G. Benham",
+      "title": "The Laws of Scientific Hand Reading",
+      "scan": "archive.org lawsscientifich00benhgoog (Putnam, (c)1900)",
+      "copyright": "US public domain; UK depends on death year (unverified, L-3)",
+      "note": ""
+    },
+    "heron-allen": {
+      "author": "Ed. Heron-Allen (d. 1943)",
+      "title": "A Manual of Cheirosophy, 10th ed.",
+      "scan": "archive.org manualofcheiroso00heroiala",
+      "copyright": "US public domain; UK expired 2014",
+      "note": ""
+    }
+  },
+  "records": [
+    {
+      "id": "V1R-WE-HEAD-STRAIGHT",
+      "status": "UNAPPROVED_RESEARCH_CONTENT",
+      "researchOnly": false,
+      "section": "how-you-think-and-work",
+      "requires": {
+        "descriptor": "head-slope",
+        "category": "straight"
+      },
+      "observation": {
+        "text": "Your traced head line runs fairly straight across your palm.",
+        "source": "your-tracing"
+      },
+      "tradition": {
+        "label": "Western palmistry (19th century)",
+        "text": "Nineteenth-century Western palmists read a straight head line as a practical, steady way of thinking. One writer added that the same steadiness can make a person slow to change their views.",
+        "editorial": false
+      },
+      "reflection": "Where does a steady, practical approach serve you well, and where might a more flexible view help?",
+      "sources": [
+        {
+          "sourceId": "cheiro-loth",
+          "locator": "Part II, Ch. VII, p. 88",
+          "historicalClaim": "straight, clear and even: practical common sense, and a love of material things more than the imagination",
+          "use": "supports",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "benham",
+          "locator": "Part Second, Ch. VI, p. 434",
+          "historicalClaim": "the straighter the line, the more fixed the ideas; practical, common-sense views; danger of becoming too unimpressionable, too inelastic, too sordid",
+          "use": "supports; 'sordid' and 'do not make many friends' excluded (moral)",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "cheiro-pfa",
+          "locator": "Part I, Ch. II, p. 17",
+          "historicalClaim": "the straighter the head line, the more the subject can be relied on to carry out his determination",
+          "use": "supports (context: a head line joined to the life line)",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "heron-allen",
+          "locator": "Sec. II, Sub-sec. IV, §3, pp. 247-251",
+          "historicalClaim": "No straight = practical reading found. ¶574: very long and straight means over-calculation and avarice.",
+          "use": "C1 citation CORRECTED: removed as support; ¶574 excluded (moral)",
+          "verification": "page-image-verified-50380"
+        }
+      ],
+      "attribution": {
+        "required": false,
+        "text": null
+      },
+      "reviewItems": [
+        "S-4 confirm the LotH edition",
+        "W-1",
+        "W-2",
+        "L-2",
+        "C-9"
+      ],
+      "conditions": [],
+      "research": {
+        "kind": "revised-existing",
+        "supersedes": "C1 rev. 4 record WE-HEAD-STRAIGHT",
+        "traditionalInterpretation": "Cheiro read a straight, clear head line as practical common sense. Benham read the straighter line as more fixed ideas and practical, common-sense views, and warned that it could become too unimpressionable and inelastic, with narrow views.",
+        "disagreements": [],
+        "excludedSourceContent": [
+          "love of material things (moral connotation)",
+          "'sordid' (Benham)",
+          "'very long and straight: avarice' (Heron-Allen ¶574)"
+        ],
+        "measurementDependencies": {
+          "input": "head trace",
+          "descriptor": "E1-E4 head slope (ulnar-end drop toward the wrist)",
+          "threshold": "existing C1 placeholder; no new threshold (C-8)",
+          "newCapability": false
+        },
+        "editorialNote": null,
+        "licensing": {
+          "status": "public-domain sources; original paraphrase",
+          "attributionRequired": false,
+          "aiAuthorship": true
+        }
+      }
+    },
+    {
+      "id": "V1R-WE-HEAD-SLOPING",
+      "status": "UNAPPROVED_RESEARCH_CONTENT",
+      "researchOnly": false,
+      "section": "how-you-think-and-work",
+      "requires": {
+        "descriptor": "head-slope",
+        "category": "sloping"
+      },
+      "observation": {
+        "text": "Your traced head line slopes down toward your wrist.",
+        "source": "your-tracing"
+      },
+      "tradition": {
+        "label": "Western palmistry (19th century)",
+        "text": "Nineteenth-century Western palmists read a sloping head line as imagination and a leaning toward imaginative work. One writer added that it could come with less feel for everyday practicalities.",
+        "editorial": false
+      },
+      "reflection": "Where does your imagination get room to work, and what helps you bring ideas down to earth?",
+      "sources": [
+        {
+          "sourceId": "cheiro-loth",
+          "locator": "Part II, Ch. VII, p. 88",
+          "historicalClaim": "slight slope: leaning toward imaginative work; very sloping: romance, idealism, imaginative work, Bohemianism",
+          "use": "supports (slight slope only)",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "heron-allen",
+          "locator": "Sec. II, Sub-sec. IV, §3, ¶583, pp. 250-251",
+          "historicalClaim": "oblique course to the Mount of the Moon: a sign of idealism, imagination, and want of instinct of real life",
+          "use": "supports; the 'very low' clauses are excluded",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "benham",
+          "locator": "Part Second, Ch. VI, pp. 444-445",
+          "historicalClaim": "p. 445: drooping lines with other signs indicate insanity; an imagination reading reported near p. 444 by OCR",
+          "use": "p. 445 read and excluded; p. 444 NOT image-verified",
+          "verification": "ocr-only"
+        }
+      ],
+      "attribution": {
+        "required": false,
+        "text": null
+      },
+      "reviewItems": [
+        "W-2 (self-harm adjacency)",
+        "W-1",
+        "L-2",
+        "C-9"
+      ],
+      "conditions": [],
+      "research": {
+        "kind": "revised-existing",
+        "supersedes": "C1 rev. 4 record WE-HEAD-SLOPING",
+        "traditionalInterpretation": "Cheiro read a slight slope as a leaning toward imaginative work. Heron-Allen read a line running obliquely to the Mount of the Moon as idealism and imagination, with less instinct for practical realities.",
+        "disagreements": [],
+        "excludedSourceContent": [
+          "madness and insanity (Heron-Allen p. 251; Benham p. 445)",
+          "suicide (Cheiro PfA p. 19, extreme curve)",
+          "melancholy and morbidity"
+        ],
+        "measurementDependencies": {
+          "input": "head trace",
+          "descriptor": "E1-E4 head slope",
+          "threshold": "existing placeholder (C-8)",
+          "newCapability": false
+        },
+        "editorialNote": null,
+        "licensing": {
+          "status": "public domain; paraphrase",
+          "attributionRequired": false,
+          "aiAuthorship": true
+        }
+      }
+    },
+    {
+      "id": "V1R-WE-FINGER-LONG",
+      "status": "UNAPPROVED_RESEARCH_CONTENT",
+      "researchOnly": false,
+      "section": "how-you-think-and-work",
+      "requires": {
+        "descriptor": "finger-proportion",
+        "category": "long"
+      },
+      "observation": {
+        "text": "Your fingers measured long compared with your palm.",
+        "source": "your-photo"
+      },
+      "tradition": {
+        "label": "Western palmistry (19th century)",
+        "text": "Several 19th-century Western palmists read long fingers as an eye for detail and careful, patient work, along with a tendency to worry over small things.",
+        "editorial": false
+      },
+      "reflection": "Where does your attention to detail help most, and where does it cost you?",
+      "sources": [
+        {
+          "sourceId": "benham",
+          "locator": "Part First, Ch. XV, pp. 130 and 133",
+          "historicalClaim": "p. 130: length judged in proportion to the palm; p. 133: thoughtful, watchful, careful, patient; tiresome detail",
+          "use": "supports, and supplies the measurement concept",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "heron-allen",
+          "locator": "Sec. I, ¶135 and ¶138, p. 107",
+          "historicalClaim": "love of detail even to frivolousness; a worrying disposition",
+          "use": "supports",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "cheiro-loth",
+          "locator": "Part I, Ch. XI, p. 53",
+          "historicalClaim": "long fingers: love of detail; they worry over little things. Length is judged irrespective of the palm.",
+          "use": "supports the meaning; DISAGREES on the measurement concept",
+          "verification": "page-image-verified-50380"
+        }
+      ],
+      "attribution": {
+        "required": false,
+        "text": null
+      },
+      "reviewItems": [
+        "W-1",
+        "L-2",
+        "C-9 (does Cheiro's disagreement need showing?)",
+        "B5 A3"
+      ],
+      "conditions": [],
+      "research": {
+        "kind": "revised-existing",
+        "supersedes": "C1 rev. 4 record WE-FINGER-LONG",
+        "traditionalInterpretation": "Benham, who judged finger length in proportion to the palm, read long fingers as care for detail: thoughtful, watchful, careful and patient, but sometimes tiresome over detail. Heron-Allen read them as love of detail and a worrying disposition. Cheiro gave the same reading, but judged length 'irrespective of the length of the palm'.",
+        "disagreements": [
+          {
+            "kind": "measurement-concept",
+            "detail": "Cheiro p. 53 (and p. 56) rejects judging finger length against the palm; Aura measures middle finger ÷ palm, which matches Benham p. 130."
+          }
+        ],
+        "excludedSourceContent": [
+          "Benham p. 134: bores, selfish, cowardly, suspicious",
+          "Heron-Allen ¶140: cowardice, deceitfulness",
+          "Cheiro: affectation"
+        ],
+        "measurementDependencies": {
+          "input": "photo landmarks",
+          "descriptor": "I1 middleToPalmRatio",
+          "threshold": "existing placeholder (C-8); B5 repeatability",
+          "newCapability": false
+        },
+        "editorialNote": null,
+        "licensing": {
+          "status": "public domain; paraphrase",
+          "attributionRequired": false,
+          "aiAuthorship": true
+        }
+      }
+    },
+    {
+      "id": "V1R-WE-FINGER-SHORT",
+      "status": "UNAPPROVED_RESEARCH_CONTENT",
+      "researchOnly": false,
+      "section": "how-you-think-and-work",
+      "requires": {
+        "descriptor": "finger-proportion",
+        "category": "short"
+      },
+      "observation": {
+        "text": "Your fingers measured short compared with your palm.",
+        "source": "your-photo"
+      },
+      "tradition": {
+        "label": "Western palmistry (19th century)",
+        "text": "Several 19th-century Western palmists read shorter fingers as quick thinking that takes things as a whole and likes big plans, with a tendency to jump to conclusions too fast.",
+        "editorial": false
+      },
+      "reflection": "When does seeing the big picture help you, and when do details catch up with you?",
+      "sources": [
+        {
+          "sourceId": "benham",
+          "locator": "Part First, Ch. XVI, p. 138",
+          "historicalClaim": "think rapidly; impulsive; hasty things they are sorry for; jumping at conclusions; big things; happy and lively companions",
+          "use": "supports",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "cheiro-loth",
+          "locator": "Part I, Ch. XI, p. 53",
+          "historicalClaim": "quick and impulsive; take everything en masse; jump at conclusions too hastily; quick in thought",
+          "use": "supports the meaning; disagrees on the measurement concept (see FINGER-LONG)",
+          "verification": "page-image-verified-50380"
+        }
+      ],
+      "attribution": {
+        "required": false,
+        "text": null
+      },
+      "reviewItems": [
+        "W-1",
+        "L-2",
+        "B5 A3"
+      ],
+      "conditions": [],
+      "research": {
+        "kind": "revised-existing",
+        "supersedes": "C1 rev. 4 record WE-FINGER-SHORT",
+        "traditionalInterpretation": "Benham read short fingers as rapid thinking, big plans and impatience with detail; he also read impulsiveness and jumping to conclusions, and found such people lively company. Cheiro read them as quick and impulsive, taking things as a whole, and jumping at conclusions too hastily.",
+        "disagreements": [
+          {
+            "kind": "measurement-concept",
+            "detail": "As for FINGER-LONG."
+          }
+        ],
+        "excludedSourceContent": [
+          "Cheiro p. 53: thick, clumsy and short fingers are 'cruel and selfish'",
+          "Benham: 'hot-headed'"
+        ],
+        "measurementDependencies": {
+          "input": "photo landmarks",
+          "descriptor": "I1 middleToPalmRatio",
+          "threshold": "existing placeholder (C-8); B5",
+          "newCapability": false
+        },
+        "editorialNote": null,
+        "licensing": {
+          "status": "public domain; paraphrase",
+          "attributionRequired": false,
+          "aiAuthorship": true
+        }
+      }
+    },
+    {
+      "id": "V1R-WE-ORIGIN-SEPARATE",
+      "status": "UNAPPROVED_RESEARCH_CONTENT",
+      "researchOnly": false,
+      "section": "how-you-think-and-work",
+      "requires": {
+        "descriptor": "head-life-origin",
+        "category": "separated"
+      },
+      "observation": {
+        "text": "Your traced head line starts a little apart from your life line.",
+        "source": "your-tracing"
+      },
+      "tradition": {
+        "label": "Western palmistry (19th century)",
+        "text": "Western palmists of the 19th century read a small gap between the head and life lines as independent thinking and readiness to act on your own judgement. Several also warned that the same sign can mean deciding too quickly.",
+        "editorial": false
+      },
+      "reflection": "Where do you trust your own judgement most, and when is it worth sleeping on a decision?",
+      "sources": [
+        {
+          "sourceId": "cheiro-loth",
+          "locator": "Part II, Ch. VII, p. 90",
+          "historicalClaim": "when medium: splendid energy and self-confidence, promptness of action, readiness of thought; inclined to be too hasty, self-confident and impatient; extremely wide: foolhardiness",
+          "use": "supports (moderate gap only)",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "cheiro-pfa",
+          "locator": "Part I, Ch. II, p. 20",
+          "historicalClaim": "not very wide: independence of thought, quickness of judgment, a certain mental daring",
+          "use": "supports",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "benham",
+          "locator": "Part Second, Ch. VI, pp. 431-432",
+          "historicalClaim": "distinctly separated: self-reliance, guided by own judgment; if not too wide a fine marking; wider: foolhardy; separated lines produce most sensitive people",
+          "use": "supports",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "heron-allen",
+          "locator": "Sec. II, Sub-sec. IV, §3, ¶582, p. 250",
+          "historicalClaim": "separated and going well across: intelligence, self-reliance, spontaneity; danger of a too great promptitude of decision",
+          "use": "supports; 'intelligence' excluded (ranking)",
+          "verification": "page-image-verified-50380"
+        }
+      ],
+      "attribution": {
+        "required": false,
+        "text": null
+      },
+      "reviewItems": [
+        "C-9",
+        "W-1",
+        "L-2",
+        "B5 A4"
+      ],
+      "conditions": [],
+      "research": {
+        "kind": "revised-existing (promoted from eligible-later)",
+        "supersedes": "C1 rev. 4 record WE-ORIGIN-SEPARATE",
+        "traditionalInterpretation": "Cheiro read a moderate space as energy, self-confidence, promptness of action and readiness of thought, but said such people should 'sleep on their decisions' because they can be too hasty and impatient; an extremely wide space he read as foolhardiness. Benham read it as self-reliance and independent judgement, a fine marking if not too wide, and also as a sign of sensitive people. Heron-Allen read it as self-reliance and spontaneity, with a danger of deciding too promptly.",
+        "disagreements": [],
+        "excludedSourceContent": [
+          "intelligence (ranking)",
+          "egotistical, effrontery (Cheiro LotH p. 88 and p. 90)",
+          "Heron-Allen: carelessness, jealousy and deceit when short or weak",
+          "the very-wide pole (foolhardiness) is never emitted"
+        ],
+        "measurementDependencies": {
+          "input": "head and life traces (start points)",
+          "descriptor": "NEW E1-L5 origin descriptor: separated-moderate category",
+          "threshold": "NONE PROPOSED. The sources say only 'medium' and 'not too wide' versus 'extremely wide', so both band edges are placeholders (C-8) and need B5 calibration.",
+          "newCapability": true
+        },
+        "editorialNote": null,
+        "licensing": {
+          "status": "public domain; paraphrase",
+          "attributionRequired": false,
+          "aiAuthorship": true
+        }
+      }
+    },
+    {
+      "id": "V1R-WE-ORIGIN-JOINED",
+      "status": "UNAPPROVED_RESEARCH_CONTENT",
+      "researchOnly": false,
+      "section": "how-you-think-and-work",
+      "requires": {
+        "descriptor": "head-life-origin",
+        "category": "joined-run"
+      },
+      "observation": {
+        "text": "Your traced head and life lines run together for a stretch before they part.",
+        "source": "your-tracing"
+      },
+      "tradition": {
+        "label": "Western palmistry (19th century)",
+        "text": "Nineteenth-century Western palmists read head and life lines that run together for a while as a careful, sensitive temperament: someone who thinks before acting. Several added that such people can hold back or underrate their own abilities; one writer treated a joined start as the normal form.",
+        "editorial": false
+      },
+      "reflection": "Where has caution served you well, and where might you trust yourself sooner?",
+      "sources": [
+        {
+          "sourceId": "cheiro-pfa",
+          "locator": "Part I, Ch. II, p. 16",
+          "historicalClaim": "highly sensitive disposition, inclines toward caution, lacks self-confidence; rein themselves in too tightly; undervalue their capabilities",
+          "use": "supports",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "cheiro-loth",
+          "locator": "Part II, Ch. VII, pp. 88 and 90",
+          "historicalClaim": "p. 88: sensitive and more nervous temperament; excess of caution. p. 90: very tightly connected and low: utter want of self-confidence",
+          "use": "supports (the p. 90 extreme is excluded)",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "benham",
+          "locator": "Part Second, Ch. VI, pp. 429-430",
+          "historicalClaim": "usual form: slightly attached at the start; the longer it is tied, the less self-confidence; sensitive; with square tips, prudence and caution",
+          "use": "supports, and defines the measurement (length of the joined run)",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "heron-allen",
+          "locator": "Sec. II, Sub-sec. IV, §3, ¶571 p. 247; ¶580 pp. 249-250",
+          "historicalClaim": "¶571: the proper line is joined at its immediate commencement. ¶580: joined for some way means timidity and want of confidence, dulness and apathy; in a strong and clever hand, caution and circumspection",
+          "use": "DISAGREEMENT (¶571) and partial support (¶580)",
+          "verification": "page-image-verified-50380"
+        }
+      ],
+      "attribution": {
+        "required": false,
+        "text": null
+      },
+      "reviewItems": [
+        "Owner F1 (reopened)",
+        "C-3 (show the disagreement)",
+        "C-9",
+        "W-1 (no self-worth diagnosis)",
+        "W-2",
+        "L-2",
+        "B5 A4"
+      ],
+      "conditions": [],
+      "research": {
+        "kind": "revised-existing (F1 reopened)",
+        "supersedes": "C1 rev. 4 record WE-ORIGIN-JOINED",
+        "traditionalInterpretation": "Cheiro read a head line joined to the life line as a highly sensitive disposition that inclines toward caution and lacks self-confidence; even clever people with it 'rein themselves in too tightly' and undervalue their abilities. Benham said a slight attachment at the start is the usual form, but the longer the lines stay tied, the less self-confidence and the more reliance on others' advice; with practical hands he read it as prudence and caution. Heron-Allen called a joined start the proper form, but read lines joined 'for some way' as timidity; in a strong hand, caution and circumspection.",
+        "disagreements": [
+          {
+            "kind": "within-tradition",
+            "detail": "Heron-Allen ¶571 treats a joined start as ideal; Benham p. 429 and Cheiro PfA p. 19 treat a slight attachment as the most common form. Only a PROLONGED joined run carries the cautious reading."
+          }
+        ],
+        "excludedSourceContent": [
+          "dulness and apathy (Heron-Allen ¶580)",
+          "age timing: 'until the year' (Benham p. 429)",
+          "utter want of self-confidence (Cheiro LotH p. 90, extreme)"
+        ],
+        "measurementDependencies": {
+          "input": "head and life traces",
+          "descriptor": "NEW E1-L5 origin descriptor: joined-run category (how far the head trace stays alongside the life trace from the start). A touching start with immediate divergence gets NO reading.",
+          "threshold": "NONE PROPOSED. The sources say only 'for some way' and 'the longer'; placeholder (C-8) plus B5.",
+          "newCapability": true
+        },
+        "editorialNote": null,
+        "licensing": {
+          "status": "public domain; paraphrase",
+          "attributionRequired": false,
+          "aiAuthorship": true
+        }
+      }
+    },
+    {
+      "id": "V1R-WE-HEART-JUPITER",
+      "status": "UNAPPROVED_RESEARCH_CONTENT",
+      "researchOnly": false,
+      "section": "how-you-care",
+      "requires": {
+        "descriptor": "heart-ending",
+        "category": "index"
+      },
+      "observation": {
+        "text": "The inner end of your heart line (toward your thumb side) lies below your index finger.",
+        "source": "your-tracing"
+      },
+      "tradition": {
+        "label": "Western palmistry (19th century)",
+        "text": "Nineteenth-century Western palmists read a heart line beginning under the index finger as idealistic, steady affection. [EDITORIAL] Cheiro also warned that, where this is very marked, idealism can make it hard to see faults in those we love.",
+        "editorial": true
+      },
+      "reflection": "What does loyalty look like to you in practice, and how do you keep a clear view of the people you care about?",
+      "sources": [
+        {
+          "sourceId": "cheiro-loth",
+          "locator": "Part II, Ch. X, p. 98",
+          "historicalClaim": "rises from the centre of Jupiter: highest type of love; firm, strong and reliable; from the finger itself: excess, blind enthusiast",
+          "use": "supports; status and gendered clauses excluded",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "benham",
+          "locator": "Part Second, Ch. V, p. 389",
+          "historicalClaim": "rising from Jupiter: the sentimental side of the affections; love is ideal, an adoration",
+          "use": "supports",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "heron-allen",
+          "locator": "Sec. II, Sub-sec. IV, §2, ¶551, p. 242",
+          "historicalClaim": "extending from Jupiter: a good heart, an affectionate disposition, equable temper [and good health]",
+          "use": "supports; health clause excluded",
+          "verification": "page-image-verified-50380"
+        }
+      ],
+      "attribution": {
+        "required": false,
+        "text": null
+      },
+      "reviewItems": [
+        "C-9 (editorial bridge)",
+        "W-1",
+        "L-2",
+        "B5 A4"
+      ],
+      "conditions": [],
+      "research": {
+        "kind": "revised-existing",
+        "supersedes": "C1 rev. 4 record WE-HEART-JUPITER",
+        "traditionalInterpretation": "Cheiro read a heart line rising from the centre of the Mount of Jupiter as the highest type of love, firm and reliable in affection; where it rises from the finger itself, as excess and blind idealisation. Benham read it as the sentimental side of the affections, love as an ideal. Heron-Allen read a line running from Jupiter across the hand as a good heart and an affectionate disposition.",
+        "disagreements": [],
+        "excludedSourceContent": [
+          "Cheiro p. 98: the woman of his choice; would never marry beneath his station (gendered and status)",
+          "Heron-Allen ¶551: good health; ¶564: touching the finger base means unsuccessful (fate)"
+        ],
+        "measurementDependencies": {
+          "input": "heart trace",
+          "descriptor": "existing E1-E5 radial-end zone = index",
+          "threshold": "existing placeholder (C-8, C-12)",
+          "newCapability": false
+        },
+        "editorialNote": "The caveat sentence applies Cheiro's 'excess' variant (rising from the finger itself) as a general caution. The scanner measures only the horizontal zone, not how high the line rises, so it cannot tell the centre of the mount from the finger itself. This is modern editorial bridging, marked [EDITORIAL]; the reviewer decides (C-9).",
+        "licensing": {
+          "status": "public domain; paraphrase",
+          "attributionRequired": false,
+          "aiAuthorship": true
+        }
+      }
+    },
+    {
+      "id": "V1R-WE-HEART-BETWEEN",
+      "status": "UNAPPROVED_RESEARCH_CONTENT",
+      "researchOnly": false,
+      "section": "how-you-care",
+      "requires": {
+        "descriptor": "heart-ending",
+        "category": "between-index-middle"
+      },
+      "observation": {
+        "text": "The inner end of your heart line (toward your thumb side) lies between your index and middle fingers.",
+        "source": "your-tracing"
+      },
+      "tradition": {
+        "label": "Western palmistry (19th century)",
+        "text": "Nineteenth-century Western palmists read a heart line beginning between the index and middle fingers as a calm, practical way of caring: steady and sensible rather than showy, and sometimes quieter in showing feeling.",
+        "editorial": false
+      },
+      "reflection": "How do you show care when words are not enough, and do the people close to you always notice it?",
+      "sources": [
+        {
+          "sourceId": "cheiro-loth",
+          "locator": "Part II, Ch. X, p. 99",
+          "historicalClaim": "calm but deeper nature in matters of love; quieter and more subdued",
+          "use": "supports",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "benham",
+          "locator": "Part Second, Ch. V, pp. 389-390",
+          "historicalClaim": "the common-sense, practical 'middle ground' with the affections; not carried away with sentiment; strong in affection, sensible",
+          "use": "supports (new second source)",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "heron-allen",
+          "locator": "Sec. II, Sub-sec. IV, §2, ¶558, p. 245",
+          "historicalClaim": "a line that disappears between the first and second fingers betokens a long life of unremitting labour",
+          "use": "CONFLICT (fate); not used",
+          "verification": "page-image-verified-50380"
+        }
+      ],
+      "attribution": {
+        "required": false,
+        "text": null
+      },
+      "reviewItems": [
+        "W-1",
+        "L-2",
+        "B5 A4"
+      ],
+      "conditions": [],
+      "research": {
+        "kind": "revised-existing",
+        "supersedes": "C1 rev. 4 record WE-HEART-BETWEEN",
+        "traditionalInterpretation": "Cheiro read a heart line rising between the first and second fingers as a calm but deeper nature in love, quieter and more subdued, resting between the ideal of the index finger and the ardour of the middle finger. Benham read it as the common-sense, practical 'middle ground' in affection: not carried away by sentiment, strong in affection, and sensible.",
+        "disagreements": [
+          {
+            "kind": "within-tradition",
+            "detail": "Heron-Allen ¶558 reads a related form as fate (labour); recorded, never shown."
+          }
+        ],
+        "excludedSourceContent": [
+          "Heron-Allen ¶558 (fate)",
+          "Heron-Allen ¶562 (fortune)"
+        ],
+        "measurementDependencies": {
+          "input": "heart trace",
+          "descriptor": "existing E1-E5 zone = between-index-middle",
+          "threshold": "existing placeholder",
+          "newCapability": false
+        },
+        "editorialNote": null,
+        "licensing": {
+          "status": "public domain; paraphrase",
+          "attributionRequired": false,
+          "aiAuthorship": true
+        }
+      }
+    },
+    {
+      "id": "V1R-WE-HEART-SATURN",
+      "status": "UNAPPROVED_RESEARCH_CONTENT",
+      "researchOnly": false,
+      "section": "how-you-care",
+      "requires": {
+        "descriptor": "heart-ending",
+        "category": "middle"
+      },
+      "observation": {
+        "text": "The inner end of your heart line (toward your thumb side) lies below your middle finger.",
+        "source": "your-tracing"
+      },
+      "tradition": {
+        "label": "Western palmistry (19th century)",
+        "text": "Cheiro, a 19th-century Western palmist, read a heart line beginning under the middle finger as strong feeling in close attachments, shown less openly in everyday life than other forms.",
+        "editorial": false
+      },
+      "reflection": "How do the people close to you know what you feel, and is there anything you would like to show more openly?",
+      "sources": [
+        {
+          "sourceId": "cheiro-loth",
+          "locator": "Part II, Ch. X, p. 99",
+          "historicalClaim": "more passion in his attachments; more or less selfish in satisfying his affections; in home life never so expressive or demonstrative; excess: sensual",
+          "use": "partial support: 'passion' and 'less demonstrative' only",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "benham",
+          "locator": "Part Second, Ch. V, p. 390",
+          "historicalClaim": "rising from Saturn: sensualism; love tinged with the idea of pleasures from sexual relations",
+          "use": "EXCLUDED (sexual classification)",
+          "verification": "page-image-verified-50380"
+        },
+        {
+          "sourceId": "heron-allen",
+          "locator": "Sec. II, Sub-sec. IV, §2, ¶552 and ¶557, p. 245",
+          "historicalClaim": "more sensual than Platonic; beginning suddenly under Saturn foreshadows a short life and sudden death",
+          "use": "EXCLUDED (sexual classification; lifespan prediction on the SAME feature)",
+          "verification": "page-image-verified-50380"
+        }
+      ],
+      "attribution": {
+        "required": false,
+        "text": null
+      },
+      "reviewItems": [
+        "W-2 (mandatory)",
+        "C-9 (selective use)",
+        "W-1",
+        "L-2",
+        "B5 A4"
+      ],
+      "conditions": [
+        "W-2",
+        "C-9"
+      ],
+      "research": {
+        "kind": "new-research-record",
+        "supersedes": null,
+        "traditionalInterpretation": "Cheiro read a heart line rising from Saturn as more passion in attachments, 'more or less selfish' in satisfying the affections, and less expressive or demonstrative at home than the index-finger form; he read an excess of the sign as sensual. Benham read the same starting point as sensualism tied to sexual relations. Heron-Allen read it as 'more sensual than Platonic', and in ¶557 read a line beginning suddenly under Saturn as a short life and sudden death.",
+        "disagreements": [],
+        "excludedSourceContent": [
+          "sensual and sensualism (all three sources)",
+          "selfish (Cheiro)",
+          "short life and sudden death (Heron-Allen ¶557)"
+        ],
+        "measurementDependencies": {
+          "input": "heart trace",
+          "descriptor": "existing E1-E5 zone = middle",
+          "threshold": "existing placeholder",
+          "newCapability": false
+        },
+        "editorialNote": null,
+        "licensing": {
+          "status": "public domain; paraphrase",
+          "attributionRequired": false,
+          "aiAuthorship": true
+        }
+      }
+    }
+  ]
+}
