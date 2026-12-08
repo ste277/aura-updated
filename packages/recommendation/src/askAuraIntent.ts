@@ -145,6 +145,12 @@ export interface ParsedAskAuraRequest {
   /** AURA-ASK-FIX-01 -- the previous reply did not fill the awaited slot.
    * A second miss ends the workflow, so a user is never stuck in it. */
   slotMiss?: boolean;
+  /** AURA-ASK-FIX-01 -- the saved-person names a "Who did you mean?"
+   * question offered. A reply equal to one of them is that choice exactly,
+   * whatever characters the saved name contains. Resolution stays
+   * ownership-scoped server-side (resolvePersonByName), so a forged list
+   * can only name the caller's own people. */
+  personChoices?: string[];
 }
 
 export type AskAwaitingSlot = 'ACTIVITY' | 'WHEN' | 'PERSON';
@@ -899,11 +905,18 @@ function isCompleteFreshRequest(fresh: ParsedAskAuraRequest): boolean {
 }
 
 function withoutTransientFields(previous: ParsedAskAuraRequest): ParsedAskAuraRequest {
-  const { awaiting: _awaiting, slotMiss: _slotMiss, followUp: _followUp, ...rest } = previous;
+  const { awaiting: _awaiting, slotMiss: _slotMiss, followUp: _followUp, personChoices: _personChoices, ...rest } = previous;
   return rest;
 }
 
 function continueAwaitedWorkflow(rawText: string, text: string, previous: ParsedAskAuraRequest, context: AskAuraParseContext): ParsedAskAuraRequest {
+  // An offered saved name is that choice exactly, checked before anything
+  // else: a saved name may contain anything ("Mary Anne de la Cruz",
+  // "Priya/Work", "Plan B") and must never be read as a new request.
+  if (previous.awaiting === 'PERSON' && previous.personChoices?.length) {
+    const exact = previous.personChoices.find((choice) => choice.trim().toLowerCase() === text.trim() || normalizeShortReply(choice.trim().toLowerCase()) === normalizeShortReply(text));
+    if (exact) return { ...withoutTransientFields(previous), scope: 'SHARED', personNameQuery: exact.trim() };
+  }
   const fresh = parseFreshAskAuraRequest(rawText, { ...context, previous: undefined });
   // Inside "Check a time", an activity + day reply ("Meditation now") is
   // the answer to the CHECK, not a new FIND -- unless the user explicitly
@@ -982,7 +995,11 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
   // weekend" for a single-instant check) is a miss, keeping what it added.
   const isCheck = previous.intent === 'TIMING_CHECK';
   const usableWhen = Boolean(horizonPhrase && (horizonPhrase === 'NOW' || EXACT_CLOCK_USABLE_HORIZONS.has(horizonPhrase))) || clock.status === 'VALID';
-  const progressed = previous.awaiting === 'ACTIVITY' ? Boolean(activity) : isCheck ? usableWhen : Boolean(horizonPhrase || clock.status === 'VALID');
+  // Repeating a day or time already given ("tomorrow" again) is not progress.
+  const newWhen =
+    (clock.status === 'VALID' && clock.exactTime !== base.exactTime) ||
+    Boolean(horizonPhrase && (horizonPhrase !== base.horizonPhrase || customDate !== base.customDate));
+  const progressed = previous.awaiting === 'ACTIVITY' ? Boolean(activity) : isCheck ? usableWhen && newWhen : newWhen;
   if (!progressed) {
     // A range cannot be checked at one instant: never keep it on a CHECK.
     const partial = isCheck && horizonPhrase && !usableWhen ? { ...merged, horizonPhrase: base.horizonPhrase, customDate: base.customDate } : merged;

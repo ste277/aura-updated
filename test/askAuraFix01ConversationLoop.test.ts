@@ -249,7 +249,7 @@ async function main() {
     });
     check('7. AMBIGUOUS lists the matching names', JSON.stringify(options(ambiguous)) === JSON.stringify(['Anna Rao', 'Anna Iyer']));
     const picked = parseTurn('Anna Iyer', ctx(ambiguous));
-    check('7. choosing a name reruns the same request with that person', picked.intent === 'TIMING_FIND' && picked.activityId === 'dinner-date' && picked.scope === 'SHARED' && picked.personNameQuery === 'anna iyer' && !picked.awaiting);
+    check('7. choosing a name reruns the same request with that person', picked.intent === 'TIMING_FIND' && picked.activityId === 'dinner-date' && picked.scope === 'SHARED' && picked.personNameQuery === 'Anna Iyer' && !picked.awaiting);
   }
 
   // ============================================================
@@ -364,7 +364,7 @@ async function main() {
     const checkShared = parseTurn('Is tomorrow at 6 PM good for a dinner date with Priya?');
     const ambiguousCtx = ctx(personClarificationResponse(checkShared.intent, checkShared, { status: 'AMBIGUOUS', matches: [{ name: 'Priya Sharma' }, { name: 'Priya Nair' }] as never }));
     const chosen = parseTurn('Priya Nair', ambiguousCtx);
-    check('11. F3: a chosen name keeps the original intent, activity, day and time', chosen.intent === checkShared.intent && chosen.activityId === checkShared.activityId && chosen.horizonPhrase === 'TOMORROW' && chosen.exactTime === '18:00' && chosen.scope === 'SHARED' && chosen.personNameQuery === 'priya nair' && !chosen.awaiting);
+    check('11. F3: a chosen name keeps the original intent, activity, day and time', chosen.intent === checkShared.intent && chosen.activityId === checkShared.activityId && chosen.horizonPhrase === 'TOMORROW' && chosen.exactTime === '18:00' && chosen.scope === 'SHARED' && chosen.personNameQuery === 'Priya Nair' && !chosen.awaiting && !chosen.personChoices);
     for (const name of ['Priya (work)', 'Anna 2', 'José', 'Mary-Jane O\'Neil']) {
       check(`11. F3: an offered name with digits/brackets/accents is a choice ("${name}")`, parseTurn(name, ambiguousCtx).personNameQuery === name.toLowerCase());
     }
@@ -373,6 +373,22 @@ async function main() {
     // Duplicate names: never an option that resolves AMBIGUOUS again.
     const allSame = personClarificationResponse('TIMING_FIND', sharedCatalog, { status: 'AMBIGUOUS', matches: [{ name: 'Priya' }, { name: 'priya ' }] as never });
     check('11. duplicates: all-identical names offer only Try General plus My People', JSON.stringify(options(allSame)) === JSON.stringify([ASK_AURA_TRY_GENERAL]) && Boolean(allSame.actions?.some((a) => a.type === 'OPEN_PEOPLE')));
+
+    // Re-review: every offered name resolves, whatever it contains.
+    const exotic = ['Mary Anne de la Cruz', 'Priya/Work', 'Priya_K', 'Priya 🌸', 'Priya "PJ"', 'Sure Kumar', 'Plan B', 'Dr. Rao.'];
+    const exoticAsk = personClarificationResponse('TIMING_FIND', sharedCatalog, { status: 'AMBIGUOUS', matches: exotic.map((name) => ({ name })) as never });
+    check('11. re-review: the person question records the names it offered', JSON.stringify(ctx(exoticAsk).personChoices) === JSON.stringify(exotic));
+    for (const name of exotic) {
+      const r = parseTurn(name, ctx(exoticAsk));
+      check(`11. re-review: offered "${name}" resolves to exactly that saved name, keeping the request`, r.personNameQuery === name && r.scope === 'SHARED' && r.activityId === 'dinner-date' && !r.awaiting && !r.personChoices);
+    }
+
+    // Re-review: repeating a day already given is a miss, not progress.
+    const tomorrowAsk = parseTurn('tomorrow', parseTurn('Workout', parseTurn('Check a time')));
+    const again = parseTurn('tomorrow', tomorrowAsk);
+    check('11. re-review: "tomorrow" repeated counts as a miss', again.awaiting === 'WHEN' && again.slotMiss === true);
+    check('11. re-review: a third "tomorrow" ends the workflow', parseTurn('tomorrow', again).intent === 'UNKNOWN');
+    check('11. re-review: a new day after the miss still progresses', parseTurn('today', again).awaiting === 'WHEN' && !parseTurn('today', again).slotMiss);
 
     // Starters match the whole reply only.
     check('11. a sentence that merely contains a starter is parsed normally', !parseTurn('can you check a time for my run tomorrow').awaiting);

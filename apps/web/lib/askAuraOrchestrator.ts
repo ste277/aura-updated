@@ -630,7 +630,8 @@ export function personClarificationResponse(intent: AskAuraIntent, parsed: Parse
         : `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
       cards: [{ type: 'CLARIFICATION', options: hasDuplicates ? [...distinct, ASK_AURA_TRY_GENERAL] : distinct }],
       actions: hasDuplicates ? [{ type: 'OPEN_PEOPLE', label: 'Open My People' }] : undefined,
-      context,
+      // The offered names: a tapped option resolves to exactly that person.
+      context: { ...context, personChoices: distinct },
     };
   }
   return {
