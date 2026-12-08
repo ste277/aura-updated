@@ -50,7 +50,7 @@ test('F4 heart ending: index, between, middle, other; boundary near a zone edge'
 
 test('F5 head/life origin from traced lines (all outcomes reach the observation layer)', () => {
   const o = (k) => cat({ headPts: ORIGIN[k].head, lifePts: ORIGIN[k].life }, 'head-life-origin');
-  assert.deepEqual(Object.keys(ORIGIN).map(o), ['NA:usual-form', 'joined-run', 'separated', 'NA:beyond-interpretable-range', 'NA:inside-life-line', 'NA:boundary']);
+  assert.deepEqual(Object.keys(ORIGIN).map(o), ['NA:usual-form', 'joined-run', 'separated', 'NA:beyond-interpretable-range', 'NA:inside-life-line', 'NA:starts-on-life-line', 'NA:boundary']);
 });
 
 test('F6 line states follow I1: not requested, skipped, cannot see, unconfirmed, unusable trace, frame unavailable', () => {

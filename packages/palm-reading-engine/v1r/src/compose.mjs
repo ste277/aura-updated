@@ -3,7 +3,7 @@
 // One record at most per feature (each descriptor category maps to one record). Items carry full traceability:
 // feature -> descriptor category -> record -> sources, plus the algorithm version, the parameter digest and, in
 // publication mode, the approval. Research-preview items are marked unapproved and unvalidated. Not-assessed entries
-// are limited to the features the user was asked about. No numeric value is emitted.
+// cover only the four V1R features (never marks, the upward line or internal keys). No numeric value is emitted.
 import { FEATURES, FEATURE_ORDER, NOT_ASSESSED, READING_FRAME, SECTION_ORDER, V1R_ENGINE, V1RError } from './identity.mjs';
 
 /** Compose a reading. `eligible` is a Map(id -> approval) in publication mode, null in research-preview. */

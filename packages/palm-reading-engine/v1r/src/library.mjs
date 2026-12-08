@@ -53,7 +53,10 @@ export function validateCatalogue(cat) {
     if (typeof r.attribution.required !== 'boolean' || (r.attribution.required && !nonEmpty(r.attribution.text)) || (!r.attribution.required && r.attribution.text !== null)) fail(`${where}.attribution`);
     if (!strArray(r.reviewItems) || r.reviewItems.length === 0 || !strArray(r.conditions)) fail(`${where}: reviewItems / conditions`);
     if (r.research === null || typeof r.research !== 'object') fail(`${where}: research`);
-    records.set(r.id, Object.freeze({ record: r, contentDigest: digestOf(r) }));
+    // review 446 P3: the approved content is everything a published item shows -- the record, its section title and
+    // the catalogue entries of the sources it cites -- so editing any of them revokes the record's approval
+    const shown = { record: r, sectionTitle: cat.sections[r.section], sources: r.sources.map((x) => ({ sourceId: x.sourceId, entry: cat.sources[x.sourceId] })) };
+    records.set(r.id, Object.freeze({ record: r, contentDigest: digestOf(shown) }));
   }
   for (const [k, s] of Object.entries(cat.sources)) if (!nonEmpty(s.author) || !nonEmpty(s.title)) fail(`catalogue.sources.${k}`);
   return Object.freeze({ version: cat.catalogueVersion, sections: cat.sections, sources: cat.sources, records });

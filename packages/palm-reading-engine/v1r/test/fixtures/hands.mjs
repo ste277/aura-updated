@@ -40,6 +40,7 @@ export const ORIGIN = Object.freeze({
   separated: { head: [[0.12, 0.3], [0.45, 0.36], [0.85, 0.45]], life: life(0.05, 0.42) },
   beyond: { head: [[0.5, 0.3], [0.7, 0.35], [0.95, 0.4]], life: life(0.05, 0.42) },
   inside: { head: [[-0.08, 0.5], [0.3, 0.6], [0.85, 0.7]], life: life(0.05, 0.35) },
+  'on-life-line': { head: [[0.05, 0.5], [0.45, 0.55], [0.85, 0.6]], life: life(0.05, 0.35) },
   'gap-band': { head: [[0.12, 0.35], [0.45, 0.42], [0.85, 0.5]], life: life(0.05, 0.35) },
 });
 

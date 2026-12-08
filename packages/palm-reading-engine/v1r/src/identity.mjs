@@ -43,8 +43,8 @@ export const CATEGORIES = Object.freeze({
 });
 
 /**
- * Not-assessed reasons and their plain wording. Only features the user was asked about are ever listed (scope
- * filter): marks, the upward line and every internal key are never shown. Development copy, not reviewed.
+ * Not-assessed reasons and their plain, NEUTRAL wording (no interpretation). Only the four V1R features are ever
+ * listed (scope filter): marks, the upward line and every internal key are never shown. Development copy, not reviewed.
  */
 export const NOT_ASSESSED = Object.freeze({
   'not-requested': 'This was not part of your scan.',
@@ -60,7 +60,10 @@ export const NOT_ASSESSED = Object.freeze({
   'endpoint-ambiguous': 'It was not clear which end of the traced line is which.',
   boundary: 'This sits between two forms, so it was not read.',
   'no-supported-content': 'There is no reading for this form in this version.',
-  'usual-form': 'Your head and life lines start together, which the tradition treats as the usual form.',
+  // neutral by design (review 446 P2-2): no not-assessed wording carries a traditional interpretation, because these
+  // strings are shown in publication mode, where only approved content may interpret
+  'usual-form': 'Your head and life lines start together. This form is not read in this version.',
+  'starts-on-life-line': 'Your head line starts on your life line, below its top. This form is not read in this version.',
   'inside-life-line': 'Your head line starts inside your life line, which is not read in this version.',
   'beyond-interpretable-range': 'The gap between these lines is wider than this version reads.',
 });

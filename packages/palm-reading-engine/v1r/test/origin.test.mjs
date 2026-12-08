@@ -54,6 +54,23 @@ test('O6 endpoint roles that are a tie (<= 0.01) are not guessed', () => {
   assert.equal(state(headFrom(0.05, 0.2), pts([[0.05, 0.35], [0.4, 0.355]])), 'endpoint-ambiguous'); // life ends tie on y
 });
 
+test('O8 review 446 P2-1: a head line starting ON the life line below its top is not read as separated', () => {
+  assert.equal(state(headFrom(0.05, 0.5)), 'on-life-line'); // on the line, 0.15 below its top
+  assert.equal(state(headFrom(0.07, 0.5)), 'on-life-line'); // within tol on the palm side
+  assert.equal(state(headFrom(0.03, 0.5)), 'on-life-line'); // within tol on the thumb side
+  assert.equal(state(headFrom(0.08, 0.5)), 'uncertain'); // 0.03 off the line: inside tol + margin
+  assert.equal(state(headFrom(0.09, 0.5)), 'uncertain'); // 0.04 = tol + margin: closed
+  assert.equal(state(headFrom(0.0901, 0.5)), 'separated'); // clearly off the line on the palm side
+});
+
+test('O9 closed margins on the thumb side: s equal to insideMin - margin is uncertain, never separated (review 446 P3)', () => {
+  const q = (s) => classifyOrigin(headFrom(0.05 - s, 0.5), LIFE, P);
+  assert.equal(q(0.03).quantities.s, 0.03);
+  assert.equal(q(0.03).state, 'uncertain');
+  for (const s of [0.0201, 0.0299, 0.03, 0.0301, 0.05]) assert.notEqual(q(s).state, 'separated', `s=${s}`);
+  assert.equal(q(0.02).state, 'on-life-line'); // equal to tol: on the line (closed)
+});
+
 test('O7 trace direction does not matter (either end may be drawn first)', () => {
   for (const h of [headFrom(0.05, 0.35), headFrom(0.05, 0.2), headFrom(-0.08, 0.45)]) {
     assert.equal(state([...h].reverse()), state(h));

@@ -130,7 +130,7 @@ export function deriveObservations(input, params) {
     else {
       const o = classifyOrigin(head.points, life.points, P['head-life-origin']);
       diagnostics.origin = o;
-      const map = { 'joined-run': null, separated: null, touching: 'usual-form', inside: 'inside-life-line', beyond: 'beyond-interpretable-range', uncertain: 'boundary', 'endpoint-ambiguous': 'endpoint-ambiguous' };
+      const map = { 'joined-run': null, separated: null, touching: 'usual-form', 'on-life-line': 'starts-on-life-line', inside: 'inside-life-line', beyond: 'beyond-interpretable-range', uncertain: 'boundary', 'endpoint-ambiguous': 'endpoint-ambiguous' };
       obs['head-life-origin'] = map[o.state] === null ? OBS(o.state, 'user-confirmed') : NA(map[o.state]);
     }
   }

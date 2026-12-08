@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { V1R_ENGINE } from '../src/identity.mjs';
 
 const V1R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = path.resolve(V1R, '..', '..', '..');
@@ -48,4 +50,13 @@ test('VG3 no app or other package consumes V1R (no import, require, path or iden
 test('VG4 V1R ships no manifest and no network-capable dependency', () => {
   assert.ok(!fs.existsSync(path.join(V1R, 'package.json')));
   assert.ok(!read(V1R).some((f) => /(^|\/)(package\.json|tsconfig[\w.-]*\.json)$/.test(f)));
+});
+
+// Review 446 P3: parameter approvals bind to V1R_ENGINE.algorithmVersion, which is maintained by hand. This pin ties the
+// version string to the exact descriptor algorithm source, so a code change without a version bump fails here (and a
+// bump revokes every parameter approval bound to the old version).
+const ALGORITHM_SOURCES = Object.freeze({ 'v1r-descriptors@0.1.0': '7ca7a1ff890757024f7685a0022e8f3dd0ddeabb65962438e92f270242d4fdc4' });
+test('VG5 the descriptor algorithm source (features.mjs + origin.mjs) matches the pin for the declared algorithmVersion', () => {
+  const h = crypto.createHash('sha256').update(fs.readFileSync(path.join(SRC, 'features.mjs'))).update(fs.readFileSync(path.join(SRC, 'origin.mjs'))).digest('hex');
+  assert.equal(ALGORITHM_SOURCES[V1R_ENGINE.algorithmVersion], h, 'the descriptor algorithm changed: bump V1R_ENGINE.algorithmVersion and pin the new source digest');
 });

@@ -10,6 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { spawnSync } from 'child_process';
+import { dynamicSites, COMPUTED_KINDS, V1R_SRC_KINDS } from './support/palmDynamicLoad';
 import { scanFile, sourceBytes, strictJsonProblem, bindException, occurrencesExcept, referenceHits, decodeFixpoint, LIMITS, UNIVERSE_DIRS, UNIVERSE_SKIP, UNIVERSE_EXT, MANIFEST_NAME, toRel, type ApprovedException, type Binding, type Occurrence, type ReferenceTarget } from './support/palmImportIsolation';
 
 let passed = 0;
@@ -530,6 +531,52 @@ function v1rIsolationViolations(files: Src[]): string[] {
   }
   return out;
 }
+/** B2g (V1R-I1 review P1-1): COMPUTED module loading is invisible to the literal-specifier scanner, so it is refused
+ *  outright in apps/ and packages/ outside E1 (E1 has its own G3 rule): import()/require() with a computed argument,
+ *  `require` used as a value, createRequire, workers, eval/Function. The only exceptions are the pre-existing sites in
+ *  the engine package's development tooling (baseline, negative controls, three prototype tests), each bound by its
+ *  EXACT node text and count: a new site, a changed site or a new file is refused. The V1R engine source (v1r/src) is
+ *  stricter: no import() or require of any kind, no import.meta, and its static imports must stay inside V1R or be
+ *  the three bound bridge statements. */
+const LEGACY_COMPUTED_LOADS: Record<string, string[]> = {
+  "packages/palm-reading-engine/baseline/build-constructed-fixtures.mjs": ["import(pathToFileURL(path.join(r11, 'src/engine.mjs')).href)", "import(pathToFileURL(path.join(r11, 'src/schema.mjs')).href)", "import(pathToFileURL(path.join(here, 'src/geometry.mjs')).href)", "import(pathToFileURL(path.join(here, 'src/schema.mjs')).href)", "import(pathToFileURL(path.join(here, 'fixtures/synthetic-fixtures.mjs')).href)", "import(pathToFileURL(path.join(here, 'test/oracle.mjs')).href)"],
+  "packages/palm-reading-engine/baseline/build-loop-fixtures.mjs": ["import(pathToFileURL(path.join(r11, 'src/engine.mjs')).href)", "import(pathToFileURL(path.join(r11, 'src/schema.mjs')).href)", "import(pathToFileURL(path.join(here, 'src/schema.mjs')).href)", "import(pathToFileURL(path.join(here, 'fixtures/synthetic-fixtures.mjs')).href)", "import(pathToFileURL(path.join(here, 'test/oracle.mjs')).href)"],
+  "packages/palm-reading-engine/baseline/build-r1-5-loop-fixtures.mjs": ["import(pathToFileURL(path.join(scratch, 'schema-derived.mjs')).href)", "import(pathToFileURL(path.join(here, 'src/schema.mjs')).href)", "import(pathToFileURL(path.join(r11, 'src/engine.mjs')).href)", "import(pathToFileURL(path.join(here, 'fixtures/synthetic-fixtures.mjs')).href)", "import(pathToFileURL(path.join(here, 'test/oracle.mjs')).href)"],
+  "packages/palm-reading-engine/baseline/check-coverage-contract.mjs": ["import(pathToFileURL(path.join(here, '..', 'prototype', 'test', f)).href)", "import(pathToFileURL(path.join(d, f)).href)"],
+  "packages/palm-reading-engine/baseline/differential.mjs": ["import(pathToFileURL(path.join(path.resolve(dir), f)).href)"],
+  "packages/palm-reading-engine/baseline/fixture-campaigns.mjs": ["import(pathToFileURL(path.join(path.resolve(dir), f)).href)"],
+  "packages/palm-reading-engine/baseline/reproduce-r1-2-findings.mjs": ["import(pathToFileURL(path.join(a, 'src/engine.mjs')).href)", "import(pathToFileURL(path.join(b, 'src/engine.mjs')).href)", "import(pathToFileURL(path.join(b, 'fixtures/synthetic-fixtures.mjs')).href)"],
+  "packages/palm-reading-engine/baseline/verify-engine-equivalence.mjs": ["import(pathToFileURL(path.resolve('prototype/src/schema.mjs')).href)"],
+  "packages/palm-reading-engine/baseline/verify-protected-and-changes.mjs": ["import(pathToFileURL(path.resolve('prototype/src/schema.mjs')).href)"],
+  "packages/palm-reading-engine/baseline/verify-rv02-unchanged.mjs": ["import(pathToFileURL(path.join(dir, 'src', 'rules.mjs')).href)"],
+  "packages/palm-reading-engine/baseline/write-expected-identity.mjs": ["import(pathToFileURL(path.resolve('prototype/test/campaign-core.mjs')).href)"],
+  "packages/palm-reading-engine/negative-controls/run-negative-controls.mjs": ["import(new URL('../prototype/test/campaign-core.mjs', import.meta.url).href)"],
+  "packages/palm-reading-engine/prototype/test/g6-i1-adapter.test.mjs": ["import(pathToFileURL(guard).href)"],
+  "packages/palm-reading-engine/prototype/test/r1-5-hardening.test.mjs": ["import(new URL('../../vendor/AURA_PALM_G6_D0_R1_1_INPUT_AND_GEOMETRY_HARDENING/prototype/src/engine.mjs', import.meta.url).href)"],
+  "packages/palm-reading-engine/prototype/test/r1-hardening.test.mjs": ["import(pathToFileURL(g6).href)"],
+};
+const V1R_SRC = `${V1R_PKG}src/`;
+function dynamicLoadViolations(files: Src[]): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    if (!inAppsOrPackages(f.rel) || f.rel.startsWith(e1Pkg)) continue;
+    const strict = f.rel.startsWith(V1R_SRC);
+    const allowed = [...(strict ? [] : LEGACY_COMPUTED_LOADS[f.rel] ?? [])];
+    for (const site of dynamicSites(f.rel, f.text).filter((x) => (strict ? V1R_SRC_KINDS : COMPUTED_KINDS).includes(x.kind))) {
+      const i = allowed.indexOf(site.text);
+      if (i >= 0 && site.kind !== 'parse-error') { allowed.splice(i, 1); continue; }
+      out.push(`${f.rel}: ${site.kind}: ${site.text.slice(0, 120)}`);
+    }
+    if (strict) {
+      const { occ } = afterBoundExceptions(f, EX_V1R);
+      for (const o of occ) {
+        const n = o.spec.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(f.rel), o.spec)) : o.spec;
+        if (!n.startsWith(V1R_PKG)) out.push(`${f.rel}: V1R source imports outside V1R: ${o.role}@${o.depth}:${o.spec}`);
+      }
+    }
+  }
+  return out;
+}
 const REFERENCE_TARGETS = [T_G6, T_E1, T_MANIFEST, T_V1R];
 /** Every manifest in the repository (outside node_modules, .next, .git) -- the manifest checks of both package guards scan the whole repository. */
 function repoManifests(): Src[] {
@@ -562,6 +609,7 @@ function authoritativeVerdict(prod: Src[], tests: Src[] = testSources, manifests
     ...referenceViolations([...prod, ...manifests.filter((m) => !prodRels.has(m.rel))]).map((x) => `reference: ${x}`),
     ...e1BoundaryViolations(prod).map((x) => `B2e: ${x}`),
     ...v1rIsolationViolations(prod).map((x) => `B2f: ${x}`),
+    ...dynamicLoadViolations(prod).map((x) => `B2g: ${x}`),
   ];
 }
 const realVerdict = [...[...new Set(scopeProblems)].map((x) => `scope: ${x}`), ...authoritativeVerdict(realSources)]; // a link seen by two scopes is one problem
@@ -657,10 +705,10 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     // AURA-PALM-V1R-I1 (owner decision V-1): re-pinned after adding G2b (sibling-package resolution check with the bound
     // V1R bridge exceptions). G2 itself is unchanged; R4-COV-b/c below re-derive coverage from the new bytes, and the
     // authoritative B2e/B2f checks above enforce the V1R exception.
-    'packages/palm-reading-engine/e1/test/guard.test.mjs': '1243884eda7d54a1026933ae7edbd1dab7a8a59c007b5cd9f4819cd0a53403a6',
+    'packages/palm-reading-engine/e1/test/guard.test.mjs': '5170931b6fbc49e346c6b47dbe995604f4c6fe1ef5e7b62c694259fc76c115df',
     'packages/palm-reading-engine/e1/test/helpers.mjs': '085bb7ccf3e6fa307253d6598bddc4b91547bac5eb8b2ee860b03b1365801cd9',
   };
-  check('R4-COV-a. the supplementary guards (G6, E1 G2 and its scope helper) are byte-identical to R3 (coverage below is derived from exactly these sources)', Object.entries(PINNED).every(([rel, h]) => sha(rel) === h));
+  check('R4-COV-a. the supplementary guards (G6, E1 G2 and its scope helper) match their pinned bytes (R3; the E1 guard re-pinned for V1R-I1 G2b); coverage below is derived from exactly these sources', Object.entries(PINNED).every(([rel, h]) => sha(rel) === h));
   const g6Src = read('packages/palm-reading-engine/prototype/test/isolation.test.mjs');
   const e1Src2 = read('packages/palm-reading-engine/e1/test/guard.test.mjs');
   const asLiteral = (re: RegExp) => `/${re.source}/${re.flags}`;
@@ -727,6 +775,8 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   check('B2e. no module in apps/ or packages/ outside E1 reaches into the E1 package except the bound exception nodes (EX-APP, EX-G6, EX-V1R-1..3)', e1BoundaryViolations(realSources).length === 0);
   if (e1BoundaryViolations(realSources).length) console.log('  B2e:', e1BoundaryViolations(realSources).slice(0, 8));
   check('B2f. no module in apps/ or packages/ outside V1R reaches into V1R (no app or package consumer)', v1rIsolationViolations(realSources).length === 0);
+  check(`B2g. no computed module loading in apps/ or packages/ outside E1, except the ${Object.values(LEGACY_COMPUTED_LOADS).flat().length} bound legacy development-tooling sites; the V1R source has no dynamic loading and imports only V1R and the bound bridge statements`, dynamicLoadViolations(realSources).length === 0);
+  if (dynamicLoadViolations(realSources).length) console.log('  B2g:', dynamicLoadViolations(realSources).slice(0, 8));
   if (v1rIsolationViolations(realSources).length) console.log('  B2f:', v1rIsolationViolations(realSources).slice(0, 8));
 
   // ---- negative controls: each variant is rejected by the full authoritative verdict
@@ -748,12 +798,25 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     ['an app module reaching the bridge by a relative path (indirect)', add(realSources, 'apps/web/lib/v1r-ctl.ts', "const b = require('../../../packages/palm-reading-engine/v1r/src/e1-bridge.mjs');")],
     ['another package importing the V1R bridge (indirect bypass)', add(realSources, 'packages/other/v1r-ctl.mjs', "export * from '../palm-reading-engine/v1r/src/e1-bridge.mjs';")],
     ['an app module naming the V1R entry point', add(realSources, 'apps/web/components/V1rCtl.tsx', 'export const n = "generateV1RReading";')],
+    // review 446 P1-1 witnesses: computed specifiers (literal-specifier checks cannot see them)
+    ['P1: a computed import() of E1 from V1R', add(realSources, V1R_MOD, "const e1dir = '../../e1/src/';\nexport const loadReading = () => import(e1dir + 'reading.ts');")],
+    ['P2: createRequire in V1R', add(realSources, V1R_MOD, "import { createRequire as cr } from 'node:module';\nconst load = cr(import.meta.url);\nexport const g = () => load('../../e1/src/grid.mjs');")],
+    ['P3: import(new URL(..., import.meta.url)) in V1R', add(realSources, V1R_MOD, "export const l = () => import(new URL('../../e1/src/library.mjs', import.meta.url).href);")],
+    ['P4: a worker started from V1R', add(realSources, V1R_MOD, "export const w = () => new Worker(new URL('../../e1/src/reading.ts', import.meta.url));")],
+    ['P5: require aliased in V1R', add(realSources, V1R_MOD, "const req = require;\nexport const r = () => req('../../e1/src/grid.mjs');")],
+    ['P6: a sibling package computing the V1R bridge path', add(realSources, 'packages/palm-reading-engine/prototype/src/v1r-ctl.mjs', "const base = '../../v1' + 'r/src/';\nexport const b = () => import(base + 'e1-bridge.mjs');")],
+    ['an app module computing a split V1R path', add(realSources, 'apps/web/lib/v1r-ctl.ts', "const p = ['..', '..', '..', 'packages', 'palm-reading', '-engine/v1r/src/reading.mjs'].join('/');\nexport const r = () => import(p);")],
+    ['eval in an app module', add(realSources, 'apps/web/lib/v1r-ctl.ts', "export const r = (s: string) => eval(s);")],
+    ['one more computed import in a legacy tooling file', add(realSources, 'packages/palm-reading-engine/baseline/differential.mjs', "export const extra = (p) => import(p);")],
+    ['a changed legacy site (same file, different text)', edit(realSources, 'packages/palm-reading-engine/baseline/verify-rv02-unchanged.mjs', "path.join(dir, 'src', 'rules.mjs')", "path.join(dir, '..', 'e1', 'src', 'reading.ts')")],
+    ['a node: module imported by the V1R source', add(realSources, V1R_MOD, "import fs from 'node:fs';")],
   ];
-  const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e: |^B2f: |V1R target/.test(x));
-  for (const [name, tree] of controls) check(`V1R-N. negative control: ${name} -> rejected by the authoritative verdict, citing B2e, B2f or the V1R target`, rejected(tree) && v1rReason(tree));
+  const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e: |^B2f: |^B2g: |V1R target/.test(x));
+  for (const [name, tree] of controls) check(`V1R-N. negative control: ${name} -> rejected by the authoritative verdict, citing B2e, B2f, B2g or the V1R target`, rejected(tree) && v1rReason(tree));
   // ---- positive controls
+  check('V1R-P. positive: literal dynamic imports outside V1R, require.main and require() of a literal are accepted', !rejected(add(realSources, 'apps/web/scripts/v1r-ok.js', "const fs = require('fs');\nif (require.main === module) import('./other.js');")));
   check('V1R-P. positive: unrelated relative imports inside V1R and unrelated text elsewhere are accepted', !rejected(add(add(realSources, V1R_MOD, "import { V1RError as V } from './identity.mjs';"), 'apps/web/lib/myPeopleRhythms.ts', 'const note = "version one reading";')));
-  check('V1R-P. positive: the real tree passes B2e and B2f, and every pre-existing exception still binds', e1BoundaryViolations(realSources).length === 0 && v1rIsolationViolations(realSources).length === 0 && bindingViolations(realSources).length === 0);
+  check('V1R-P. positive: the real tree passes B2e, B2f and B2g, and every pre-existing exception still binds', e1BoundaryViolations(realSources).length === 0 && v1rIsolationViolations(realSources).length === 0 && dynamicLoadViolations(realSources).length === 0 && bindingViolations(realSources).length === 0);
   check('V1R-F. every V1R control was built from the real files (each still holds its approved text exactly once)', fixtureProblems.length === 0);
   if (fixtureProblems.length) console.log('  fixtures:', [...new Set(fixtureProblems)]);
 }

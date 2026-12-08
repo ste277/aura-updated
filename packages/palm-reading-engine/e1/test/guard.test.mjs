@@ -406,7 +406,12 @@ const G2B_EXCEPTIONS = Object.freeze({
     "const e1 = require('../../../../packages/palm-reading-engine/e1/src/packaged.mjs');",
   ],
 });
-const MODULE_REF = /\b(?:from|import|require)\s*\(?\s*(['"`])((?:(?!\1)[^\n\\])+)\1/g;
+// a module reference: from / import / require, optional '(', optional block comments, then a quoted specifier (escapes
+// allowed and decoded before resolution) -- review 446 P3
+const MODULE_REF = /\b(?:from|import|require)\s*\(?\s*(?:\/\*[\s\S]*?\*\/\s*)*(['"`])((?:(?!\1)[^\n\\]|\\.)+)\1/g;
+const decodeSpec = (s) => s.replace(/\\x([0-9a-fA-F]{2})|\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})|\\(.)/g, (_, x, u1, u2, c) => (x ? String.fromCharCode(parseInt(x, 16)) : u1 ? String.fromCodePoint(parseInt(u1, 16)) : u2 ? String.fromCharCode(parseInt(u2, 16)) : c));
+// V1R engine source: no dynamic loading at all (computed specifiers would bypass any specifier check; tripwire for B2g)
+const V1R_SRC_DYNAMIC = /\bimport\s*\(|\brequire\b|\bcreateRequire\b|\bimport\.meta\b|\b(?:Shared)?Worker\s*\(|\beval\s*\(|\bFunction\s*\(/;
 const resolvesIntoE1 = (file, spec) => {
   if (/(^|\/)palm-reading-engine\/e1(\/|$)/.test(spec)) return true;
   if (!spec.startsWith('.')) return false;
@@ -423,7 +428,8 @@ export function siblingE1References(file, text) {
     if (n !== 1) problems.push(`${rel}: the approved bytes occur ${n} times (must be exactly once): ${line}`);
     t = t.split(line).join('');
   }
-  for (const m of t.matchAll(MODULE_REF)) if (resolvesIntoE1(file, m[2])) problems.push(`${rel}: ${m[0]}`);
+  for (const m of t.matchAll(MODULE_REF)) if (resolvesIntoE1(file, decodeSpec(m[2]))) problems.push(`${rel}: ${m[0]}`);
+  if (rel.startsWith('v1r/src/')) { const code = t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1'); const d = code.match(V1R_SRC_DYNAMIC); if (d) problems.push(`${rel}: dynamic loading in the V1R source: ${d[0]}`); }
   return problems;
 }
 
@@ -459,6 +465,11 @@ test('G2b sibling packages reach E1 only through the three exact V1R bridge stat
     'a path by name': [other, "import x from 'aura/packages/palm-reading-engine/e1/src/grid.mjs';"],
     'a side-effect import': [other, "import '../../e1/src/library.mjs';"],
     'a template-literal specifier': [other, 'const m = await import(`../../e1/src/grid.mjs`);'],
+    'a comment between from and the specifier (seventh helper)': [bridgeFile, `${real.replace(L1, `// ${L1}`)}\nimport { verifyConstruction } from /* e1 */ '../../e1/src/construction.mjs';`],
+    'an escaped specifier': [other, "export { zoneOf } from '..\\x2f..\\x2fe1/src/descriptors.mjs';"],
+    'a computed import() in the V1R source': [other, "const d = '../../e1/src/'; export const r = () => import(d + 'reading.ts');"],
+    'an aliased require in the V1R source': [other, 'const req = require; export const r = () => req(x);'],
+    'createRequire in the V1R source': [other, "const load = createRequire(u); export const g = () => load(p);"],
   };
   for (const [name, [file, text]] of Object.entries(controls)) assert.ok(siblingE1References(file, text).length > 0, `control not detected: ${name}`);
   // positive controls: unrelated relative imports inside V1R and in other siblings are accepted

@@ -53,7 +53,7 @@ function orientFrom(points, key) {
 
 /**
  * Classify the relationship. Returns { state, quantities } where state is one of
- * 'inside' | 'touching' | 'joined-run' | 'separated' | 'beyond' | 'uncertain' | 'endpoint-ambiguous'.
+ * 'inside' | 'touching' | 'joined-run' | 'on-life-line' | 'separated' | 'beyond' | 'uncertain' | 'endpoint-ambiguous'.
  */
 export function classifyOrigin(headPoints, lifePoints, prm) {
   const head = orientFrom(headPoints, 'x'); // radial (thumb-side) end first
@@ -64,22 +64,28 @@ export function classifyOrigin(headPoints, lifePoints, prm) {
   const s = signedDistanceToPolyline(hs, life);
   let r = 0;
   for (const { p, s: arc } of resample(head, prm.resampleStep)) {
-    if (Math.abs(signedDistanceToPolyline(p, life)) > prm.tol) break;
+    if (Math.abs(g4(signedDistanceToPolyline(p, life))) > g4(prm.tol)) break; // compared on the 0.0001 grid
     r = arc;
   }
   const quantities = Object.freeze({ g: g4(g) / 10000, s: g4(s) / 10000, r: g4(r) / 10000 });
-  const G = g4(g), S = g4(s), R = g4(r), M = g4(prm.margin);
+  const G = g4(g), S = g4(s), R = g4(r), M = g4(prm.margin), T = g4(prm.tol);
   const near = (v, edge) => Math.abs(v - g4(edge)) <= M;
   const state = (() => {
-    // starting on the thumb side of the life line: inside (beyond insideMin), uncertain within the margin below it
+    // starting on the thumb side of the life line: inside beyond insideMin; uncertain within the CLOSED margin below it
     if (S > g4(prm.insideMin)) return 'inside';
-    if (S > g4(prm.insideMin) - M) return 'uncertain';
-    if (near(G, prm.gTouch) || near(G, prm.gSep) || near(G, prm.gWide)) return 'uncertain';
+    if (S >= g4(prm.insideMin) - M) return 'uncertain';
+    if (near(G, prm.gTouch) || near(G, prm.gSep)) return 'uncertain';
     if (G > g4(prm.gTouch) && G < g4(prm.gSep)) return 'uncertain';
     if (G < g4(prm.gTouch)) {
       if (near(R, prm.rJoin)) return 'uncertain';
       return R >= g4(prm.rJoin) ? 'joined-run' : 'touching';
     }
+    // Review 446 P2-1: g is measured to the life line's upper START. A head line that begins ON the life line lower
+    // down is not "a little apart" from it: within tol of the line it is 'on-life-line' (not read in this version);
+    // a 'separated' reading needs a clear offset on the palm side (beyond tol + margin); in between is uncertain.
+    if (Math.abs(S) <= T) return 'on-life-line';
+    if (S >= -(T + M)) return 'uncertain';
+    if (near(G, prm.gWide)) return 'uncertain';
     return G > g4(prm.gWide) ? 'beyond' : 'separated';
   })();
   return Object.freeze({ state, quantities });
