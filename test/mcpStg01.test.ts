@@ -21,7 +21,7 @@ import { execFileSync } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import type { AddressInfo } from 'net';
 import { createAuraOAuthServer, type AuraOAuthServer } from '../packages/mcp-tools/src/auth/authorizationServer';
-import { CIMD_MAX_BYTES, cimdClientProblem, createCimdFetch, createPinnedHttpsTransport, isBlockedAddress, negotiateCimdAuthMethod, parseCimdRegistry, validateCimdRegistry, type CimdClient, type CimdTransport } from '../packages/mcp-tools/src/auth/cimd';
+import { CIMD_MAX_BYTES, CIMD_REWRITTEN_MAX_BYTES, IPV6_RIR_ALLOCATIONS, prepareCimdDocument, cimdClientProblem, createCimdFetch, createPinnedHttpsTransport, isBlockedAddress, negotiateCimdAuthMethod, parseCimdRegistry, validateCimdRegistry, type CimdClient, type CimdTransport } from '../packages/mcp-tools/src/auth/cimd';
 import { ephemeralOAuthKeys } from '../packages/mcp-tools/src/auth/keys';
 import { MCP_SCOPE } from '../packages/mcp-tools/src/http/remoteMcpHandler';
 import { createRedactingAuditSink } from '../packages/mcp-tools/src/security/audit';
@@ -704,8 +704,170 @@ async function negotiationTests(): Promise<void> {
   }
 }
 
+// ------------------------------------------------------------------ V: IPv6 allocation policy (R3, P3-2)
+function v6ToBig(a: string): bigint {
+  const [head, tail = ''] = a.includes('::') ? a.split('::') : [a, undefined as unknown as string];
+  const h = head ? head.split(':') : [];
+  const t = a.includes('::') && tail ? tail.split(':') : [];
+  const groups = a.includes('::') ? [...h, ...Array(8 - h.length - t.length).fill('0'), ...t] : h;
+  return groups.reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g || '0', 16)), 0n);
+}
+function bigToV6(n: bigint): string {
+  const g: string[] = [];
+  for (let i = 7; i >= 0; i -= 1) g.push(((n >> BigInt(i * 16)) & 0xffffn).toString(16));
+  return g.join(':');
+}
+/** RFC 4180 CSV (quoted fields may contain commas and newlines). */
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i += 1; } else if (c === '"') quoted = false; else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i += 1;
+      row.push(field); rows.push(row); row = []; field = '';
+    } else field += c;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+const lastOf = (net: string, prefix: number) => bigToV6(v6ToBig(net) | ((1n << BigInt(128 - prefix)) - 1n));
+function ipv6Tests(): void {
+  const FIX = path.join(ROOT, 'packages/mcp-tools/fixtures/iana');
+  // V1 drift: the code list equals the committed IANA registry's RIR allocations.
+  const table = parseCsv(fs.readFileSync(path.join(FIX, 'ipv6-unicast-address-assignments.csv'), 'utf8'));
+  const [hdr, ...body] = table;
+  const col = (name: string) => hdr.indexOf(name);
+  const rir = body.filter((r) => r[col('Status')] === 'ALLOCATED' && !['IANA', '6to4'].includes(r[col('Designation')])).map((r) => r[col('Prefix')]);
+  const code = IPV6_RIR_ALLOCATIONS.map(([n, p]) => `${n}/${p}`);
+  check('V1 allocation allowlist == IANA unicast registry RIR allocations (committed snapshot; fails on drift)', rir.length === 34 && JSON.stringify([...rir].sort()) === JSON.stringify([...code].sort()), { rir: rir.length, onlyCsv: rir.filter((x) => !code.includes(x)), onlyCode: code.filter((x) => !rir.includes(x)) });
+  // V2 every IANA special-purpose block: first and last address refused.
+  const special = parseCsv(fs.readFileSync(path.join(FIX, 'iana-ipv6-special-registry-1.csv'), 'utf8')).slice(1).map((r) => /^([0-9a-f:]+)\/(\d+)/.exec(r[0] ?? '')).filter((m): m is RegExpExecArray => !!m);
+  const leaks = special.flatMap((m) => [m[1], lastOf(m[1], Number(m[2]))]).filter((a) => !isBlockedAddress(a));
+  check(`V2 all ${special.length} IANA special-purpose blocks refused at both ends`, special.length >= 20 && leaks.length === 0, leaks);
+  // V3 required reserved / unallocated cases.
+  const reserved = ['2d00::1', '3000::1', '3ffe::1', '2e00::1', '3800::1', '3fff::1', '2004::1', '23ff::1', '2001:1ff::1', '2001:c000::1', '2002::1', '2001::1', '4000::1', '1000::1', '::1'];
+  check('V3 IANA-reserved, unallocated, 6to4 and IETF space refused (2d00::1, 3000::1, 3ffe::1, ...)', reserved.every(isBlockedAddress), reserved.filter((a) => !isBlockedAddress(a)));
+  // V4 allocation boundaries: last allowed address / first refused address (and the reverse).
+  const pairs: [string, boolean][] = [
+    ['2400::', false], ['23ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', true],
+    [lastOf('2c00::', 12), false], ['2c10::', true], ['2cff:ffff::1', true],
+    [lastOf('2a10::', 12), false], ['2a20::', true],
+    [lastOf('2610::', 23), false], ['2610:200::', true],
+    [lastOf('2003::', 18), false], ['2003:4000::', true],
+    ['2001:200::', false], [lastOf('2001::', 23), true],
+    [lastOf('2001:b000::', 20), false], ['2001:c000::', true],
+    [lastOf('2620:4f:7fff::', 48), false], ['2620:4f:8000::', true], [lastOf('2620:4f:8000::', 48), true], ['2620:4f:8001::', false],
+    [lastOf('2620::', 23), false], ['2620:200::', true], ['2630::', false],
+  ];
+  const wrong = pairs.filter(([a, blocked]) => isBlockedAddress(a) !== blocked);
+  check(`V4 ${pairs.length} allocation boundary addresses classified exactly`, wrong.length === 0, wrong);
+  // V5 IPv4-mapped / translated / compatible forms never pass, even for public IPv4.
+  const mapped = ['::ffff:93.184.216.34', '::ffff:5db8:d822', '::ffff:0:5db8:d822', '::93.184.216.34', '64:ff9b::93.184.216.34', '2002:5db8:d822::1'];
+  check('V5 IPv4-mapped/translated/compatible/NAT64/6to4 forms of a public IPv4 refused', mapped.every(isBlockedAddress), mapped.filter((a) => !isBlockedAddress(a)));
+  // V6 valid public IPv6 (one per RIR family of allocations).
+  const pub = ['2606:4700:4700::1111', '2001:4860:4860::8888', '2a00:1450:4001::200e', '2400:cb00:2048:1::1', '2800:3f0:4001::1', '2c0f:fb50:4002::1', '2001:67c:2e8:22::c100:68b', '2620:fe::fe', '2a10:5b80::1', '2003:de:2016::1'];
+  check('V6 valid public IPv6 addresses accepted', pub.every((a) => !isBlockedAddress(a)), pub.filter(isBlockedAddress));
+}
+async function ipv6FetchTests(): Promise<void> {
+  const origins = new Set([new URL(CIMD_ID).origin]);
+  for (const [label, answers] of [
+    ['public IPv6 + IANA-reserved IPv6 (2d00::1)', [{ address: '2606:4700:4700::1111', family: 6 }, { address: '2d00::1', family: 6 }]],
+    ['public IPv4 + reserved IPv6 (3ffe::1)', [{ address: PUBLIC_IP, family: 4 }, { address: '3ffe::1', family: 6 }]],
+    ['reserved IPv6 first, public second', [{ address: '3000::1', family: 6 }, { address: '2606:4700:4700::1111', family: 6 }]],
+  ] as const) {
+    const t = fakeTransport(doc());
+    const r = await rejects(createCimdFetch({ allowedOrigins: origins, lookup: async () => answers.map((a) => ({ ...a })), transport: t })(CIMD_ID), /special-use/);
+    check(`V7 mixed DNS answers ${label} -> refused, never connected`, r.ok && t.calls.length === 0, r);
+  }
+  const t = fakeTransport(doc());
+  const res = await createCimdFetch({ allowedOrigins: origins, lookup: async () => [{ address: '2606:4700:4700::1111', family: 6 }], transport: t })(CIMD_ID);
+  check('V8 public IPv6 answer -> fetched; connection pinned to that IPv6 address', res.status === 200 && t.calls.length === 1 && t.calls[0].address === '2606:4700:4700::1111');
+}
+
+// ------------------------------------------------------------------ S: metadata size limits (R3, P3-4)
+const bytes = (x: string) => Buffer.byteLength(x, 'utf8');
+/** A negotiable document whose serialized size is exactly `target` bytes (padding in client_name). */
+function docOfSize(target: number, extra: Record<string, unknown> = {}): string {
+  const base = { ...doc({ token_endpoint_auth_method: 'none', response_modes: ['query'] }), ...extra, client_name: '' };
+  const without = JSON.stringify(base);
+  const padded = JSON.stringify({ ...base, client_name: 'p'.repeat(target - bytes(without)) });
+  if (bytes(padded) !== target) throw new Error(`docOfSize ${target} -> ${bytes(padded)}`);
+  return padded;
+}
+/** Input <= 5120 bytes whose re-serialisation is exactly `target` bytes (9e20 expands to 21 digits). */
+function growingDocWithOutput(target: number): { input: string; output: number } {
+  for (let n = 1; n < 400; n += 1) {
+    const nums = Array(n).fill('9e20').join(',');
+    for (let k = 0; k < 600; k += 1) {
+      const input = `{"client_id":"${CIMD_ID}","redirect_uris":["${CB}"],"token_endpoint_auth_method":"none","grant_types":["authorization_code"],"response_types":["code"],"response_modes":["query"],"growth":[${nums}],"client_name":"${'p'.repeat(k)}"}`;
+      const prepared = prepareCimdDocument(input);
+      const out = prepared.ok ? bytes(prepared.body) : bytes(JSON.stringify(JSON.parse(input)));
+      if (out === target && bytes(input) <= CIMD_MAX_BYTES) return { input, output: out };
+      if (out > target) break;
+    }
+  }
+  throw new Error(`no growing document for ${target}`);
+}
+async function sizeTests(): Promise<void> {
+  check('S0 limits are exactly 5120 (external) and 5632 (rewritten)', CIMD_MAX_BYTES === 5120 && CIMD_REWRITTEN_MAX_BYTES === 5632);
+  // External boundary, at the fetch (transport body) and at preparation.
+  const origins = new Set([new URL(CIMD_ID).origin]);
+  const lookup = async () => [{ address: PUBLIC_IP, family: 4 }];
+  const at = await createCimdFetch({ allowedOrigins: origins, lookup, transport: fakeTransport(docOfSize(5120)) })(CIMD_ID);
+  const over = await rejects(createCimdFetch({ allowedOrigins: origins, lookup, transport: fakeTransport(docOfSize(5121)) })(CIMD_ID), /too large/);
+  check('S1 external download: exactly 5120 bytes fetched; 5121 refused', at.status === 200 && over.ok, over);
+  check('S2 preparation re-checks the external limit: 5120 accepted, 5121 refused ("too large")', prepareCimdDocument(docOfSize(5120)).ok && (prepareCimdDocument(docOfSize(5121)) as { reason?: string }).reason === 'too large');
+  // Internal boundary: a valid download whose re-serialisation grows past the external size.
+  const exact = growingDocWithOutput(5632);
+  const plusOne = growingDocWithOutput(5633);
+  const pe = prepareCimdDocument(exact.input);
+  const p1 = prepareCimdDocument(plusOne.input);
+  check('S3 internal limit: input <= 5120 rewritten to exactly 5632 accepted', bytes(exact.input) <= 5120 && pe.ok && bytes((pe as { body: string }).body) === 5632, { input: bytes(exact.input) });
+  check('S4 internal limit: input <= 5120 rewritten to 5633 refused ("rewritten too large")', bytes(plusOne.input) <= 5120 && !p1.ok && (p1 as { reason: string }).reason === 'rewritten too large', { input: bytes(plusOne.input), p1 });
+  // End to end through the authorization server (provider body limit = 5632).
+  for (const [label, input, expectOk] of [['rewritten exactly 5632', exact.input, true], ['rewritten 5633', plusOne.input, false], ['download 5121', docOfSize(5121), false]] as const) {
+    // A raw-body fetch (startAs serialises objects, which would change the byte counts).
+    let server: http.Server | null = null;
+    let as2: AuraOAuthServer | null = null;
+    server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      void as2!.handle(req, res, url.pathname, url.search);
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    as2 = createAuraOAuthServer({
+      issuer: origin,
+      resourceUrl: `${origin}/api/mcp`,
+      clients: [],
+      cimdClients: [{ client_id: CIMD_ID, label: 'Synthetic Assistant' }],
+      cimdFetch: async () => new Response(input, { status: 200, headers: { 'content-type': 'application/json' } }),
+      resolveSessionUser: () => null,
+    });
+    try {
+      let found = false;
+      try {
+        found = !!(await (as2.provider as unknown as { Client: { find(id: string): Promise<unknown> } }).Client.find(CIMD_ID));
+      } catch {
+        found = false;
+      }
+      check(`S5 authorization server: ${label} -> ${expectOk ? 'client accepted' : 'refused'}`, found === expectOk);
+    } finally {
+      await new Promise<void>((r) => server!.close(() => r()));
+    }
+  }
+  check('S6 provider body limit is the internal limit (wired from CIMD_REWRITTEN_MAX_BYTES)', /'client_id metadata document': CIMD_REWRITTEN_MAX_BYTES/.test(read('packages/mcp-tools/src/auth/authorizationServer.ts')));
+}
+
 async function main(): Promise<void> {
   gateTests();
+  ipv6Tests();
   buildTests();
   registryTests();
   addressTests();
@@ -713,6 +875,8 @@ async function main(): Promise<void> {
   await transportTests();
   await integrationTests();
   await negotiationTests();
+  await ipv6FetchTests();
+  await sizeTests();
   if (failed) {
     console.log(`\nAURA-MCP-STG-01 test FAILED (${failed} of ${count} checks)`);
     process.exit(1);

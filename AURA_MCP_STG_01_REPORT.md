@@ -37,13 +37,13 @@
   - 1–10 redirect URIs, each https, exact, and on the `client_id`'s own origin.
 - **SSRF:**
   - https only, an exact origin, no IP literals, no userinfo, query or fragment;
-  - a single DNS resolution, where **any** special-use answer refuses (IPv4 RFC 6890 set, ULA, link-local, multicast, NAT64, 6to4, Teredo, mapped/compatible IPv6);
+  - a single DNS resolution, where **any** disallowed answer refuses the fetch. IPv4: the RFC 6890 special-use set. IPv6 (R3): only addresses inside an IANA RIR allocation are allowed, minus every IANA special-purpose block (§7);
   - the connection is **pinned** to the validated address (custom `lookup`, fresh agent), and the peer is re-checked after TLS, so DNS rebinding is closed.
 - **Transport:**
   - TLS is verified for the hostname;
   - redirects are never followed (any non-200 refuses);
   - `application/json` is required;
-  - the body is at most 5 KiB and one 2 s deadline covers DNS, connect, TLS and body;
+  - the downloaded body is at most 5,120 bytes, the re-serialised document at most 5,632 bytes (R3, §7), and one 2 s deadline covers DNS, connect, TLS and body;
   - no proxy and no cookies.
 - **Cache:** `oidc-provider` LRU, 100 entries, `max-age` clamped to 60–3600 s.
 - **Other outbound fetches:** every other outbound fetch the provider could make (`jwks_uri`, `sector_identifier_uri`) is refused.
@@ -63,7 +63,7 @@ PKCE S256 stays mandatory. The provider narrows grant types to the server's own 
 
 | Suite | Result |
 |---|---|
-| **mcpStg01 (new)** | **157/157**. R1 added 28 negotiation, PKCE and live-document checks; R2 added 8 for the review findings |
+| **mcpStg01 (new)** | **176/176**. R1 added 28 negotiation, PKCE and live-document checks; R2 added 8 for the review findings; R3 added 19 for IPv6 allocation and size boundaries |
 | mcpRemoteTransport | 69/69 |
 | mcpOAuthLocal | 119/119. Four F15 wiring regexes were updated to the new literal guard; the invariant is unchanged |
 | mcpOAuthSecurityRegression | 34/34 |
@@ -131,19 +131,67 @@ No origins are hard-coded. The allowlist is configuration only (STG-02).
 |---|---|---|
 | P2-1 | CIMD clients were not limited to `response_mode=query`. A form_post or fragment request reached consent and saved a finalized grant (a phantom connection); the S12 finish hook then scrubbed the code (503). | **Fixed.** Negotiation sets `response_modes: ['query']`, and refuses documents whose modes exclude it. `allowClient` requires exactly `['query']`. Tests: N4c/N4d, I18b, N13 (refused before consent, no grant). Reverting the fix fails 4 checks |
 | P3-1 | The staging-remote build path did not re-check the runtime opt-in. | **Fixed.** `resolveStagingRemote` refuses without `AURA_MCP_AUTH_MODE=staging-remote`. Tests G13, G13b, G13c; reverting fails 2 |
-| P3-2 | IPv6 denylist gaps (`::ffff:0:0:0/96`, space outside 2000::/3). | **Fixed.** IPv6 must also be in global unicast `2000::/3`. A1 extended |
+| P3-2 | IPv6 denylist gaps (`::ffff:0:0:0/96`, space outside 2000::/3). | R2: required `2000::/3`. **R3: replaced by the IANA allocation allowlist** (§7). |
 | P3-3 | The fetch hook matched on origin, not on the exact client_id. | **Fixed.** The hook refuses any input that is not an allowlisted client_id |
-| P3-4 | Rewrite growth could exceed the provider's 5 KiB limit (fails closed). | **Fixed.** The provider limit is 5 KiB + 512; the source stays capped at 5 KiB |
-| P3-5 | A failed CIMD fetch is not cached, so each request refetches (≤ 2 s, bounded by the pre-auth limiter). | Accepted; noted for STG-03 load observation |
-| P3-6 | Project pins rely on `VERCEL_PROJECT_ID`. | Accepted. Runtime is still blocked by the DB digest (S6) and the origin pin (S4) |
+| P3-4 | Rewrite growth could exceed the provider's 5 KiB limit (fails closed). | R2: provider limit raised by 512 bytes. **R3: two explicit limits**, 5,120 for the external download and 5,632 for the rewritten document, each tested at its boundary (§7). |
+| P3-5 | A failed CIMD fetch is not cached, so each request refetches (≤ 2 s, bounded by the pre-auth limiter). | **Accepted** by the owner for disabled merge and controlled staging. Monitor failed metadata fetches in STG-03. |
+| P3-6 | Project pins rely on `VERCEL_PROJECT_ID`. | **Accepted** by the owner. Verify the Vercel project identity at runtime in STG-03. The DB digest (S6) and origin pin (S4) still block runtime. |
 
 **After R2:** all 10 offline suites pass (mcpStg01 157/157), `tsc` reports 0 errors, and `next build` plus the standalone check pass 6/6 with the bundle scan clean. The R2 fixes have not been re-reviewed independently.
 
-## 6. Merge recommendation
+## 6. Codex verification and R3
 
-**GO for a controlled, disabled merge, once required CI passes and an independent review is done.**
-- Production remains reject-all by project pin, build marker and the runtime gate.
-- The authorization server is absent from non-staging builds.
-- Every new boundary has tests and mutation controls.
+The owner accepted Codex's independent verification of R2 and ordered R3, a set of focused corrections:
+- P3-2 by the IANA registries;
+- P3-4 as two separate size limits;
+- P3-5 and P3-6 accepted;
+- the shared CI failure kept out of this PR.
 
-ChatGPT and Claude connectivity are proven only in STG-03.
+## 7. R3 changes (focused)
+
+**IPv6 destination policy (P3-2).**
+- An IPv6 address is allowed only inside a block that the IANA *IPv6 Global Unicast Address Assignments* registry lists as ALLOCATED to an RIR (34 blocks).
+- All IANA special-purpose blocks are then subtracted.
+- Everything else is refused, failing closed:
+  - IANA-reserved space in `2000::/3` (`2d00::/8`, `2e00::/7`, `3000::/5` … `3ffe::/16`, `3fff::/20`);
+  - unassigned gaps between allocations;
+  - IANA's own `2001::/23`;
+  - 6to4 `2002::/16`;
+  - everything outside `2000::/3`;
+  - every IPv4-mapped, translated, compatible or NAT64 form.
+- Registry snapshots are committed under `packages/mcp-tools/fixtures/iana/` (retrieved 2026-12-08; sha256 `65d96c4f…` unicast, `bf56772a…` special). Test V1 fails on any drift between the code list and the snapshot; V2 checks both ends of every special-purpose block.
+- **Negative control:** against the R2 code, 13 of 15 reserved or unallocated addresses were *accepted*, including `2d00::1`, `3000::1`, `3ffe::1`, `2004::1`, `2c10::` and `2610:200::`. R3 refuses all 15.
+- DNS pinning, TLS verification, exact client_id matching and redirect rejection are unchanged; their tests still pass.
+
+**Metadata size policy (P3-4).** `prepareCimdDocument` (cimd.ts) applies the limits in order:
+1. **External download, 5,120 bytes:** the bytes received from the client's URL. It is enforced in the transport and the fetch, and again before parsing.
+2. **Internal rewritten document, 5,632 bytes:** what Aura re-serialises after negotiation and hands to oidc-provider (whose body limit is set to it).
+
+They differ because re-serialisation can grow a valid download: added fields, and `JSON.stringify` writes `9e20` as 21 digits. Neither limit was raised. Both boundaries are tested independently:
+- download 5,120 accepted, 5,121 refused;
+- a download of 5,120 bytes or less that rewrites to exactly 5,632 is accepted, and one that rewrites to 5,633 is refused;
+- all of these are checked end to end through the authorization server.
+
+**Mutation controls (R3):**
+- allocation allowlist widened to `2000::/3`: 5 checks fail;
+- internal limit check removed: 1 fails;
+- provider limit set to 5,120: 2 fail;
+- external re-check removed: 2 fail.
+
+**Results on the R3 head (local):**
+- all 10 MCP/OAuth suites pass (mcpStg01 176/176; the other nine unchanged);
+- `tsc` reports 0 errors;
+- `next build` plus the standalone check pass 6/6, and the bundle scan finds no authorization-server code.
+
+**Hosted CI:**
+- R2 head `8d7848ca`: 8 of 9 jobs passed. The failure was "Day Constructor acceptance DB tests", the Missed Recovery database test that also failed in PALM-SCAN-02.
+- That failure is a shared CI-DEBT item. This PR does not touch it.
+
+## 8. Merge recommendation
+
+**HOLD.** The code is ready for a disabled merge once:
+1. the shared Missed Recovery CI issue is resolved on `main`;
+2. this branch is reconciled with the latest `main`, and fresh CI passes **9/9 on the exact candidate**;
+3. Codex completes the focused R3 delta review.
+
+Production remains reject-all by project pin, build marker and the runtime gate. The authorization server is absent from non-staging builds. ChatGPT and Claude connectivity are proven only in STG-03.

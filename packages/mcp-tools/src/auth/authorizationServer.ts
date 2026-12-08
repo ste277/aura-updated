@@ -10,7 +10,7 @@ import { grantAuthorizationItems, withConsentFinalization, type ConsentFinalizat
 import { buildPreAuthRules, type BucketHasher } from '../security/preAuthRules';
 import type { McpRateLimiter } from '../security/rateLimit';
 import { validateClientRegistry } from './clientPolicy';
-import { CIMD_CACHE, CIMD_MAX_BYTES, CimdFetchError, cimdClientProblem, createCimdFetch, negotiateCimdAuthMethod, validateCimdRegistry, type CimdClient, type ResolvedCimdClient } from './cimd';
+import { CIMD_CACHE, CIMD_REWRITTEN_MAX_BYTES, CimdFetchError, cimdClientProblem, createCimdFetch, prepareCimdDocument, validateCimdRegistry, type CimdClient, type ResolvedCimdClient } from './cimd';
 import { ephemeralOAuthKeys, type OAuthKeyMaterial } from './keys';
 import { createMemoryAdapterStore } from './memoryAdapter';
 import type { IssuedActivation, OAuthStore } from './oauthStore';
@@ -460,21 +460,14 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
       if (!cimdById.has(String(input))) throw new CimdFetchError('not an allowlisted client_id');
       const res = await cimdFetch(input, init);
       if (res.status !== 200) return res;
-      // STG-01 R1: negotiate the token endpoint auth method before the provider parses the document.
-      const text = await res.text();
-      if (Buffer.byteLength(text) > CIMD_MAX_BYTES) throw new CimdFetchError('too large');
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        return new Response(text, { status: 200, headers: res.headers }); // the provider refuses it
-      }
-      const negotiated = negotiateCimdAuthMethod(parsed);
-      if (!negotiated.ok) throw new CimdFetchError(negotiated.reason);
-      return new Response(JSON.stringify(negotiated.document), { status: 200, headers: res.headers });
+      // STG-01 R1/R3: external size limit, negotiation, internal size limit (prepareCimdDocument).
+      const prepared = prepareCimdDocument(await res.text());
+      if (!prepared.ok) throw new CimdFetchError(prepared.reason);
+      return new Response(prepared.body, { status: 200, headers: res.headers });
     },
-    // Review P3-4: the source is capped at CIMD_MAX_BYTES before negotiation; the rewrite may add a few bytes.
-    fetchResponseBodyLimits: { 'client_id metadata document': CIMD_MAX_BYTES + 512, jwks_uri: 0, sector_identifier_uri: 0 },
+    // STG-01 R3 (P3-4): the provider sees only the re-serialised document (CIMD_REWRITTEN_MAX_BYTES);
+    // the external download limit (CIMD_MAX_BYTES) is enforced before it, in the fetch.
+    fetchResponseBodyLimits: { 'client_id metadata document': CIMD_REWRITTEN_MAX_BYTES, jwks_uri: 0, sector_identifier_uri: 0 },
     routes: OAUTH_ROUTES,
     responseTypes: ['code'],
     clientAuthMethods: ['none'],

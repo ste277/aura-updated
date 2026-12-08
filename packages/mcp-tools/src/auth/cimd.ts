@@ -44,7 +44,17 @@ export interface CimdClient {
 export const MAX_CIMD_CLIENTS = 20;
 /** The McpConsentFinalization.clientId column allows 1..200 characters (migration 0057). */
 export const MAX_CIMD_CLIENT_ID_LENGTH = 200;
-export const CIMD_MAX_BYTES = 5 * 1024;
+/**
+ * STG-01 R3 (P3-4): two separate size limits.
+ *   CIMD_MAX_BYTES            external download: the bytes received from the client's
+ *                             metadata URL (transport, fetch, and again before parsing).
+ *   CIMD_REWRITTEN_MAX_BYTES  internal: the document Aura re-serialises after method
+ *                             negotiation and hands to oidc-provider (its body limit).
+ * Re-serialisation can grow a document (added fields; JSON.stringify expands numbers such as
+ * 9e20 to 21 digits), so the second limit is checked on its own; neither is ever raised.
+ */
+export const CIMD_MAX_BYTES = 5120;
+export const CIMD_REWRITTEN_MAX_BYTES = 5632;
 export const CIMD_TIMEOUT_MS = 2000;
 /** oidc-provider caches a fetched document for max-age, clamped to this range (seconds). */
 export const CIMD_CACHE = { min: 60, max: 3600 } as const;
@@ -120,22 +130,42 @@ for (const [net, prefix] of [
   ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.31.196.0', 24], ['192.52.193.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
   ['192.175.48.0', 24], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ] as const) BLOCKED_V4.addSubnet(net, prefix, 'ipv4');
-// IPv6 special-use, ULA, link-local, site-local, multicast, NAT64, 6to4, Teredo, documentation,
-// and every IPv4-embedding form (mapped/compatible) -- refused outright rather than decoded.
+// IPv6 special-purpose blocks (IANA IPv6 Special-Purpose Address Registry) and other non-unicast
+// space, kept as a second, independent layer under the allocation allowlist below.
 for (const [net, prefix] of [
-  ['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 23], ['2001:db8::', 32],
+  ['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['100:0:0:1::', 64], ['2001::', 23], ['2001:db8::', 32],
   ['2002::', 16], ['2620:4f:8000::', 48], ['3fff::', 20], ['5f00::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
 ] as const) BLOCKED_V6.addSubnet(net, prefix, 'ipv6');
 
-// Review P3-2: IPv6 must also be inside global unicast 2000::/3 (closes ::ffff:0:0:0/96 and other unassigned space).
-const GLOBAL_UNICAST_V6 = new BlockList();
-GLOBAL_UNICAST_V6.addSubnet('2000::', 3, 'ipv6');
+/**
+ * STG-01 R3 (P3-2): IPv6 destinations are ALLOWED only inside a block the IANA IPv6 Global
+ * Unicast Address Assignments registry lists as ALLOCATED to a Regional Internet Registry.
+ * Everything else fails closed: IANA-reserved space inside 2000::/3 (2d00::/8, 2e00::/7,
+ * 3000::/5 ... 3ffe::/16), unassigned gaps between allocations, IANA's own 2001::/23
+ * (special-purpose assignments), 6to4 2002::/16, and all space outside 2000::/3. The
+ * special-purpose list above is then subtracted (e.g. 2620:4f:8000::/48 inside an ARIN block).
+ *
+ * Source snapshot (checked by test/mcpStg01.test.ts against the committed CSV):
+ *   https://www.iana.org/assignments/ipv6-unicast-address-assignments/ipv6-unicast-address-assignments.csv
+ *   retrieved 2026-12-08, packages/mcp-tools/fixtures/iana/ipv6-unicast-address-assignments.csv
+ * Update procedure: replace the CSV, update this list, run the test (it fails on any drift).
+ */
+export const IPV6_RIR_ALLOCATIONS: readonly (readonly [string, number])[] = Object.freeze([
+  ['2001:200::', 23], ['2001:400::', 23], ['2001:600::', 23], ['2001:800::', 22], ['2001:c00::', 23], ['2001:e00::', 23],
+  ['2001:1200::', 23], ['2001:1400::', 22], ['2001:1800::', 23], ['2001:1a00::', 23], ['2001:1c00::', 22], ['2001:2000::', 19],
+  ['2001:4000::', 23], ['2001:4200::', 23], ['2001:4400::', 23], ['2001:4600::', 23], ['2001:4800::', 23], ['2001:4a00::', 23],
+  ['2001:4c00::', 23], ['2001:5000::', 20], ['2001:8000::', 19], ['2001:a000::', 20], ['2001:b000::', 20], ['2003::', 18],
+  ['2400::', 12], ['2410::', 12], ['2600::', 12], ['2610::', 23], ['2620::', 23], ['2630::', 12], ['2800::', 12],
+  ['2a00::', 12], ['2a10::', 12], ['2c00::', 12],
+] as const);
+const ALLOCATED_V6 = new BlockList();
+for (const [net, prefix] of IPV6_RIR_ALLOCATIONS) ALLOCATED_V6.addSubnet(net, prefix, 'ipv6');
 
 /** True when `address` is not a plain public unicast IP (or is not an IP at all). Fail closed. */
 export function isBlockedAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return BLOCKED_V4.check(address, 'ipv4');
-  if (family === 6) return !GLOBAL_UNICAST_V6.check(address, 'ipv6') || BLOCKED_V6.check(address, 'ipv6');
+  if (family === 6) return !ALLOCATED_V6.check(address, 'ipv6') || BLOCKED_V6.check(address, 'ipv6');
   return true;
 }
 
@@ -403,3 +433,23 @@ export function negotiateCimdAuthMethod(document: unknown): CimdNegotiation {
   return { ok: true, document: doc };
 }
 
+/**
+ * STG-01 R3: the whole metadata preparation step between Aura's fetch and oidc-provider:
+ * external size limit -> parse -> negotiate -> re-serialise -> internal size limit.
+ * Unparsable bodies are passed through unchanged (within the external limit) for the
+ * provider to refuse.
+ */
+export function prepareCimdDocument(text: string): { ok: true; body: string } | { ok: false; reason: string } {
+  if (Buffer.byteLength(text, 'utf8') > CIMD_MAX_BYTES) return { ok: false, reason: 'too large' };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: true, body: text };
+  }
+  const negotiated = negotiateCimdAuthMethod(parsed);
+  if (!negotiated.ok) return { ok: false, reason: negotiated.reason };
+  const body = JSON.stringify(negotiated.document);
+  if (Buffer.byteLength(body, 'utf8') > CIMD_REWRITTEN_MAX_BYTES) return { ok: false, reason: 'rewritten too large' };
+  return { ok: true, body };
+}
