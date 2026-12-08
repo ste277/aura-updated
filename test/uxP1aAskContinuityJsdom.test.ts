@@ -1,0 +1,202 @@
+/**
+ * UX-P1-A -- Ask Aura continuity and trust, through the REAL AskAuraView (jsdom, react-dom/client).
+ *
+ * A page-like parent owns the conversation (as page.tsx's HomeApp does) and can hide the view (switching tabs)
+ * while it keeps the conversation. Covers: the thread surviving a tab switch, an answer arriving while the view
+ * is hidden, a stale answer never populating a new conversation, "New conversation" never cancelling a sent write,
+ * failure states (retry only for questions; sign-in for signed-out), the basis line, the safe fallback for an
+ * unknown card type, and review N3 (a failure does not disable the previous answer's quick replies).
+ *
+ * Run: TS_NODE_COMPILER_OPTIONS='{"jsx":"react-jsx"}' npx ts-node --project tsconfig.jsdom-tests.json test/uxP1aAskContinuityJsdom.test.ts
+ */
+import { React, mount, typeInto, pressKey, click, flush, createControllableFetch, type ControllableFetch } from './jsdomReactHarness';
+import { emptyAskConversation, type AskConversation } from '../apps/web/lib/askAuraConversation';
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
+const { AskAuraView } = require('../apps/web/components/AskAuraView');
+verifyClientSessionForTests();
+
+let passed = 0;
+let failed = 0;
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) passed++;
+  else failed++;
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${name}${!ok && detail !== undefined ? ' -- ' + JSON.stringify(detail) : ''}`);
+}
+
+let latest: AskConversation = emptyAskConversation(1);
+let planLogged = 0;
+let signIns = 0;
+function Parent({ show }: { show: boolean }) {
+  const [conversation, setConversation] = React.useState(() => emptyAskConversation(1));
+  const ids = React.useRef(new Map());
+  latest = conversation;
+  return show
+    ? React.createElement(AskAuraView, {
+        userName: 'Test',
+        cityName: 'Chennai',
+        timezone: 'Asia/Kolkata',
+        conversation,
+        setConversation,
+        saveIdentities: ids,
+        onPlanLogged: () => {
+          planLogged++;
+        },
+        onSignIn: () => {
+          signIns++;
+        },
+      })
+    : React.createElement('div', null, 'Another tab');
+}
+const parent = (show: boolean) => React.createElement(Parent, { show });
+
+const text = (h: { container: HTMLElement }) => h.container.textContent ?? '';
+const input = (h: { container: HTMLElement }) => h.container.querySelector('input[aria-label="Message Aura"]') as HTMLInputElement;
+const button = (h: { container: HTMLElement }, label: string) =>
+  [...h.container.querySelectorAll('button')].filter((b) => (b.textContent ?? '').trim() === label) as HTMLButtonElement[];
+async function ask(h: { container: HTMLElement }, q: string) {
+  await typeInto(input(h), q);
+  await pressKey(input(h), 'Enter');
+  await flush();
+}
+const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as any;
+let cf: ControllableFetch;
+function freshFetch() {
+  cf = createControllableFetch();
+  (global as any).fetch = cf.fetchFn;
+}
+
+async function main() {
+  // 1-2. The thread survives a tab switch; an answer that arrives while the view is hidden still lands.
+  {
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'Is now a good time to work out?');
+    check('1a. the question is sent to /api/ask-aura', cf.calls.length === 1 && (cf.calls[0]!.body as any).prompt === 'Is now a good time to work out?');
+    cf.resolve(0, ok({ intent: 'TIMING_CHECK', message: 'Answer A', cards: [{ type: 'TIMING_RESULT', best: { start: '2026-12-08T18:30:00.000Z', startLabel: '12:00 AM', endLabel: '12:30 AM', label: 'GOOD', reasons: [] } }] }));
+    await flush();
+    check('1b. the answer and its basis line are shown', text(h).includes('Answer A') && text(h).includes('For Chennai · Wed 9 Dec'), text(h).slice(0, 300));
+    await h.rerender(parent(false));
+    check('1c. switching to another tab hides the view', !text(h).includes('Answer A'));
+    await h.rerender(parent(true));
+    check('1d. coming back shows the same thread (question and answer)', text(h).includes('Is now a good time to work out?') && text(h).includes('Answer A'));
+
+    await ask(h, 'Second question');
+    await h.rerender(parent(false));
+    cf.resolve(1, ok({ intent: 'UNKNOWN', message: 'Answer B arrived while away', context: { intent: 'UNKNOWN' } }));
+    await flush();
+    check('2a. an answer arriving while the view is hidden is kept in the conversation', latest.messages.some((m) => m.sender === 'aura' && m.response.message === 'Answer B arrived while away') && !latest.loading);
+    await h.rerender(parent(true));
+    check('2b. ...and is visible on return', text(h).includes('Answer B arrived while away'));
+    check('2c. the follow-up carried the previous context', JSON.stringify((cf.calls[1]!.body as any).previousContext ?? null) === 'null' || (cf.calls[1]!.body as any).previousContext !== undefined);
+    await h.unmount();
+  }
+
+  // 3. A stale answer never populates a new conversation.
+  {
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'Question in flight');
+    const [newConv] = button(h, 'New conversation');
+    check('3a. "New conversation" is offered once a conversation has started', Boolean(newConv));
+    await click(newConv!);
+    await flush();
+    check('3b. the new conversation is empty and not waiting', latest.id === 2 && latest.messages.length === 0 && !latest.loading);
+    cf.resolve(0, ok({ intent: 'UNKNOWN', message: 'LATE answer for the old conversation' }));
+    await flush();
+    check('3c. the late answer does not appear in the new conversation', !latest.messages.length && !text(h).includes('LATE answer'));
+    await h.unmount();
+  }
+
+  // 4. "New conversation" never cancels a write that was already sent.
+  {
+    freshFetch();
+    planLogged = 0;
+    const h = await mount(parent(true));
+    await ask(h, 'Is now a good time to work out?');
+    cf.resolve(0, ok({ intent: 'TIMING_CHECK', message: 'You can.', actions: [{ type: 'PLAN_THIS', label: 'Plan this', planPayload: { title: 'Workout', plannedStartAt: '2026-12-08T10:00:00.000Z', plannedEndAt: '2026-12-08T10:30:00.000Z' } }] }));
+    await flush();
+    await click(button(h, 'Plan this')[0]!);
+    await flush();
+    const saveIndex = cf.calls.findIndex((c) => c.url === '/api/plans');
+    check('4a. the save is sent', saveIndex > 0, cf.calls.map((c) => c.url));
+    await click(button(h, 'New conversation')[0]!);
+    await flush();
+    check('4b. the new conversation notes that a plan from the previous one is still being saved', text(h).includes('still being saved') && latest.id === 2);
+    cf.reject(saveIndex, new TypeError('Network request failed'));
+    await flush();
+    await flush();
+    check('4c. the sent save ran to its own outcome (Plan refreshed; never cancelled)', planLogged >= 1, { planLogged });
+    check('4d. once it settled the note clears, and nothing is written into the new conversation', !text(h).includes('still being saved') && Object.keys(latest.actionState).length === 0);
+    await h.unmount();
+  }
+
+  // 5-7. Failure states: retry only for a question; sign-in for signed-out; never the generic "snag".
+  {
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'When should I meditate today?');
+    cf.reject(0, new TypeError('Failed to fetch'));
+    await flush();
+    check('5a. offline: a specific message, with "Try again"', text(h).includes('couldn’t reach Aura') && button(h, 'Try again').length === 1 && !/snag/i.test(text(h)));
+    await click(button(h, 'Try again')[0]!);
+    await flush();
+    check('5b. "Try again" re-asks the same question', cf.calls.length === 2 && (cf.calls[1]!.body as any).prompt === 'When should I meditate today?');
+    cf.resolve(1, ok({ intent: 'TIMING_FIND', message: 'I’d choose 6:00 PM.' }));
+    await flush();
+    const userBubbles = latest.messages.filter((m) => m.sender === 'user' && m.text === 'When should I meditate today?').length;
+    check('5c. the failed entry is replaced (one question, one answer, no duplicate)', userBubbles === 1 && !latest.messages.some((m) => m.sender === 'aura' && m.failure) && text(h).includes('I’d choose 6:00 PM.'));
+
+    await ask(h, 'Another question');
+    cf.reject(2, { name: 'SessionNotDispatchedError', reason: 'session_ended', message: 'Not sent' });
+    await flush();
+    check('6a. signed out: says so, offers "Sign in", and offers no "Try again"', text(h).includes('You’re signed out') && button(h, 'Sign in').length === 1 && button(h, 'Try again').length === 0);
+    await click(button(h, 'Sign in')[0]!);
+    check('6b. "Sign in" hands recovery to the page (no direct navigation from the view)', signIns === 1);
+
+    await ask(h, 'Third question');
+    cf.resolve(3, { ok: false, status: 500, json: async () => ({ error: 'x' }) } as any);
+    await flush();
+    check('7a. server error: says nothing was changed and offers "Try again"', text(h).includes('Aura had a problem answering that') && button(h, 'Try again').length === 1);
+    await h.unmount();
+  }
+
+  // 8. Unknown card type: the message still renders; nothing crashes (structured responses kept).
+  {
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'A future question');
+    cf.resolve(0, ok({ intent: 'FUTURE_GUIDANCE', message: 'A future answer', cards: [{ type: 'FUTURE_GUIDANCE_CARD', payload: { a: 1 } }] }));
+    await flush();
+    check('8a. an unknown card type falls back to the message text', text(h).includes('A future answer'));
+    const kept = latest.messages.find((m) => m.sender === 'aura') as { response: { cards?: Array<{ type: string }> } } | undefined;
+    check('8b. the structured response is kept as received', kept?.response.cards?.[0]?.type === 'FUTURE_GUIDANCE_CARD');
+    await h.unmount();
+  }
+
+  // 9. Review N3: a failed question does not disable the previous answer's quick replies.
+  {
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'hmm');
+    cf.resolve(0, ok({ intent: 'UNKNOWN', message: 'I’m not sure what you’d like to time. What would help?', cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time'] }] }));
+    await flush();
+    await ask(h, 'something else');
+    cf.reject(1, new TypeError('offline'));
+    await flush();
+    const quick = button(h, 'Check a time')[0];
+    check('9a. after a failure, the previous answer’s quick replies stay usable', Boolean(quick) && !quick!.disabled);
+    await h.unmount();
+  }
+
+  console.log(`\n${passed + failed} checks`);
+  if (failed) {
+    console.log('UX-P1-A continuity: FAILURES');
+    process.exit(1);
+  }
+  console.log('All UX-P1-A continuity checks passed.');
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

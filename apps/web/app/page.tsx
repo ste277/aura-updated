@@ -36,7 +36,8 @@ import { UPGRADE_MESSAGE } from '../lib/activitySync';
 import { submitActivityLog, checkActivityOperation, operationStatusOf, OFFLINE_MESSAGE, type HabitLogPayload } from '../lib/activitySync';
 import { UNVERIFIED_ACTIVITY_MESSAGE, ActivityRecoveryRequiredError, findRecoverableOperation, unresolvedOperations, type ActivityLogResult, type ActivityOperationRequest, type ActivityOperations, type ActivityOperationView, type OperationStatus } from '../lib/pendingReplayReconciliation';
 import { refreshAfterHomeCompletion } from '../lib/homeRefresh';
-import { isPlanList } from '../lib/planWriteOutcome';
+import { isPlanList, PlanSaveIdentities } from '../lib/planWriteOutcome';
+import { emptyAskConversation, type AskConversation } from '../lib/askAuraConversation';
 import { createPlanWriteRefreshRule, type PlanWriteRefreshRule } from '../lib/planWriteRefresh';
 import { selectTodaysPendingActivities } from '../lib/myDayPendingOverlay';
 import type { GuidanceUiState } from '../lib/bestForYouViewModel';
@@ -432,6 +433,11 @@ function HomeApp() {
   // ensures two consecutive, even textually identical, requests are both
   // honored, mirroring planPrefill/planFocusKey's own established pattern.
   const [pendingAskAuraHandoff, setPendingAskAuraHandoff] = useSessionState<AskAuraHandoffRequest | null>(null);
+  // UX-P1-A -- the Ask Aura conversation lives here, not in AskAuraView, so it survives switching tabs. HomeApp is
+  // keyed by the session generation, so sign-out, an account change or re-authentication discards it (memory only,
+  // owner D-1: never persisted across a reload).
+  const [askConversation, setAskConversation] = useSessionState<AskConversation>(() => emptyAskConversation(1));
+  const askSaveIdentitiesRef = useRef(new Map<number, PlanSaveIdentities>());
   // HOME-INTENT-1 P2-1 -- a monotonic counter, not Date.now(), stamps each
   // handoff's `key`. Date.now() has only millisecond resolution and is not
   // structurally guaranteed unique between two calls; a ref-based counter
@@ -2442,6 +2448,11 @@ function HomeApp() {
             onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
             pendingHandoffRequest={pendingAskAuraHandoff}
             onHandoffConsumed={handleAskAuraHandoffConsumed}
+            timezone={user.timezone}
+            conversation={askConversation}
+            setConversation={setAskConversation}
+            saveIdentities={askSaveIdentitiesRef}
+            onSignIn={loadUserDataAndLogs}
           />
         )}
 

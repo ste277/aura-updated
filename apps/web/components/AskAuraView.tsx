@@ -11,7 +11,22 @@ import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
 import { planSaveErrorMessage, PlanSaveIdentities, PlanWriteOutcomeError, sendPlanSave } from '../lib/planWriteOutcome';
 import { RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import type { TimingCandidateLabel, TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
-import { shouldConsumeAskAuraHandoff, isResponseCurrent, type AskAuraHandoffRequest } from '../lib/homeAskAuraHandoff';
+import { shouldConsumeAskAuraHandoff, type AskAuraHandoffRequest } from '../lib/homeAskAuraHandoff';
+import {
+  applyToConversation,
+  carriedWriteCount,
+  classifyAskError,
+  classifyAskStatus,
+  emptyAskConversation,
+  failureMessage,
+  settleWrite,
+  startNewAskConversation,
+  timingBasisLine,
+  type AskActionState,
+  type AskConversation,
+  type AskFailure,
+  type AskMessage,
+} from '../lib/askAuraConversation';
 import { StyleGuidanceBlocks } from './StyleGuidanceBlocks';
 import type { StyleGuidance } from '../../../packages/numerology/src';
 
@@ -52,7 +67,6 @@ interface AskAuraResponse {
   context?: Record<string, unknown>;
 }
 
-type Message = { sender: 'user'; text: string } | { sender: 'aura'; response: AskAuraResponse };
 
 export interface UserChartContext {
   lagnaSign?: string;
@@ -93,6 +107,15 @@ interface AskAuraProps {
   // page.tsx clears its own pending state.
   pendingHandoffRequest?: AskAuraHandoffRequest | null;
   onHandoffConsumed?: () => void;
+  /** UX-P1-A -- the user's timezone, for the basis line under timing results ("For Chennai · Tue 8 Dec"). */
+  timezone?: string;
+  /** UX-P1-A -- the conversation owned by page.tsx (survives tab switches; discarded with the session). */
+  conversation?: AskConversation;
+  setConversation?: React.Dispatch<React.SetStateAction<AskConversation>>;
+  /** UX-P1-A -- save identities per conversation, owned beside the conversation. */
+  saveIdentities?: React.MutableRefObject<Map<number, PlanSaveIdentities>>;
+  /** UX-P1-A -- sign-in recovery for a signed-out question: page.tsx re-checks the session (signed out -> sign-in screen). */
+  onSignIn?: () => void;
 }
 
 function activityTitleFor(activityId?: string): string | undefined {
@@ -104,6 +127,7 @@ export function AskAuraView({
   userName,
   activeWindow = 'NEUTRAL',
   cityName = 'Chennai',
+  timezone,
   onQuickPromptClick,
   onPlanLogged,
   onViewTimeline,
@@ -114,59 +138,51 @@ export function AskAuraView({
   onOpenPeople,
   pendingHandoffRequest,
   onHandoffConsumed,
+  conversation: conversationProp,
+  setConversation: setConversationProp,
+  saveIdentities: saveIdentitiesProp,
+  onSignIn,
 }: AskAuraProps) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
   const apiFetch = useSessionFetch();
   const sessionOp = useSessionOperation();
   const [input, setInput] = useSessionState('');
-  const [loading, setLoading] = useSessionState(false);
-  const [actionState, setActionState] = useSessionState<Record<string, AskAuraActionState>>({});
-  // AURA-PLAN-WRITE-01 -- the outcome text for a plan save that is not a confirmed success, per action key.
-  const [actionNotice, setActionNotice] = useSessionState<Record<string, string>>({});
   // AURA-ASK-FIX-01 -- the transcript scrolls itself; the page never does.
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const keyboardInset = useKeyboardInset();
-  const saveIdentities = useRef(new PlanSaveIdentities('ask-aura'));
-  // HOME-INTENT-1 -- this surface had no request-generation/staleness
-  // guard at all before (handleSend's own `loading` check already
-  // prevents two requests from being in flight at once, but nothing
-  // stopped a late-resolving response from writing into component state
-  // AFTER this component had unmounted). mountedRef is the minimal
-  // version of this session's established guard pattern, added here
-  // specifically because the new auto-submit handoff below is the first
-  // caller that can trigger a request right as a tab switch is in
-  // flight.
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  // UX-P1-A -- the conversation is owned by page.tsx (HomeApp, keyed by the session generation) so it survives
+  // switching tabs. Standalone mounts (tests) fall back to an identical local, session-bound conversation.
+  const localConversation = useSessionState<AskConversation>(() => emptyAskConversation(1));
+  const [conversation, setConversation] =
+    conversationProp && setConversationProp ? ([conversationProp, setConversationProp] as const) : localConversation;
+  // One save-identity set per conversation (a new conversation never inherits an identity); kept beside the
+  // conversation so a write that is still in flight after "New conversation" settles with its own identities.
+  const localIdentities = useRef(new Map<number, PlanSaveIdentities>());
+  const identities = saveIdentitiesProp ?? localIdentities;
+  const identitiesFor = (id: number) => {
+    let set = identities.current.get(id);
+    if (!set) {
+      set = new PlanSaveIdentities('ask-aura');
+      identities.current.set(id, set);
+    }
+    return set;
+  };
+  const { messages, loading, actionState, actionNotice, previousContext } = conversation;
+  /** Applies a result only while conversation `id` is still the current one (never into a new conversation). */
+  const applyTo = (id: number, update: (c: AskConversation) => AskConversation) => setConversation((c) => applyToConversation(c, id, update));
   // HOME-INTENT-1 -- the one-shot guard itself: records the last handoff
   // `key` this component instance has already consumed. A ref, not
   // state, so a rerender (or React 18 strict-mode double-invoke of the
   // effect below) can never cause a second consumption of the same key.
   const lastConsumedHandoffKeyRef = useRef<number | null>(null);
-  // HOME-INTENT-1 P2-3 -- a monotonic generation counter guarding every
-  // post-await setState in handleSend below. mountedRef (above) only
-  // protects against writes after a FULL unmount; it says nothing about
-  // the order two in-flight requests resolve in. If an older request's
-  // response somehow resolved after a newer one's, this stops the older,
-  // now-stale response from overwriting the newer response's messages/
-  // loading state. Each call to handleSend captures the ref's value at
-  // its own start; a response is only applied if that captured value is
-  // still the CURRENT generation when the response arrives.
-  const requestGenerationRef = useRef(0);
-  const [messages, setMessages] = useSessionState<Message[]>([]);
   const [greeting] = useSessionState(`Hi ${userName} — I can help you decide what to do now, when to plan something, or what your day looks like.`);
-  const [previousContext, setPreviousContext] = useSessionState<Record<string, unknown> | undefined>(undefined);
   const [showAllPrompts, setShowAllPrompts] = useSessionState(false);
   const [isInputFocused, setIsInputFocused] = useSessionState(false);
   // Brief section 45: the conversation becomes primary the moment the user
   // has actually asked something -- the initial greeting alone still counts
   // as the calm empty state, not a "conversation in progress".
   const hasConversationStarted = messages.length > 0;
+  const carriedWrites = carriedWriteCount(conversation);
 
   const promptChips = useMemo(() => {
     const windowName = activeWindow.replace(/_/g, ' ').toLowerCase();
@@ -188,17 +204,19 @@ export function AskAuraView({
     ];
   }, [activeWindow]);
 
+  const recentQuestions = messages
+    .filter((m): m is AskMessage & { sender: 'user' } => m.sender === 'user')
+    .slice(-3)
+    .reverse();
+  const canSendInput = Boolean(input.trim()) && !loading;
   // AURA-ASK-FIX-01 -- a quick reply is answered against the LATEST
   // context, so only the most recent Aura answer's quick replies are
   // tappable; an older card's reply could otherwise act on a later request.
   // The local request-failure reply (UNKNOWN with no context -- every server
   // answer carries one) leaves the context unchanged, so it does not count.
-  const lastAuraIndex = messages.reduce((last, m, i) => (m.sender === 'aura' && !(m.response.intent === 'UNKNOWN' && !m.response.context) ? i : last), -1);
-  const recentQuestions = messages
-    .filter((m): m is Message & { sender: 'user' } => m.sender === 'user')
-    .slice(-3)
-    .reverse();
-  const canSendInput = Boolean(input.trim()) && !loading;
+  // UX-P1-A (review N3): a failed question (`failure`) is not an answer either -- the previous answer's quick
+  // replies stay usable.
+  const lastAuraIndex = messages.reduce((last, m, i) => (m.sender === 'aura' && !m.failure && !(m.response.intent === 'UNKNOWN' && !m.response.context) ? i : last), -1);
 
   // AURA-ASK-FIX-01 -- scrollIntoView() also scrolled the PAGE so the last
   // message sat at the bottom of the viewport, pushing the composer below
@@ -209,45 +227,42 @@ export function AskAuraView({
     if (el && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
   }, [messages, loading]);
 
-  const handleSend = async (textToSend?: string) => {
+  /**
+   * Sends a question. `retryIndex` re-asks a question whose answer failed (read-only; the failed entry is replaced).
+   * UX-P1-A -- the answer is bound to this conversation (applyTo) and, through the session-guarded setter, to this
+   * session: it lands even if the user has switched tabs, never in a newer conversation, never after sign-out.
+   */
+  const handleSend = async (textToSend?: string, retryIndex?: number) => {
     const query = (textToSend ?? input).trim();
     if (!query || loading) return;
+    const conversationId = conversation.id;
+    const contextForRequest = previousContext;
+    applyTo(conversationId, (c) => ({
+      ...c,
+      loading: true,
+      messages: retryIndex === undefined ? [...c.messages, { sender: 'user', text: query }] : c.messages.filter((_, i) => i !== retryIndex),
+    }));
+    if (retryIndex === undefined) setInput('');
 
-    // HOME-INTENT-1 P2-3 -- this call's own generation, captured before
-    // the first await; see requestGenerationRef's declaration above.
-    const requestGeneration = ++requestGenerationRef.current;
-    const isCurrent = () => isResponseCurrent(requestGeneration, requestGenerationRef.current, mountedRef.current);
-
-    setMessages((prev) => [...prev, { sender: 'user', text: query }]);
-    setInput('');
-    setLoading(true);
-
+    let data: AskAuraResponse | null = null;
+    let failure: AskFailure | null = null;
     try {
       const res = await apiFetch('/api/ask-aura', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: query, activeWindow, previousContext }),
+        body: JSON.stringify({ prompt: query, activeWindow, previousContext: contextForRequest }),
       });
-      // HOME-INTENT-1 -- guard every state update after an await against
-      // this component having unmounted in the meantime (e.g. the user
-      // navigated away right as a handed-off request was in flight), AND
-      // against a newer request having since superseded this one.
-      if (!isCurrent()) return;
-      if (!res.ok) throw new Error('Ask Aura request failed.');
-      const data: AskAuraResponse = await res.json();
-      if (!isCurrent()) return;
-      setMessages((prev) => [...prev, { sender: 'aura', response: data }]);
-      setPreviousContext(data.context);
-    } catch {
-      if (isCurrent()) {
-        setMessages((prev) => [
-          ...prev,
-          { sender: 'aura', response: { intent: 'UNKNOWN', message: 'Sorry, I hit a snag. Please try again.' } },
-        ]);
-      }
-    } finally {
-      if (isCurrent()) setLoading(false);
+      if (!res.ok) failure = classifyAskStatus(res.status);
+      else data = await res.json();
+    } catch (err) {
+      failure = classifyAskError(err);
     }
+    const answer = data;
+    applyTo(conversationId, (c) =>
+      answer
+        ? { ...c, loading: false, messages: [...c.messages, { sender: 'aura', response: answer }], previousContext: answer.context }
+        : { ...c, loading: false, messages: [...c.messages, failureMessage(failure ?? 'server', query)] }
+    );
   };
 
   // HOME-INTENT-1 -- consumes a Home-originated handoff exactly once by
@@ -264,7 +279,7 @@ export function AskAuraView({
   // so the moment the in-flight request finishes and `loading` flips back
   // to false, this effect re-evaluates against the SAME still-unconsumed
   // handoff and processes it then. A one-time, state-driven retry, never
-  // a timer loop.
+  // a timer loop. UX-P1-A: the handed-off question joins the current conversation.
   useEffect(() => {
     if (!shouldConsumeAskAuraHandoff(pendingHandoffRequest, lastConsumedHandoffKeyRef.current)) return;
     if (loading) return;
@@ -273,6 +288,22 @@ export function AskAuraView({
     handleSend(pendingHandoffRequest!.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingHandoffRequest, loading]);
+
+  const startNewConversation = () => {
+    // Never cancels a write that was already sent: it settles on its own and Plan refreshes as before.
+    setConversation((c) => startNewAskConversation(c));
+    setInput('');
+  };
+
+  const setAction = (conversationId: number, key: string, state: AskActionState) =>
+    applyTo(conversationId, (c) => ({ ...c, actionState: { ...c.actionState, [key]: state } }));
+  const setNotice = (conversationId: number, key: string, notice: string | null) =>
+    applyTo(conversationId, (c) => {
+      const next = { ...c.actionNotice };
+      if (notice === null) delete next[key];
+      else next[key] = notice;
+      return { ...c, actionNotice: next };
+    });
 
   const runAction = async (action: AskAuraAction, key: string) => {
     if (action.type === 'OPEN_TIMELINE') return onViewTimeline?.();
@@ -283,7 +314,11 @@ export function AskAuraView({
     if (action.type === 'OPEN_PEOPLE') return onOpenPeople?.();
 
     sessionOp.track('ASK_AURA_RESULT_ACTION', { metadata: { action: action.type } });
-    setActionState((prev) => ({ ...prev, [key]: 'saving' }));
+    const conversationId = conversation.id;
+    const saveIdentities = identitiesFor(conversationId);
+    setAction(conversationId, key, 'saving');
+    // UX-P1-A -- counted until it settles, so "New conversation" can say a save is still finishing (never cancelled).
+    applyTo(conversationId, (c) => ({ ...c, pendingWrites: c.pendingWrites + 1 }));
     // The save ACTION: this button and exactly what it saves (a new conversation never inherits an identity).
     const saveAction = `${key}|${JSON.stringify(action.planPayload ?? action.forwardPlanPayload ?? null)}`;
     try {
@@ -293,7 +328,7 @@ export function AskAuraView({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           // AURA-PLAN-WRITE-01 (F3) -- this action's save identity: a manual retry is recognised as a replay.
-          body: JSON.stringify({ ...action.planPayload, clientRequestId: saveIdentities.current.keyFor(saveAction) }),
+          body: JSON.stringify({ ...action.planPayload, clientRequestId: saveIdentities.keyFor(saveAction) }),
         });
         if (outcome.kind === 'rejected') throw new PlanWriteOutcomeError('rejected', outcome.error ?? 'Unable to save plan.', outcome.code, outcome.status, outcome.body);
         if (outcome.kind !== 'success') throw new PlanWriteOutcomeError(outcome.kind, '');
@@ -328,35 +363,51 @@ export function AskAuraView({
         const checkBody: TimingSearchResponse = await checkRes.json();
         const candidate = checkBody.requestedCandidate;
         if (!candidate) throw new Error('Unable to verify this time.');
-        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId, fetchImpl: apiFetch, clientRequestId: saveIdentities.current.keyFor(saveAction) });
+        await saveUpcomingPlanFromCandidate(candidate, durationMinutes, { activityId, fetchImpl: apiFetch, clientRequestId: saveIdentities.keyFor(saveAction) });
         onPlanLogged?.();
       }
-      saveIdentities.current.settle(saveAction, 'success');
-      setActionState((prev) => ({ ...prev, [key]: 'done' }));
-      setActionNotice((prev) => { const next = { ...prev }; delete next[key]; return next; });
+      saveIdentities.settle(saveAction, 'success');
+      setAction(conversationId, key, 'done');
+      setNotice(conversationId, key, null);
     } catch (err) {
-      saveIdentities.current.settleFromError(saveAction, err);
+      saveIdentities.settleFromError(saveAction, err);
       // AURA-PLAN-WRITE-01 -- a sent-but-unconfirmed save is never shown as failed; the read-only refresh shows
       // what was saved. A manual retry carries the SAME identity (a replay, never a second plan). Stale: nothing.
       const isPlanSave = action.type === 'PLAN_THIS' || action.type === 'SCHEDULE_FORWARD_PLAN';
       if (isPlanSave && err instanceof PlanWriteOutcomeError && (err.outcome === 'stale' || err.outcome === 'confirmed_not_shown')) return;
       if (isPlanSave && err instanceof PlanWriteOutcomeError && err.outcome === 'unconfirmed') {
-        setActionState((prev) => ({ ...prev, [key]: 'unconfirmed' }));
-        setActionNotice((prev) => ({ ...prev, [key]: planSaveErrorMessage(err, '') ?? '' }));
+        setAction(conversationId, key, 'unconfirmed');
+        setNotice(conversationId, key, planSaveErrorMessage(err, '') ?? '');
         onPlanLogged?.();
         return;
       }
-      setActionState((prev) => ({ ...prev, [key]: 'error' }));
+      setAction(conversationId, key, 'error');
       if (isPlanSave) {
         const message = planSaveErrorMessage(err, 'Unable to save this plan.');
-        if (message) setActionNotice((prev) => ({ ...prev, [key]: message }));
+        if (message) setNotice(conversationId, key, message);
       }
+    } finally {
+      setConversation((c) => settleWrite(c, conversationId));
     }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
       <PageHeader title="Ask Aura ✨" subtitle="Your personal timing guide" />
+      {(hasConversationStarted || carriedWrites > 0) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
+          {hasConversationStarted && (
+            <TextButton onClick={startNewConversation} color={colors.textMuted} style={{ alignSelf: 'flex-start', minHeight: 44 }}>
+              New conversation
+            </TextButton>
+          )}
+          {carriedWrites > 0 && (
+            <div role="status" style={{ fontSize: 12, color: colors.textMuted }}>
+              A plan from your previous conversation is still being saved. It will appear in Plan once it’s confirmed.
+            </div>
+          )}
+        </div>
+      )}
 
       <div style={{ display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
         <span style={typography.sectionEyebrow}>Now</span>
@@ -386,9 +437,31 @@ export function AskAuraView({
             </div>
           ) : (
             <div key={index} style={bubbleStyle('aura')}>
-              <div style={{ whiteSpace: 'pre-line' }}>{msg.response.message}</div>
+              <div style={{ whiteSpace: 'pre-line' }} role={msg.failure ? 'status' : undefined}>{msg.response.message}</div>
+              {msg.failure && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
+                  {/* UX-P1-A -- asking again is offered only for a QUESTION (read-only), never for a save. */}
+                  {msg.retryText && (
+                    <button type="button" disabled={loading} onClick={() => handleSend(msg.retryText, index)} style={actionButtonStyle(undefined)}>
+                      Try again
+                    </button>
+                  )}
+                  {msg.failure === 'signed_out' && onSignIn && (
+                    <button type="button" onClick={() => onSignIn()} style={actionButtonStyle(undefined)}>
+                      Sign in
+                    </button>
+                  )}
+                </div>
+              )}
               {msg.response.cards?.map((card, cardIndex) => (
-                <AskAuraCardView key={cardIndex} card={card} onQuickReply={index === lastAuraIndex ? (text) => handleSend(text) : undefined} />
+                <AskAuraCardView
+                  key={cardIndex}
+                  card={card as AskAuraCard}
+                  basis={{ cityName, timezone }}
+                  // AURA-ASK-FIX-01 (review F5): an older answer's quick replies would act on the LATEST context,
+                  // so only the most recent answer's are tappable.
+                  onQuickReply={index === lastAuraIndex ? (text) => handleSend(text) : undefined}
+                />
               ))}
               {msg.response.actions?.map((_, actionIndex) => {
                 const notice = actionNotice[`${index}-${actionIndex}`];
@@ -396,7 +469,7 @@ export function AskAuraView({
               })}
               {msg.response.actions && msg.response.actions.length > 0 && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
-                  {msg.response.actions.map((action, actionIndex) => {
+                  {(msg.response.actions as AskAuraAction[]).map((action, actionIndex) => {
                     const key = `${index}-${actionIndex}`;
                     const state = actionState[key];
                     return (
@@ -581,7 +654,7 @@ function bubbleStyle(sender: 'user' | 'aura'): React.CSSProperties {
   };
 }
 
-type AskAuraActionState = 'saving' | 'done' | 'error' | 'unconfirmed';
+type AskAuraActionState = AskActionState;
 
 function actionButtonStyle(state: AskAuraActionState | undefined): React.CSSProperties {
   return {
@@ -603,7 +676,7 @@ function actionButtonStyle(state: AskAuraActionState | undefined): React.CSSProp
 // visual language introduced.
 // ============================================================
 
-function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickReply?: (text: string) => void }) {
+function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQuickReply?: (text: string) => void; basis?: { cityName?: string; timezone?: string } }) {
   if (card.type === 'ACTIVITY_OPTIONS') {
     const options = (card.options as Array<{ id: string; icon?: string; title: string; description?: string }>) ?? [];
     return (
@@ -635,8 +708,11 @@ function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickRep
     const betterNearby = card.betterNearby as typeof requested;
     const results = card.results as Array<{ startLabel: string; endLabel: string; sharedScore?: number; rating?: string }> | undefined;
     const primary = best ?? requested;
+    // UX-P1-A -- what this answer is based on, from data already in the card and the view (no API change).
+    const basisLine = timingBasisLine(basis?.cityName, (primary as { start?: unknown } | undefined)?.start, basis?.timezone);
     return (
       <div style={{ marginTop: 9, fontSize: 12, color: colors.textSecondary }}>
+        {basisLine && <div data-testid="timing-basis" style={{ marginBottom: 4, fontSize: 11, color: colors.textFaint }}>{basisLine}</div>}
         {primary && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ color: colors.textPrimary }}>{primary.startLabel} – {primary.endLabel}</strong>
