@@ -411,7 +411,7 @@ const G2B_EXCEPTIONS = Object.freeze({
 const MODULE_REF = /\b(?:from|import|require)\s*\(?\s*(?:\/\*[\s\S]*?\*\/\s*)*(['"`])((?:(?!\1)[^\n\\]|\\.)+)\1/g;
 const decodeSpec = (s) => s.replace(/\\x([0-9a-fA-F]{2})|\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})|\\(.)/g, (_, x, u1, u2, c) => (x ? String.fromCharCode(parseInt(x, 16)) : u1 ? String.fromCodePoint(parseInt(u1, 16)) : u2 ? String.fromCharCode(parseInt(u2, 16)) : c));
 // V1R engine source: no dynamic loading at all (computed specifiers would bypass any specifier check; tripwire for B2g)
-const V1R_SRC_DYNAMIC = /\bimport\s*\(|\brequire\b|\bcreateRequire\b|\bimport\.meta\b|\b(?:Shared)?Worker\s*\(|\beval\s*\(|\bFunction\s*\(/;
+const V1R_SRC_DYNAMIC = /\bimport\s*\(|\brequire\b|\bcreateRequire\b|\bimport\.meta\b|\b(?:Shared)?Worker\b|\beval\b|\bFunction\b|\.\s*constructor\b|\[\s*['"`]constructor|\bglobalThis\b|\bwindow\b|\bself\b|\bmainModule\b/;
 const resolvesIntoE1 = (file, spec) => {
   if (/(^|\/)palm-reading-engine\/e1(\/|$)/.test(spec)) return true;
   if (!spec.startsWith('.')) return false;
@@ -470,6 +470,9 @@ test('G2b sibling packages reach E1 only through the three exact V1R bridge stat
     'a computed import() in the V1R source': [other, "const d = '../../e1/src/'; export const r = () => import(d + 'reading.ts');"],
     'an aliased require in the V1R source': [other, 'const req = require; export const r = () => req(x);'],
     'createRequire in the V1R source': [other, "const load = createRequire(u); export const g = () => load(p);"],
+    'indirect eval in the V1R source': [other, "export const g = () => (0, eval)(s);"],
+    'the Function constructor via .constructor in the V1R source': [other, "export const g = () => (() => {}).constructor(s)();"],
+    'globalThis in the V1R source': [other, "export const g = () => globalThis[k];"],
   };
   for (const [name, [file, text]] of Object.entries(controls)) assert.ok(siblingE1References(file, text).length > 0, `control not detected: ${name}`);
   // positive controls: unrelated relative imports inside V1R and in other siblings are accepted

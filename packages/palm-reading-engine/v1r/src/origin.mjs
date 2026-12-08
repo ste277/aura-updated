@@ -18,16 +18,21 @@ function nearestOnSegment(p, a, b) {
   const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
   const t = L2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
   const q = { x: a.x + t * dx, y: a.y + t * dy };
-  return { d: dist(p, q), cross: dx * (p.y - a.y) - dy * (p.x - a.x) };
+  return { d: dist(p, q), t, cross: dx * (p.y - a.y) - dy * (p.x - a.x) };
 }
 
-/** Distance from p to a polyline, signed + on the thumb side (polyline oriented from its distal start). */
+/**
+ * Distance from p to a polyline, signed + on the thumb side (polyline oriented from its distal start). When the nearest
+ * point is the clamped distal START itself (p lies above the line's top), there is no thumb side to be on: the distance
+ * is reported as palm side (review 446: a start above the life line's top is never "inside" it).
+ */
 export function signedDistanceToPolyline(p, line) {
-  let best = null;
+  let best = null, bestI = -1;
   for (let i = 0; i + 1 < line.length; i++) {
     const n = nearestOnSegment(p, line[i], line[i + 1]);
-    if (best === null || n.d < best.d) best = n;
+    if (best === null || n.d < best.d) { best = n; bestI = i; }
   }
+  if (bestI === 0 && best.t === 0) return -best.d;
   return best.cross > 0 ? best.d : -best.d;
 }
 

@@ -15,12 +15,17 @@
  *   import-meta       import.meta (reported; the gate forbids it only in the V1R engine source)
  *   import-any        any import(...) call (reported; forbidden only in the V1R engine source)
  *   require-any       any require(...) call (reported; forbidden only in the V1R engine source)
+ *   eval-name         the identifier eval or Function in ANY value position (indirect `(0, eval)(...)`, aliases)
+ *   constructor-access `.constructor` / `['constructor']` (reaches the Function constructor from any function value)
+ *   global-object     globalThis / window / self / global (computed access to eval, require, Worker, ...)
+ * (the last three are forbidden only in the V1R engine source; elsewhere eval/Function/Worker/require are matched in
+ *  every call or construction position, including member access and parentheses -- review 446 N-1/N-2)
  * A file that does not parse cleanly yields a 'parse-error' site (fail closed).
  */
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ts = require('typescript');
 
-export type DynamicKind = 'import-computed' | 'require-computed' | 'require-value' | 'create-require' | 'worker' | 'eval' | 'import-meta' | 'import-any' | 'require-any' | 'parse-error';
+export type DynamicKind = 'import-computed' | 'require-computed' | 'require-value' | 'create-require' | 'worker' | 'eval' | 'import-meta' | 'import-any' | 'require-any' | 'parse-error' | 'eval-name' | 'constructor-access' | 'global-object';
 export interface DynamicSite { kind: DynamicKind; text: string }
 
 const isLit = (n: any) => !!n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n));
@@ -38,24 +43,40 @@ export function dynamicSites(rel: string, text: string): DynamicSite[] {
   const out: DynamicSite[] = [];
   if ((sf.parseDiagnostics ?? []).length) out.push({ kind: 'parse-error', text: ts.flattenDiagnosticMessageText(sf.parseDiagnostics[0].messageText, ' ') });
   const add = (kind: DynamicKind, n: any) => out.push({ kind, text: n.getText(sf) });
+  const unwrap = (e: any): any => { while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || (ts.isTypeAssertionExpression && ts.isTypeAssertionExpression(e)))) e = e.expression; return e; };
+  /** The name a callee/constructee refers to: an identifier, or the last name of a member access (x.y / x['y']). */
+  const calleeName = (e: any): string | null => {
+    e = unwrap(e);
+    if (!e) return null;
+    if (ts.isIdentifier(e)) return e.text;
+    if (ts.isPropertyAccessExpression(e)) return e.name.text;
+    if (ts.isElementAccessExpression(e) && isLit(e.argumentExpression)) return e.argumentExpression.text;
+    return null;
+  };
+  const inTypePosition = (n: any) => { for (let p = n.parent; p; p = p.parent) { if (ts.isTypeNode(p) || ts.isHeritageClause(p) || ts.isInterfaceDeclaration(p) || ts.isTypeAliasDeclaration(p)) return true; if (ts.isExpression(p) || ts.isStatement(p)) return false; } return false; };
   const visit = (n: any) => {
     if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) { add('import-any', n); if (!isLit(n.arguments[0])) add('import-computed', n); }
     if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'require') { add('require-any', n); if (!isLit(n.arguments[0])) add('require-computed', n); }
-    if (ts.isIdentifier(n) && n.text === 'require') {
+    if (ts.isIdentifier(n) && n.text === 'require' && !inTypePosition(n)) {
       const p = n.parent;
       const isCallee = p && ts.isCallExpression(p) && p.expression === n;
-      const isMemberName = p && ts.isPropertyAccessExpression(p) && p.name === n; // `x.require` names a property, not the binding
-      // `require.main === module` (the CommonJS entry-point idiom) reads a property and loads nothing; every other
-      // member use (require.call, require.apply, require.resolve, require.cache, ...) is still a require-value site
+      const isPropKey = p && (ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isPropertySignature(p)) && p.name === n;
+      // `require.main === module` (the CommonJS entry-point idiom) reads a property and loads nothing
       const isMainCheck = p && ts.isPropertyAccessExpression(p) && p.expression === n && p.name.text === 'main';
-      const isPropKey = p && (ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name === n;
-      if (!isCallee && !isMemberName && !isPropKey && !isMainCheck) add('require-value', n);
+      // review 446 N-2: `module.require`, `x.require(...)`, `process.mainModule.require` ARE require-value sites
+      if (!isCallee && !isPropKey && !isMainCheck) add('require-value', n);
     }
+    if (ts.isElementAccessExpression(n) && isLit(n.argumentExpression) && n.argumentExpression.text === 'require') add('require-value', n);
+    if (ts.isIdentifier(n) && n.text === 'mainModule') add('require-value', n);
     if (ts.isIdentifier(n) && n.text === 'createRequire') add('create-require', n);
-    if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && (n.expression.text === 'Worker' || n.expression.text === 'SharedWorker')) add('worker', n);
-    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'eval') add('eval', n);
-    if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && ts.isIdentifier(n.expression) && n.expression.text === 'Function') add('eval', n);
+    if (ts.isNewExpression(n) && /^(Worker|SharedWorker)$/.test(calleeName(n.expression) ?? '')) add('worker', n);
+    if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && /^(eval|Function)$/.test(calleeName(n.expression) ?? '')) add('eval', n);
+    // an immediately-invoked `.constructor(...)` builds a function from a string (Function constructor)
+    if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && calleeName(n.expression) === 'constructor') add('eval', n);
     if (ts.isMetaProperty(n) && n.keywordToken === ts.SyntaxKind.ImportKeyword) add('import-meta', n);
+    if (ts.isIdentifier(n) && (n.text === 'eval' || n.text === 'Function') && !inTypePosition(n)) add('eval-name', n);
+    if ((ts.isPropertyAccessExpression(n) && n.name.text === 'constructor') || (ts.isElementAccessExpression(n) && isLit(n.argumentExpression) && n.argumentExpression.text === 'constructor')) add('constructor-access', n);
+    if (ts.isIdentifier(n) && /^(globalThis|window|self|global)$/.test(n.text) && !inTypePosition(n) && !(n.parent && ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) add('global-object', n);
     ts.forEachChild(n, visit);
   };
   visit(sf);
@@ -65,4 +86,4 @@ export function dynamicSites(rel: string, text: string): DynamicSite[] {
 /** Kinds refused everywhere in apps/ and packages/ outside E1 (unless bound to an approved legacy site). */
 export const COMPUTED_KINDS: readonly DynamicKind[] = ['import-computed', 'require-computed', 'require-value', 'create-require', 'worker', 'eval', 'parse-error'];
 /** Kinds additionally refused in the V1R engine source (v1r/src): no dynamic loading of any kind, no import.meta. */
-export const V1R_SRC_KINDS: readonly DynamicKind[] = [...COMPUTED_KINDS, 'import-any', 'require-any', 'import-meta'];
+export const V1R_SRC_KINDS: readonly DynamicKind[] = [...COMPUTED_KINDS, 'import-any', 'require-any', 'import-meta', 'eval-name', 'constructor-access', 'global-object'];

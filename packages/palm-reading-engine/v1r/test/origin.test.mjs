@@ -71,6 +71,11 @@ test('O9 closed margins on the thumb side: s equal to insideMin - margin is unce
   assert.equal(q(0.02).state, 'on-life-line'); // equal to tol: on the line (closed)
 });
 
+test('O10 review 446: a head line starting above the life line\'s top (even toward the thumb) is never "inside"', () => {
+  for (const [x, y] of [[0.03, 0.25], [0.03, 0.2], [0.0, 0.25], [0.05, 0.2]]) assert.notEqual(state(headFrom(x, y)), 'inside', `${x},${y}`);
+  assert.ok(signedDistanceToPolyline({ x: 0.03, y: 0.25 }, LIFE) < 0);
+});
+
 test('O7 trace direction does not matter (either end may be drawn first)', () => {
   for (const h of [headFrom(0.05, 0.35), headFrom(0.05, 0.2), headFrom(-0.08, 0.45)]) {
     assert.equal(state([...h].reverse()), state(h));

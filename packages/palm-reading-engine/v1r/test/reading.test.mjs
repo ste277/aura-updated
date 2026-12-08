@@ -34,7 +34,7 @@ test('R2 traceability on every item: feature -> category -> record -> sources, a
     assert.deepEqual([it.provenance.feature, it.provenance.category], [record.requires.descriptor, record.requires.category]);
     assert.equal(it.provenance.contentDigest, contentDigest);
     assert.equal(it.provenance.parameterDigest, pinned.parameters.digests[it.provenance.feature]);
-    assert.equal(it.provenance.algorithmVersion, 'v1r-descriptors@0.1.0');
+    assert.equal(it.provenance.algorithmVersion, 'v1r-descriptors@0.1.1');
     assert.equal(it.provenance.featureProvenance, it.provenance.feature === 'finger-proportion' ? 'automatic-measured' : 'user-confirmed');
     assert.deepEqual(it.sources.map((s) => s.locator), record.sources.map((s) => s.locator));
     assert.ok(it.sources.every((s) => s.author && s.title));

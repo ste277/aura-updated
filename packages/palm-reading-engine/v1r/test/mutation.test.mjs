@@ -17,7 +17,7 @@ const PROBES = {
     const { evaluateEligibility } = await import(R + '/src/eligibility.mjs');
     const { pinned } = await import(R + '/src/packaged.mjs');
     const h = await import(R + '/test/helpers.mjs');
-    const ev = (reg, x = {}) => evaluateEligibility({ library: pinned.library, parameters: pinned.parameters, register: reg, algorithmVersion: 'v1r-descriptors@0.1.0', excludedIds: ['V1R-IN-PITR-KNOWLEDGE'], ...x });
+    const ev = (reg, x = {}) => evaluateEligibility({ library: pinned.library, parameters: pinned.parameters, register: reg, algorithmVersion: 'v1r-descriptors@0.1.1', excludedIds: ['V1R-IN-PITR-KNOWLEDGE'], ...x });
     const id = 'V1R-WE-HEAD-STRAIGHT', sat = 'V1R-WE-HEART-SATURN';
     const bad = [
       ev(h.fullRegister({ entries: [h.approve(id, { decision: 'pending' })] })).eligible.has(id),

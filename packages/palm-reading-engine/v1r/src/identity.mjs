@@ -8,7 +8,7 @@ export const V1R_ENGINE = Object.freeze({
   id: 'aura.palm.v1r-reading',
   version: '0.1.0-dev',
   /** Version of the descriptor algorithms in features.mjs and origin.mjs. Parameter approvals bind to it. */
-  algorithmVersion: 'v1r-descriptors@0.1.0',
+  algorithmVersion: 'v1r-descriptors@0.1.1',
   developmentOnly: true,
 });
 

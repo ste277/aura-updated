@@ -555,6 +555,28 @@ const LEGACY_COMPUTED_LOADS: Record<string, string[]> = {
   "packages/palm-reading-engine/prototype/test/r1-5-hardening.test.mjs": ["import(new URL('../../vendor/AURA_PALM_G6_D0_R1_1_INPUT_AND_GEOMETRY_HARDENING/prototype/src/engine.mjs', import.meta.url).href)"],
   "packages/palm-reading-engine/prototype/test/r1-hardening.test.mjs": ["import(pathToFileURL(g6).href)"],
 };
+/** Review 446 N-3: a bound legacy site is a general-purpose loader (its argument is a variable), so binding its text
+ *  alone does not fix what it loads. Each legacy file is therefore pinned BYTE FOR BYTE: any edit (a new caller, a
+ *  changed variable, a path into E1 or V1R) is refused until the gate is updated after review. */
+const LEGACY_FILE_PINS: Record<string, string> = {
+  "packages/palm-reading-engine/baseline/build-constructed-fixtures.mjs": "1c1f18b8f89db3e2818decf624daf4325443ca54140e19eff7c7d110715c8930",
+  "packages/palm-reading-engine/baseline/build-loop-fixtures.mjs": "f8b307d9c462a97a79dabc8b20e59646bd64a79b99fd5646ddcb4c6cfc16a01a",
+  "packages/palm-reading-engine/baseline/build-r1-5-loop-fixtures.mjs": "a07af16a83779f95cfaf718e8f9eaa2468ef6667cf39c5d01a344958b7f18c1b",
+  "packages/palm-reading-engine/baseline/check-coverage-contract.mjs": "65ba5214656a7b52c984fbbab101d8f858e21d98d2e94cb62e4113c6347b0dc5",
+  "packages/palm-reading-engine/baseline/differential.mjs": "a71045cf00ed94b7736b0bb9fac4079c52eb25f129b1cca4f8713681a5e02122",
+  "packages/palm-reading-engine/baseline/fixture-campaigns.mjs": "1336bb803452b60fdf161686acd992f82b3fe185db8a63588d9161aed1a61a02",
+  "packages/palm-reading-engine/baseline/reproduce-r1-2-findings.mjs": "df916f195b075aa23628672288d14e9026cf17d57f639a804b3155c72544860b",
+  "packages/palm-reading-engine/baseline/verify-engine-equivalence.mjs": "551fb33ce0f32cf7a09bcdd23081a4dc2a218bbcb430fcd0ee7fb5b437aaa5b3",
+  "packages/palm-reading-engine/baseline/verify-protected-and-changes.mjs": "7d29bc06d123f0dc7fcf613bf2257b908caf840a5b4b6d83adb511c3b541b5e7",
+  "packages/palm-reading-engine/baseline/verify-rv02-unchanged.mjs": "b2197a92b3f47106a3167e23ee4360dd9ed30795afd476af8d9e02e8fc2be85b",
+  "packages/palm-reading-engine/baseline/write-expected-identity.mjs": "b7cfc2a1ba53397cd801a60bf7507aab1384b26c13c2e9742586ec900e76f585",
+  "packages/palm-reading-engine/negative-controls/run-negative-controls.mjs": "5d53cf259f37d10849655401e7ac3b74ec7e9e61114691d997e2dc4806a47793",
+  "packages/palm-reading-engine/prototype/test/g6-i1-adapter.test.mjs": "ec3abcf7b19c9be2930449b9f860ae9169bba2e17130f83f5a241eed061b5ea4",
+  "packages/palm-reading-engine/prototype/test/r1-5-hardening.test.mjs": "01751296083447cfd4b16a5ab52fa98a0a26b4c72634136c9c90c91271cd32e0",
+  "packages/palm-reading-engine/prototype/test/r1-hardening.test.mjs": "dba5c2bbae75b46b8eb43ee027a25a77970c34dc96faf8fb3bdb56739072692e",
+};
+/** Source extensions that are code but outside the scanner's universe (review 446 Q9): refused under apps/ and packages/. */
+const UNSCANNED_CODE_EXT = /\.(cts|ctsx|mtsx|es6|jsm)$/;
 const V1R_SRC = `${V1R_PKG}src/`;
 function dynamicLoadViolations(files: Src[]): string[] {
   const out: string[] = [];
@@ -562,6 +584,7 @@ function dynamicLoadViolations(files: Src[]): string[] {
     if (!inAppsOrPackages(f.rel) || f.rel.startsWith(e1Pkg)) continue;
     const strict = f.rel.startsWith(V1R_SRC);
     const allowed = [...(strict ? [] : LEGACY_COMPUTED_LOADS[f.rel] ?? [])];
+    if (!strict && Object.prototype.hasOwnProperty.call(LEGACY_COMPUTED_LOADS, f.rel) && crypto.createHash('sha256').update(f.text).digest('hex') !== LEGACY_FILE_PINS[f.rel]) out.push(`${f.rel}: a legacy dynamic-loading file changed (pinned bytes; review required)`);
     for (const site of dynamicSites(f.rel, f.text).filter((x) => (strict ? V1R_SRC_KINDS : COMPUTED_KINDS).includes(x.kind))) {
       const i = allowed.indexOf(site.text);
       if (i >= 0 && site.kind !== 'parse-error') { allowed.splice(i, 1); continue; }
@@ -575,6 +598,12 @@ function dynamicLoadViolations(files: Src[]): string[] {
       }
     }
   }
+  // code files the scanner's universe does not read (e.g. .cts) must not exist under apps/ or packages/
+  if (files === realSources) {
+    const walkAll = (d: string): string[] => { let r: string[] = []; for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (UNIVERSE_SKIP.includes(e.name) || e.isSymbolicLink()) continue; const q = path.join(d, e.name); if (e.isDirectory()) r = r.concat(walkAll(q)); else if (UNSCANNED_CODE_EXT.test(e.name)) r.push(toRel(ROOT, q)); } return r; };
+    for (const d of UNIVERSE_DIRS) out.push(...walkAll(path.join(ROOT, d)).map((r) => `${r}: code file outside the scanner universe`));
+  }
+  for (const f of files) if (UNSCANNED_CODE_EXT.test(f.rel)) out.push(`${f.rel}: code file outside the scanner universe`);
   return out;
 }
 const REFERENCE_TARGETS = [T_G6, T_E1, T_MANIFEST, T_V1R];
@@ -705,7 +734,7 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     // AURA-PALM-V1R-I1 (owner decision V-1): re-pinned after adding G2b (sibling-package resolution check with the bound
     // V1R bridge exceptions). G2 itself is unchanged; R4-COV-b/c below re-derive coverage from the new bytes, and the
     // authoritative B2e/B2f checks above enforce the V1R exception.
-    'packages/palm-reading-engine/e1/test/guard.test.mjs': '5170931b6fbc49e346c6b47dbe995604f4c6fe1ef5e7b62c694259fc76c115df',
+    'packages/palm-reading-engine/e1/test/guard.test.mjs': 'f5a7c1ca9080ece3090f549e04edea49272d7cb6795d0dd4e847a3fb6f8ff19a',
     'packages/palm-reading-engine/e1/test/helpers.mjs': '085bb7ccf3e6fa307253d6598bddc4b91547bac5eb8b2ee860b03b1365801cd9',
   };
   check('R4-COV-a. the supplementary guards (G6, E1 G2 and its scope helper) match their pinned bytes (R3; the E1 guard re-pinned for V1R-I1 G2b); coverage below is derived from exactly these sources', Object.entries(PINNED).every(([rel, h]) => sha(rel) === h));
@@ -810,8 +839,21 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
     ['one more computed import in a legacy tooling file', add(realSources, 'packages/palm-reading-engine/baseline/differential.mjs', "export const extra = (p) => import(p);")],
     ['a changed legacy site (same file, different text)', edit(realSources, 'packages/palm-reading-engine/baseline/verify-rv02-unchanged.mjs', "path.join(dir, 'src', 'rules.mjs')", "path.join(dir, '..', 'e1', 'src', 'reading.ts')")],
     ['a node: module imported by the V1R source', add(realSources, V1R_MOD, "import fs from 'node:fs';")],
+    // review 446 re-verification witnesses (N-1, N-2, N-3, Q9)
+    ['Q1: indirect eval in the V1R source', add(realSources, V1R_MOD, "export const g = () => (0, eval)('imp' + 'ort(`../../e1/src/grid.mjs`)');")],
+    ['Q2: the Function constructor via .constructor in the V1R source', add(realSources, V1R_MOD, "export const g = () => (() => {}).constructor('return imp' + 'ort(1)')();")],
+    ['globalThis access in the V1R source', add(realSources, V1R_MOD, "export const g = () => globalThis['ev' + 'al'];")],
+    ['Q3: module.require in a sibling CommonJS file', add(realSources, 'packages/palm-reading-engine/prototype/src/v1r-ctl.cjs', "const d = '../../e1/src/';\nmodule.exports = () => module.require(d + 'construction.mjs');")],
+    ["Q4: module['require'] in another package", add(realSources, 'packages/other/v1r-ctl.js', "const p = ['..', 'palm-reading', '-engine/v1r/src/reading.mjs'].join('/');\nmodule.exports = () => module['require'](p);")],
+    ['Q5: new globalThis.Worker in an app', add(realSources, 'apps/web/lib/v1r-ctl.ts', 'export const w = (u: string) => new globalThis.Worker(u);')],
+    ['Q6: new (Function) in an app', add(realSources, 'apps/web/lib/v1r-ctl.ts', 'export const f = (s: string) => new (Function)(s);')],
+    ['Q8: process.mainModule.require in an app', add(realSources, 'apps/web/lib/v1r-ctl.ts', 'export const r = (p: string) => (process as any).mainModule.require(p);')],
+    ['.constructor call in an app', add(realSources, 'apps/web/lib/v1r-ctl.ts', "export const f = (s: string) => (() => 1).constructor(s);")],
+    ['Q7: a new caller of a bound legacy loader', add(realSources, 'packages/palm-reading-engine/baseline/check-coverage-contract.mjs', "export const reuse = () => 1;")],
+    ['Q9: a .cts file in V1R', add(realSources, 'packages/palm-reading-engine/v1r/src/x.cts', "export const x = 1;")],
   ];
-  const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e: |^B2f: |^B2g: |V1R target/.test(x));
+  // the cited reason must be a real finding, never a parse error or incomplete scan of a malformed fixture
+const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e: |^B2f: |^B2g: |V1R target/.test(x) && !/parse-error|parse error|incomplete/.test(x));
   for (const [name, tree] of controls) check(`V1R-N. negative control: ${name} -> rejected by the authoritative verdict, citing B2e, B2f, B2g or the V1R target`, rejected(tree) && v1rReason(tree));
   // ---- positive controls
   check('V1R-P. positive: literal dynamic imports outside V1R, require.main and require() of a literal are accepted', !rejected(add(realSources, 'apps/web/scripts/v1r-ok.js', "const fs = require('fs');\nif (require.main === module) import('./other.js');")));
