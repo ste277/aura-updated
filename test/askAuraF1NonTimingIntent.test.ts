@@ -238,6 +238,30 @@ async function main() {
     check(`"${q}" is not intercepted (keeps main's route)`, classifyNonTimingTopic(q) === null);
   }
 
+  // UX-P1-A (owner D-3): F1 limitations M1 and M2. Each STYLE case below was a timing route on main d7662e2b.
+  console.log('\n== UX-P1-A: M1 stated "know when" / trailing "when we can"; M2 fronted occasion ==');
+  for (const q of [
+    'I know when the wedding is, what should I wear?',
+    'We already know when we can meet; what should I wear?',
+    'What should I wear when we can finally meet?',
+    'On my wedding muhurtham what should I wear?',
+    'On my wedding muhurtham, what should I wear?',
+    'For the auspicious day, which colour should I wear?',
+  ]) {
+    check(`M1/M2 "${q}" -> STYLE_QUESTION`, parse(q).intent === 'STYLE_QUESTION');
+  }
+  for (const q of [
+    'I want to know when I should wear red',
+    'Do we know when we can meet? What should I wear?',
+    'Tell me when I can wear my new saree',
+    'When can we meet, and what should I wear?',
+    'What should I wear and when can I wear it?',
+    'Do you know when I should wear red?',
+    'On a good day next week, when should I wear red?',
+  ]) {
+    check(`M1/M2 guard: "${q}" is not intercepted (keeps its timing route)`, classifyNonTimingTopic(q) === null);
+  }
+
   console.log('\n== R1 nits ==');
   check('"Favourable colour for this week" -> STYLE_QUESTION', parse('Favourable colour for this week').intent === 'STYLE_QUESTION');
   {

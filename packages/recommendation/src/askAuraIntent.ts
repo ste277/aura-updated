@@ -822,6 +822,29 @@ const INCIDENTAL_TIMING_NOUN_RE =
   /\b(for|on)\s+(the |a |an |my |our |this |that |your |their )?([a-z]+ ){0,2}(muhurt\w*|(auspicious|good|best|right|favou?rable|suitable) (time|day|date|moment|hour|occasion))\b(?!\s+(to|next|this|tomorrow|today|tonight|in|later|soon)\b)/g;
 const CHOICE_VERB_RE = /\b(wear|wearing|put on|outfit|attire|dressed|clothes|clothing|colou?rs?|buy|get|choose|pick|purchase|order|gift)\b/;
 
+// UX-P1-A (F1 limitations M1/M2) -- a timing word inside a STATED occasion is not a timing request.
+// M1: "I know when the wedding is, what should I wear?" -- a declarative "I/we (already) know when ..." clause
+//     (never "do we know when", "want to know when"), and a "when we/you can ..." clause that comes AFTER the
+//     clothing / choice word ("What should I wear when we can finally meet?").
+// M2: "On my wedding muhurtham, what should I wear?" -- a FRONTED "on/for <occasion> muhurtham / auspicious day"
+//     phrase (stripIncidentalTimingNouns only strips it after the choice word).
+// Genuine timing requests keep their route: "I want to know when I should wear red", "Tell me when I can wear
+// my new saree", "When can we meet, and what should I wear?" (asserted in askAuraF1NonTimingIntent.test.ts).
+const STATED_KNOW_WHEN_RE = /(?<!\b(do|does|did|don'?t|doesn'?t|to|i'?d like to|want to)\s)\b(i|we) (already )?know when\b[^,.;?!]*/g;
+const FRONTED_OCCASION_RE =
+  /^\s*(for|on)\s+(the |a |an |my |our |this |that |your |their )?([a-z]+ ){0,2}(muhurt\w*|(auspicious|good|best|right|favou?rable|suitable) (time|day|date|moment|hour|occasion))\b(?!\s+(to|next|this|tomorrow|today|tonight|in|later|soon)\b)\s*,?/;
+const TRAILING_WHEN_CLAUSE_RE = /\bwhen (i|we|you|they) (can|could|will|would|finally|get to|are able to)\b[^,.;?!]*/g;
+
+function stripStatedOccasionClauses(text: string): string {
+  let t = text.replace(STATED_KNOW_WHEN_RE, ' ').replace(FRONTED_OCCASION_RE, ' ');
+  const verb = CHOICE_VERB_RE.exec(t);
+  if (verb) {
+    const cut = verb.index + verb[0].length;
+    t = t.slice(0, cut) + t.slice(cut).replace(TRAILING_WHEN_CLAUSE_RE, ' ');
+  }
+  return t;
+}
+
 function stripIncidentalTimingNouns(text: string): string {
   const verb = CHOICE_VERB_RE.exec(text);
   if (!verb) return text;
@@ -847,7 +870,7 @@ export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION'
   // reaches the timing parser exactly as before (timing parity).
   if (!choiceShaped) return null;
   let forTiming = t.replace(QUOTED_RE, ' ').replace(NEGATED_TIMING_RE, ' ');
-  forTiming = stripIncidentalTimingNouns(forTiming).replace(/\s+/g, ' ').trim();
+  forTiming = stripIncidentalTimingNouns(stripStatedOccasionClauses(forTiming)).replace(/\s+/g, ' ').trim();
   if (TIMING_SIGNAL_RE.test(forTiming)) return null;
   if (GEM_RE.test(t) && !PURCHASE_CHOICE_RE.test(t)) return { intent: 'STYLE_QUESTION', topic: 'GEMSTONE' };
   if (WEAR_RE.test(t)) return { intent: 'STYLE_QUESTION', topic: 'CLOTHING' };
