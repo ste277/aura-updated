@@ -160,6 +160,16 @@ async function main() {
     const all = parseTurn('Meditation today at 7 PM', ctx(ask));
     check('3. activity + day + time in one reply completes the check', all.intent === 'TIMING_CHECK' && all.activityId === 'meditation' && all.exactTime === '19:00' && all.horizonPhrase === 'TODAY');
 
+    const activityNow = parseTurn('Meditation now', ctx(ask));
+    check('3. "Meditation now" answers the CHECK (not a new FIND)', activityNow.intent === 'TIMING_CHECK' && activityNow.activityId === 'meditation' && activityNow.horizonPhrase === 'NOW' && !activityNow.awaiting);
+    const activityDay = parseTurn('Workout tomorrow', ctx(ask));
+    check('3. "Workout tomorrow" keeps the CHECK and asks for the time', activityDay.intent === 'TIMING_CHECK' && activityDay.awaiting === 'WHEN' && activityDay.horizonPhrase === 'TOMORROW');
+    const explicitFind = parseTurn('When should I meditate today?', ctx(ask));
+    check('3. an explicit find question during CHECK is answered as a FIND', explicitFind.intent === 'TIMING_FIND' && explicitFind.activityId === 'meditation');
+    const nextFriday = parseTurn('next friday 9am', ctx(when));
+    check('3. "next friday 9am" completes the check on that date', nextFriday.intent === 'TIMING_CHECK' && nextFriday.horizonPhrase === 'CUSTOM_DATE' && nextFriday.customDate === '2026-09-04' && nextFriday.exactTime === '09:00');
+    const pastDate = parseTurn('2026-08-20 9 AM', ctx(when));
+    check('3. a past date is a miss, never checked', pastDate.awaiting === 'WHEN' && pastDate.slotMiss === true && !pastDate.customDate);
     const range = parseTurn('This weekend', ctx(when));
     check('3. a date range cannot be checked at one instant -> asks again for a single day', range.awaiting === 'WHEN' && !range.horizonPhrase && range.slotMiss === true);
   }

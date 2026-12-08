@@ -902,7 +902,12 @@ function withoutTransientFields(previous: ParsedAskAuraRequest): ParsedAskAuraRe
 
 function continueAwaitedWorkflow(rawText: string, text: string, previous: ParsedAskAuraRequest, context: AskAuraParseContext): ParsedAskAuraRequest {
   const fresh = parseFreshAskAuraRequest(rawText, { ...context, previous: undefined });
-  if (isCompleteFreshRequest(fresh)) return fresh;
+  // Inside "Check a time", an activity + day reply ("Meditation now") is
+  // the answer to the CHECK, not a new FIND -- unless the user explicitly
+  // asked a find question ("When should I meditate?").
+  const freshFindReplacesCheck =
+    previous.intent === 'TIMING_CHECK' && (fresh.intent === 'TIMING_FIND' || fresh.intent === 'FORWARD_PLAN') && !FIND_VERB_RE.test(text);
+  if (isCompleteFreshRequest(fresh) && !freshFindReplacesCheck) return fresh;
   const base = withoutTransientFields(previous);
   const reply = normalizeShortReply(text);
 
