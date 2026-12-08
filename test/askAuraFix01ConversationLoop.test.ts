@@ -1,0 +1,285 @@
+/**
+ * AURA-ASK-FIX-01 -- Ask Aura conversational loop regression tests.
+ *
+ * Reproduced Production failure: Ask Aura's own suggested actions ("Find a
+ * time", "Check a time", "Ask about Panchang") are sent back verbatim as
+ * the next prompt. Before this fix "Check a time" and "Ask about Panchang"
+ * parsed to UNKNOWN -- which returned the SAME fallback and the SAME
+ * options again, an endless loop -- and "Find a time" became a free-text
+ * task literally called "find a time". Person-clarification options ("Try
+ * General instead", a chosen name) were lost the same way.
+ *
+ * DB-free: drives the REAL parser (packages/recommendation/src/askAuraIntent.ts)
+ * and the REAL orchestrator (apps/web/lib/askAuraOrchestrator.ts) exactly as
+ * POST /api/ask-aura does (parseFollowUpChange -> parseAskAuraRequest ->
+ * orchestrateAskAura -> retainContextOnUnknown), echoing each response's
+ * `context` back as the next turn's `previous`, the way AskAuraView does.
+ *
+ * Run: npx ts-node test/askAuraFix01ConversationLoop.test.ts
+ */
+import { ASK_AURA_STARTERS, ASK_AURA_TRY_GENERAL, parseAskAuraRequest, parseFollowUpChange, ParsedAskAuraRequest } from '../packages/recommendation/src/askAuraIntent';
+import {
+  AskAuraOrchestratorDeps,
+  AskAuraResponse,
+  ASK_AURA_ACTIVITY_CHOICES,
+  orchestrateAskAura,
+  personClarificationResponse,
+  retainContextOnUnknown,
+  unknownRequestResponse,
+} from '../apps/web/lib/askAuraOrchestrator';
+import { FULL_ACTIVITY_CATALOG, findActivityIntent } from '../packages/recommendation/src/personalizedTasks';
+import { DailyAssistantContext } from '../packages/recommendation/src/dailyAssistant';
+import { User } from '../apps/web/lib/db';
+
+let passed = 0;
+let failed = 0;
+function check(label: string, condition: boolean) {
+  if (condition) passed += 1;
+  else failed += 1;
+  console.log(`${condition ? 'OK  ' : 'FAIL'} ${label}`);
+}
+
+const NOW = new Date('2026-08-23T04:30:00.000Z'); // Sunday 10:00 IST
+const TZ = 'Asia/Kolkata';
+const context: DailyAssistantContext = { now: NOW, latitude: 13.0827, longitude: 80.2707, timezone: TZ, tzOffsetMinutes: 330 };
+const FAKE_USER: User = {
+  id: 'ask-fix-01-not-a-db-row',
+  email: 'ask-fix-01@example.com',
+  cityName: 'Chennai',
+  latitude: 13.0827,
+  longitude: 80.2707,
+  timezone: TZ,
+  createdAt: NOW,
+  birthDate: new Date('1990-06-15T00:00:00.000Z'),
+  birthTime: '08:30',
+  birthCityName: 'Chennai',
+  birthLatitude: 13.0827,
+  birthLongitude: 80.2707,
+  birthTimezone: TZ,
+  remindersEnabled: true,
+  reminderLeadMinutes: 15,
+  dayBuilderEnabled: true,
+  dayBuilderMutedGroups: [],
+  dayBuilderPriorities: [],
+  dayBuilderPriorityPersonIds: [],
+  dayBuilderPrioritiesPromptDismissed: true,
+};
+const deps: AskAuraOrchestratorDeps = { userId: FAKE_USER.id, user: FAKE_USER, context, activeWindow: 'NEUTRAL' };
+
+/** One turn, exactly as the route handles it. */
+function parseTurn(prompt: string, previous?: ParsedAskAuraRequest): ParsedAskAuraRequest {
+  const followUpChange = previous ? parseFollowUpChange(prompt, previous) : null;
+  return followUpChange ?? parseAskAuraRequest(prompt, { now: NOW, timezone: TZ, previous });
+}
+async function turn(prompt: string, previous?: ParsedAskAuraRequest): Promise<AskAuraResponse> {
+  const parsed = parseTurn(prompt, previous);
+  return retainContextOnUnknown(await orchestrateAskAura(parsed, deps), previous);
+}
+function options(response: AskAuraResponse): string[] {
+  const card = response.cards?.find((c) => c.type === 'CLARIFICATION');
+  return ((card?.options as string[] | undefined) ?? []).slice();
+}
+function hasCard(response: AskAuraResponse, type: string): boolean {
+  return Boolean(response.cards?.some((c) => c.type === type));
+}
+const ctx = (r: AskAuraResponse) => r.context as ParsedAskAuraRequest;
+const FALLBACK_PREFIX = "I'm not sure what you'd like to time";
+
+async function main() {
+  // ============================================================
+  // 1. Reproduction: the fallback's own options no longer loop.
+  // ============================================================
+  const fallback = await turn('asdf qwerty');
+  check('1. an unrecognised prompt returns the UNKNOWN fallback', fallback.intent === 'UNKNOWN' && fallback.message.startsWith(FALLBACK_PREFIX));
+  check('1. the fallback offers exactly the three starters', JSON.stringify(options(fallback)) === JSON.stringify([ASK_AURA_STARTERS.FIND, ASK_AURA_STARTERS.CHECK, ASK_AURA_STARTERS.PANCHANG]));
+  check('1. the fallback suggests a concrete example to recover', /When should I work out tomorrow/.test(fallback.message));
+  for (const option of options(fallback)) {
+    const r = await turn(option, ctx(fallback));
+    check(`1. selecting "${option}" from the fallback never returns the fallback again`, r.intent !== 'UNKNOWN' && !r.message.startsWith(FALLBACK_PREFIX));
+  }
+
+  // ============================================================
+  // 2. Find a time -> asks for the activity -> runs a timing search.
+  // ============================================================
+  {
+    const p = parseTurn('Find a time', ctx(fallback));
+    check('2. "Find a time" parses to TIMING_FIND awaiting an ACTIVITY', p.intent === 'TIMING_FIND' && p.awaiting === 'ACTIVITY' && !p.taskTitle);
+    const ask = await turn('Find a time', ctx(fallback));
+    check('2. Find a time asks what to find a time for', /What would you like to find a time for\?/.test(ask.message));
+    const choices = options(ask);
+    check('2. Find a time offers the catalog activity choices', choices.length === ASK_AURA_ACTIVITY_CHOICES.length);
+    for (const title of choices) {
+      const id = findActivityIntent(title.toLowerCase())?.id;
+      check(`2. activity choice "${title}" resolves to its own catalog activity`, Boolean(id) && ASK_AURA_ACTIVITY_CHOICES.includes(id!));
+    }
+    const result = await turn('Workout', ctx(ask));
+    check('2. answering "Workout" runs Timing Find for workout today', result.intent === 'TIMING_FIND' && ctx(result).activityId === 'workout' && ctx(result).horizonPhrase === 'TODAY');
+    check('2. the Find result carries a TIMING_RESULT card', hasCard(result, 'TIMING_RESULT'));
+    check('2. the Find result context no longer awaits anything', !ctx(result).awaiting);
+
+    const later = parseTurn('Deep work tomorrow morning', ctx(ask));
+    check('2. answering with activity + future day routes to FORWARD_PLAN', later.intent === 'FORWARD_PLAN' && later.activityId === 'deep-work' && later.horizonPhrase === 'TOMORROW' && later.timePreference === 'MORNING');
+  }
+
+  // ============================================================
+  // 3. Check a time -> collects activity, date and time.
+  // ============================================================
+  {
+    const ask = await turn('Check a time');
+    check('3. "Check a time" asks which activity to check', ask.intent === 'TIMING_CHECK' && /What activity would you like to check\?/.test(ask.message) && ctx(ask).awaiting === 'ACTIVITY');
+
+    const when = await turn('Workout', ctx(ask));
+    check('3. after the activity, Check asks for a day and time', ctx(when).awaiting === 'WHEN' && ctx(when).activityId === 'workout' && /When would you like to do Workout\?/.test(when.message));
+    for (const option of options(when)) {
+      const p = parseTurn(option, ctx(when));
+      check(`3. WHEN option "${option}" completes the check`, p.intent === 'TIMING_CHECK' && !p.awaiting && p.activityId === 'workout');
+    }
+
+    const done = await turn('Tomorrow 9 AM', ctx(when));
+    check('3. "Tomorrow 9 AM" runs TIMING_CHECK at 09:00 tomorrow', done.intent === 'TIMING_CHECK' && ctx(done).exactTime === '09:00' && ctx(done).horizonPhrase === 'TOMORROW');
+    check('3. the Check result carries a TIMING_RESULT card', hasCard(done, 'TIMING_RESULT'));
+
+    // Time first, then the day.
+    const timeOnly = await turn('6 PM', ctx(when));
+    check('3. a time without a day asks which day', ctx(timeOnly).awaiting === 'WHEN' && ctx(timeOnly).exactTime === '18:00' && /Which day/.test(timeOnly.message));
+    check('3. the day question offers Today/Tomorrow', JSON.stringify(options(timeOnly)) === JSON.stringify(['Today', 'Tomorrow']));
+    const today = parseTurn('Today', ctx(timeOnly));
+    check('3. "Today" then completes TIMING_CHECK at 18:00 today', today.intent === 'TIMING_CHECK' && today.exactTime === '18:00' && today.horizonPhrase === 'TODAY' && !today.awaiting);
+
+    // Day first, then the time.
+    const dayOnly = await turn('Tomorrow', ctx(when));
+    check('3. a day without a time asks what time', ctx(dayOnly).awaiting === 'WHEN' && ctx(dayOnly).horizonPhrase === 'TOMORROW' && /What time tomorrow/.test(dayOnly.message));
+    for (const option of options(dayOnly)) {
+      const p = parseTurn(option, ctx(dayOnly));
+      check(`3. time option "${option}" completes the check tomorrow`, p.intent === 'TIMING_CHECK' && p.horizonPhrase === 'TOMORROW' && Boolean(p.exactTime) && !p.awaiting);
+    }
+
+    const now = parseTurn('Now', ctx(when));
+    check('3. "Now" checks the current instant', now.intent === 'TIMING_CHECK' && now.horizonPhrase === 'NOW' && !now.exactTime && !now.awaiting);
+
+    const all = parseTurn('Meditation today at 7 PM', ctx(ask));
+    check('3. activity + day + time in one reply completes the check', all.intent === 'TIMING_CHECK' && all.activityId === 'meditation' && all.exactTime === '19:00' && all.horizonPhrase === 'TODAY');
+
+    const range = parseTurn('This weekend', ctx(when));
+    check('3. a date range cannot be checked at one instant -> asks again for a single day', range.awaiting === 'WHEN' && !range.horizonPhrase && range.slotMiss === true);
+  }
+
+  // ============================================================
+  // 4. Ask about Panchang -> today's Panchangam guidance.
+  // ============================================================
+  {
+    const r = await turn(ASK_AURA_STARTERS.PANCHANG);
+    check('4. "Ask about Panchang" returns PANCHANG_QUERY', r.intent === 'PANCHANG_QUERY');
+    check('4. it shows today\'s Panchang summary', hasCard(r, 'PANCHANG_SUMMARY') && /Today/.test(r.message));
+    check('4. it offers the Panchang Calendar', Boolean(r.actions?.some((a) => a.type === 'OPEN_PANCHANG')));
+    for (const variant of ['ask about panchang.', 'Ask about Panchangam', "Ask about today's panchang"]) {
+      check(`4. "${variant}" is recognised too`, parseTurn(variant).intent === 'PANCHANG_QUERY');
+    }
+  }
+
+  // ============================================================
+  // 5. Recovery from an unrecognised reply inside a workflow.
+  // ============================================================
+  {
+    const ask = await turn('Find a time');
+    const miss1 = await turn('banana phone', ctx(ask));
+    check('5. a first miss re-asks the same question (not the generic fallback)', ctx(miss1).awaiting === 'ACTIVITY' && /didn't catch that/.test(miss1.message) && options(miss1).length > 0);
+    const miss2 = await turn('banana phone', ctx(miss1));
+    check('5. a second miss ends the workflow with the recoverable fallback', miss2.intent === 'UNKNOWN' && options(miss2).length === 3);
+    const restart = await turn(ASK_AURA_STARTERS.CHECK, ctx(miss2));
+    check('5. a starter after the fallback starts a fresh workflow', restart.intent === 'TIMING_CHECK' && ctx(restart).awaiting === 'ACTIVITY');
+    const recovered = await turn('Workout', ctx(miss1));
+    check('5. a valid answer after one miss still completes', recovered.intent === 'TIMING_FIND' && ctx(recovered).activityId === 'workout');
+    const switched = await turn("What's today's panchang?", ctx(ask));
+    check('5. a complete new question during a workflow is answered directly', switched.intent === 'PANCHANG_QUERY');
+    const invalid = parseTurn('13 PM', ctx(await turn('Workout', ctx(await turn('Check a time')))));
+    check('5. an invalid clock is a miss, never a guessed time', invalid.awaiting === 'WHEN' && invalid.slotMiss === true && !invalid.exactTime);
+  }
+
+  // ============================================================
+  // 6. Follow-ups keep conversational context.
+  // ============================================================
+  {
+    const find = await turn('When should I work out today?');
+    const findCtx = ctx(find);
+    const unknown = await turn('asdf qwerty', findCtx);
+    check('6. an unrecognised turn keeps the previous request as context', ctx(unknown).intent === findCtx.intent && ctx(unknown).activityId === 'workout');
+    const why = parseTurn('Why?', ctx(unknown));
+    check('6. "Why?" after an unrecognised turn still refers to the workout request', why.followUp === 'WHY' && why.activityId === 'workout');
+    const change = parseTurn('What about morning?', ctx(unknown));
+    check('6. "What about morning?" after it repeats the workout request with a change', change.activityId === 'workout' && change.timePreference === 'MORNING');
+
+    const ask = await turn('Find a time');
+    const abandoned = retainContextOnUnknown(unknownRequestResponse({ intent: 'UNKNOWN', confidence: 'LOW' }), ctx(ask));
+    check('6. an abandoned workflow is NOT retained (no re-entry into a dead question)', !ctx(abandoned).awaiting && ctx(abandoned).intent === 'UNKNOWN');
+    check('6. parseFollowUpChange defers to a pending workflow', parseFollowUpChange('what about tomorrow', { ...ctx(ask), activityId: 'workout' }) === null);
+
+    const planOpen = await turn('Workout');
+    check('6. a bare activity asks "Want me to find a time…" with a Yes option', planOpen.intent === 'PLAN_OPEN' && options(planOpen).includes('Yes, find a time'));
+    const yes = parseTurn('Yes, find a time', ctx(planOpen));
+    check('6. "Yes" to that question runs Timing Find for the same activity', yes.intent === 'TIMING_FIND' && yes.activityId === 'workout');
+  }
+
+  // ============================================================
+  // 7. Person clarification options continue the same request.
+  // ============================================================
+  {
+    const shared: ParsedAskAuraRequest = { intent: 'TIMING_FIND', confidence: 'HIGH', activityId: 'dinner-date', horizonPhrase: 'TODAY', scope: 'SHARED', personNameQuery: 'anna' };
+    const notFound = personClarificationResponse('TIMING_FIND', shared, { status: 'NOT_FOUND' });
+    check('7. NOT_FOUND offers "Try General instead"', options(notFound).includes(ASK_AURA_TRY_GENERAL));
+    check('7. NOT_FOUND offers "Add this person" as an OPEN_PEOPLE action', Boolean(notFound.actions?.some((a) => a.type === 'OPEN_PEOPLE' && a.label === 'Add this person')));
+    check('7. NOT_FOUND context awaits a PERSON', ctx(notFound).awaiting === 'PERSON');
+    const general = parseTurn(ASK_AURA_TRY_GENERAL, ctx(notFound));
+    check('7. "Try General instead" reruns the same request as GENERAL', general.intent === 'TIMING_FIND' && general.activityId === 'dinner-date' && general.scope === 'GENERAL' && !general.personNameQuery && !general.awaiting);
+
+    const ambiguous = personClarificationResponse('TIMING_FIND', shared, {
+      status: 'AMBIGUOUS',
+      matches: [{ name: 'Anna Rao' }, { name: 'Anna Iyer' }] as never,
+    });
+    check('7. AMBIGUOUS lists the matching names', JSON.stringify(options(ambiguous)) === JSON.stringify(['Anna Rao', 'Anna Iyer']));
+    const picked = parseTurn('Anna Iyer', ctx(ambiguous));
+    check('7. choosing a name reruns the same request with that person', picked.intent === 'TIMING_FIND' && picked.activityId === 'dinner-date' && picked.scope === 'SHARED' && picked.personNameQuery === 'anna iyer' && !picked.awaiting);
+  }
+
+  // ============================================================
+  // 8. Every suggested option Ask Aura offers leads somewhere.
+  // ============================================================
+  {
+    const sources: Array<[string, AskAuraResponse]> = [
+      ['fallback', fallback],
+      ['non-timing reply', await turn('Which colour car should I buy?')],
+      ['Find a time', await turn('Find a time')],
+      ['Check a time', await turn('Check a time')],
+    ];
+    for (const [name, response] of sources) {
+      for (const option of options(response)) {
+        const p = parseTurn(option, ctx(response));
+        check(`8. "${option}" (offered by ${name}) parses to an actionable request`, p.intent !== 'UNKNOWN' && p.confidence === 'HIGH');
+      }
+    }
+    check('8. the activity choices are all real catalog activities', ASK_AURA_ACTIVITY_CHOICES.every((id) => FULL_ACTIVITY_CATALOG.some((a) => a.id === id)));
+  }
+
+  // ============================================================
+  // 9. Existing capabilities unchanged by the starters.
+  // ============================================================
+  {
+    const full = parseTurn('Find a time for deep work tomorrow');
+    check('9. "Find a time for deep work tomorrow" still resolves the activity directly', full.activityId === 'deep-work' && !full.awaiting);
+    check('9. "Is 6 PM today good for a workout?" is still a direct CHECK', parseTurn('Is 6 PM today good for a workout?').intent === 'TIMING_CHECK');
+    check('9. "What should I do right now?" is still GOOD_RIGHT_NOW', parseTurn('What should I do right now?').intent === 'GOOD_RIGHT_NOW');
+    check('9. "When is Rahu Kalam today?" is still PANCHANG_QUERY', parseTurn('When is Rahu Kalam today?').intent === 'PANCHANG_QUERY');
+  }
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  if (failed > 0) {
+    console.log('ASK AURA FIX 01 CONVERSATION LOOP CHECKS FAILED');
+    process.exit(1);
+  }
+  console.log('ALL ASK AURA FIX 01 CONVERSATION LOOP CHECKS PASSED');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

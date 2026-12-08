@@ -2221,7 +2221,8 @@ function HomeApp() {
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        padding: 'calc(env(safe-area-inset-top, 16px) + 12px) 16px 90px',
+        // AURA-ASK-FIX-01 -- clear the fixed dock including its safe-area inset.
+        padding: 'calc(env(safe-area-inset-top, 16px) + 12px) 16px calc(90px + env(safe-area-inset-bottom, 0px))',
         boxSizing: 'border-box',
       }}
     >
@@ -2438,6 +2439,7 @@ function HomeApp() {
             onOpenPlan={handleOpenPlan}
             onOpenPanchang={handleOpenPanchang}
             onOpenMuhurthamWithActivity={handleOpenMuhurthamWithActivity}
+            onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
             pendingHandoffRequest={pendingAskAuraHandoff}
             onHandoffConsumed={handleAskAuraHandoffConsumed}
           />

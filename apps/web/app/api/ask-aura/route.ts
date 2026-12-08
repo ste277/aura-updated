@@ -8,7 +8,7 @@ import { DailyAssistantContext } from '../../../../../packages/recommendation/sr
 import { extractLocationQuery, parseAskAuraRequest, parseFollowUpChange, ParsedAskAuraRequest } from '../../../../../packages/recommendation/src/askAuraIntent';
 import { findActivityIntent } from '../../../../../packages/recommendation/src/personalizedTasks';
 import { isSupportedMuhurthamActivity } from '../../../../../packages/recommendation/src/muhurthamFinder';
-import { orchestrateAskAura, resolveEventLocationQuery } from '../../../lib/askAuraOrchestrator';
+import { orchestrateAskAura, resolveEventLocationQuery, retainContextOnUnknown } from '../../../lib/askAuraOrchestrator';
 import { recordProductEvent } from '../../../lib/productEvents';
 
 export const runtime = 'nodejs';
@@ -136,7 +136,8 @@ export async function POST(req: NextRequest) {
   });
 
   const response = await orchestrateAskAura(parsed, { userId: session.userId, user, context, activeWindow, eventLocation });
-  return NextResponse.json(response);
+  // AURA-ASK-FIX-01 -- an unrecognised turn keeps the previous request as context.
+  return NextResponse.json(retainContextOnUnknown(response, previous));
 }
 
 function isParsedAskAuraRequest(value: unknown): value is ParsedAskAuraRequest {

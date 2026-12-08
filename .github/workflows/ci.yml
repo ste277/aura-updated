@@ -159,6 +159,8 @@ jobs:
         run: npx ts-node test/askAuraMarriageRouting.test.ts
       - name: Run UX-01 F1 Ask Aura non-timing intent test
         run: npx ts-node test/askAuraF1NonTimingIntent.test.ts
+      - name: Run AURA-ASK-FIX-01 Ask Aura conversation loop test
+        run: npx ts-node test/askAuraFix01ConversationLoop.test.ts
       - name: Run Personal Style Guidance test
         run: npx ts-node test/num03StyleGuidance.test.ts
       - name: Run AURA-STYLE-BUNDLE-01 Personal Style build exclusion test
@@ -340,6 +342,8 @@ jobs:
       # other step above uses).
       - name: Run Home Ask Aura handoff component lifecycle test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/homeIntent1AskAuraHandoffComponent.test.ts
+      - name: Run AURA-ASK-FIX-01 Ask Aura component test (jsdom)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/askAuraFix01ComponentJsdom.test.ts
       # HGR3-A -- same apps/web/node_modules requirement (imports
       # goalRhythmWeeklyProposal.ts, which itself only imports
       # goalDemandCandidates.ts/goalActivityRhythm.ts/dayBuilderOrchestrator.ts/

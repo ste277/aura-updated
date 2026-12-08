@@ -107,3 +107,13 @@ select,
 textarea {
   font-family: inherit;
 }
+
+/* AURA-ASK-FIX-01 -- Ask Aura's conversation transcript fits the visible
+ * viewport (minus header, composer and navigation dock), so the composer
+ * stays reachable on small mobile screens. Later declarations win where
+ * supported: dvh tracks iOS/Android browser toolbars, vh is the fallback. */
+.as-ask-transcript {
+  max-height: 460px;
+  max-height: max(200px, min(460px, calc(100vh - 320px - env(safe-area-inset-bottom, 0px))));
+  max-height: max(200px, min(460px, calc(100dvh - 320px - env(safe-area-inset-bottom, 0px))));
+}
