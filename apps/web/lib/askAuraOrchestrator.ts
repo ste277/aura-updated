@@ -20,6 +20,7 @@ import {
   AskPanchangField,
   ParsedAskAuraRequest,
   parseFollowUpChange,
+  ASK_CLARIFICATION_REPLIES as CLR,
 } from '../../../packages/recommendation/src/askAuraIntent';
 import { DailyAssistantContext, localDateForContext, profileFromActivity, resolveHorizonDayOffsets } from '../../../packages/recommendation/src/dailyAssistant';
 import { labelForRawScore, nearbyCheckInstants, runTimingSearch, TimingCandidate, TimingSearchRequest, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
@@ -539,7 +540,7 @@ function handleNonTimingQuestion(parsed: ParsedAskAuraRequest, deps: AskAuraOrch
   return {
     intent: parsed.intent,
     message,
-    cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Ask about Panchang'] }],
+    cards: [{ type: 'CLARIFICATION', options: [CLR.FIND_A_TIME, CLR.ASK_ABOUT_PANCHANG] }],
     context: parsed,
   };
 }
@@ -547,6 +548,9 @@ function handleNonTimingQuestion(parsed: ParsedAskAuraRequest, deps: AskAuraOrch
 // ============================================================
 // The orchestrator entry point.
 // ============================================================
+
+/** AURA-ASK-FIX-01 -- complete questions the parser answers as TIMING_CHECK (asserted by test). */
+export const CHECK_A_TIME_EXAMPLES = Object.freeze(['Is now a good time to work out?', 'Is 6 PM today good for a walk?', 'Is tomorrow at 9 AM good for deep work?'] as const);
 
 export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestratorDeps): Promise<AskAuraResponse> {
   // UX-01 F1 -- a follow-up ("Why?", "Other times", "Plan it") after a
@@ -560,11 +564,28 @@ export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: Ask
   // UX-01 F1 -- clear, useful non-timing answers; never a timing window or Plan action.
   if (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE') return handleNonTimingQuestion(parsed, deps);
 
+  // AURA-ASK-FIX-01 -- the clarification quick replies that need a guided answer (never the same fallback again).
+  if (parsed.clarificationReply === 'CHECK_A_TIME') {
+    return {
+      intent: 'UNKNOWN',
+      message: 'Tell me what you want to do and when, and I’ll check it. For example:',
+      cards: [{ type: 'CLARIFICATION', options: [...CHECK_A_TIME_EXAMPLES] }],
+      context: parsed,
+    };
+  }
+  if (parsed.clarificationReply === 'ADD_THIS_PERSON') {
+    return {
+      intent: 'UNKNOWN',
+      message: 'You can add them under You › My People. Then ask me again and I’ll include them.',
+      context: parsed,
+    };
+  }
+
   if (parsed.confidence === 'LOW' || parsed.intent === 'UNKNOWN') {
     return {
       intent: 'UNKNOWN',
       message: "I'm not sure what you'd like to time. What would help?",
-      cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time', 'Ask about Panchang'] }],
+      cards: [{ type: 'CLARIFICATION', options: [CLR.FIND_A_TIME, CLR.CHECK_A_TIME, CLR.ASK_ABOUT_PANCHANG] }],
       context: parsed,
     };
   }
@@ -644,7 +665,7 @@ export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: Ask
       return {
         intent: 'UNKNOWN',
         message: "I'm not sure what you'd like to time. What would help?",
-        cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time', 'Ask about Panchang'] }],
+        cards: [{ type: 'CLARIFICATION', options: [CLR.FIND_A_TIME, CLR.CHECK_A_TIME, CLR.ASK_ABOUT_PANCHANG] }],
         context: parsed,
       };
   }
@@ -810,7 +831,7 @@ async function handleEverydaySharedTimingCheck(
     return {
       intent: 'TIMING_CHECK',
       message: `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.`,
-      cards: [{ type: 'CLARIFICATION', options: ['Add this person', 'Try General instead'] }],
+      cards: [{ type: 'CLARIFICATION', options: [CLR.ADD_THIS_PERSON, CLR.TRY_GENERAL_INSTEAD] }],
       context: parsed,
     };
   }
@@ -832,7 +853,7 @@ async function handleEverydaySharedTimingCheck(
     return {
       intent: 'TIMING_CHECK',
       message: "I don't have that activity in my catalog yet.",
-      cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time'] }],
+      cards: [{ type: 'CLARIFICATION', options: [CLR.FIND_A_TIME, CLR.CHECK_A_TIME] }],
       context: parsed,
     };
   }
@@ -1107,7 +1128,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
       return {
         intent: 'TIMING_FIND',
         message: `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.`,
-        cards: [{ type: 'CLARIFICATION', options: ['Add this person', 'Try General instead'] }],
+        cards: [{ type: 'CLARIFICATION', options: [CLR.ADD_THIS_PERSON, CLR.TRY_GENERAL_INSTEAD] }],
         context: parsed,
       };
     }
@@ -1123,7 +1144,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
       return {
         intent: 'TIMING_FIND',
         message: "I don't have that activity in my catalog yet.",
-        cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time'] }],
+        cards: [{ type: 'CLARIFICATION', options: [CLR.FIND_A_TIME, CLR.CHECK_A_TIME] }],
         context: parsed,
       };
     }

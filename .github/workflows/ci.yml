@@ -159,6 +159,10 @@ jobs:
         run: npx ts-node test/askAuraMarriageRouting.test.ts
       - name: Run UX-01 F1 Ask Aura non-timing intent test
         run: npx ts-node test/askAuraF1NonTimingIntent.test.ts
+      # AURA-ASK-FIX-01 -- Ask Aura clarification quick replies never loop back to the same fallback;
+      # composer stays visible above the navigation dock. No database.
+      - name: Run AURA-ASK-FIX-01 Ask Aura fallback-loop and composer test
+        run: npx ts-node test/askFix01FallbackLoop.test.ts
       - name: Run Personal Style Guidance test
         run: npx ts-node test/num03StyleGuidance.test.ts
       - name: Run AURA-STYLE-BUNDLE-01 Personal Style build exclusion test

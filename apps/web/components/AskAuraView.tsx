@@ -463,13 +463,22 @@ export function AskAuraView({
           display: 'flex',
           alignItems: 'center',
           minHeight: 52,
-          background: colors.surfaceSubtle,
+          background: 'var(--as-bg-secondary, #0e1338)',
           border: `1px solid ${isInputFocused ? colors.borderFocus : colors.borderSubtle}`,
           borderRadius: radius.pill,
           padding: '6px 6px 6px 16px',
           marginTop: spacing.xs,
           boxSizing: 'border-box',
+          // AURA-ASK-FIX-01 -- the composer was the last item in normal flow, so after a few messages it sat
+          // under the fixed 60px navigation dock until the user scrolled. Sticky keeps it just above the dock
+          // (and the home-indicator inset) whenever the conversation is taller than the screen; the solid
+          // background keeps messages from showing through it.
+          position: 'sticky',
+          bottom: 'calc(env(safe-area-inset-bottom, 0px) + 68px)',
+          zIndex: 5,
+          boxShadow: '0 -8px 16px var(--as-bg, #0b0f2e)',
         }}
+        data-testid="ask-composer"
       >
         <input
           type="text"
@@ -480,7 +489,9 @@ export function AskAuraView({
           onBlur={() => setIsInputFocused(false)}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-          style={{ background: 'none', border: 'none', color: colors.textPrimary, fontSize: 14, fontFamily: 'sans-serif', outline: 'none', flex: 1, minWidth: 0 }}
+          aria-label="Message Aura"
+          // AURA-ASK-FIX-01 -- 16px: iOS Safari zooms the page when an input under 16px is focused.
+          style={{ background: 'none', border: 'none', color: colors.textPrimary, fontSize: 16, fontFamily: 'inherit', outline: 'none', flex: 1, minWidth: 0 }}
         />
         <button
           type="button"

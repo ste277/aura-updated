@@ -76,6 +76,51 @@ export type AskPanchangField = 'FULL' | 'RAHU_KALAM' | 'YAMA' | 'GULIKA' | 'ABHI
 
 export type AskFollowUpKind = 'WHY' | 'OTHER_TIMES' | 'PLAN_IT' | 'REPEAT_WITH_CHANGES';
 
+/**
+ * AURA-ASK-FIX-01 -- the quick-reply labels Ask Aura's own CLARIFICATION cards offer (askAuraOrchestrator.ts uses
+ * these constants, so the two can never drift). Tapping one sends its label back as the next prompt. Before this
+ * fix, "Check a time", "Ask about Panchang", "Add this person" and "Try General instead" all parsed as
+ * UNKNOWN/LOW, so the orchestrator answered with the SAME "I'm not sure" card again: the reported fallback loop.
+ * Every label below now leads somewhere new (asserted in test/askFix01FallbackLoop.test.ts).
+ */
+export const ASK_CLARIFICATION_REPLIES = Object.freeze({
+  FIND_A_TIME: 'Find a time',
+  CHECK_A_TIME: 'Check a time',
+  ASK_ABOUT_PANCHANG: 'Ask about Panchang',
+  ADD_THIS_PERSON: 'Add this person',
+  TRY_GENERAL_INSTEAD: 'Try General instead',
+} as const);
+export type AskClarificationReply = 'CHECK_A_TIME' | 'ADD_THIS_PERSON';
+
+const normalizeReply = (text: string) => text.replace(/[\s.!?]+$/, '').replace(/\s+/g, ' ');
+
+/** AURA-ASK-FIX-01 -- an exact clarification quick reply, mapped to an existing intent or a guided reply. */
+function parseOwnClarificationReply(text: string, previous?: ParsedAskAuraRequest): ParsedAskAuraRequest | null {
+  const t = normalizeReply(text);
+  if (t === ASK_CLARIFICATION_REPLIES.ASK_ABOUT_PANCHANG.toLowerCase()) {
+    return { intent: 'PANCHANG_QUERY', confidence: 'HIGH', panchangField: 'FULL', horizonPhrase: 'TODAY' };
+  }
+  if (t === ASK_CLARIFICATION_REPLIES.CHECK_A_TIME.toLowerCase()) return { intent: 'UNKNOWN', confidence: 'LOW', clarificationReply: 'CHECK_A_TIME' };
+  if (t === ASK_CLARIFICATION_REPLIES.ADD_THIS_PERSON.toLowerCase()) return { intent: 'UNKNOWN', confidence: 'LOW', clarificationReply: 'ADD_THIS_PERSON' };
+  if (t === ASK_CLARIFICATION_REPLIES.TRY_GENERAL_INSTEAD.toLowerCase() && previous && previous.intent !== 'UNKNOWN') {
+    // Re-run the previous request without the person (GENERAL scope).
+    return { ...previous, scope: 'GENERAL', personNameQuery: undefined, clarificationReply: undefined, followUp: 'REPEAT_WITH_CHANGES' };
+  }
+  return null;
+}
+
+/** AURA-ASK-FIX-01 -- the "Who did you mean?" card offers saved names as quick replies. A bare name that
+ * parses as nothing else, right after a shared request naming a person, re-runs that request with the chosen
+ * name instead of falling into the generic fallback. Deliberately narrow: short, name-like text only. */
+function parsePersonChoiceReply(rawText: string, previous?: ParsedAskAuraRequest): ParsedAskAuraRequest | null {
+  if (!previous || previous.scope !== 'SHARED' || !previous.personNameQuery || previous.intent === 'UNKNOWN') return null;
+  const name = rawText.trim().replace(/[.!?]+$/, '');
+  if (!name || name.length > 60 || !/^[\p{L}][\p{L}\p{M}.'\- ]*$/u.test(name) || name.split(/\s+/).length > 4) return null;
+  // The offered names are the saved matches for the name asked about, so they contain it.
+  if (!name.toLowerCase().includes(previous.personNameQuery.trim().toLowerCase())) return null;
+  return { ...previous, personNameQuery: name, clarificationReply: undefined, followUp: 'REPEAT_WITH_CHANGES' };
+}
+
 export interface ParsedAskAuraRequest {
   intent: AskAuraIntent;
   /** LOW means "do not act on this" -- the orchestrator returns a
@@ -135,6 +180,10 @@ export interface ParsedAskAuraRequest {
   explainTerm?: string;
 
   followUp?: AskFollowUpKind;
+  /** AURA-ASK-FIX-01 -- set when the text is one of Ask Aura's own clarification quick replies that needs a
+   * guided answer rather than a timing intent (see parseOwnClarificationReply). Internal only: the response
+   * shape is unchanged and the intent stays UNKNOWN. */
+  clarificationReply?: AskClarificationReply;
 }
 
 // ============================================================
@@ -832,6 +881,14 @@ export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION'
 }
 
 export function parseAskAuraRequest(rawText: string, context: AskAuraParseContext): ParsedAskAuraRequest {
+  const own = parseOwnClarificationReply(rawText.trim().toLowerCase(), context.previous);
+  if (own) return own;
+  const parsed = parseAskAuraRequestText(rawText, context);
+  if (parsed.intent === 'UNKNOWN' && parsed.confidence === 'LOW') return parsePersonChoiceReply(rawText, context.previous) ?? parsed;
+  return parsed;
+}
+
+function parseAskAuraRequestText(rawText: string, context: AskAuraParseContext): ParsedAskAuraRequest {
   const text = rawText.trim().toLowerCase();
   if (!text) return { intent: 'UNKNOWN', confidence: 'LOW' };
 
