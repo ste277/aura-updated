@@ -15,6 +15,7 @@ import { shouldConsumeAskAuraHandoff, type AskAuraHandoffRequest } from '../lib/
 import {
   applyToConversation,
   carriedWriteCount,
+  CARRIED_SAVE_PENDING,
   classifyAskError,
   classifyAskStatus,
   emptyAskConversation,
@@ -408,7 +409,7 @@ export function AskAuraView({
           )}
           {carriedWrites > 0 && (
             <div role="status" style={{ fontSize: 12, color: colors.textMuted }}>
-              A plan from your previous conversation is still being saved. It will appear in Plan once it’s confirmed.
+              {CARRIED_SAVE_PENDING}
             </div>
           )}
           {carriedWrites === 0 && conversation.carriedNotice && (

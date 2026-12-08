@@ -121,13 +121,13 @@ async function main() {
     check('4a. the save is sent', saveIndex > 0, cf.calls.map((c) => c.url));
     await click(button(h, 'New conversation')[0]!);
     await flush();
-    check('4b. the new conversation notes that a plan from the previous one is still being saved', text(h).includes('still being saved') && latest.id === 2);
+    check('4b. the new conversation notes that a plan from the previous one is still being saved', text(h).includes('is still being saved') && latest.id === 2);
     cf.reject(saveIndex, new TypeError('Network request failed'));
     await flush();
     await flush();
     check('4c. the sent save ran to its own outcome (Plan refreshed; never cancelled)', planLogged >= 1, { planLogged });
     check('4d. once it settled the "still being saved" note clears, and nothing is written into the new conversation', !text(h).includes('still being saved') && Object.keys(latest.actionState).length === 0);
-    check('4e. #443 review N3: a carried save that ended unconfirmed says to check Plan (not silently dropped)', text(h).includes('may not have been saved') && text(h).includes('Check Plan'));
+    check('4e. #443 review N3: a carried save that ended unconfirmed says to check Plan (not silently dropped)', text(h).includes('may not have been saved') && text(h).includes('Check Plan or your Moments'));
     await h.unmount();
   }
 
@@ -184,11 +184,17 @@ async function main() {
     cf.reject(saveIndex, new TypeError('Network request failed'));
     await flush();
     await flush();
-    check('10a. the save is unconfirmed and its button stays locked (not "Plan this")', button(h, 'Plan this').length === 0 || button(h, 'Plan this').every((b) => b.disabled) || Object.values(latest.actionState).includes('unconfirmed'));
+    check('10a. the save ended unconfirmed on Q2’s answer, with its "check before trying again" notice', latest.actionState['3-0'] === 'unconfirmed' && Boolean(latest.actionNotice['3-0']), { state: latest.actionState, notice: latest.actionNotice });
     check('10b. "Try again" is not offered on the earlier failed question', button(h, 'Try again').length === 0);
     const before = cf.calls.filter((c) => c.url === '/api/plans').length;
     check('10c. exactly one save request was ever sent', before === 1);
     check('10d. the unconfirmed state stays on Q2’s answer (index unchanged)', latest.actionState['3-0'] === 'unconfirmed', latest.actionState);
+    // PLAN-WRITE-01 (unchanged by UX-P1-A): re-tapping an unconfirmed save is a REPLAY with the same save identity,
+    // which the server recognises -- never a second plan. UX-P1-A's "Try again" is never offered for a write.
+    await click(button(h, 'Plan this')[0]!);
+    await flush();
+    const saves = cf.calls.filter((c) => c.url === '/api/plans');
+    check('10e. a manual re-tap of the unconfirmed save replays the SAME clientRequestId (no second plan)', saves.length === 2 && (saves[0]!.body as any).clientRequestId === (saves[1]!.body as any).clientRequestId, saves.map((c) => (c.body as any).clientRequestId));
     await h.unmount();
   }
 

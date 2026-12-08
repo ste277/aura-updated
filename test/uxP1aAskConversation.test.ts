@@ -55,7 +55,7 @@ const withMsg = (c: AskConversation, text: string): AskConversation => ({ ...c, 
   check('2f. settling an unknown conversation is a no-op', settleWrite(d, 123) === d);
   let e: AskConversation = startNewAskConversation({ ...emptyAskConversation(20), pendingWrites: 1 });
   e = settleWrite(e, 20, false);
-  check('2g. #443 review N3: a carried save that did not confirm leaves a "check Plan" note', carriedWriteCount(e) === 0 && /Check Plan/.test(e.carriedNotice ?? ''));
+  check('2g. #443 review N3: a carried save that did not confirm leaves a "check Plan" note', carriedWriteCount(e) === 0 && /Check Plan or your Moments/.test(e.carriedNotice ?? ''));
   check('2h. a carried save that confirmed leaves no note', !settleWrite(startNewAskConversation({ ...emptyAskConversation(30), pendingWrites: 1 }), 30, true).carriedNotice);
 }
 

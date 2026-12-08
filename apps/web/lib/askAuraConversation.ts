@@ -51,7 +51,8 @@ export interface AskConversation {
 }
 
 export const CARRIED_SAVE_NOT_CONFIRMED =
-  'A plan from your previous conversation may not have been saved. Check Plan before trying it again.';
+  'Something you saved in your previous conversation may not have been saved. Check Plan or your Moments before trying it again.';
+export const CARRIED_SAVE_PENDING = 'Something you saved in your previous conversation is still being saved. It will appear once it’s confirmed.';
 
 export function emptyAskConversation(id = 1): AskConversation {
   return { id, messages: [], loading: false, actionState: {}, actionNotice: {}, pendingWrites: 0, carriedWrites: {} };
