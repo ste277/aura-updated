@@ -830,10 +830,12 @@ const CHOICE_VERB_RE = /\b(wear|wearing|put on|outfit|attire|dressed|clothes|clo
 //     phrase (stripIncidentalTimingNouns only strips it after the choice word).
 // Genuine timing requests keep their route: "I want to know when I should wear red", "Tell me when I can wear
 // my new saree", "When can we meet, and what should I wear?" (asserted in askAuraF1NonTimingIntent.test.ts).
-const STATED_KNOW_WHEN_RE = /(?<!\b(do|does|did|don'?t|doesn'?t|to|i'?d like to|want to)\s)\b(i|we) (already )?know when\b[^,.;?!]*/g;
+// Review B2 (#443): a stated clause ends at punctuation OR at a conjunction / new question word, so a genuine
+// timing question later in the sentence ("I know when the wedding is but when should I wear red?") survives.
+const STATED_KNOW_WHEN_RE = /(?<!\b(do|does|did|don'?t|doesn'?t|to|i'?d like to|want to)\s)\b(i|we) (already )?know when\b(?:(?!\s(?:but|so|and|yet|then|when|which|what|where|whether|how)\b)[^,.;?!])*/g;
 const FRONTED_OCCASION_RE =
   /^\s*(for|on)\s+(the |a |an |my |our |this |that |your |their )?([a-z]+ ){0,2}(muhurt\w*|(auspicious|good|best|right|favou?rable|suitable) (time|day|date|moment|hour|occasion))\b(?!\s+(to|next|this|tomorrow|today|tonight|in|later|soon)\b)\s*,?/;
-const TRAILING_WHEN_CLAUSE_RE = /\bwhen (i|we|you|they) (can|could|will|would|finally|get to|are able to)\b[^,.;?!]*/g;
+const TRAILING_WHEN_CLAUSE_RE = /\bwhen (i|we|you|they) (can|could|will|would|finally|get to|are able to)\b(?:(?!\s(?:but|so|and|yet|then|when|which|what|where|whether|how)\b)[^,.;?!])*/g;
 
 function stripStatedOccasionClauses(text: string): string {
   let t = text.replace(STATED_KNOW_WHEN_RE, ' ').replace(FRONTED_OCCASION_RE, ' ');
@@ -861,7 +863,8 @@ const LUCKY_RE = /\b(lucky|unlucky|luckiest)\b/;
 
 /** Returns the non-timing topic of a request, or null when it is (or may be) a timing question. */
 export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION' | 'OUT_OF_SCOPE'; topic: NonTimingTopic } | null {
-  const t = text.trim().toLowerCase();
+  // Review N1 (#443): typographic apostrophes behave like straight ones ("Don’t we know when…").
+  const t = text.trim().toLowerCase().replace(/[\u2018\u2019]/g, "'");
   if (!t) return null;
   // Personal Style Guidance adds gemstone questions to the choice-shaped set
   // (education reply only); everything else is the verified F1 classifier.

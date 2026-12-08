@@ -237,10 +237,13 @@ export function AskAuraView({
     if (!query || loading) return;
     const conversationId = conversation.id;
     const contextForRequest = previousContext;
+    // #443 review B1: a retry only ever replaces the LAST entry (the failed one), so no earlier message -- and no
+    // action state or save identity keyed on its position -- can shift. Anything else is ignored.
+    if (retryIndex !== undefined && retryIndex !== messages.length - 1) return;
     applyTo(conversationId, (c) => ({
       ...c,
       loading: true,
-      messages: retryIndex === undefined ? [...c.messages, { sender: 'user', text: query }] : c.messages.filter((_, i) => i !== retryIndex),
+      messages: retryIndex === undefined ? [...c.messages, { sender: 'user', text: query }] : c.messages.slice(0, -1),
     }));
     if (retryIndex === undefined) setInput('');
 
@@ -321,6 +324,7 @@ export function AskAuraView({
     applyTo(conversationId, (c) => ({ ...c, pendingWrites: c.pendingWrites + 1 }));
     // The save ACTION: this button and exactly what it saves (a new conversation never inherits an identity).
     const saveAction = `${key}|${JSON.stringify(action.planPayload ?? action.forwardPlanPayload ?? null)}`;
+    let confirmed = false;
     try {
       if (action.type === 'PLAN_THIS' && action.planPayload) {
         // AURA-PLAN-WRITE-01 -- the same classification and record validation as every other Plan save.
@@ -367,6 +371,7 @@ export function AskAuraView({
         onPlanLogged?.();
       }
       saveIdentities.settle(saveAction, 'success');
+      confirmed = true;
       setAction(conversationId, key, 'done');
       setNotice(conversationId, key, null);
     } catch (err) {
@@ -387,14 +392,14 @@ export function AskAuraView({
         if (message) setNotice(conversationId, key, message);
       }
     } finally {
-      setConversation((c) => settleWrite(c, conversationId));
+      setConversation((c) => settleWrite(c, conversationId, confirmed));
     }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
       <PageHeader title="Ask Aura ✨" subtitle="Your personal timing guide" />
-      {(hasConversationStarted || carriedWrites > 0) && (
+      {(hasConversationStarted || carriedWrites > 0 || Boolean(conversation.carriedNotice)) && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
           {hasConversationStarted && (
             <TextButton onClick={startNewConversation} color={colors.textMuted} style={{ alignSelf: 'flex-start', minHeight: 44 }}>
@@ -404,6 +409,11 @@ export function AskAuraView({
           {carriedWrites > 0 && (
             <div role="status" style={{ fontSize: 12, color: colors.textMuted }}>
               A plan from your previous conversation is still being saved. It will appear in Plan once it’s confirmed.
+            </div>
+          )}
+          {carriedWrites === 0 && conversation.carriedNotice && (
+            <div role="status" style={{ fontSize: 12, color: colors.textMuted }}>
+              {conversation.carriedNotice}
             </div>
           )}
         </div>
@@ -441,7 +451,7 @@ export function AskAuraView({
               {msg.failure && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
                   {/* UX-P1-A -- asking again is offered only for a QUESTION (read-only), never for a save. */}
-                  {msg.retryText && (
+                  {msg.retryText && index === messages.length - 1 && (
                     <button type="button" disabled={loading} onClick={() => handleSend(msg.retryText, index)} style={actionButtonStyle(undefined)}>
                       Try again
                     </button>

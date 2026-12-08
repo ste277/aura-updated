@@ -126,7 +126,8 @@ async function main() {
     await flush();
     await flush();
     check('4c. the sent save ran to its own outcome (Plan refreshed; never cancelled)', planLogged >= 1, { planLogged });
-    check('4d. once it settled the note clears, and nothing is written into the new conversation', !text(h).includes('still being saved') && Object.keys(latest.actionState).length === 0);
+    check('4d. once it settled the "still being saved" note clears, and nothing is written into the new conversation', !text(h).includes('still being saved') && Object.keys(latest.actionState).length === 0);
+    check('4e. #443 review N3: a carried save that ended unconfirmed says to check Plan (not silently dropped)', text(h).includes('may not have been saved') && text(h).includes('Check Plan'));
     await h.unmount();
   }
 
@@ -153,10 +154,41 @@ async function main() {
     await click(button(h, 'Sign in')[0]!);
     check('6b. "Sign in" hands recovery to the page (no direct navigation from the view)', signIns === 1);
 
+    await ask(h, 'After signing out (HTTP 401)');
+    cf.resolve(cf.calls.length - 1, { ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) } as any);
+    await flush();
+    check('6c. #443 review N4: the real signed-out path (HTTP 401) offers "Sign in", not "Try again"', button(h, 'Sign in').length >= 1 && button(h, 'Try again').length === 0);
+
     await ask(h, 'Third question');
-    cf.resolve(3, { ok: false, status: 500, json: async () => ({ error: 'x' }) } as any);
+    cf.resolve(cf.calls.length - 1, { ok: false, status: 500, json: async () => ({ error: 'x' }) } as any);
     await flush();
     check('7a. server error: says nothing was changed and offers "Try again"', text(h).includes('Aura had a problem answering that') && button(h, 'Try again').length === 1);
+    await h.unmount();
+  }
+
+  // 10. #443 review B1: retrying an EARLIER failed question would shift message indexes, moving an unconfirmed
+  // save's state to another message and re-enabling "Plan this" under a new save identity (a second plan).
+  // "Try again" is only offered on the last entry, so the sequence below can never re-send the save.
+  {
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'Q1');
+    cf.reject(0, new TypeError('offline'));
+    await flush();
+    await ask(h, 'Q2');
+    cf.resolve(1, ok({ intent: 'TIMING_CHECK', message: 'You can.', actions: [{ type: 'PLAN_THIS', label: 'Plan this', planPayload: { title: 'Workout', plannedStartAt: '2026-12-08T10:00:00.000Z', plannedEndAt: '2026-12-08T10:30:00.000Z' } }] }));
+    await flush();
+    await click(button(h, 'Plan this')[0]!);
+    await flush();
+    const saveIndex = cf.calls.findIndex((c) => c.url === '/api/plans');
+    cf.reject(saveIndex, new TypeError('Network request failed'));
+    await flush();
+    await flush();
+    check('10a. the save is unconfirmed and its button stays locked (not "Plan this")', button(h, 'Plan this').length === 0 || button(h, 'Plan this').every((b) => b.disabled) || Object.values(latest.actionState).includes('unconfirmed'));
+    check('10b. "Try again" is not offered on the earlier failed question', button(h, 'Try again').length === 0);
+    const before = cf.calls.filter((c) => c.url === '/api/plans').length;
+    check('10c. exactly one save request was ever sent', before === 1);
+    check('10d. the unconfirmed state stays on Q2’s answer (index unchanged)', latest.actionState['3-0'] === 'unconfirmed', latest.actionState);
     await h.unmount();
   }
 

@@ -258,6 +258,11 @@ async function main() {
     'What should I wear and when can I wear it?',
     'Do you know when I should wear red?',
     'On a good day next week, when should I wear red?',
+    // #443 review B2: a stated clause must not swallow a later timing question.
+    'I know when the wedding is but when should I wear red?',
+    'We know when the puja is so which day should I buy the saree?',
+    // #443 review N1: a typographic apostrophe behaves like a straight one.
+    'Don’t we know when the wedding is? What should I wear?',
   ]) {
     check(`M1/M2 guard: "${q}" is not intercepted (keeps its timing route)`, classifyNonTimingTopic(q) === null);
   }

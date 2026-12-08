@@ -46,7 +46,12 @@ export interface AskConversation {
   readonly pendingWrites: number;
   /** Unsettled writes from earlier conversations, by conversation id (shown as a note, never cancelled). */
   readonly carriedWrites: Readonly<Record<number, number>>;
+  /** #443 review N3: a save from an earlier conversation settled without a confirmed success. */
+  readonly carriedNotice?: string;
 }
+
+export const CARRIED_SAVE_NOT_CONFIRMED =
+  'A plan from your previous conversation may not have been saved. Check Plan before trying it again.';
 
 export function emptyAskConversation(id = 1): AskConversation {
   return { id, messages: [], loading: false, actionState: {}, actionNotice: {}, pendingWrites: 0, carriedWrites: {} };
@@ -65,12 +70,20 @@ export function applyToConversation(current: AskConversation, id: number, update
   return current.id === id ? update(current) : current;
 }
 
-/** A write from conversation `fromId` has settled (any outcome). */
-export function settleWrite(current: AskConversation, fromId: number): AskConversation {
+/**
+ * A write from conversation `fromId` has settled. `confirmed` is true only for a confirmed success. In its own
+ * conversation the outcome is already shown on the action; for a write carried from an earlier conversation, a
+ * non-confirmed outcome leaves a note (#443 review N3) instead of silently clearing.
+ */
+export function settleWrite(current: AskConversation, fromId: number, confirmed = true): AskConversation {
   if (current.id === fromId) return { ...current, pendingWrites: Math.max(0, current.pendingWrites - 1) };
   const n = current.carriedWrites[fromId];
   if (!n) return current;
-  return { ...current, carriedWrites: { ...current.carriedWrites, [fromId]: Math.max(0, n - 1) } };
+  return {
+    ...current,
+    carriedWrites: { ...current.carriedWrites, [fromId]: Math.max(0, n - 1) },
+    ...(confirmed ? {} : { carriedNotice: CARRIED_SAVE_NOT_CONFIRMED }),
+  };
 }
 
 export function carriedWriteCount(c: AskConversation): number {
