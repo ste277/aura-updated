@@ -5,10 +5,10 @@ import { parseJsonObject } from '../../../lib/request';
 import { resolveTzOffsetMinutes } from '../../../lib/timezone';
 import { buildPersonalMuhurtaContextForUser } from '../../../lib/natalContext';
 import { DailyAssistantContext } from '../../../../../packages/recommendation/src/dailyAssistant';
-import { extractLocationQuery, parseAskAuraRequest, parseFollowUpChange, ParsedAskAuraRequest } from '../../../../../packages/recommendation/src/askAuraIntent';
+import { extractLocationQuery, parseAskAuraRequest, parseFollowUpChange } from '../../../../../packages/recommendation/src/askAuraIntent';
 import { findActivityIntent } from '../../../../../packages/recommendation/src/personalizedTasks';
 import { isSupportedMuhurthamActivity } from '../../../../../packages/recommendation/src/muhurthamFinder';
-import { orchestrateAskAura, resolveEventLocationQuery, retainContextOnUnknown } from '../../../lib/askAuraOrchestrator';
+import { orchestrateAskAura, resolveEventLocationQuery, retainContextOnUnknown, sanitizeAskAuraPreviousContext } from '../../../lib/askAuraOrchestrator';
 import { recordProductEvent } from '../../../lib/productEvents';
 
 export const runtime = 'nodejs';
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
   // conversation context", never raw chat history as product state) -- the
   // client echoes back exactly the `context` field the PREVIOUS response
   // returned, nothing else.
-  const previous = isParsedAskAuraRequest(body.previousContext) ? body.previousContext : undefined;
+  const previous = sanitizeAskAuraPreviousContext(body.previousContext);
 
   void recordProductEvent({ eventName: 'ASK_AURA_SUBMITTED', userId: session.userId });
 
@@ -142,8 +142,4 @@ export async function POST(req: NextRequest) {
   const response = await orchestrateAskAura(parsed, { userId: session.userId, user, context, activeWindow, eventLocation });
   // AURA-ASK-FIX-01 -- an unrecognised turn keeps the previous request as context.
   return NextResponse.json(retainContextOnUnknown(response, previous));
-}
-
-function isParsedAskAuraRequest(value: unknown): value is ParsedAskAuraRequest {
-  return Boolean(value) && typeof value === 'object' && typeof (value as { intent?: unknown }).intent === 'string';
 }

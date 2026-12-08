@@ -104,6 +104,33 @@ async function main() {
   }
 
   // ============================================================
+  // F5b. A failed request does not disable the previous answer's quick replies.
+  // ============================================================
+  {
+    const cf = createControllableFetch();
+    (global as any).fetch = cf.fetchFn;
+    const harness = await mount(React.createElement(AskAuraView, { userName: 'Test' }));
+    const input = harness.container.querySelector('input') as HTMLInputElement;
+    await typeInto(input, 'asdf');
+    await pressKey(input, 'Enter');
+    cf.resolve(0, jsonResponse({ intent: 'UNKNOWN', message: 'Not sure.', cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time'] }], context: { intent: 'UNKNOWN', confidence: 'LOW' } }));
+    await flush();
+    await typeInto(input, 'qwerty');
+    await pressKey(input, 'Enter');
+    cf.resolve(1, { ok: false, json: async () => ({}) });
+    await flush();
+    check('F5b. the failure reply is shown', /hit a snag/.test(harness.container.textContent ?? ''));
+    const option = buttonByText(harness.container, 'Check a time')!;
+    check('F5b. after a failed request the previous answer\'s quick replies stay tappable', !option.disabled);
+    await click(option);
+    await flush();
+    check('F5b. ...and send with the unchanged context', cf.calls.length === 3 && (cf.calls[2]!.body as any).prompt === 'Check a time' && (cf.calls[2]!.body as any).previousContext?.intent === 'UNKNOWN');
+    cf.resolve(2, jsonResponse({ intent: 'TIMING_CHECK', message: 'ok' }));
+    await flush();
+    await harness.unmount();
+  }
+
+  // ============================================================
   // 3. "Add this person" opens My People without another request.
   // ============================================================
   {

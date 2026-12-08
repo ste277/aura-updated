@@ -26,6 +26,7 @@ import {
   personClarificationResponse,
   personSlotMissResponse,
   retainContextOnUnknown,
+  sanitizeAskAuraPreviousContext,
   unknownRequestResponse,
 } from '../apps/web/lib/askAuraOrchestrator';
 import { FULL_ACTIVITY_CATALOG, findActivityIntent } from '../packages/recommendation/src/personalizedTasks';
@@ -389,6 +390,17 @@ async function main() {
     check('11. re-review: "tomorrow" repeated counts as a miss', again.awaiting === 'WHEN' && again.slotMiss === true);
     check('11. re-review: a third "tomorrow" ends the workflow', parseTurn('tomorrow', again).intent === 'UNKNOWN');
     check('11. re-review: a new day after the miss still progresses', parseTurn('today', again).awaiting === 'WHEN' && !parseTurn('today', again).slotMiss);
+
+    // Re-review nit: malformed echoed workflow fields are dropped, never a failed request.
+    const bad = sanitizeAskAuraPreviousContext({ intent: 'TIMING_FIND', confidence: 'HIGH', awaiting: 'PERSON', personChoices: [1, 'x'], slotMiss: 'yes' });
+    check('11. sanitize: a non-string personChoices list is dropped', bad !== undefined && bad.personChoices === undefined && bad.awaiting === 'PERSON' && bad.slotMiss === undefined);
+    check('11. sanitize: a string personChoices value is dropped', sanitizeAskAuraPreviousContext({ intent: 'TIMING_FIND', awaiting: 'PERSON', personChoices: 'Priya' })?.personChoices === undefined);
+    check('11. sanitize: an unknown awaiting value is dropped', sanitizeAskAuraPreviousContext({ intent: 'TIMING_FIND', awaiting: 'EVERYTHING' })?.awaiting === undefined);
+    check('11. sanitize: a well-formed context passes through', JSON.stringify(sanitizeAskAuraPreviousContext(ctx(exoticAsk))?.personChoices) === JSON.stringify(exotic));
+    check('11. sanitize: a non-object or intent-less value is rejected (unchanged)', sanitizeAskAuraPreviousContext('x') === undefined && sanitizeAskAuraPreviousContext({}) === undefined);
+    let threw = false;
+    try { parseTurn('Priya', bad); } catch { threw = true; }
+    check('11. sanitize: parsing against the sanitized context never throws', !threw);
 
     // Starters match the whole reply only.
     check('11. a sentence that merely contains a starter is parsed normally', !parseTurn('can you check a time for my run tomorrow').awaiting);

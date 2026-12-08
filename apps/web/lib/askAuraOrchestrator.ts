@@ -653,6 +653,22 @@ export function personSlotMissResponse(parsed: ParsedAskAuraRequest): AskAuraRes
   };
 }
 
+/** The client-echoed previous context, as the route accepts it: any object
+ * with a string intent (unchanged), with the AURA-ASK-FIX-01 workflow fields
+ * kept only when well-formed, so a malformed value can never fail a request. */
+export function sanitizeAskAuraPreviousContext(value: unknown): ParsedAskAuraRequest | undefined {
+  if (!value || typeof value !== 'object' || typeof (value as { intent?: unknown }).intent !== 'string') return undefined;
+  const { personChoices, awaiting, slotMiss, ...rest } = value as ParsedAskAuraRequest;
+  const validChoices = Array.isArray(personChoices) && personChoices.every((c) => typeof c === 'string') ? personChoices : undefined;
+  const validAwaiting = awaiting === 'ACTIVITY' || awaiting === 'WHEN' || awaiting === 'PERSON' ? awaiting : undefined;
+  return {
+    ...rest,
+    ...(validAwaiting ? { awaiting: validAwaiting } : {}),
+    ...(validAwaiting && slotMiss === true ? { slotMiss: true } : {}),
+    ...(validAwaiting === 'PERSON' && validChoices ? { personChoices: validChoices } : {}),
+  };
+}
+
 /** An unrecognised reply must not erase the conversation: the previous
  * request stays the context, so "Why?", "Other times" or "What about
  * tomorrow?" still refer to it. A failed guided workflow is dropped. */

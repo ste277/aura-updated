@@ -191,7 +191,9 @@ export function AskAuraView({
   // AURA-ASK-FIX-01 -- a quick reply is answered against the LATEST
   // context, so only the most recent Aura answer's quick replies are
   // tappable; an older card's reply could otherwise act on a later request.
-  const lastAuraIndex = messages.reduce((last, m, i) => (m.sender === 'aura' ? i : last), -1);
+  // The local request-failure reply (UNKNOWN with no context -- every server
+  // answer carries one) leaves the context unchanged, so it does not count.
+  const lastAuraIndex = messages.reduce((last, m, i) => (m.sender === 'aura' && !(m.response.intent === 'UNKNOWN' && !m.response.context) ? i : last), -1);
   const recentQuestions = messages
     .filter((m): m is Message & { sender: 'user' } => m.sender === 'user')
     .slice(-3)
