@@ -550,7 +550,32 @@ function handleNonTimingQuestion(parsed: ParsedAskAuraRequest, deps: AskAuraOrch
 // ============================================================
 
 /** AURA-ASK-FIX-01 -- complete questions the parser answers as TIMING_CHECK (asserted by test). */
-export const CHECK_A_TIME_EXAMPLES = Object.freeze(['Is now a good time to work out?', 'Is 6 PM today good for a walk?', 'Is tomorrow at 9 AM good for deep work?'] as const);
+export const CHECK_A_TIME_EXAMPLES = Object.freeze(['Is now a good time to work out?', 'Is 6 PM today good for meditation?', 'Is tomorrow at 9 AM good for deep work?'] as const);
+/** AURA-ASK-FIX-01 (review F7) -- complete questions that resolve to a catalog activity (asserted by test). */
+export const FIND_A_TIME_EXAMPLES = Object.freeze(['When should I meditate today?', 'Best time for deep work this week', 'Find a time for a workout this week'] as const);
+
+/**
+ * AURA-ASK-FIX-01 (review F2/F3) -- the "Who did you mean?" answer. Offers the saved names only when they can be
+ * told apart, and marks the next turn as a pending choice (parsePersonChoiceReply). Identical names would bring
+ * the same question back forever, so then Aura explains instead.
+ */
+export function ambiguousPersonResponse(intent: AskAuraIntent, parsed: ParsedAskAuraRequest, names: readonly string[]): AskAuraResponse {
+  const query = parsed.personNameQuery ?? '';
+  const distinct = new Set(names.map((n) => n.trim().toLowerCase()));
+  if (distinct.size < names.length) {
+    return {
+      intent,
+      message: `You have more than one person saved as "${names[0]}". Give them different names under You › My People, then ask me again.`,
+      context: parsed,
+    };
+  }
+  return {
+    intent,
+    message: `You have more than one "${query}" saved. Who did you mean?`,
+    cards: [{ type: 'CLARIFICATION', options: [...names] }],
+    context: { ...parsed, personChoicePending: true },
+  };
+}
 
 export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestratorDeps): Promise<AskAuraResponse> {
   // UX-01 F1 -- a follow-up ("Why?", "Other times", "Plan it") after a
@@ -565,6 +590,22 @@ export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: Ask
   if (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE') return handleNonTimingQuestion(parsed, deps);
 
   // AURA-ASK-FIX-01 -- the clarification quick replies that need a guided answer (never the same fallback again).
+  if (parsed.clarificationReply === 'FIND_A_TIME') {
+    return {
+      intent: 'UNKNOWN',
+      message: 'What would you like to find a time for? For example:',
+      cards: [{ type: 'CLARIFICATION', options: [...FIND_A_TIME_EXAMPLES] }],
+      context: parsed,
+    };
+  }
+  if (parsed.clarificationReply === 'GENERAL_NEEDS_ACTIVITY') {
+    return {
+      intent: 'UNKNOWN',
+      message: 'Tell me the activity on its own and I’ll find a time just for you. For example:',
+      cards: [{ type: 'CLARIFICATION', options: [...FIND_A_TIME_EXAMPLES] }],
+      context: parsed,
+    };
+  }
   if (parsed.clarificationReply === 'CHECK_A_TIME') {
     return {
       intent: 'UNKNOWN',
@@ -836,12 +877,7 @@ async function handleEverydaySharedTimingCheck(
     };
   }
   if (resolution.status === 'AMBIGUOUS') {
-    return {
-      intent: 'TIMING_CHECK',
-      message: `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
-      cards: [{ type: 'CLARIFICATION', options: resolution.matches.map((m) => m.name) }],
-      context: parsed,
-    };
+    return ambiguousPersonResponse('TIMING_CHECK', parsed, resolution.matches.map((m) => m.name));
   }
   const activity = FULL_ACTIVITY_CATALOG.find((a) => a.id === parsed.activityId);
   if (!activity) {
@@ -1018,11 +1054,11 @@ async function handleMuhurthamTimingCheck(parsed: ParsedAskAuraRequest, deps: As
 
   if (parsed.scope === 'SHARED' && parsed.personNameQuery) {
     const resolution = await resolvePersonByName(deps.userId, parsed.personNameQuery);
+    if (resolution.status === 'AMBIGUOUS') return ambiguousPersonResponse('TIMING_CHECK', parsed, resolution.matches.map((m) => m.name));
     if (resolution.status !== 'RESOLVED') {
       return {
         intent: 'TIMING_CHECK',
-        message: resolution.status === 'NOT_FOUND' ? `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.` : `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
-        cards: resolution.status === 'AMBIGUOUS' ? [{ type: 'CLARIFICATION', options: resolution.matches.map((m) => m.name) }] : undefined,
+        message: `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.`,
         context: parsed,
       };
     }
@@ -1132,14 +1168,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
         context: parsed,
       };
     }
-    if (resolution.status === 'AMBIGUOUS') {
-      return {
-        intent: 'TIMING_FIND',
-        message: `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
-        cards: [{ type: 'CLARIFICATION', options: resolution.matches.map((m) => m.name) }],
-        context: parsed,
-      };
-    }
+    if (resolution.status === 'AMBIGUOUS') return ambiguousPersonResponse('TIMING_FIND', parsed, resolution.matches.map((m) => m.name));
     if (!activity) {
       return {
         intent: 'TIMING_FIND',
@@ -1566,11 +1595,11 @@ async function handleMuhurthamSearch(parsed: ParsedAskAuraRequest, deps: AskAura
 
   if (parsed.scope === 'SHARED' && parsed.personNameQuery) {
     const resolution = await resolvePersonByName(deps.userId, parsed.personNameQuery);
+    if (resolution.status === 'AMBIGUOUS') return ambiguousPersonResponse('MUHURTHAM_SEARCH', parsed, resolution.matches.map((m) => m.name));
     if (resolution.status !== 'RESOLVED') {
       return {
         intent: 'MUHURTHAM_SEARCH',
-        message: resolution.status === 'NOT_FOUND' ? `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.` : `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
-        cards: resolution.status === 'AMBIGUOUS' ? [{ type: 'CLARIFICATION', options: resolution.matches.map((m) => m.name) }] : undefined,
+        message: `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.`,
         context: parsed,
       };
     }

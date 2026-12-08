@@ -90,7 +90,13 @@ export const ASK_CLARIFICATION_REPLIES = Object.freeze({
   ADD_THIS_PERSON: 'Add this person',
   TRY_GENERAL_INSTEAD: 'Try General instead',
 } as const);
-export type AskClarificationReply = 'CHECK_A_TIME' | 'ADD_THIS_PERSON';
+export type AskClarificationReply = 'FIND_A_TIME' | 'CHECK_A_TIME' | 'ADD_THIS_PERSON' | 'GENERAL_NEEDS_ACTIVITY';
+
+/** AURA-ASK-FIX-01 (review F4) -- the one-turn flags never ride into a later turn built from `previous`. */
+function carryPrevious(previous: ParsedAskAuraRequest): ParsedAskAuraRequest {
+  const { clarificationReply: _c, personChoicePending: _p, ...rest } = previous;
+  return rest;
+}
 
 const normalizeReply = (text: string) => text.replace(/[\s.!?]+$/, '').replace(/\s+/g, ' ');
 
@@ -100,11 +106,15 @@ function parseOwnClarificationReply(text: string, previous?: ParsedAskAuraReques
   if (t === ASK_CLARIFICATION_REPLIES.ASK_ABOUT_PANCHANG.toLowerCase()) {
     return { intent: 'PANCHANG_QUERY', confidence: 'HIGH', panchangField: 'FULL', horizonPhrase: 'TODAY' };
   }
+  // Review F7: "Find a time" alone used to search for an activity literally called "find a time".
+  if (t === ASK_CLARIFICATION_REPLIES.FIND_A_TIME.toLowerCase()) return { intent: 'UNKNOWN', confidence: 'LOW', clarificationReply: 'FIND_A_TIME' };
   if (t === ASK_CLARIFICATION_REPLIES.CHECK_A_TIME.toLowerCase()) return { intent: 'UNKNOWN', confidence: 'LOW', clarificationReply: 'CHECK_A_TIME' };
   if (t === ASK_CLARIFICATION_REPLIES.ADD_THIS_PERSON.toLowerCase()) return { intent: 'UNKNOWN', confidence: 'LOW', clarificationReply: 'ADD_THIS_PERSON' };
   if (t === ASK_CLARIFICATION_REPLIES.TRY_GENERAL_INSTEAD.toLowerCase() && previous && previous.intent !== 'UNKNOWN') {
-    // Re-run the previous request without the person (GENERAL scope).
-    return { ...previous, scope: 'GENERAL', personNameQuery: undefined, clarificationReply: undefined, followUp: 'REPEAT_WITH_CHANGES' };
+    // Review F1: re-run without the person ONLY for a catalog activity. A free-text shared request ("a walk with
+    // Rohini") has the whole sentence as its task title, and a GENERAL search over that sentence is nonsense.
+    if (!previous.activityId) return { intent: 'UNKNOWN', confidence: 'LOW', clarificationReply: 'GENERAL_NEEDS_ACTIVITY' };
+    return { ...carryPrevious(previous), scope: 'GENERAL', personNameQuery: undefined, followUp: 'REPEAT_WITH_CHANGES' };
   }
   return null;
 }
@@ -113,12 +123,14 @@ function parseOwnClarificationReply(text: string, previous?: ParsedAskAuraReques
  * parses as nothing else, right after a shared request naming a person, re-runs that request with the chosen
  * name instead of falling into the generic fallback. Deliberately narrow: short, name-like text only. */
 function parsePersonChoiceReply(rawText: string, previous?: ParsedAskAuraRequest): ParsedAskAuraRequest | null {
-  if (!previous || previous.scope !== 'SHARED' || !previous.personNameQuery || previous.intent === 'UNKNOWN') return null;
+  // Review F3: only right after a "Who did you mean?" answer (the orchestrator marks it), never after any shared turn.
+  if (!previous || !previous.personChoicePending || !previous.personNameQuery || previous.intent === 'UNKNOWN') return null;
   const name = rawText.trim().replace(/[.!?]+$/, '');
-  if (!name || name.length > 60 || !/^[\p{L}][\p{L}\p{M}.'\- ]*$/u.test(name) || name.split(/\s+/).length > 4) return null;
-  // The offered names are the saved matches for the name asked about, so they contain it.
+  if (!name || name.length > 60 || name.split(/\s+/).length > 4) return null;
+  // The offered names are exactly the saved people whose names contain the name asked about (resolvePersonByName),
+  // so a genuine choice contains it too. Gated by personChoicePending, so ordinary replies never reach here.
   if (!name.toLowerCase().includes(previous.personNameQuery.trim().toLowerCase())) return null;
-  return { ...previous, personNameQuery: name, clarificationReply: undefined, followUp: 'REPEAT_WITH_CHANGES' };
+  return { ...carryPrevious(previous), personNameQuery: name, followUp: 'REPEAT_WITH_CHANGES' };
 }
 
 export interface ParsedAskAuraRequest {
@@ -184,6 +196,9 @@ export interface ParsedAskAuraRequest {
    * guided answer rather than a timing intent (see parseOwnClarificationReply). Internal only: the response
    * shape is unchanged and the intent stays UNKNOWN. */
   clarificationReply?: AskClarificationReply;
+  /** AURA-ASK-FIX-01 (review F3) -- set by the orchestrator on a "Who did you mean?" answer: the next turn may be
+   * one of the offered names. Internal only; never carried further (carryPrevious). */
+  personChoicePending?: boolean;
 }
 
 // ============================================================
@@ -1330,13 +1345,13 @@ function parseAskAuraRequestText(rawText: string, context: AskAuraParseContext):
  * timePreference; "What about tomorrow?" changes just the horizon. */
 function applyFollowUp(kind: AskFollowUpKind, text: string, previous: ParsedAskAuraRequest): ParsedAskAuraRequest {
   if (kind === 'WHY' || kind === 'OTHER_TIMES' || kind === 'PLAN_IT') {
-    return { ...previous, followUp: kind };
+    return { ...carryPrevious(previous), followUp: kind };
   }
 
   // REPEAT_WITH_CHANGES is never returned by detectFollowUp() directly;
   // reaching here only happens if a caller wants generic "same activity,
   // new date/preference" reuse -- kept for parseFollowUpChange() below.
-  return { ...previous, followUp: kind };
+  return { ...carryPrevious(previous), followUp: kind };
 }
 
 /** "What about morning?" / "What about tomorrow?" / "What about Anna?" --
@@ -1352,13 +1367,13 @@ export function parseFollowUpChange(rawText: string, previous: ParsedAskAuraRequ
 
   const delta = whatAboutMatch[1].trim();
   const timePreference = parseTimePreference(delta);
-  if (timePreference) return { ...previous, timePreference, followUp: 'REPEAT_WITH_CHANGES' };
+  if (timePreference) return { ...carryPrevious(previous), timePreference, followUp: 'REPEAT_WITH_CHANGES' };
 
   const { horizonPhrase, customDate } = parseHorizonPhrase(delta);
-  if (horizonPhrase) return { ...previous, horizonPhrase, customDate, followUp: 'REPEAT_WITH_CHANGES' };
+  if (horizonPhrase) return { ...carryPrevious(previous), horizonPhrase, customDate, followUp: 'REPEAT_WITH_CHANGES' };
 
   const { scope, personNameQuery } = parseScope(`with ${delta}`);
-  if (personNameQuery) return { ...previous, scope, personNameQuery, followUp: 'REPEAT_WITH_CHANGES' };
+  if (personNameQuery) return { ...carryPrevious(previous), scope, personNameQuery, followUp: 'REPEAT_WITH_CHANGES' };
 
   return null;
 }

@@ -188,6 +188,7 @@ export function AskAuraView({
     .slice(-3)
     .reverse();
   const canSendInput = Boolean(input.trim()) && !loading;
+  const lastAuraIndex = messages.reduce((last, m, i) => (m.sender === 'aura' ? i : last), -1);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -368,7 +369,13 @@ export function AskAuraView({
             <div key={index} style={bubbleStyle('aura')}>
               <div style={{ whiteSpace: 'pre-line' }}>{msg.response.message}</div>
               {msg.response.cards?.map((card, cardIndex) => (
-                <AskAuraCardView key={cardIndex} card={card} onQuickReply={(text) => handleSend(text)} />
+                <AskAuraCardView
+                  key={cardIndex}
+                  card={card}
+                  // AURA-ASK-FIX-01 (review F5): an older answer's quick replies would act on the LATEST context,
+                  // so only the most recent answer's are tappable.
+                  onQuickReply={index === lastAuraIndex ? (text) => handleSend(text) : undefined}
+                />
               ))}
               {msg.response.actions?.map((_, actionIndex) => {
                 const notice = actionNotice[`${index}-${actionIndex}`];
@@ -401,7 +408,9 @@ export function AskAuraView({
             Aura is thinking...
           </div>
         )}
-        <div ref={chatEndRef} />
+        {/* AURA-ASK-FIX-01 (review F6): scrolling this into view keeps the newest message clear of the sticky
+            composer and the navigation dock below it. */}
+        <div ref={chatEndRef} style={{ scrollMarginBottom: 'calc(env(safe-area-inset-bottom, 0px) + 136px)' }} />
       </div>
 
       {!hasConversationStarted && (
@@ -559,7 +568,7 @@ function actionButtonStyle(state: AskAuraActionState | undefined): React.CSSProp
 // visual language introduced.
 // ============================================================
 
-function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickReply: (text: string) => void }) {
+function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickReply?: (text: string) => void }) {
   if (card.type === 'ACTIVITY_OPTIONS') {
     const options = (card.options as Array<{ id: string; icon?: string; title: string; description?: string }>) ?? [];
     return (
@@ -680,8 +689,8 @@ function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickRep
     if (options.length === 0) return null;
     return (
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
-        {options.map((opt) => (
-          <SecondaryButton key={opt} onClick={() => onQuickReply(opt)} style={{ minHeight: 32, padding: '0 12px', fontSize: 11 }}>
+        {options.map((opt, i) => (
+          <SecondaryButton key={`${i}-${opt}`} disabled={!onQuickReply} onClick={() => onQuickReply?.(opt)} style={{ minHeight: 32, padding: '0 12px', fontSize: 11 }}>
             {opt}
           </SecondaryButton>
         ))}
