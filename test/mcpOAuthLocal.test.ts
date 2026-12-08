@@ -555,18 +555,19 @@ async function main(): Promise<void> {
   // ---------------------------------------------------------- static wiring checks
   const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
   const route = read('apps/web/app/api/mcp/route.ts');
-  check('wiring: /api/mcp falls back to rejectAllAccessTokens unless the gate says local', /rejectAllAccessTokens/.test(route) && /resolveRuntimeMcpAuthMode\(/.test(route) && /mode === 'local'/.test(route));
+  // STG-01: "enabled" = local or staging_remote (isMcpAuthEnabled); the literal guard also admits a staging-remote BUILD.
+  check('wiring: /api/mcp falls back to rejectAllAccessTokens unless the gate enables MCP auth', /rejectAllAccessTokens/.test(route) && /resolveRuntimeMcpAuthMode\(/.test(route) && /isMcpAuthEnabled\(gate\)/.test(route));
   check('wiring: /api/mcp loads the local AS lazily (dynamic import), never at module load', /await import\(['"][^'"]*mcpLocalOAuth['"]\)/.test(route) && !/^import[^\n]*mcpLocalOAuth/m.test(route));
-  check('wiring (R1 F15): /api/mcp local block sits behind a literal process.env.NODE_ENV !== production guard', /if \(process\.env\.NODE_ENV !== 'production'\) \{\s*(\/\/[^\n]*\n\s*)*const gate = resolveRuntimeMcpAuthMode/.test(route) || /if \(process\.env\.NODE_ENV !== 'production'\) \{[\s\S]{0,80}resolveRuntimeMcpAuthMode/.test(route));
+  check('wiring (R1 F15/STG-01): /api/mcp AS block sits behind the literal NODE_ENV / AURA_MCP_REMOTE_BUILD guard', /if \(process\.env\.NODE_ENV !== 'production' \|\| process\.env\.AURA_MCP_REMOTE_BUILD === 'staging-remote'\) \{\s*(\/\/[^\n]*\n\s*)*const gate = resolveRuntimeMcpAuthMode/.test(route));
   const pagesRoute = read('apps/web/pages/api/oauth/[...oidc].ts');
-  check('wiring (R1 F15): OAuth mount body (incl. the dynamic import) sits inside a literal NODE_ENV !== production block, 404 otherwise', /if \(process\.env\.NODE_ENV !== 'production'\) \{[\s\S]*await import\(['"][^'"]*mcpLocalOAuth['"]\)[\s\S]*\n  \}\n  return notFound\(res\);\n\}/.test(pagesRoute));
+  check('wiring (R1 F15/STG-01): OAuth mount body (incl. the dynamic import) sits inside the literal NODE_ENV / AURA_MCP_REMOTE_BUILD block, 404 otherwise', /if \(process\.env\.NODE_ENV !== 'production' \|\| process\.env\.AURA_MCP_REMOTE_BUILD === 'staging-remote'\) \{[\s\S]*await import\(['"][^'"]*mcpLocalOAuth['"]\)[\s\S]*\n  \}\n  return notFound\(res\);\n\}/.test(pagesRoute));
   check('wiring: OAuth mount 404s unless the gate says local', /resolveRuntimeMcpAuthMode\(/.test(pagesRoute) && /404/.test(pagesRoute) && /await import\(['"][^'"]*mcpLocalOAuth['"]\)/.test(pagesRoute));
   check('wiring: OAuth mount disables Next body parsing (provider reads the raw body)', /bodyParser:\s*false/.test(pagesRoute));
   const localAs = read('apps/web/lib/mcpLocalOAuth.ts');
   check('wiring: local AS refuses to construct unless the gate says local', /resolveRuntimeMcpAuthMode\(/.test(localAs) && /throw/.test(localAs));
   check('wiring: local AS registers only loopback synthetic redirect URIs', [...localAs.matchAll(/redirect_uris:\s*\[([^\]]*)\]/g)].every((m) => [...m[1].matchAll(/'([^']+)'/g)].every((u) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(u[1]))));
   const gateSrc = read('apps/web/lib/mcpAuthGate.ts');
-  check('wiring: runtime gate has a literal process.env.NODE_ENV production check (inlined by next build)', /export function resolveRuntimeMcpAuthMode[\s\S]*if \(process\.env\.NODE_ENV === 'production'\) return \{ mode: 'reject_all'/.test(gateSrc));
+  check('wiring (STG-01): runtime gate rejects every production build that is not a staging-remote build (literals inlined by next build)', /export function resolveRuntimeMcpAuthMode[\s\S]*if \(process\.env\.NODE_ENV === 'production'\) \{\s*if \(process\.env\.AURA_MCP_REMOTE_BUILD !== STAGING_REMOTE_OPT_IN\) return \{ mode: 'reject_all', reason: 'production_build' \};\s*return resolveStagingRemote\(process\.env, config\);/.test(gateSrc));
   const handlerSrc = read('packages/mcp-tools/src/http/remoteMcpHandler.ts');
   check('wiring: remote handler still reads no environment variables', !/process\.env/.test(handlerSrc));
   const asSrc = read('packages/mcp-tools/src/auth/authorizationServer.ts');

@@ -1,6 +1,7 @@
 import { remoteMcpConfigFromEnv } from '../../../../lib/mcpRemoteConfig';
-import { resolveRuntimeMcpAuthMode } from '../../../../lib/mcpAuthGate';
+import { isMcpAuthEnabled, resolveRuntimeMcpAuthMode } from '../../../../lib/mcpAuthGate';
 import { isStoreUnavailableError } from '../../../../../../packages/mcp-tools/src/security/deadline';
+import { cimdClientIdProblem } from '../../../../../../packages/mcp-tools/src/auth/cimd';
 import { SessionVerificationUnavailableError } from '../../../../lib/sessionErrors';
 
 /**
@@ -30,11 +31,12 @@ const isUnavailable = (err: unknown) => isStoreUnavailableError(err) || err inst
 const MAX_BODY = 1024;
 
 async function handle(req: Request): Promise<Response> {
-  if (process.env.NODE_ENV !== 'production') {
+  // STG-01: ...or a staging-remote build (AURA_MCP_REMOTE_BUILD is inlined too; '' in every other build).
+  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote') {
     const config = remoteMcpConfigFromEnv();
     const gate = resolveRuntimeMcpAuthMode(config);
-    if (config && gate.mode === 'local') {
-      const { getLocalMcpAuth, sessionUserFromCookie } = await import('../../../../lib/mcpLocalOAuth');
+    if (config && isMcpAuthEnabled(gate)) {
+      const { getMcpAuthState, sessionUserFromCookie } = await import('../../../../lib/mcpLocalOAuth');
       // AURA-AUTH-SESSION-01-I2 (D6): database-backed session; an outage is 503, never 401.
       // I2-R4 (39254): the initial verification uses the same typed mapping (503 + Retry-After).
       let userId: string | null;
@@ -45,7 +47,7 @@ async function handle(req: Request): Promise<Response> {
         throw err;
       }
       if (!userId) return json(401, { error: 'sign_in_required' });
-      const local = getLocalMcpAuth(config);
+      const local = getMcpAuthState(config);
       if (req.method === 'GET') {
         let connections: Awaited<ReturnType<typeof local.server.listUserConnections>>;
         try {
@@ -75,7 +77,8 @@ async function handle(req: Request): Promise<Response> {
         } catch {
           return json(400, { error: 'invalid_json' });
         }
-        if (typeof clientId !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(clientId)) return json(400, { error: 'invalid_client_id' });
+        // STG-01: a static id, or a CIMD client_id URL (cimd.ts shape). Revocation is exact-match only.
+        if (typeof clientId !== 'string' || !(/^[A-Za-z0-9._:-]{1,64}$/.test(clientId) || cimdClientIdProblem(clientId) === null)) return json(400, { error: 'invalid_client_id' });
         let revoked: number;
         try {
           revoked = await local.server.revokeUserClientGrants(userId, clientId);

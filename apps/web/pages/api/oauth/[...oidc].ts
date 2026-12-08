@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { remoteMcpConfigFromEnv } from '../../../lib/mcpRemoteConfig';
-import { resolveRuntimeMcpAuthMode } from '../../../lib/mcpAuthGate';
+import { isMcpAuthEnabled, resolveRuntimeMcpAuthMode } from '../../../lib/mcpAuthGate';
 
 /**
  * AURA-MCP-02-I2a -- Node req/res mount for the OAuth authorization server
@@ -13,9 +13,9 @@ import { resolveRuntimeMcpAuthMode } from '../../../lib/mcpAuthGate';
  *   /oauth/*                                 (authorize, token, revoke, jwks, interaction)
  *
  * Answers 404 for every request unless resolveRuntimeMcpAuthMode() returns "local"
- * (lib/mcpAuthGate.ts): never on Production, staging, Preview or any
- * production build. The authorization server module is only loaded after
- * that check.
+ * or (STG-01) "staging_remote" (lib/mcpAuthGate.ts): never on Production,
+ * Preview or any production build that is not a staging-remote build. The
+ * authorization server module is only loaded after that check.
  */
 export const config = { api: { bodyParser: false, externalResolver: true } };
 
@@ -32,10 +32,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   // authorization server nor oidc-provider is emitted into the bundle and
   // every request gets 404. (An early `return` is not enough: webpack only
   // prunes dead `if` branches.)
-  if (process.env.NODE_ENV !== 'production') {
+  // STG-01: ...or a staging-remote build (AURA_MCP_REMOTE_BUILD is inlined too; '' in every other build).
+  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote') {
     const mcpConfig = remoteMcpConfigFromEnv();
     const gate = resolveRuntimeMcpAuthMode(mcpConfig);
-    if (!mcpConfig || gate.mode !== 'local') return notFound(res);
+    if (!mcpConfig || !isMcpAuthEnabled(gate)) return notFound(res);
 
     // The public path is rebuilt from the catch-all segments, so it does not
     // depend on how the rewrite presents req.url.
@@ -50,8 +51,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     query.delete('oidc');
     const search = query.toString() ? `?${query}` : '';
 
-    const { getLocalMcpAuth } = await import('../../../lib/mcpLocalOAuth');
-    await getLocalMcpAuth(mcpConfig).server.handle(req, res, publicPath, search);
+    const { getMcpAuthState } = await import('../../../lib/mcpLocalOAuth');
+    await getMcpAuthState(mcpConfig).server.handle(req, res, publicPath, search);
     return;
   }
   return notFound(res);

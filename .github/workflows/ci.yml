@@ -119,6 +119,11 @@ jobs:
       # under a synthetic clock, explicit secret formats, sanitized audit causes. No DB.
       - name: Run I2b-S12 offline residual test
         run: npx ts-node test/mcpOAuthS12.test.ts
+      # AURA-MCP-STG-01: staging-remote gate (D5) and allowlisted CIMD clients (D2): gate matrix incl.
+      # Production project / Production DB misconfiguration, build marker, SSRF/DNS-rebinding policy,
+      # pinned HTTPS transport (local TLS, openssl), RFC 9207 iss. Loopback only, no DB.
+      - name: Run STG-01 staging-remote gate and CIMD test
+        run: npx ts-node test/mcpStg01.test.ts
       - name: Run panchang day service test
         run: npx ts-node test/panchangDay.test.ts
       - name: Run panchang month service test
