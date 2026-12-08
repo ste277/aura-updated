@@ -921,13 +921,23 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
 
   if (previous.awaiting === 'PERSON') {
     if (reply === ASK_AURA_TRY_GENERAL.toLowerCase() || reply === 'general') {
-      return { ...base, scope: 'GENERAL', personNameQuery: undefined };
+      const general: ParsedAskAuraRequest = { ...base, scope: 'GENERAL', personNameQuery: undefined };
+      // A free-text shared request ("pottery with Rohini") has the whole
+      // sentence as its task title: a GENERAL search (and any Plan saved
+      // from it) would be titled with that sentence. Ask for the activity
+      // instead, keeping the day/time already given.
+      if (!base.activityId) {
+        return { ...general, taskTitle: undefined, intent: base.intent === 'TIMING_CHECK' ? 'TIMING_CHECK' : 'TIMING_FIND', confidence: 'HIGH', awaiting: 'ACTIVITY' };
+      }
+      return general;
     }
     // Only a name-shaped reply is a person: never a question, a follow-up
     // ("Why?", "What about tomorrow?", "Other times") or an acknowledgement.
+    // Saved names may carry digits, brackets or non-Latin letters ("Priya (work)").
     const name = reply.replace(/^with\s+/, '').trim();
     const nameShaped =
-      /^[a-z][a-z'.\- ]*$/.test(name) &&
+      /^[\p{L}\p{M}\p{N}'.\-()&, ]+$/u.test(name) &&
+      /\p{L}/u.test(name) &&
       name.split(' ').length <= 4 &&
       !/\?/.test(text) &&
       !PERSON_REPLY_NON_NAME_RE.test(name) &&

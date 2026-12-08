@@ -332,6 +332,53 @@ async function main() {
     check('R5. the activity then completes Find for the kept day', findDone.intent === 'FORWARD_PLAN' && findDone.activityId === 'workout' && findDone.horizonPhrase === 'TOMORROW' && !findDone.slotMiss);
   }
 
+  // ============================================================
+  // 11. Carried over from the parallel PR #442 review (F1, F3, F5 context, names).
+  // ============================================================
+  {
+    const planTitles = (r: AskAuraResponse) => (r.actions ?? []).map((a) => String((a.planPayload as { title?: unknown } | undefined)?.title ?? '')).filter(Boolean);
+
+    // Fixtures: a shared catalog request and a shared free-text request, as the person question leaves them.
+    const sharedCatalog = parseTurn('When should I go for a dinner date with Priya today?');
+    check('11. fixture: shared catalog request naming a person', sharedCatalog.scope === 'SHARED' && sharedCatalog.personNameQuery === 'priya' && sharedCatalog.activityId === 'dinner-date');
+    const sharedFree = parseTurn('When should I do pottery with Rohini today?');
+    check('11. fixture: shared free-text request (no catalog activity)', sharedFree.scope === 'SHARED' && !sharedFree.activityId && Boolean(sharedFree.taskTitle));
+    const catalogQuestion = ctx(personClarificationResponse(sharedCatalog.intent, sharedCatalog, { status: 'NOT_FOUND' }));
+    const freeQuestion = ctx(personClarificationResponse(sharedFree.intent, sharedFree, { status: 'NOT_FOUND' }));
+
+    // F1 -- "Try General instead" never becomes an activity or a Plan title.
+    const general = parseTurn(ASK_AURA_TRY_GENERAL, catalogQuestion);
+    check('11. F1: Try General re-runs the catalog request without the person', general.intent === sharedCatalog.intent && general.activityId === 'dinner-date' && general.scope === 'GENERAL' && !general.personNameQuery && !general.taskTitle);
+    const generalRun = await orchestrateAskAura(general, deps);
+    check('11. F1: ...and any Plan it offers is titled with the catalog activity', planTitles(generalRun).length > 0 && planTitles(generalRun).every((t) => t === 'Dinner Date'));
+    const generalFree = parseTurn(ASK_AURA_TRY_GENERAL, freeQuestion);
+    check('11. F1: for a free-text request it asks for the activity instead of searching the sentence', generalFree.awaiting === 'ACTIVITY' && !generalFree.taskTitle && !generalFree.personNameQuery && generalFree.scope === 'GENERAL' && generalFree.horizonPhrase === 'TODAY');
+    const generalFreeRun = await orchestrateAskAura(generalFree, deps);
+    check('11. F1: ...with no Plan action at all', planTitles(generalFreeRun).length === 0 && /What would you like to find a time for/.test(generalFreeRun.message));
+    const noContext = parseTurn(ASK_AURA_TRY_GENERAL);
+    check('11. F1: "Try General instead" with no person question is never a task or a GENERAL search', noContext.intent === 'UNKNOWN' && !noContext.taskTitle && !noContext.activityId);
+    const staleGeneral = parseTurn(ASK_AURA_TRY_GENERAL, sharedCatalog);
+    check('11. F1: ...nor after an ordinary shared turn (no pending person question)', !staleGeneral.taskTitle && staleGeneral.scope !== 'GENERAL');
+
+    // F3 -- person-choice rules preserve the original request.
+    const checkShared = parseTurn('Is tomorrow at 6 PM good for a dinner date with Priya?');
+    const ambiguousCtx = ctx(personClarificationResponse(checkShared.intent, checkShared, { status: 'AMBIGUOUS', matches: [{ name: 'Priya Sharma' }, { name: 'Priya Nair' }] as never }));
+    const chosen = parseTurn('Priya Nair', ambiguousCtx);
+    check('11. F3: a chosen name keeps the original intent, activity, day and time', chosen.intent === checkShared.intent && chosen.activityId === checkShared.activityId && chosen.horizonPhrase === 'TOMORROW' && chosen.exactTime === '18:00' && chosen.scope === 'SHARED' && chosen.personNameQuery === 'priya nair' && !chosen.awaiting);
+    for (const name of ['Priya (work)', 'Anna 2', 'José', 'Mary-Jane O\'Neil']) {
+      check(`11. F3: an offered name with digits/brackets/accents is a choice ("${name}")`, parseTurn(name, ambiguousCtx).personNameQuery === name.toLowerCase());
+    }
+    check('11. F3: a bare name with no pending person question is not a person choice', parseTurn('Priya Nair', sharedCatalog).personNameQuery !== 'priya nair');
+
+    // Duplicate names: never an option that resolves AMBIGUOUS again.
+    const allSame = personClarificationResponse('TIMING_FIND', sharedCatalog, { status: 'AMBIGUOUS', matches: [{ name: 'Priya' }, { name: 'priya ' }] as never });
+    check('11. duplicates: all-identical names offer only Try General plus My People', JSON.stringify(options(allSame)) === JSON.stringify([ASK_AURA_TRY_GENERAL]) && Boolean(allSame.actions?.some((a) => a.type === 'OPEN_PEOPLE')));
+
+    // Starters match the whole reply only.
+    check('11. a sentence that merely contains a starter is parsed normally', !parseTurn('can you check a time for my run tomorrow').awaiting);
+    check('11. starters tolerate case and punctuation ("check a time?")', parseTurn('check a time?').awaiting === 'ACTIVITY');
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) {
     console.log('ASK AURA FIX 01 CONVERSATION LOOP CHECKS FAILED');

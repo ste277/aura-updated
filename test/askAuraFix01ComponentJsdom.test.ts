@@ -81,7 +81,15 @@ async function main() {
     cf.resolve(2, jsonResponse({ intent: 'TIMING_CHECK', message: 'When?', context: { ...awaitingContext, awaiting: 'WHEN', activityId: 'workout' } }));
     await flush();
 
-    // Mobile layout guarantees, on the same mounted conversation.
+    // F5 (carried over from #442's review) -- older answers' quick replies cannot act on the latest context.
+    const oldStarter = buttonByText(harness.container, 'Find a time')!;
+    const oldActivity = buttonByText(harness.container, 'Deep Work')!;
+    check('F5. an older answer\'s quick replies are disabled', oldStarter.disabled && oldActivity.disabled);
+    const callsBefore = cf.calls.length;
+    await click(oldStarter);
+    await flush();
+    check('F5. clicking an older quick reply sends nothing', cf.calls.length === callsBefore);
+
     const composer = harness.container.querySelector('[data-ask-composer]') as HTMLElement;
     check('2. the composer is rendered once the conversation has started', Boolean(composer) && Boolean(composer.querySelector('input')));
     check('2. the composer is sticky (stays on screen while the page scrolls)', composer.style.position === 'sticky');

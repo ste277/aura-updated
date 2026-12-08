@@ -188,6 +188,10 @@ export function AskAuraView({
     ];
   }, [activeWindow]);
 
+  // AURA-ASK-FIX-01 -- a quick reply is answered against the LATEST
+  // context, so only the most recent Aura answer's quick replies are
+  // tappable; an older card's reply could otherwise act on a later request.
+  const lastAuraIndex = messages.reduce((last, m, i) => (m.sender === 'aura' ? i : last), -1);
   const recentQuestions = messages
     .filter((m): m is Message & { sender: 'user' } => m.sender === 'user')
     .slice(-3)
@@ -382,7 +386,7 @@ export function AskAuraView({
             <div key={index} style={bubbleStyle('aura')}>
               <div style={{ whiteSpace: 'pre-line' }}>{msg.response.message}</div>
               {msg.response.cards?.map((card, cardIndex) => (
-                <AskAuraCardView key={cardIndex} card={card} onQuickReply={(text) => handleSend(text)} />
+                <AskAuraCardView key={cardIndex} card={card} onQuickReply={index === lastAuraIndex ? (text) => handleSend(text) : undefined} />
               ))}
               {msg.response.actions?.map((_, actionIndex) => {
                 const notice = actionNotice[`${index}-${actionIndex}`];
@@ -597,7 +601,7 @@ function actionButtonStyle(state: AskAuraActionState | undefined): React.CSSProp
 // visual language introduced.
 // ============================================================
 
-function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickReply: (text: string) => void }) {
+function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickReply?: (text: string) => void }) {
   if (card.type === 'ACTIVITY_OPTIONS') {
     const options = (card.options as Array<{ id: string; icon?: string; title: string; description?: string }>) ?? [];
     return (
@@ -718,8 +722,8 @@ function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickRep
     if (options.length === 0) return null;
     return (
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
-        {options.map((opt) => (
-          <SecondaryButton key={opt} onClick={() => onQuickReply(opt)} style={{ minHeight: 32, padding: '0 12px', fontSize: 11 }}>
+        {options.map((opt, i) => (
+          <SecondaryButton key={`${i}-${opt}`} disabled={!onQuickReply} onClick={() => onQuickReply?.(opt)} style={{ minHeight: 32, padding: '0 12px', fontSize: 11 }}>
             {opt}
           </SecondaryButton>
         ))}
