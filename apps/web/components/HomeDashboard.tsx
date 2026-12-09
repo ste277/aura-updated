@@ -1956,7 +1956,7 @@ export function HomeDashboard({
               </div>
               {/* AURA-HOME-FIX-02 (H2) -- personalised, and says what it was checked against. */}
               {rightNowState.kind === 'OPPORTUNITY' && (
-                <div data-home-right-now-personal style={{ ...typography.caption, color: colors.textSecondary, marginTop: 2 }}>
+                <div data-home-right-now-personal style={{ ...typography.caption, color: colors.textSecondary, margin: '2px 0 0' }}>
                   For you · checked against your plans, availability, work hours and today&apos;s Panchang
                 </div>
               )}
@@ -2078,7 +2078,7 @@ export function HomeDashboard({
             goodRightNow[0] && (
               <div style={{ maxWidth: 240 }}>
                 {/* AURA-HOME-FIX-02 (H2) -- general guidance, never presented as personalised. */}
-                <div data-home-right-now-general style={{ ...typography.caption, color: colors.textFaint, marginBottom: spacing.xs }}>
+                <div data-home-right-now-general style={{ ...typography.caption, color: colors.textFaint, margin: `0 0 ${spacing.xs}px` }}>
                   General Panchang guidance for this window · not checked against your schedule
                 </div>
                 <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} />
