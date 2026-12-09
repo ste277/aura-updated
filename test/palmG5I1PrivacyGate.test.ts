@@ -600,8 +600,14 @@ const V1R_SOURCE_PINS: Record<string, string> = {
   "packages/palm-reading-engine/v1r/src/reading.mjs": "fb2e93f62ebe894b4bba7090effe4f7b2997f10104128f9f5f8ccc088356a46b",
   "packages/palm-reading-engine/v1r/src/sha256.mjs": "3c929e6ed123c898e080220c4680c7d519a1d0ca3f5882471a8816e2a1751708",
 };
+/** SHA-256 of a text, memoised (pure; many control trees share the same file texts). */
+const textHashCache = new Map<string, string>();
+const textSha = (t: string) => { let h = textHashCache.get(t); if (h === undefined) { h = crypto.createHash('sha256').update(t).digest('hex'); textHashCache.set(t, h); } return h; };
+let v1rPinMemo: string[] | null = null; // the on-disk tree does not change during one gate run
 function v1rPinViolations(): string[] {
+  if (v1rPinMemo) return v1rPinMemo;
   const out: string[] = [];
+  v1rPinMemo = out;
   const walkV = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => { const q = path.join(d, e.name); return e.isSymbolicLink() ? [`${toRel(ROOT, q)} (symlink)`] : e.isDirectory() ? walkV(q) : [toRel(ROOT, q)]; });
   const actual = ['src', 'library'].flatMap((d) => walkV(path.join(ROOT, V1R_PKG, d))).sort();
   const want = Object.keys(V1R_SOURCE_PINS).sort();
@@ -611,8 +617,9 @@ function v1rPinViolations(): string[] {
 }
 /** The same pin applied to an in-memory tree (controls): a V1R source/library file whose text differs from its pin. */
 function v1rTreePinViolations(files: Src[]): string[] {
-  return files.filter((f) => /^packages\/palm-reading-engine\/v1r\/(src|library)\//.test(f.rel)).filter((f) => !Object.prototype.hasOwnProperty.call(V1R_SOURCE_PINS, f.rel) || crypto.createHash('sha256').update(f.text).digest('hex') !== V1R_SOURCE_PINS[f.rel]).map((f) => `${f.rel}: not the pinned V1R bytes`);
+  return files.filter((f) => /^packages\/palm-reading-engine\/v1r\/(src|library)\//.test(f.rel)).filter((f) => !Object.prototype.hasOwnProperty.call(V1R_SOURCE_PINS, f.rel) || textSha(f.text) !== V1R_SOURCE_PINS[f.rel]).map((f) => `${f.rel}: not the pinned V1R bytes`);
 }
+let unscannedMemo: string[] | null = null; // computed once per gate run (the on-disk tree does not change)
 const V1R_SRC = `${V1R_PKG}src/`;
 function dynamicLoadViolations(files: Src[]): string[] {
   const out: string[] = [];
@@ -620,7 +627,7 @@ function dynamicLoadViolations(files: Src[]): string[] {
     if (!inAppsOrPackages(f.rel) || f.rel.startsWith(e1Pkg)) continue;
     const strict = f.rel.startsWith(V1R_SRC);
     const allowed = [...(strict ? [] : LEGACY_COMPUTED_LOADS[f.rel] ?? [])];
-    if (!strict && Object.prototype.hasOwnProperty.call(LEGACY_COMPUTED_LOADS, f.rel) && crypto.createHash('sha256').update(f.text).digest('hex') !== LEGACY_FILE_PINS[f.rel]) out.push(`${f.rel}: a legacy dynamic-loading file changed (pinned bytes; review required)`);
+    if (!strict && Object.prototype.hasOwnProperty.call(LEGACY_COMPUTED_LOADS, f.rel) && textSha(f.text) !== LEGACY_FILE_PINS[f.rel]) out.push(`${f.rel}: a legacy dynamic-loading file changed (pinned bytes; review required)`);
     for (const site of dynamicSites(f.rel, f.text).filter((x) => (strict ? V1R_SRC_KINDS : COMPUTED_KINDS).includes(x.kind))) {
       const i = allowed.indexOf(site.text);
       if (i >= 0 && site.kind !== 'parse-error') { allowed.splice(i, 1); continue; }
@@ -636,8 +643,11 @@ function dynamicLoadViolations(files: Src[]): string[] {
   }
   // code files the scanner's universe does not read (e.g. .cts) must not exist under apps/ or packages/
   if (files === realSources) {
+    if (unscannedMemo === null) unscannedMemo = (() => { const r: string[] = [];
     const walkAll = (d: string): string[] => { let r: string[] = []; for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (UNIVERSE_SKIP.includes(e.name) || e.isSymbolicLink()) continue; const q = path.join(d, e.name); if (e.isDirectory()) r = r.concat(walkAll(q)); else if (UNSCANNED_CODE_EXT.test(e.name)) r.push(toRel(ROOT, q)); } return r; };
-    for (const d of UNIVERSE_DIRS) out.push(...walkAll(path.join(ROOT, d)).map((r) => `${r}: code file outside the scanner universe`));
+    for (const d of UNIVERSE_DIRS) r.push(...walkAll(path.join(ROOT, d)).map((x) => `${x}: code file outside the scanner universe`));
+    return r; })();
+    out.push(...unscannedMemo);
   }
   for (const f of files) if (UNSCANNED_CODE_EXT.test(f.rel)) out.push(`${f.rel}: code file outside the scanner universe`);
   return out;

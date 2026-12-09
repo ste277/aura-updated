@@ -36,8 +36,19 @@ function kindFor(rel: string): any {
   return ts.ScriptKind.JS;
 }
 
+/** Memoised per exact path and text (the gate evaluates many in-memory trees that share most files; results are
+ *  read-only). Pure function of (rel, text), so caching cannot change any verdict. */
+const siteCache = new Map<string, DynamicSite[]>();
 /** Every dynamic-loading site in one source file (JSON files have none). */
 export function dynamicSites(rel: string, text: string): DynamicSite[] {
+  const key = `${rel}\u0000${text}`;
+  const hit = siteCache.get(key);
+  if (hit) return hit;
+  const sites = computeSites(rel, text);
+  siteCache.set(key, sites);
+  return sites;
+}
+function computeSites(rel: string, text: string): DynamicSite[] {
   if (/\.json$/.test(rel)) return [];
   const sf = ts.createSourceFile(rel || 'x.ts', text, ts.ScriptTarget.Latest, true, kindFor(rel));
   const out: DynamicSite[] = [];
