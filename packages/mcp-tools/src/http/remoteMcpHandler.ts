@@ -2,7 +2,7 @@ import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelconte
 import { FIND_BEST_TIME_TOOL, toFindBestTimeToolResult } from '../findBestTimeTool';
 import { executeFindBestTimeRemote } from '../findBestTimeRemote';
 import type { McpRateLimiter, RateLimitRule } from '../security/rateLimit';
-import type { McpAuditEvent, McpAuditSink } from '../security/audit';
+import type { McpAuditEvent, McpAuditSink, TokenRejectReason } from '../security/audit';
 import { parseIp, type AddressUnresolvedReason } from '../security/clientAddress';
 import { isStoreUnavailableError } from '../security/deadline';
 import { buildPreAuthRules, type PreAuthLimits } from '../security/preAuthRules';
@@ -68,6 +68,14 @@ export interface VerifiedAccess {
 /** Resolves a bearer token to verified access, or null to reject it. */
 export type AccessTokenVerifier = (token: string, resource: string) => Promise<VerifiedAccess | null>;
 
+/**
+ * AURA-MCP-STG-03-FIX-02: the same decision as AccessTokenVerifier, plus which
+ * gate refused the token. The reason goes to the redacted audit only; the
+ * response is the same `invalid_token` challenge for every reason.
+ */
+export type TokenVerification = { ok: true; access: VerifiedAccess } | { ok: false; reason: TokenRejectReason };
+export type DetailedAccessTokenVerifier = (token: string, resource: string) => Promise<TokenVerification>;
+
 /** The only verifier I1 deploys: every token is rejected. */
 export const rejectAllAccessTokens: AccessTokenVerifier = async () => null;
 
@@ -75,6 +83,8 @@ export interface RemoteMcpDeps {
   /** null = remote MCP disabled (flag off or configuration incomplete). */
   config: RemoteMcpConfig | null;
   verifyAccessToken: AccessTokenVerifier;
+  /** FIX-02: when set, used instead of verifyAccessToken so a refusal carries an audit reason code. */
+  verifyAccessTokenDetailed?: DetailedAccessTokenVerifier;
   now?: () => Date;
   /**
    * Client identity binding: when set, a token whose client is not accepted
@@ -274,7 +284,13 @@ export async function handleRemoteMcpRequest(req: Request, deps: RemoteMcpDeps):
   const token = bearerToken(req);
   let access: VerifiedAccess | null = null;
   try {
-    access = token ? await deps.verifyAccessToken(token, config.resourceUrl) : null;
+    if (token && deps.verifyAccessTokenDetailed) {
+      const v = await deps.verifyAccessTokenDetailed(token, config.resourceUrl);
+      if (v.ok) access = v.access;
+      else audit.reason = v.reason;
+    } else {
+      access = token ? await deps.verifyAccessToken(token, config.resourceUrl) : null;
+    }
   } catch (err) {
     // A verifier failure is a rejection, never a pass. I2b-S2: an unavailable
     // token store is reported as 503 (retry later), not as an invalid token.
@@ -284,6 +300,7 @@ export async function handleRemoteMcpRequest(req: Request, deps: RemoteMcpDeps):
   }
   if (!access) {
     const presented = /^\s*Bearer\s/i.test(req.headers.get('authorization') ?? '');
+    if (presented && !token) audit.reason = 'bearer_malformed';
     return done(unauthorized(config, presented), presented ? 'invalid_token' : 'unauthenticated');
   }
   audit.userId = access.userId;

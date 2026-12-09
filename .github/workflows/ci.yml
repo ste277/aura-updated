@@ -27,6 +27,8 @@ jobs:
         run: npx ts-node test/num03I2ContentGate.test.ts
       - name: Run NUM-05-I1 Sepharial Kabala calculation test
         run: npx ts-node test/num05I1SepharialKabala.test.ts
+      - name: Run WISDOM-04 shared wisdom engine test (development only)
+        run: npx ts-node test/wisdom04Engine.test.ts
       - name: Run PA-3B solar windows timezone fix test
         run: npx ts-node test/pa3bSolarWindowsTimezoneFix.test.ts
       - name: Run PA-3C-C1A typed solar errors test
@@ -128,6 +130,12 @@ jobs:
       # construction), consent Origin rules (missing / null / foreign refused). No DB.
       - name: Run STG-03-FIX-01 offline key and consent-origin test
         run: npx ts-node test/mcpStg03Fix01.test.ts
+      # AURA-MCP-STG-03-FIX-02 (F-4): oidc-provider keys its store by model class name; server
+      # minification of the App Router bundle made them anonymous. Staging-remote builds skip server
+      # minification (next.config matrix), the fail-closed model-name guard, and the internal-only
+      # verifier reason codes. No DB.
+      - name: Run STG-03-FIX-02 model-name guard and verifier diagnostics test
+        run: npx ts-node test/mcpStg03Fix02.test.ts
       - name: Run panchang day service test
         run: npx ts-node test/panchangDay.test.ts
       - name: Run panchang month service test
@@ -353,6 +361,14 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/homeIntent1AskAuraHandoffComponent.test.ts
       - name: Run AURA-ASK-FIX-01 Ask Aura component test (jsdom)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/askAuraFix01ComponentJsdom.test.ts
+      # UX-P1-A -- Ask Aura conversation store: results bound to the conversation generation, "New conversation"
+      # never cancels a sent write, failure classification (retry only for questions), basis line. No database.
+      - name: Run UX-P1-A Ask Aura conversation store test
+        run: npx ts-node test/uxP1aAskConversation.test.ts
+      # UX-P1-A -- the real AskAuraView: thread survives tab switches, stale answers never reach a new conversation,
+      # failure states and sign-in recovery, unknown-card fallback. jsdom; no database.
+      - name: Run UX-P1-A Ask Aura continuity component test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/uxP1aAskContinuityJsdom.test.ts
       # HGR3-A -- same apps/web/node_modules requirement (imports
       # goalRhythmWeeklyProposal.ts, which itself only imports
       # goalDemandCandidates.ts/goalActivityRhythm.ts/dayBuilderOrchestrator.ts/
@@ -1662,6 +1678,11 @@ jobs:
       - name: Verify synthetic and draft numerology content is excluded from the build
         working-directory: apps/web
         run: node scripts/check-numerology-bundle.js
+      # AURA-WISDOM-04 -- the development-only wisdom engine and its DRAFT research content must never be
+      # bundled; unconditional, sentinels self-checked by test/wisdom04Engine.test.ts.
+      - name: Verify the wisdom engine and research content are excluded from the build
+        working-directory: apps/web
+        run: node ../../packages/wisdom-engine/scripts/check-wisdom-bundle.js .
       # AURA-STYLE-BUNDLE-01 -- while Personal Style's review gate (style-review-status.json) is not APPROVED,
       # no gated Personal Style text may be in the build (style-build-exclusion.js swaps in content-free
       # stand-ins); when APPROVED, every reviewed text must be. Sentinels are derived from the gated sources and
@@ -1914,6 +1935,16 @@ jobs:
           # Synthetic, CI-only: the local MCP gate refuses the public development fallback.
           AUTH_SECRET: ci-i2r2-synthetic-session-secret-0123456789
         run: npx ts-node test/mcpConsentFinalizationDb.test.ts
+      # AURA-MCP-STG-03-FIX-02 (F-4): SESSION-BOUND access tokens (refresh disabled,
+      # no offline_access -- the staging configuration) issued through the real
+      # code+PKCE flow on the staging-shaped server, verified by /api/mcp across
+      # instances, plus every refusal gate's internal audit reason code. Same two
+      # databases.
+      - name: Run MCP session-bound token DB test (MCP-STG-03-FIX-02)
+        env:
+          AURA_MCP_OAUTH_DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci_mcp_oauth
+          AUTH_SECRET: ci-fix02-synthetic-session-secret-0123456789
+        run: npx ts-node test/mcpStg03Fix02Db.test.ts
       # AURA-AUTH-SESSION-01-I2-R3 (39253): natural session expiry at the
       # finalization boundary (incl. a row-lock wait), GET /api/mcp/connections
       # 503 on a listing outage (real route), and the consent body read inside

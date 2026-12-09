@@ -168,6 +168,13 @@ const consentFinalization: ConsentFinalizationHooks = {
     asStoreOutcome(() => isConsentFinalized(getSessionPool(), { grantId, accountId, clientId, authorization, deadlineAt: budgetDeadlineAt(SESSION_LOOKUP_BOUNDS.deadlineMs) })),
 };
 
+/**
+ * FIX-02 (tests): the exact finalization hooks every MCP authorization server
+ * instance uses (local and staging_remote), so DB regression tests run the
+ * staging-shaped server with them. Exporting adds no new capability.
+ */
+export const mcpConsentFinalizationHooks: ConsentFinalizationHooks = consentFinalization;
+
 /** Only an explicit loopback database may hold local OAuth state. */
 export function localOAuthDatabaseUrl(env: Record<string, string | undefined>): string {
   const raw = env.AURA_MCP_OAUTH_DATABASE_URL;
