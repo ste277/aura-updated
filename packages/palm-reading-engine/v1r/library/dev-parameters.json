@@ -1,0 +1,75 @@
+{
+  "parametersVersion": "v1r-dev-parameters@0.1.0",
+  "status": "UNVALIDATED_DEV_ONLY",
+  "note": "Development-only measurement parameters. No value is traditional, calibrated or approved. Publication eligibility needs a B5 calibration approval bound to the algorithm version and to the digest of the descriptor block below.",
+  "descriptors": {
+    "head-slope": {
+      "status": "UNVALIDATED_DEV_ONLY",
+      "straightMax": 0.05,
+      "slopingMin": 0.11,
+      "margin": 0.03,
+      "blockingQualityIssues": [
+        "palm-not-visible",
+        "hand-cut-off",
+        "hand-rotated",
+        "blurry",
+        "too-dark",
+        "too-bright",
+        "low-contrast"
+      ],
+      "provenance": "C1 rev. 4 placeholders: C1-WE-HEAD-STRAIGHT range max, C1-WE-HEAD-SLOPING range min, their boundaryMargin."
+    },
+    "head-life-origin": {
+      "status": "UNVALIDATED_DEV_ONLY",
+      "gTouch": 0.05,
+      "gSep": 0.1,
+      "margin": 0.02,
+      "tol": 0.02,
+      "rJoin": 0.1,
+      "gWide": 0.3,
+      "insideMin": 0.05,
+      "resampleStep": 0.005,
+      "blockingQualityIssues": [
+        "palm-not-visible",
+        "hand-cut-off",
+        "hand-rotated",
+        "blurry",
+        "too-dark",
+        "too-bright",
+        "low-contrast"
+      ],
+      "provenance": {
+        "gTouch": "C1 rev. 4 placeholder (C1-WE-ORIGIN-JOINED range max)",
+        "gSep": "C1 rev. 4 placeholder (C1-WE-ORIGIN-SEPARATE range min)",
+        "margin": "C1 rev. 4 placeholder (ORIGIN boundaryMargin)",
+        "tol": "NEW, development only: how close the head trace must stay to the life trace to count as running together (about the width of a traced line).",
+        "rJoin": "NEW, development only: joined-run length that separates a slight attachment (the usual form) from a prolonged one.",
+        "gWide": "NEW, development only: largest start gap still read as a small gap; wider gaps are withheld.",
+        "insideMin": "NEW, development only: distance on the thumb side of the life trace beyond which the head line is treated as starting inside it.",
+        "resampleStep": "NEW, development only: sampling step along the head trace for the joined-run length."
+      }
+    },
+    "finger-proportion": {
+      "status": "UNVALIDATED_DEV_ONLY",
+      "shortMax": 0.8,
+      "longMin": 0.95,
+      "margin": 0.03,
+      "requiredMeasurementStatus": "measured",
+      "provenance": "C1 rev. 4 placeholders: C1-WE-FINGER-SHORT range max, C1-WE-FINGER-LONG range min, their boundaryMargin; measurement status rule as C1 (measured only)."
+    },
+    "heart-ending": {
+      "status": "UNVALIDATED_DEV_ONLY",
+      "margin": 0.08,
+      "blockingQualityIssues": [
+        "palm-not-visible",
+        "hand-cut-off",
+        "hand-rotated",
+        "blurry",
+        "too-dark",
+        "too-bright",
+        "low-contrast"
+      ],
+      "provenance": "C1 rev. 4 placeholder boundaryMargin (C1-WE-HEART-*); zone anchors from the E1 heart descriptor (index, index-middle midpoint, middle, ring bases)."
+    }
+  }
+}
