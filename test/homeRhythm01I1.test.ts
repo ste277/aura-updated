@@ -283,7 +283,7 @@ check(
   (() => {
     // AURA-HOME-FIX-02: the suggestion has its OWN validity -- its CTA renders
     // only while the evaluated opportunity has not ended.
-    const match = homeDashboardSrc.match(/\{suggestion && greenLightItem && Date\.parse\(suggestion\.opportunity\.end\) > Date\.now\(\) && \(([\s\S]*?)\n            \)\}/);
+    const match = homeDashboardSrc.match(/\{suggestion && greenLightItem && \(plannedGreenLightId === greenLightItem\.id \? Date\.parse\(suggestion\.opportunity\.end\) > Date\.now\(\) : Date\.parse\(suggestion\.opportunity\.start\) > Date\.now\(\)\) && \(([\s\S]*?)\n            \)\}/);
     return !!match && /handlePlanOpportunity\(greenLightItem\)/.test(match[1]);
   })()
 );
