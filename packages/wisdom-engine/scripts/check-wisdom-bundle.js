@@ -18,6 +18,10 @@ const SENTINELS = [
   'wisdom-publication-register@empty', // publication register version
   'who have thrown myself on your (indulgence)', // Telang 1882, BG 2.7 (research quotation)
   'Unless to men who work you ill you good repay', // Pope 1886, Kural 987 (research quotation)
+  'nothing better for a Kshatriya than a righteous battle', // restricted BG 2.31 (study-only)
+  'The fourfold division of castes was created by me', // restricted BG 4.13 (study-only)
+  'Learned men grieve not for the living nor the dead', // restricted BG 2.11 (study-only)
+  'Death in (performing) one\'s own duty is preferable', // restricted BG 3.35 (study-only)
 ];
 const SCAN_DIRS = ['.next/static', '.next/server', '.next/standalone'];
 function* walk(dir) {

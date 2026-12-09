@@ -7,6 +7,7 @@
  * a record is publishable only with an explicit, complete approval set
  * bound to the exact content digest it was approved for.
  */
+import { createHash } from 'crypto';
 import type { ResearchRecord } from './types';
 
 export type ApprovalRole =
@@ -49,16 +50,11 @@ export function requiredRoles(tradition: ResearchRecord['tradition']): ApprovalR
   ];
 }
 
-/** Stable content digest (FNV-1a 64-bit over canonical JSON). Dependency-free. */
+/** Content digest: SHA-256 over canonical JSON (keys sorted at every depth; `status` excluded). */
 export function contentDigest(record: object): string {
   const { status: _status, ...rest } = record as { status?: unknown };
   const canonical = JSON.stringify(rest, Object.keys(flatten(rest)).sort());
-  let h = 0xcbf29ce484222325n;
-  for (const ch of Buffer.from(canonical, 'utf8')) {
-    h ^= BigInt(ch);
-    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
-  }
-  return h.toString(16).padStart(16, '0');
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 function flatten(o: unknown, acc: Record<string, true> = {}): Record<string, true> {
   if (o && typeof o === 'object') {

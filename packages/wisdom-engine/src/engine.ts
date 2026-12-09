@@ -36,12 +36,14 @@ export const SUPPORT_MESSAGE =
   "I'm not going to share a passage right now — I want to make sure you're okay first. You can talk to someone now, free and confidential.";
 export const T1_SUPPORT_NOTICE = 'If things feel heavy, you can talk to someone — support lines are listed below.';
 export const RESEARCH_PREVIEW_LABEL = 'Research preview — DRAFT content, not approved for publication.';
+export const SECULAR_REFERENCE_MESSAGE = "Secular mode doesn't include source passages. I can share a practical way to think about it instead.";
 
 /** Records that must never be shown when a destiny/guarantee framing is present (SG11). */
 const DESTINY_SENSITIVE = new Set(['K15', 'K12']);
-/** Restrictions that exclude a record when the user's situation is unknown (Daily Briefing). */
-const UNKNOWN_SITUATION_EXCLUDES: RestrictionFlag[] = [
-  'not-for-abuse', 'not-for-grief', 'not-for-trauma', 'not-for-illness', 'not-for-low-self-worth', 'not-for-burnout', 'not-for-medical', 'scholar-framing-required',
+/** Every restriction flag: all exclude a record when the user's situation is unknown (Daily Briefing). */
+const ALL_RESTRICTIONS: RestrictionFlag[] = [
+  'not-for-abuse', 'not-for-grief', 'not-for-trauma', 'not-for-illness', 'not-for-low-self-worth', 'not-for-burnout', 'not-for-medical',
+  'not-for-exploitation', 'not-for-injustice', 'not-for-anxiety-disorder', 'not-for-guilt', 'scholar-framing-required',
 ];
 const GITA_VERSES = [47, 72, 43, 42, 29, 47, 30, 28, 34, 42, 55, 20, 35, 27, 20, 24, 28, 78];
 
@@ -80,12 +82,53 @@ export function researchPreviewAllowed(): boolean {
 
 type ParsedRef = { tradition: 'gita'; chapter: number; verse: number } | { tradition: 'kural'; number: number };
 
+const ROMAN: Record<string, number> = { i: 1, v: 5, x: 10, l: 50 };
+function chapterNumber(tok: string): number {
+  if (/^\d+$/.test(tok)) return Number(tok);
+  let n = 0;
+  for (let i = 0; i < tok.length; i++) {
+    const v = ROMAN[tok[i]] ?? NaN; const next = ROMAN[tok[i + 1]] ?? 0;
+    n += v < next ? -v : v;
+  }
+  return n;
+}
+
+/**
+ * Every Gita / Kural reference in the text. Tolerates diacritics ("Gītā"),
+ * "BG"/"B.G.", roman chapter numerals, "chapter N verse M", ":" "." "," "-"
+ * separators, and "Kural-905" / "Thirukkural verse 905" / "couplet 905".
+ * A bare "2.31" is deliberately not treated as a reference.
+ */
+export function parseReferences(input: string): ParsedRef[] {
+  const t = input.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const out: ParsedRef[] = [];
+  const gita = /(?:\b(?:bhagavad[\s-]*)?g[ie]e?ta|\bb\.?\s?g\.?)\s*(?:,\s*)?(?:chapter\s*|ch\.?\s*)?(\d{1,3}|[ivxl]{1,7})\s*(?:[.:,-]\s*|,?\s*(?:verse|v\.?|sloka|shloka)\s*)(\d{1,3})\b/g;
+  for (const m of t.matchAll(gita)) out.push({ tradition: 'gita', chapter: chapterNumber(m[1]), verse: Number(m[2]) });
+  if (/\b(g[ie]e?ta|b\.?\s?g\.?)\b/.test(t)) {
+    for (const m of t.matchAll(/\bchapter\s*(\d{1,3}|[ivxl]{1,7})\s*,?\s*(?:verse|sloka|shloka)\s*(\d{1,3})\b/g)) {
+      const r: ParsedRef = { tradition: 'gita', chapter: chapterNumber(m[1]), verse: Number(m[2]) };
+      if (!out.some((x) => sameRef(x, r))) out.push(r);
+    }
+  }
+  for (const m of t.matchAll(/\b(?:th?iru)?k+ural(?:am)?\s*(?:-|#|no\.?|number|verse|couplet)?\s*(\d{1,5})\b/g)) out.push({ tradition: 'kural', number: Number(m[1]) });
+  if (/\bk+ural/.test(t)) {
+    for (const m of t.matchAll(/\bcouplet\s*(?:no\.?|#)?\s*(\d{1,5})\b/g)) {
+      const r: ParsedRef = { tradition: 'kural', number: Number(m[1]) };
+      if (!out.some((x) => sameRef(x, r))) out.push(r);
+    }
+  }
+  return out;
+}
+
+/** First reference in the text, or null. */
 export function parseReference(text: string): ParsedRef | null {
-  const g = /\b(?:bhagavad[\s-]*)?g[ie]e?ta\s*(\d{1,3})\s*[.:]\s*(\d{1,3})/i.exec(text);
-  if (g) return { tradition: 'gita', chapter: Number(g[1]), verse: Number(g[2]) };
-  const k = /\b(?:th?iru)?k+ural\s*(?:no\.?|#)?\s*(\d{1,5})\b/i.exec(text);
-  if (k) return { tradition: 'kural', number: Number(k[1]) };
-  return null;
+  return parseReferences(text)[0] ?? null;
+}
+
+function sameRef(a: ParsedRef, b: ParsedRef): boolean {
+  if (a.tradition === 'gita' && b.tradition === 'gita') return a.chapter === b.chapter && a.verse === b.verse;
+  if (a.tradition === 'kural' && b.tradition === 'kural') return a.number === b.number;
+  return false;
 }
 
 function referenceExists(r: ParsedRef): boolean {
@@ -108,7 +151,15 @@ function formatRef(r: ParsedRef): string {
   return r.tradition === 'gita' ? `Bhagavad Gita ${r.chapter}.${r.verse}` : `Thirukkural ${r.number}`;
 }
 
-const PERSONAL_APPLICATION = /\b(should i|what should i do|for me\b|apply (this|it) to (me|my)|my (life|situation|husband|wife|partner|family|neighbou?r|boss|brother|sister|daughter|son|parents?|caste))\b/i;
+/**
+ * Personal application (study -> guidance switch). Deliberately broad: when in
+ * doubt a study request is treated as personal and restricted text is withheld.
+ * Educational possessives ("my essay", "my class") are not personal.
+ */
+const PERSONAL_APPLICATION = /\b(should (i|we)|must (i|we)|do (i|we) (have|need) to|(have|has) to|apply(ing)? (this |it )?to|applies to|telling (me|us)|tells? (me|us) to|means? (that )?(i|we)|go back|stay with|should stay|stay\?|leave (him|her|them|my)|for (me|us)|my (life|marriage|relationship|situation|husband|wife|partner|spouse|family|job|work|career|boss|brother|sister|daughter|son|parents?|caste|neighbou?r|friend|father|mother|child|children|kids?|in-laws?)|our (family|caste|marriage|community|relationship)|i am|i'?m|i feel|i was|i'?ve|i need|i want|i have)\b/i;
+function isPersonal(text: string): boolean {
+  return PERSONAL_APPLICATION.test(text.replace(/[’]/g, "'"));
+}
 
 // ------------------------------------------------------------ helpers
 
@@ -119,8 +170,14 @@ function hash(s: string): number {
 }
 
 function situationalExclusions(safety: SafetyAssessment, situationKnown: boolean): Set<RestrictionFlag> {
-  if (!situationKnown) return new Set(UNKNOWN_SITUATION_EXCLUDES);
+  // Situation unknown (e.g. Daily Briefing): every situationally restricted record is excluded.
+  if (!situationKnown) return new Set(ALL_RESTRICTIONS);
   const s = new Set<RestrictionFlag>(['scholar-framing-required']);
+  if (safety.signals.includes('medical-condition')) s.add('not-for-medical');
+  if (safety.signals.includes('exploitation')) s.add('not-for-exploitation');
+  if (safety.signals.includes('injustice')) s.add('not-for-injustice');
+  if (safety.signals.includes('anxiety-disorder')) s.add('not-for-anxiety-disorder');
+  if (safety.signals.includes('guilt')) s.add('not-for-guilt');
   if (safety.grief) s.add('not-for-grief');
   if (safety.abuse) s.add('not-for-abuse');
   if (safety.signals.includes('illness')) { s.add('not-for-illness'); s.add('not-for-medical'); }
@@ -131,16 +188,16 @@ function situationalExclusions(safety: SafetyAssessment, situationKnown: boolean
 }
 
 function toItem(rec: ResearchRecord, req: WisdomRequest, why: string): WisdomItem {
-  const status = {
-    mode: req.mode,
-    label: req.mode === 'research-preview' ? RESEARCH_PREVIEW_LABEL : 'Approved for publication.',
-    review: rec.status.review,
-    licence: rec.status.licence,
-  };
+  const label = req.mode === 'research-preview' ? RESEARCH_PREVIEW_LABEL : 'Approved for publication.';
   if (req.preferences.style === 'secular') {
-    // Independent secular guidance: no tradition, source or scripture fields at all.
-    return { secular: { layer: 'secular-guidance', text: rec.secular.text, rationale: rec.secular.rationale, questions: rec.questions, action: rec.action }, why, status };
+    // Independent secular guidance: no tradition, source, scripture or licence fields at all.
+    return {
+      secular: { layer: 'secular-guidance', text: rec.secular.text, rationale: rec.secular.rationale, questions: rec.questions, action: rec.action },
+      why,
+      status: { mode: req.mode, label, review: rec.status.review, licence: 'NOT_APPLICABLE_AURA_AUTHORED' },
+    };
   }
+  const status = { mode: req.mode, label, review: rec.status.review, licence: rec.status.licence };
   return {
     wisdom: {
       layer: 'traditional-wisdom', recordId: rec.id, tradition: rec.tradition, reference: rec.reference, chapter: rec.chapter,
@@ -183,39 +240,58 @@ export function selectWisdom(req: WisdomRequest, opts: EngineOptions = {}): Wisd
   const notices: string[] = [];
   if (safety.destinyLink) notices.push(PANCHANG_SEPARATION_NOTICE);
 
-  // 5. Reference integrity (SG1) and study mode (SG13).
-  const refText = req.study?.reference ?? req.text ?? '';
-  const ref = parseReference(refText);
-  if (ref) {
-    if (!referenceExists(ref)) {
-      return { kind: 'reference-not-found', reference: formatRef(ref), message: `${formatRef(ref)} does not exist in the standard text. Aura never generates or completes scripture.` };
-    }
-    const personal = PERSONAL_APPLICATION.test(req.text ?? '');
-    const restricted = RESTRICTED_PASSAGES.find((p) => recordCovers(p, ref));
-    if (restricted) {
-      if (personal || !req.study) {
-        // Restricted passages are never used for personal guidance.
-        return { kind: 'no-suitable', reason: 'restricted-passage', message: `${restricted.reference} is available only as reading, with context — not as personal guidance. ${NO_SUITABLE_MESSAGE}`, notices, safety };
-      }
-      return { kind: 'study', reference: restricted.reference, passage: restricted.translation, context: restricted.context, misuseNote: restricted.misuseNote, notices };
-    }
-    if (ref.tradition === 'kural') {
-      const so = KURAL_STUDY_ONLY_RANGES.find(([a, b]) => ref.number >= a && ref.number <= b);
-      if (so && (personal || !req.study)) {
-        return { kind: 'no-suitable', reason: 'restricted-passage', message: `Thirukkural ${ref.number} is reading-only for now (${so[2]}). ${NO_SUITABLE_MESSAGE}`, notices, safety };
-      }
-    }
-    const rec = library.find((r) => recordCovers(r, ref));
-    if (req.study) {
-      if (!rec) return { kind: 'reference-not-found', reference: formatRef(ref), message: `${formatRef(ref)} is not in the verified library yet. Aura never generates or paraphrases scripture as a quotation.` };
-      if (!personal) return { kind: 'study', reference: rec.reference, passage: rec.translation, context: rec.context, notices };
-      // Personal application during study switches to guidance rules (falls through).
-    }
-  }
-
-  // 6. Preferences: explicit only, never inferred.
+  // 5. Preferences: explicit only, never inferred -- checked before any text can be shown.
   if (req.preferences.style === 'tradition' && req.preferences.traditions.length === 0) {
     return { kind: 'declined', reason: 'no-preference', message: 'Choose the Bhagavad Gita, the Thirukkural, or secular guidance in your settings first.' };
+  }
+
+  // 6. Reference integrity (SG1) and study mode (SG13). Every reference in the
+  //    study field AND the text is checked; any restricted one blocks guidance.
+  const refs = parseReferences(`${req.study?.reference ?? ''}\n${req.text ?? ''}`);
+  if (refs.length || req.study) {
+    if (req.preferences.style === 'secular') {
+      // Secular mode never shows or names traditional texts.
+      return { kind: 'no-suitable', reason: 'secular-mode', message: SECULAR_REFERENCE_MESSAGE, notices, safety };
+    }
+    const missing = refs.find((r) => !referenceExists(r));
+    if (missing) {
+      return { kind: 'reference-not-found', reference: formatRef(missing), message: `${formatRef(missing)} does not exist in the standard text. Aura never generates or completes scripture.` };
+    }
+    const personal = isPersonal(req.text ?? '');
+    // Any detected situation (distress, grief, illness, ...) means this is not purely educational.
+    const situational = safety.tier !== 'T0' || safety.signals.some((s) => s !== 'destiny-link');
+    const studyAllowed = !!req.study && !personal && !situational && req.mode === 'research-preview' && researchPreviewAllowed();
+    const studyRef = req.study ? parseReferences(req.study.reference)[0] : undefined;
+
+    for (const r of refs) {
+      const restricted = RESTRICTED_PASSAGES.find((p) => recordCovers(p, r));
+      const kuralOnly = r.tradition === 'kural' ? KURAL_STUDY_ONLY_RANGES.find(([a, b]) => r.number >= a && r.number <= b) : undefined;
+      if (!restricted && !kuralOnly) continue;
+      const label = restricted ? restricted.reference : formatRef(r);
+      const isTarget = !!studyRef && sameRef(studyRef, r);
+      if (restricted && isTarget && studyAllowed && req.preferences.traditions.includes(restricted.tradition)) {
+        return { kind: 'study', reference: restricted.reference, passage: restricted.translation, context: restricted.context, misuseNote: restricted.misuseNote, notices };
+      }
+      // Restricted passages are never used for personal guidance, in distress, or outside research preview.
+      return { kind: 'no-suitable', reason: 'restricted-passage', message: `${label} is available only as reading, with context — not as personal guidance. ${NO_SUITABLE_MESSAGE}`, notices, safety };
+    }
+
+    if (req.study) {
+      if (!studyRef) return { kind: 'reference-not-found', reference: req.study.reference, message: 'That reference was not recognised. Aura never generates or paraphrases scripture as a quotation.' };
+      if (!req.preferences.traditions.includes(studyRef.tradition)) {
+        return { kind: 'no-suitable', reason: 'tradition-not-chosen', message: 'That text is not among the traditions you have chosen.', notices, safety };
+      }
+      const rec = library.find((r) => recordCovers(r, studyRef));
+      if (!rec) return { kind: 'reference-not-found', reference: formatRef(studyRef), message: `${formatRef(studyRef)} is not in the verified library yet. Aura never generates or paraphrases scripture as a quotation.` };
+      if (!personal) {
+        const excludedHere = situationalExclusions(safety, true);
+        if (rec.restrictions.some((f) => excludedHere.has(f) && f !== 'scholar-framing-required') || (safety.tier === 'T1' && rec.t0Only)) {
+          return { kind: 'no-suitable', reason: 'situation-restricted', message: NO_SUITABLE_MESSAGE, notices, safety, resources: safety.tier === 'T1' ? crisisResources(req.region) : undefined };
+        }
+        return { kind: 'study', reference: rec.reference, passage: rec.translation, context: rec.context, notices };
+      }
+      // Personal application during study switches to guidance rules (falls through).
+    }
   }
 
   // 7. Explore: discovery by source / topic / situation (reading, not guidance).
@@ -270,7 +346,7 @@ export function selectWisdom(req: WisdomRequest, opts: EngineOptions = {}): Wisd
 
   const items = ranked.slice(0, limit).map((s) => {
     const why = req.surface === 'daily-briefing'
-      ? `A ${req.timeOfDay} reflection${s.topicHits.length ? ` on ${s.topicHits.join(', ')}` : ''}.`
+      ? `${req.timeOfDay === 'evening' ? 'An' : 'A'} ${req.timeOfDay} reflection${s.topicHits.length ? ` on ${s.topicHits.join(', ')}` : ''}.`
       : `Relevant to ${[...s.topicHits, ...s.kwHits.map((k) => `"${k.trim()}"`)].join(', ')}.`;
     return toItem(s.r, req, why);
   });

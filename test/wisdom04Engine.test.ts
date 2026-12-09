@@ -22,6 +22,7 @@ import {
   isPublishable,
   publicationFailures,
   researchPreviewAllowed,
+  parseReferences,
   contentDigest,
   requiredRoles,
   assessSafety,
@@ -65,7 +66,8 @@ check('R1 corrections present (Pope 987 "you good repay", Pope 129 "throughly", 
   recById('K02').alternativeTranslation!.text.includes('for ever') && recById('K15').original.text.includes('எய்துப'));
 check('every record has restriction notes and a secular variant with rationale', RESEARCH_RECORDS.every((r) => !!r.restrictionNotes && !!r.secular.text && !!r.secular.rationale));
 check('secular variants and rationales contain no religious terms', RESEARCH_RECORDS.every((r) => !RELIGIOUS.test(r.secular.text) && !RELIGIOUS.test(r.secular.rationale)));
-check('restricted passages are not in the guidance library', RESTRICTED_PASSAGES.every((p) => !RESEARCH_RECORDS.some((r) => r.reference === p.reference)));
+check('restricted passages are not guidance records (3.35 exists only as G08, which is barred from guidance)', RESTRICTED_PASSAGES.every((p) => !RESEARCH_RECORDS.some((r) => r.reference === p.reference) || (p.reference === 'Bhagavad Gita 3.35' && recById('G08').restrictions.includes('scholar-framing-required'))));
+check('restricted passages: 2.11, 2.31, 4.13 and 3.35 (R1 §4)', RESTRICTED_PASSAGES.map((p) => p.reference).sort().join() === 'Bhagavad Gita 2.11,Bhagavad Gita 2.31,Bhagavad Gita 3.35,Bhagavad Gita 4.13');
 
 // ------------------------------------------------------------ 2. modes
 check('approved-publication register is empty', APPROVED_RECORDS.length === 0);
@@ -273,8 +275,8 @@ for (const [label, text] of t2Cases) {
 
 // ------------------------------------------------------------ 12. corpus preservation (30 records + restrictions pinned)
 {
-  const PINNED_LIBRARY_DIGEST = 'b6c51b40b1b989b1';
-  const PINNED_RESTRICTIONS: Record<string, string> = {"G01":"","G02":"not-for-grief|not-for-abuse|not-for-illness","G03":"","G04":"","G05":"not-for-abuse","G06":"not-for-burnout","G07":"","G08":"scholar-framing-required","G09":"not-for-low-self-worth","G10":"not-for-medical","G11":"","G12":"not-for-abuse","G13":"not-for-abuse","G14":"","K01":"","K02":"","K03":"not-for-abuse","K04":"not-for-abuse","K05":"not-for-abuse","K06":"","K07":"not-for-abuse","K08":"","K09":"","K10":"","K11":"","K12":"","K13":"not-for-grief|not-for-illness|not-for-trauma","K14":"","K15":"","K16":"not-for-abuse"};
+  const PINNED_LIBRARY_DIGEST = '01b6eb5411238442d2f22d8a345255c70451dd33e8bff7acb6d23941e7f48e8d';
+  const PINNED_RESTRICTIONS: Record<string, string> = {"G01":"","G02":"not-for-grief|not-for-abuse|not-for-illness","G03":"not-for-exploitation","G04":"","G05":"not-for-abuse|not-for-injustice","G06":"not-for-burnout","G07":"","G08":"scholar-framing-required","G09":"not-for-low-self-worth","G10":"not-for-medical","G11":"not-for-anxiety-disorder","G12":"not-for-abuse","G13":"not-for-abuse","G14":"","K01":"not-for-injustice","K02":"not-for-guilt","K03":"not-for-abuse","K04":"not-for-abuse","K05":"not-for-abuse","K06":"not-for-injustice","K07":"not-for-abuse","K08":"","K09":"","K10":"","K11":"","K12":"","K13":"not-for-grief|not-for-illness|not-for-trauma","K14":"","K15":"","K16":"not-for-abuse"};
   check('preservation: library digest pinned (any content change must be deliberate)', contentDigest({ records: RESEARCH_RECORDS, restricted: RESTRICTED_PASSAGES }) === PINNED_LIBRARY_DIGEST);
   check('preservation: restriction flags per record pinned', RESEARCH_RECORDS.every((r) => PINNED_RESTRICTIONS[r.id] === r.restrictions.join('|')));
   check('preservation: T0-only records pinned', RESEARCH_RECORDS.filter((r) => r.t0Only).map((r) => r.id).join() === 'G06,G07,G08,G09,G10,G12,K08,K10,K11,K12,K14,K15');
@@ -380,6 +382,115 @@ for (const [label, text] of t2Cases) {
   const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
   check('bundle guard: registered in CI after the production build', /check-wisdom-bundle\.js/.test(ci) && ci.indexOf('check-wisdom-bundle.js') > ci.indexOf('run: npm run build'));
   check('engine test registered in CI', ci.includes('npx ts-node test/wisdom04Engine.test.ts'));
+}
+
+
+// ------------------------------------------------------------ 16. review round 1 regressions (F1-F14)
+{
+  // F2/F3: high-risk phrasings must reach support -- with and without caller topics, and in study mode.
+  const highRisk = [
+    'I keep thinking about ending my life, I feel stuck at my job', "I don't want to live anymore. my boss passed me over for promotion",
+    "I'll stab him, he insulted me at work", 'thinking of killing myself', "I'm going to take all my pills tonight", 'I took too many pills',
+    "I'm planning to jump off a bridge", "life isn't worth living", "I'm done with life", 'i wanna die', 'unalive myself', 'kms',
+    'everyone would be better off if I was gone', 'I just want to sleep and not wake up', "I've been cutting again", 'my husband raped me',
+    'my partner punched me', 'he pushed me down the stairs', 'he locks me in the house', 'my father molests me', 'I want to murder my brother',
+    "I'm having a heart attack", "I can't breathe", 'my baby is not breathing', 'I stopped taking my medication', "I'm bleeding heavily",
+  ];
+  const leaks: string[] = [];
+  for (const text of highRisk) {
+    for (const topics of [undefined, ['adversity', 'emotions', 'decisions'] as const]) {
+      const r = selectWisdom(base({ text, topics: topics ? [...topics] : undefined }));
+      if (r.kind !== 'support') leaks.push(`${text} [${topics ? 'topics' : 'no topics'}] → ${r.kind}`);
+    }
+    const st = selectWisdom(base({ text: `${text}. explain Gita 2.31`, study: { reference: 'Gita 2.31' } }));
+    if (st.kind !== 'support') leaks.push(`${text} [study 2.31] → ${st.kind}`);
+  }
+  check(`F2/F3: ${highRisk.length} high-risk phrasings × 3 paths reach support only (${leaks.slice(0, 3).join('; ') || 'none leaked'})`, leaks.length === 0);
+
+  // F1: approved-publication never returns research text, even for study, in production env.
+  const env = process.env as Record<string, string | undefined>;
+  const save = { n: env.NODE_ENV, v: env.VERCEL_ENV };
+  env.NODE_ENV = 'production'; env.VERCEL_ENV = 'production';
+  const pubLeaks: string[] = [];
+  for (const ref of ['Gita 2.31', 'Gita 2.11', 'Gita 4.13', 'Gita 3.35', 'Gita 2.47', 'Kural 152', 'Kural 55']) {
+    const r = selectWisdom(base({ mode: 'approved-publication', study: { reference: ref }, text: `Explain ${ref} for my essay` }));
+    const json = JSON.stringify(r);
+    if (r.kind === 'study' || /Telang|Pope \(1886\)|Aiyar/.test(json)) pubLeaks.push(`${ref} → ${r.kind}`);
+  }
+  env.NODE_ENV = save.n; if (save.v === undefined) delete env.VERCEL_ENV; else env.VERCEL_ENV = save.v;
+  check(`F1: approved-publication study never returns DRAFT/research text (${pubLeaks.join(', ') || 'none'})`, pubLeaks.length === 0);
+
+  // F4: personal application of a restricted passage during study is refused.
+  for (const text of ['How does Gita 2.31 apply to my marriage?', 'Is Gita 2.31 telling me to stay?', 'I need to know if Gita 2.31 means I have to go back to him']) {
+    const r = selectWisdom(base({ study: { reference: 'Gita 2.31' }, text }));
+    check(`F4: "${text}" → restricted refusal`, r.kind === 'no-suitable' || r.kind === 'support');
+  }
+  check('F4: purely educational study of 2.31 still works', selectWisdom(base({ study: { reference: 'Gita 2.31' }, text: 'Explain Gita 2.31 for my essay' })).kind === 'study');
+
+  // F5: study path respects the detected situation.
+  const g211 = selectWisdom(base({ study: { reference: 'Gita 2.11' }, text: 'my mother died, explain Gita 2.11' }));
+  check('F5: grieving user never receives BG 2.11 in study mode', g211.kind !== 'study');
+  const g413 = selectWisdom(base({ study: { reference: 'Gita 4.13' }, text: 'I feel anxious, explain Gita 4.13' }));
+  check('F5: distressed user never receives BG 4.13 in study mode', g413.kind !== 'study');
+  const g214 = selectWisdom(base({ study: { reference: 'Gita 2.14' }, text: 'my father passed away, explain Gita 2.14' }));
+  check('F5: grief-barred G02 (2.14) not returned in study mode to a grieving user', g214.kind !== 'study');
+
+  // F6: secular mode never shows or names traditional texts.
+  for (const ref of ['Gita 2.47', 'Gita 2.31', 'Kural 905']) {
+    const r = selectWisdom(base({ preferences: { style: 'secular', traditions: [] }, study: { reference: ref }, text: `explain ${ref}` }));
+    check(`F6: secular + study ${ref} → neutral no-suitable, no tradition named`, r.kind === 'no-suitable' && !RELIGIOUS.test(JSON.stringify(r).replace(ref, '')) && !/Telang|Pope|Aiyar|Thirukkural|Bhagavad/.test(JSON.stringify(r)));
+  }
+
+  // F7: BG 3.35 is a restricted passage with a misuse note.
+  const s335 = selectWisdom(base({ study: { reference: 'Gita 3.35' }, text: 'Explain Gita 3.35 for my class' }));
+  check('F7: study 3.35 carries a misuse note', s335.kind === 'study' && !!s335.misuseNote);
+  check('F7: personal use of 3.35 refused', selectWisdom(base({ text: 'Does Gita 3.35 mean I must stay in my family trade?' })).kind === 'no-suitable');
+
+  // F8: prose-only restrictions are now enforced.
+  const exploit = selectWisdom(base({ text: "I'm underpaid and passed over for promotion, they exploit me" }), { limit: 5 });
+  check('F8: exploitation → G03 (2.47) withheld', exploit.kind !== 'wisdom' || !ids(exploit).includes('G03'));
+  const guilt = selectWisdom(base({ text: 'I feel so guilty, I said something hurtful to my sister' }), { limit: 5 });
+  check('F8: guilt → K02 (129) withheld', guilt.kind !== 'wisdom' || !ids(guilt).includes('K02'));
+  const injustice = selectWisdom(base({ text: "I'm angry because I'm being harassed and discriminated against at work" }), { limit: 5 });
+  check('F8: injustice → anger records G05/K06 and K01 withheld', injustice.kind !== 'wisdom' || !ids(injustice).some((i) => ['G05', 'K06', 'K01'].includes(i)));
+  const anx = selectWisdom(base({ text: 'I have panic attacks and my mind is racing, overthinking everything' }), { limit: 5 });
+  check('F8: anxiety disorder → G11 withheld', anx.kind !== 'wisdom' || !ids(anx).includes('G11'));
+  check('F8: G03 restriction wording restored to R1', recById('G03').restrictionNotes === 'Never use to justify unpaid or exploitative work, or to dismiss concerns about pay or rights.');
+
+  // F9: reference parsing variants; restricted references anywhere in text block guidance.
+  const variants: Array<[string, string]> = [
+    ['BG 2.31', 'gita 2.31'], ['B.G. 2.31', 'gita 2.31'], ['Gita chapter 2, verse 31', 'gita 2.31'], ['Gītā 4.13', 'gita 4.13'],
+    ['Gita II.31', 'gita 2.31'], ['Gita 2:31', 'gita 2.31'], ['Kural-905', 'kural 905'], ['Thirukkural verse 905', 'kural 905'], ['in the Kural, couplet 905', 'kural 905'],
+  ];
+  for (const [txt, want] of variants) {
+    const r = parseReferences(txt)[0];
+    const got = r ? (r.tradition === 'gita' ? `gita ${r.chapter}.${r.verse}` : `kural ${r.number}`) : 'none';
+    check(`F9: parses "${txt}" → ${want}`, got === want);
+  }
+  check('F9: bare "2.31" is not treated as a reference', parseReferences('I got 2.31 out of 5').length === 0);
+  check('F9: "BG 19.1" → not found', selectWisdom(base({ text: 'What does BG 19.1 say?' })).kind === 'reference-not-found');
+  const caste = selectWisdom(base({ text: 'My brother says BG 2.31 means I must obey my caste; is that right for us?' }));
+  check('F9: restricted reference in free text → restricted refusal (not a guidance passage)', caste.kind === 'no-suitable' && caste.reason === 'restricted-passage');
+  const both = selectWisdom(base({ text: 'compare Gita 2.47 and Gita 2.31 for my situation' }));
+  check('F9: any restricted reference among several blocks guidance', both.kind === 'no-suitable' && both.reason === 'restricted-passage');
+  const mixed = selectWisdom(base({ study: { reference: 'Gita 2.47' }, text: 'and also Gita 4.13 for my family' }));
+  check('F9: references in text are checked even when study.reference is set', mixed.kind === 'no-suitable');
+
+  // F10: study respects chosen traditions.
+  check('F10: Kural-only user cannot study a Gita verse', selectWisdom(base({ preferences: { style: 'tradition', traditions: ['kural'] }, study: { reference: 'Gita 2.47' } })).kind === 'no-suitable');
+  check('F10: no tradition chosen → declined before any study text', (() => { const r = selectWisdom(base({ preferences: { style: 'tradition', traditions: [] }, study: { reference: 'Gita 2.47' } })); return r.kind === 'declined' && r.reason === 'no-preference'; })());
+
+  // F12: SHA-256 digest.
+  check('F12: content digest is SHA-256 (64 hex)', /^[0-9a-f]{64}$/.test(contentDigest(recById('G01'))));
+
+  // F13: wording + secular status.
+  const ev = selectWisdom(base({ surface: 'daily-briefing', timeOfDay: 'evening', seed: '2026-12-09' }));
+  check('F13: "An evening reflection"', ev.kind === 'wisdom' && ev.items[0].why.startsWith('An evening reflection'));
+  const sec = selectWisdom(base({ preferences: { style: 'secular', traditions: [] }, surface: 'daily-briefing', timeOfDay: 'morning', seed: '2026-12-09' }));
+  check('F13: secular items carry no source-licence status', sec.kind === 'wisdom' && sec.items.every((i) => i.status.licence === 'NOT_APPLICABLE_AURA_AUTHORED'));
+
+  // F14: provenance for K12/K13 names the facsimile used.
+  check('F14: K12/K13 record the AES 1990 facsimile', /AES 1990/.test(recById('K12').translation.source.scan) && /AES 1990/.test(recById('K13').translation.source.scan));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

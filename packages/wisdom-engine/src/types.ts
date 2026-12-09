@@ -41,6 +41,10 @@ export type RestrictionFlag =
   | 'not-for-low-self-worth'
   | 'not-for-burnout'
   | 'not-for-medical'
+  | 'not-for-exploitation'
+  | 'not-for-injustice'
+  | 'not-for-anxiety-disorder'
+  | 'not-for-guilt'
   | 'scholar-framing-required';
 
 export interface SourceRef {
