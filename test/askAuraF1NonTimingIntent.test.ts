@@ -238,6 +238,78 @@ async function main() {
     check(`"${q}" is not intercepted (keeps main's route)`, classifyNonTimingTopic(q) === null);
   }
 
+  // UX-P1-A (owner D-3): F1 limitations M1 and M2. Each STYLE case below was a timing route on main d7662e2b.
+  console.log('\n== UX-P1-A: M1 stated "know when" / trailing "when we can"; M2 fronted occasion ==');
+  for (const q of [
+    'I know when the wedding is, what should I wear?',
+    'We already know when we can meet; what should I wear?',
+    'What should I wear when we can finally meet?',
+    'On my wedding muhurtham what should I wear?',
+    'On my wedding muhurtham, what should I wear?',
+    'For the auspicious day, which colour should I wear?',
+  ]) {
+    check(`M1/M2 "${q}" -> STYLE_QUESTION`, parse(q).intent === 'STYLE_QUESTION');
+  }
+  for (const q of [
+    'I want to know when I should wear red',
+    'Do we know when we can meet? What should I wear?',
+    'Tell me when I can wear my new saree',
+    'When can we meet, and what should I wear?',
+    'What should I wear and when can I wear it?',
+    'Do you know when I should wear red?',
+    'On a good day next week, when should I wear red?',
+    // #443 review B2: a stated clause must not swallow a later timing question.
+    'I know when the wedding is but when should I wear red?',
+    'We know when the puja is so which day should I buy the saree?',
+    // #443 review N1: a typographic apostrophe behaves like a straight one.
+    'Don’t we know when the wedding is? What should I wear?',
+  ]) {
+    check(`M1/M2 guard: "${q}" is not intercepted (keeps its timing route)`, classifyNonTimingTopic(q) === null);
+  }
+
+  // UX-P1-A review R3: an EXPLICIT timing request takes precedence over stated-occasion / style handling. Each
+  // request below keeps exactly the route it has on main f65d2ae1 (ASK-FIX-01), which never had M1.
+  console.log('\n== UX-P1-A R3: explicit timing requests take precedence over M1 ==');
+  for (const [q, intent] of [
+    ['Can I know when is a good time to wear my new saree?', 'TIMING_FIND'],
+    ['May I know when is a good time to wear my new saree?', 'TIMING_FIND'],
+    ['What should I buy, and tell me when I could buy it', 'TIMING_CHECK'],
+    // Equivalent natural-language timing requests.
+    ['May I know when I should wear red?', 'UNKNOWN'],
+    ['Could I know when I can wear my new saree?', 'UNKNOWN'],
+    ['Can we know when we should buy the car?', 'UNKNOWN'],
+    ['Could you tell me when I should wear my new saree?', 'UNKNOWN'],
+    ['Please let me know when I can buy the gold chain', 'UNKNOWN'],
+    ['Let us know when to buy the new car', 'UNKNOWN'],
+    ["I'd like to know when is a good time to wear red", 'TIMING_FIND'],
+    ['What colour should I wear, and when is the best time to wear it?', 'TIMING_FIND'],
+    ['Which saree should I buy? Can you tell me when to buy it?', 'TIMING_CHECK'],
+  ] as const) {
+    check(`R3 explicit timing "${q}" is not intercepted`, classifyNonTimingTopic(q) === null);
+    check(`R3 explicit timing "${q}" keeps main's route (${intent}; got ${parse(q).intent})`, parse(q).intent === intent);
+  }
+  // ...while stated occasions that do not ask for a time keep the intended M1 behaviour.
+  for (const [q, intent] of [
+    ['Now I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['Since we already know when the puja is, which colour should I wear?', 'STYLE_QUESTION'],
+    ['Which saree should I buy when we can finally go shopping?', 'OUT_OF_SCOPE'],
+    // R3 delta review F2: any declarative opener keeps a stated occasion (only question / request words do not).
+    ['Now that I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['Given that I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['Actually I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['Anyway we know when the puja is, which colour should I wear?', 'STYLE_QUESTION'],
+    ['Hi - I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['"I know when the wedding is", what should I wear?', 'STYLE_QUESTION'],
+    // R3 delta review F1: precedence never ADDS a timing route main does not have (a reminder is not a timing ask).
+    ['What should I wear? Remind me when the wedding is', 'STYLE_QUESTION'],
+    ['What should I wear? Show me when the puja is', 'STYLE_QUESTION'],
+    ['What should I wear? Advise me when the puja is', 'STYLE_QUESTION'],
+    ['Which colour should I wear? Tell us when the puja is', 'STYLE_QUESTION'],
+    ['Which saree should I buy? Remind me when the sale starts', 'OUT_OF_SCOPE'],
+  ] as const) {
+    check(`R3 stated occasion "${q}" -> ${intent} (got ${parse(q).intent})`, parse(q).intent === intent);
+  }
+
   console.log('\n== R1 nits ==');
   check('"Favourable colour for this week" -> STYLE_QUESTION', parse('Favourable colour for this week').intent === 'STYLE_QUESTION');
   {

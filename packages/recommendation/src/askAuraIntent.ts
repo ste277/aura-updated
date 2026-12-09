@@ -822,6 +822,48 @@ const INCIDENTAL_TIMING_NOUN_RE =
   /\b(for|on)\s+(the |a |an |my |our |this |that |your |their )?([a-z]+ ){0,2}(muhurt\w*|(auspicious|good|best|right|favou?rable|suitable) (time|day|date|moment|hour|occasion))\b(?!\s+(to|next|this|tomorrow|today|tonight|in|later|soon)\b)/g;
 const CHOICE_VERB_RE = /\b(wear|wearing|put on|outfit|attire|dressed|clothes|clothing|colou?rs?|buy|get|choose|pick|purchase|order|gift)\b/;
 
+// UX-P1-A (F1 limitations M1/M2) -- a timing word inside a STATED occasion is not a timing request.
+// M1: "I know when the wedding is, what should I wear?" -- a declarative "I/we (already) know when ..." clause
+//     (never "do we know when", "want to know when"), and a "when we/you can ..." clause that comes AFTER the
+//     clothing / choice word ("What should I wear when we can finally meet?").
+// M2: "On my wedding muhurtham, what should I wear?" -- a FRONTED "on/for <occasion> muhurtham / auspicious day"
+//     phrase (stripIncidentalTimingNouns only strips it after the choice word).
+// Genuine timing requests keep their route: "I want to know when I should wear red", "Tell me when I can wear
+// my new saree", "When can we meet, and what should I wear?" (asserted in askAuraF1NonTimingIntent.test.ts).
+// Review B2 (#443): a stated clause ends at punctuation OR at a conjunction / new question word, so a genuine
+// timing question later in the sentence ("I know when the wedding is but when should I wear red?") survives.
+// Review R3 (#443): a STATED clause is a declarative "I/we (already) know when ..." -- never one introduced by a
+// question or request word: an auxiliary or modal ("Do we", "Can I", "May I", "Could I", "Would I") or an
+// infinitive "to" ("I want to know when", "I'd like to know when"). Any other opener ("Now that", "Actually",
+// "Since", a dash, a quote) leaves it a stated occasion.
+const STATED_KNOW_WHEN_RE = /(?<!\b(do|does|did|don'?t|doesn'?t|didn'?t|to|can|can'?t|could|couldn'?t|may|might|would|wouldn'?t|will|won'?t|shall|should|shouldn'?t|must)\s)\b(i|we) (already )?know when\b(?:(?!\s(?:but|so|and|yet|then|when|which|what|where|whether|how)\b)[^,.;?!])*/g;
+const FRONTED_OCCASION_RE =
+  /^\s*(for|on)\s+(the |a |an |my |our |this |that |your |their )?([a-z]+ ){0,2}(muhurt\w*|(auspicious|good|best|right|favou?rable|suitable) (time|day|date|moment|hour|occasion))\b(?!\s+(to|next|this|tomorrow|today|tonight|in|later|soon)\b)\s*,?/;
+const TRAILING_WHEN_CLAUSE_RE = /\bwhen (i|we|you|they) (can|could|will|would|finally|get to|are able to)\b(?:(?!\s(?:but|so|and|yet|then|when|which|what|where|whether|how)\b)[^,.;?!])*/g;
+
+// Review R3 (#443): intent precedence -- an EXPLICIT request to be told a time, anywhere outside a stated clause,
+// keeps the timing route; occasion / "when we can" stripping never removes it. Three shapes:
+//   a knowledge / request verb governing "when" ("know when", "tell me when", "let us know when", "find out when"),
+//   or a direct, inverted when-question ("when is a good time", "when should I", "when can we").
+// R3 delta review F1: every shape is deliberately a subset of TIMING_SIGNAL_RE's own signals, so precedence can only
+// ever restore main's timing route -- never add one ("Remind me when the wedding is" stays a style question).
+// ("let us know when" is covered by "know when".)
+const EXPLICIT_TIMING_REQUEST_RE =
+  /\b(know|knowing|find out|wondering|wonder|ask|asking)\s+when\b|\b(tell me|let me know)\s+when\b|\bwhen (should|shall|can|could|is|are|will|would|do|does)\b/;
+
+/** M1/M2: removes stated-occasion clauses. Returns null when an explicit timing request must keep its timing route. */
+function stripStatedOccasionClauses(text: string): string | null {
+  let t = text.replace(STATED_KNOW_WHEN_RE, ' ');
+  if (EXPLICIT_TIMING_REQUEST_RE.test(t)) return null;
+  t = t.replace(FRONTED_OCCASION_RE, ' ');
+  const verb = CHOICE_VERB_RE.exec(t);
+  if (verb) {
+    const cut = verb.index + verb[0].length;
+    t = t.slice(0, cut) + t.slice(cut).replace(TRAILING_WHEN_CLAUSE_RE, ' ');
+  }
+  return t;
+}
+
 function stripIncidentalTimingNouns(text: string): string {
   const verb = CHOICE_VERB_RE.exec(text);
   if (!verb) return text;
@@ -838,7 +880,8 @@ const LUCKY_RE = /\b(lucky|unlucky|luckiest)\b/;
 
 /** Returns the non-timing topic of a request, or null when it is (or may be) a timing question. */
 export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION' | 'OUT_OF_SCOPE'; topic: NonTimingTopic } | null {
-  const t = text.trim().toLowerCase();
+  // Review N1 (#443): typographic apostrophes behave like straight ones ("Don’t we know when…").
+  const t = text.trim().toLowerCase().replace(/[\u2018\u2019]/g, "'");
   if (!t) return null;
   // Personal Style Guidance adds gemstone questions to the choice-shaped set
   // (education reply only); everything else is the verified F1 classifier.
@@ -847,7 +890,9 @@ export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION'
   // reaches the timing parser exactly as before (timing parity).
   if (!choiceShaped) return null;
   let forTiming = t.replace(QUOTED_RE, ' ').replace(NEGATED_TIMING_RE, ' ');
-  forTiming = stripIncidentalTimingNouns(forTiming).replace(/\s+/g, ' ').trim();
+  const withoutStated = stripStatedOccasionClauses(forTiming);
+  if (withoutStated === null) return null;
+  forTiming = stripIncidentalTimingNouns(withoutStated).replace(/\s+/g, ' ').trim();
   if (TIMING_SIGNAL_RE.test(forTiming)) return null;
   if (GEM_RE.test(t) && !PURCHASE_CHOICE_RE.test(t)) return { intent: 'STYLE_QUESTION', topic: 'GEMSTONE' };
   if (WEAR_RE.test(t)) return { intent: 'STYLE_QUESTION', topic: 'CLOTHING' };

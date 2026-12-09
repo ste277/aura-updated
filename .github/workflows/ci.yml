@@ -353,6 +353,14 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/homeIntent1AskAuraHandoffComponent.test.ts
       - name: Run AURA-ASK-FIX-01 Ask Aura component test (jsdom)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/askAuraFix01ComponentJsdom.test.ts
+      # UX-P1-A -- Ask Aura conversation store: results bound to the conversation generation, "New conversation"
+      # never cancels a sent write, failure classification (retry only for questions), basis line. No database.
+      - name: Run UX-P1-A Ask Aura conversation store test
+        run: npx ts-node test/uxP1aAskConversation.test.ts
+      # UX-P1-A -- the real AskAuraView: thread survives tab switches, stale answers never reach a new conversation,
+      # failure states and sign-in recovery, unknown-card fallback. jsdom; no database.
+      - name: Run UX-P1-A Ask Aura continuity component test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/uxP1aAskContinuityJsdom.test.ts
       # HGR3-A -- same apps/web/node_modules requirement (imports
       # goalRhythmWeeklyProposal.ts, which itself only imports
       # goalDemandCandidates.ts/goalActivityRhythm.ts/dayBuilderOrchestrator.ts/

@@ -119,7 +119,7 @@ async function main() {
     await pressKey(input, 'Enter');
     cf.resolve(1, { ok: false, json: async () => ({}) });
     await flush();
-    check('F5b. the failure reply is shown', /hit a snag/.test(harness.container.textContent ?? ''));
+    check('F5b. the failure reply is shown', /had a problem answering that/.test(harness.container.textContent ?? ''));
     const option = buttonByText(harness.container, 'Check a time')!;
     check('F5b. after a failed request the previous answer\'s quick replies stay tappable', !option.disabled);
     await click(option);

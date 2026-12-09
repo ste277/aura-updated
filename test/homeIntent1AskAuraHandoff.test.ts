@@ -239,20 +239,23 @@ function main() {
 
   // ============================================================
   // 15. Existing Ask Aura error handling remains functional for a
-  // handed-off request. [STRUCTURAL]: confirm the pre-existing catch
-  // branch (the UNKNOWN/"hit a snag" fallback message) is unchanged
-  // except for the guard, which P2-3 strengthened from a bare
-  // mountedRef.current check to isCurrent() (mountedRef.current AND the
-  // request-generation check) -- handleSend's error path is identical
-  // regardless of whether it was triggered by a manual type or a Home
-  // handoff, since both call the exact same function.
+  // handed-off request. [STRUCTURAL] UX-P1-A replaced the generic
+  // "hit a snag" reply with classified failure messages and replaced the
+  // mountedRef + request-generation guard with a STRONGER binding: every
+  // answer or failure is applied through applyTo(conversationId, ...)
+  // (applyToConversation -- only into the conversation it was asked in)
+  // via the session-guarded setter (never after the session ends). Manual
+  // and handed-off requests still share the exact same handleSend.
+  // Behaviour (stale answers, tab switches, failures) is exercised in
+  // test/uxP1aAskContinuityJsdom.test.ts.
   // ============================================================
   {
     const askAuraView = read('apps/web/components/AskAuraView.tsx');
     check(
-      '15. [STRUCTURAL] the existing error fallback message is unchanged, now guarded by isCurrent() (mountedRef AND request-generation, not removed/weakened)',
-      /if \(isCurrent\(\)\) \{\s*setMessages\(\(prev\) => \[\s*\.\.\.prev,\s*\{ sender: 'aura', response: \{ intent: 'UNKNOWN', message: 'Sorry, I hit a snag\. Please try again\.' \} \},\s*\]\);\s*\}/.test(askAuraView)
-        && /const isCurrent = \(\) => isResponseCurrent\(requestGeneration, requestGenerationRef\.current, mountedRef\.current\);/.test(askAuraView)
+      '15. [STRUCTURAL] the error path is guarded: answers and failures land only in their own conversation (applyTo / applyToConversation)',
+      /const applyTo = \(id: number, update: \(c: AskConversation\) => AskConversation\) => setConversation\(\(c\) => applyToConversation\(c, id, update\)\);/.test(askAuraView)
+        && /applyTo\(conversationId, \(c\) =>\s*answer\s*\?[\s\S]{0,240}failureMessage\(failure \?\? 'server', query\)/.test(askAuraView)
+        && !/Sorry, I hit a snag/.test(askAuraView)
     );
   }
 
