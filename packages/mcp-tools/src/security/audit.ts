@@ -19,6 +19,31 @@ import { LIMITER_UNAVAILABLE_CAUSES, type LimiterUnavailableCause } from './rate
  * is used.
  */
 
+/**
+ * AURA-MCP-STG-03-FIX-02: which verifier gate refused a presented access
+ * token. Internal diagnostics only -- the client always gets the same
+ * `invalid_token` challenge. A bounded code; anything else is dropped.
+ */
+export const TOKEN_REJECT_REASONS = [
+  'bearer_malformed',
+  'token_malformed',
+  'resource_mismatch',
+  'token_not_found',
+  'token_expired',
+  'session_not_found',
+  'session_account_mismatch',
+  'session_grant_mismatch',
+  'audience_mismatch',
+  'token_incomplete',
+  'grant_missing',
+  'grant_unfinalized',
+  'grant_mismatch',
+  'client_not_allowed',
+  'client_not_found',
+] as const;
+export type TokenRejectReason = (typeof TOKEN_REJECT_REASONS)[number];
+const TOKEN_REASONS: ReadonlySet<string> = new Set(TOKEN_REJECT_REASONS);
+
 export type McpAuditEventName =
   | 'mcp.request'
   | 'oauth.grant'
@@ -53,6 +78,8 @@ export interface McpAuditEvent {
    * LIMITER_UNAVAILABLE_CAUSES (a bounded code; anything else is dropped).
    */
   cause?: string;
+  /** FIX-02: why a presented token was refused -- one of TOKEN_REJECT_REASONS (anything else is dropped). */
+  reason?: string;
   latencyMs?: number;
 }
 
@@ -68,6 +95,7 @@ export interface SanitizedAuditEvent {
   errorCode?: string;
   limitedBy?: string;
   cause?: LimiterUnavailableCause;
+  reason?: TokenRejectReason;
   latencyMs?: number;
 }
 
@@ -137,6 +165,7 @@ export function sanitizeAuditEvent(event: McpAuditEvent, now: () => Date = () =>
   if (limitedBy) out.limitedBy = limitedBy;
   // I2b-S12: only the bounded limiter cause codes pass; never a raw error.
   if (typeof event.cause === 'string' && LIMITER_CAUSES.has(event.cause)) out.cause = event.cause as LimiterUnavailableCause;
+  if (typeof event.reason === 'string' && TOKEN_REASONS.has(event.reason)) out.reason = event.reason as TokenRejectReason;
   if (typeof event.latencyMs === 'number' && Number.isFinite(event.latencyMs)) out.latencyMs = Math.max(0, Math.round(event.latencyMs));
   return out;
 }

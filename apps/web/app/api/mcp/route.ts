@@ -34,6 +34,8 @@ async function handle(req: Request): Promise<Response> {
       return handleRemoteMcpRequest(req, {
         config,
         verifyAccessToken: local.server.verifyAccessToken,
+        // FIX-02: refusals carry a bounded audit reason code (never a token value; same 401 for every reason).
+        verifyAccessTokenDetailed: local.server.verifyAccessTokenDetailed,
         isClientAllowed: local.server.isClientAllowed,
         rateLimiter: local.rateLimiter,
         // I2b F5: throttled before token verification. I2b-S2 (I2b-R-3): the
