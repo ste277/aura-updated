@@ -267,6 +267,36 @@ async function main() {
     check(`M1/M2 guard: "${q}" is not intercepted (keeps its timing route)`, classifyNonTimingTopic(q) === null);
   }
 
+  // UX-P1-A review R3: an EXPLICIT timing request takes precedence over stated-occasion / style handling. Each
+  // request below keeps exactly the route it has on main f65d2ae1 (ASK-FIX-01), which never had M1.
+  console.log('\n== UX-P1-A R3: explicit timing requests take precedence over M1 ==');
+  for (const [q, intent] of [
+    ['Can I know when is a good time to wear my new saree?', 'TIMING_FIND'],
+    ['May I know when is a good time to wear my new saree?', 'TIMING_FIND'],
+    ['What should I buy, and tell me when I could buy it', 'TIMING_CHECK'],
+    // Equivalent natural-language timing requests.
+    ['May I know when I should wear red?', 'UNKNOWN'],
+    ['Could I know when I can wear my new saree?', 'UNKNOWN'],
+    ['Can we know when we should buy the car?', 'UNKNOWN'],
+    ['Could you tell me when I should wear my new saree?', 'UNKNOWN'],
+    ['Please let me know when I can buy the gold chain', 'UNKNOWN'],
+    ['Let us know when to buy the new car', 'UNKNOWN'],
+    ["I'd like to know when is a good time to wear red", 'TIMING_FIND'],
+    ['What colour should I wear, and when is the best time to wear it?', 'TIMING_FIND'],
+    ['Which saree should I buy? Can you tell me when to buy it?', 'TIMING_CHECK'],
+  ] as const) {
+    check(`R3 explicit timing "${q}" is not intercepted`, classifyNonTimingTopic(q) === null);
+    check(`R3 explicit timing "${q}" keeps main's route (${intent}; got ${parse(q).intent})`, parse(q).intent === intent);
+  }
+  // ...while stated occasions that do not ask for a time keep the intended M1 behaviour.
+  for (const [q, intent] of [
+    ['Now I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['Since we already know when the puja is, which colour should I wear?', 'STYLE_QUESTION'],
+    ['Which saree should I buy when we can finally go shopping?', 'OUT_OF_SCOPE'],
+  ] as const) {
+    check(`R3 stated occasion "${q}" -> ${intent} (got ${parse(q).intent})`, parse(q).intent === intent);
+  }
+
   console.log('\n== R1 nits ==');
   check('"Favourable colour for this week" -> STYLE_QUESTION', parse('Favourable colour for this week').intent === 'STYLE_QUESTION');
   {

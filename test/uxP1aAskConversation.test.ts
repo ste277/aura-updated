@@ -80,6 +80,18 @@ const withMsg = (c: AskConversation, text: string): AskConversation => ({ ...c, 
   check('4d. failure messages are never the old generic "snag"', !/snag/i.test(JSON.stringify([failureMessage('offline', 'x'), failureMessage('server', 'x'), failureMessage('busy', 'x'), failureMessage('signed_out', 'x')])));
 }
 
+// 4R3. Review R3: a question the server refuses as written (e.g. over 400 characters) is never offered as a retry.
+{
+  const mod = require('../apps/web/lib/askAuraConversation');
+  check('4R3a. HTTP 400/413/422 -> rejected (asking again unchanged cannot succeed)', ['400', '413', '422'].every((s) => mod.classifyAskStatus(Number(s)) === 'rejected'));
+  const rej = mod.failureMessage('rejected', 'x'.repeat(401));
+  check('4R3b. a rejected question offers no retry', rej.retryText === undefined && rej.failure === 'rejected');
+  check('4R3c. the rejected message asks the user to edit the question', /edit it/.test(rej.response.message));
+  const route = require('fs').readFileSync(require('path').join(__dirname, '../apps/web/app/api/ask-aura/route.ts'), 'utf8');
+  check('4R3d. the client limit is the route\'s limit', mod.ASK_MAX_QUESTION_LENGTH === 400 && /prompt\.length > 400\b/.test(route));
+  check('4R3e. the too-long message states the limit and the length', /400 characters/.test(mod.questionTooLongMessage(523)) && /523/.test(mod.questionTooLongMessage(523)));
+}
+
 // 5. Basis line under timing results.
 {
   check('5a. city and date in the user’s timezone', timingBasisLine('Chennai', '2026-12-08T18:30:00.000Z', 'Asia/Kolkata') === 'For Chennai · Wed 9 Dec');

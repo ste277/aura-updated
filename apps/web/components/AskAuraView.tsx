@@ -19,7 +19,9 @@ import {
   classifyAskError,
   classifyAskStatus,
   emptyAskConversation,
+  ASK_MAX_QUESTION_LENGTH,
   failureMessage,
+  questionTooLongMessage,
   settleWrite,
   startNewAskConversation,
   timingBasisLine,
@@ -148,6 +150,8 @@ export function AskAuraView({
   const apiFetch = useSessionFetch();
   const sessionOp = useSessionOperation();
   const [input, setInput] = useSessionState('');
+  // Review R3 (#443): why the question in the composer was not sent (too long); cleared once it is editable-valid.
+  const [inputError, setInputError] = useSessionState<string | null>(null);
   // AURA-ASK-FIX-01 -- the transcript scrolls itself; the page never does.
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const keyboardInset = useKeyboardInset();
@@ -171,6 +175,8 @@ export function AskAuraView({
   const { messages, loading, actionState, actionNotice, previousContext } = conversation;
   /** Applies a result only while conversation `id` is still the current one (never into a new conversation). */
   const applyTo = (id: number, update: (c: AskConversation) => AskConversation) => setConversation((c) => applyToConversation(c, id, update));
+  const conversationIdRef = useRef(conversation.id);
+  conversationIdRef.current = conversation.id;
   // HOME-INTENT-1 -- the one-shot guard itself: records the last handoff
   // `key` this component instance has already consumed. A ref, not
   // state, so a rerender (or React 18 strict-mode double-invoke of the
@@ -236,6 +242,15 @@ export function AskAuraView({
   const handleSend = async (textToSend?: string, retryIndex?: number) => {
     const query = (textToSend ?? input).trim();
     if (!query || loading) return;
+    // Review R3 (#443): a question over the supported length is never sent (the server would refuse it, and asking
+    // again unchanged could never succeed). It stays in -- or, from a handoff, is placed in -- the composer, unchanged,
+    // for editing, with the reason shown.
+    if (query.length > ASK_MAX_QUESTION_LENGTH) {
+      if (textToSend !== undefined) setInput(textToSend);
+      setInputError(questionTooLongMessage(query.length));
+      return;
+    }
+    setInputError(null);
     const conversationId = conversation.id;
     const contextForRequest = previousContext;
     // #443 review B1: a retry only ever replaces the LAST entry (the failed one), so no earlier message -- and no
@@ -262,6 +277,11 @@ export function AskAuraView({
       failure = classifyAskError(err);
     }
     const answer = data;
+    // Review R3: a question refused as written goes back into the composer for editing (only while this
+    // conversation is still the current one, and never over something the user has typed since).
+    if (failure === 'rejected' && retryIndex === undefined && conversationIdRef.current === conversationId) {
+      setInput((current) => (current.trim() ? current : query));
+    }
     applyTo(conversationId, (c) =>
       answer
         ? { ...c, loading: false, messages: [...c.messages, { sender: 'aura', response: answer }], previousContext: answer.context }
@@ -584,6 +604,28 @@ export function AskAuraView({
           boxSizing: 'border-box',
         }}
       >
+        {/* Review R3 (#443): pinned to the sticky composer, so it stays on screen with it (dock or keyboard). */}
+        {inputError && (
+          <div
+            id="ask-input-error"
+            role="alert"
+            style={{
+              position: 'absolute',
+              left: 8,
+              right: 8,
+              bottom: 'calc(100% + 12px)',
+              padding: '8px 12px',
+              borderRadius: radius.md,
+              background: `linear-gradient(${colors.surfaceSubtle}, ${colors.surfaceSubtle}), var(--as-bg, #0b0f2e)`,
+              border: `1px solid ${colors.borderSubtle}`,
+              color: colors.textPrimary,
+              fontSize: 13,
+              lineHeight: 1.4,
+            }}
+          >
+            {inputError}
+          </div>
+        )}
         <input
           type="text"
           placeholder="Ask Aura anything..."
@@ -591,10 +633,18 @@ export function AskAuraView({
           disabled={loading}
           onFocus={() => setIsInputFocused(true)}
           onBlur={() => setIsInputFocused(false)}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => {
+            setInput(e.target.value);
+            if (inputError) {
+              const length = e.target.value.trim().length;
+              setInputError(length > ASK_MAX_QUESTION_LENGTH ? questionTooLongMessage(length) : null);
+            }
+          }}
           onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleSend()}
           enterKeyHint="send"
           aria-label="Message Ask Aura"
+          aria-invalid={inputError ? true : undefined}
+          aria-describedby={inputError ? 'ask-input-error' : undefined}
           // 16px: iOS Safari/Chrome zoom the page on focus for smaller inputs.
           style={{ background: 'none', border: 'none', color: colors.textPrimary, fontSize: 16, fontFamily: 'sans-serif', outline: 'none', flex: 1, minWidth: 0 }}
         />

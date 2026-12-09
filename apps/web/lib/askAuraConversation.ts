@@ -25,7 +25,17 @@ export interface AskAuraResponseLike {
 }
 
 /** Why a question got no answer. Only read-only questions are ever retried (never a write). */
-export type AskFailure = 'signed_out' | 'offline' | 'server' | 'busy';
+export type AskFailure = 'signed_out' | 'offline' | 'server' | 'busy' | 'rejected';
+
+/**
+ * Review R3 (#443): the longest question /api/ask-aura accepts (route.ts rejects a trimmed prompt longer than this
+ * with 400). A longer question is never sent: the composer keeps it for editing and says why.
+ */
+export const ASK_MAX_QUESTION_LENGTH = 400;
+
+export function questionTooLongMessage(length: number): string {
+  return `Questions can be up to ${ASK_MAX_QUESTION_LENGTH} characters. This one has ${length}. Please shorten it and send it again.`;
+}
 
 export type AskMessage =
   | { sender: 'user'; text: string }
@@ -115,6 +125,8 @@ export function classifyAskError(err: unknown): AskFailure {
 export function classifyAskStatus(status: number): AskFailure {
   if (status === 401 || status === 403) return 'signed_out';
   if (status === 429 || status === 503) return 'busy';
+  // Review R3: the request itself was refused; asking again unchanged cannot succeed.
+  if (status === 400 || status === 413 || status === 422) return 'rejected';
   return 'server';
 }
 
@@ -123,6 +135,7 @@ export const ASK_FAILURE_MESSAGES: Readonly<Record<AskFailure, string>> = Object
   offline: 'I couldn’t reach Aura. Check your connection; your question is still here.',
   server: 'Aura had a problem answering that. Nothing was changed.',
   busy: 'Aura is busy for a moment. Nothing was changed.',
+  rejected: 'Aura couldn’t use that question as written. Your question is back in the message box; edit it and send it again.',
 });
 
 /** The thread entry for a question that got no answer. Asking again is offered only where it can help. */
@@ -131,7 +144,8 @@ export function failureMessage(failure: AskFailure, question: string): AskMessag
     sender: 'aura',
     failure,
     response: { intent: 'UNKNOWN', message: ASK_FAILURE_MESSAGES[failure] },
-    ...(failure === 'signed_out' ? {} : { retryText: question }),
+    // Review R3: no retry where asking the same question again cannot help (signed out; refused as written).
+    ...(failure === 'signed_out' || failure === 'rejected' ? {} : { retryText: question }),
   };
 }
 

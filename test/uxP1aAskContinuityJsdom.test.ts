@@ -226,6 +226,54 @@ async function main() {
     await h.unmount();
   }
 
+  // 11. Review R3: a question over the supported 400 characters is never sent; it stays in the composer, unchanged,
+  // with a clear reason, and no retry is offered. Editing it under the limit clears the message and sends normally.
+  {
+    freshFetch();
+    const h = await mount(parent(true));
+    const long = 'When is a good time to wear my new saree? ' + 'Some detail. '.repeat(40); // > 400 characters
+    await typeInto(input(h), long);
+    await pressKey(input(h), 'Enter');
+    await flush();
+    check('11a. an overlength question is not sent', cf.calls.length === 0, cf.calls.length);
+    const alert = h.container.querySelector('#ask-input-error');
+    check('11b. a validation message says why (limit and length)', Boolean(alert) && alert!.getAttribute('role') === 'alert' && /400 characters/.test(alert!.textContent ?? '') && (alert!.textContent ?? '').includes(String(long.trim().length)));
+    check('11c. the original text stays in the composer for editing', input(h).value === long && !input(h).disabled);
+    check('11d. the input is marked invalid and described by the message', input(h).getAttribute('aria-invalid') === 'true' && input(h).getAttribute('aria-describedby') === 'ask-input-error');
+    check('11e. no retry is offered and nothing joins the thread', button(h, 'Try again').length === 0 && latest.messages.length === 0);
+    await typeInto(input(h), 'When is a good time to wear my new saree?');
+    check('11f. editing it under the limit clears the message', !h.container.querySelector('#ask-input-error') && input(h).getAttribute('aria-invalid') === null);
+    await pressKey(input(h), 'Enter');
+    await flush();
+    check('11g. ...and the edited question is sent', cf.calls.length === 1 && (cf.calls[0]!.body as any).prompt === 'When is a good time to wear my new saree?');
+    cf.resolve(0, ok({ intent: 'TIMING_FIND', message: 'ok', context: { intent: 'TIMING_FIND' } }));
+    await flush();
+    await h.unmount();
+  }
+
+  // 12. Review R3: a question the server refuses as written (HTTP 400) offers no retry and goes back into the composer.
+  {
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'A question the server refuses');
+    cf.resolve(0, { ok: false, status: 400, json: async () => ({ error: 'Prompt is too long.' }) } as any);
+    await flush();
+    check('12a. no "Try again" for a refused question', button(h, 'Try again').length === 0 && latest.messages[latest.messages.length - 1]?.sender === 'aura' && (latest.messages[latest.messages.length - 1] as any).failure === 'rejected');
+    check('12b. the refused question is back in the composer for editing', input(h).value === 'A question the server refuses');
+    await h.unmount();
+  }
+
+  // 13. Review R3: an overlength question handed off from Home is placed in the composer, unsent, with the reason.
+  {
+    freshFetch();
+    const long = 'Plan my week around the puja. '.repeat(20);
+    const h = await mount(React.createElement(AskAuraView, { userName: 'Test', pendingHandoffRequest: { key: 1, text: long }, onHandoffConsumed: () => undefined }));
+    await flush();
+    check('13a. an overlength handoff is not sent', cf.calls.length === 0, cf.calls.length);
+    check('13b. it is placed in the composer, unchanged, with the reason shown', input(h).value === long && Boolean(h.container.querySelector('#ask-input-error')));
+    await h.unmount();
+  }
+
   console.log(`\n${passed + failed} checks`);
   if (failed) {
     console.log('UX-P1-A continuity: FAILURES');
