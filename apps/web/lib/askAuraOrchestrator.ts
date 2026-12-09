@@ -18,6 +18,8 @@ import {
   AskFollowUpKind,
   AskHorizonPhrase,
   AskPanchangField,
+  ASK_AURA_STARTERS,
+  ASK_AURA_TRY_GENERAL,
   ParsedAskAuraRequest,
   parseFollowUpChange,
 } from '../../../packages/recommendation/src/askAuraIntent';
@@ -71,7 +73,7 @@ export interface AskAuraCard {
 // is about the user's own planned/prioritized day, not window discovery),
 // so TODAY_GUIDANCE uses the distinct OPEN_HOME_TIMELINE instead, which
 // AskAuraView routes to the real Home timeline.
-export type AskAuraActionType = 'PLAN_THIS' | 'CREATE_MOMENT' | 'OPEN_PLAN' | 'OPEN_TIMELINE' | 'OPEN_HOME_TIMELINE' | 'OPEN_PANCHANG' | 'OPEN_MUHURTHAM' | 'SCHEDULE_FORWARD_PLAN';
+export type AskAuraActionType = 'PLAN_THIS' | 'CREATE_MOMENT' | 'OPEN_PLAN' | 'OPEN_TIMELINE' | 'OPEN_HOME_TIMELINE' | 'OPEN_PANCHANG' | 'OPEN_MUHURTHAM' | 'SCHEDULE_FORWARD_PLAN' | 'OPEN_PEOPLE';
 
 export interface AskAuraAction {
   type: AskAuraActionType;
@@ -539,9 +541,141 @@ function handleNonTimingQuestion(parsed: ParsedAskAuraRequest, deps: AskAuraOrch
   return {
     intent: parsed.intent,
     message,
-    cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Ask about Panchang'] }],
+    cards: [{ type: 'CLARIFICATION', options: [ASK_AURA_STARTERS.FIND, ASK_AURA_STARTERS.PANCHANG] }],
     context: parsed,
   };
+}
+
+// ============================================================
+// AURA-ASK-FIX-01 -- guided workflows, recovery and person clarification.
+// ============================================================
+
+/** Everyday catalog activities offered as one-tap answers to "what
+ * activity?". Each title resolves back to its own id in the parser. */
+export const ASK_AURA_ACTIVITY_CHOICES = ['deep-work', 'workout', 'meditation', 'learning'];
+
+function activityChoiceTitles(): string[] {
+  return ASK_AURA_ACTIVITY_CHOICES.map((id) => FULL_ACTIVITY_CATALOG.find((a) => a.id === id)?.title).filter((t): t is string => Boolean(t));
+}
+
+function dayLabelFor(parsed: ParsedAskAuraRequest): string {
+  if (parsed.horizonPhrase === 'TODAY') return 'today';
+  if (parsed.horizonPhrase === 'TOMORROW') return 'tomorrow';
+  if (parsed.horizonPhrase === 'CUSTOM_DATE' && parsed.customDate) return `on ${parsed.customDate}`;
+  return '';
+}
+
+export function awaitingSlotResponse(parsed: ParsedAskAuraRequest): AskAuraResponse {
+  const isCheck = parsed.intent === 'TIMING_CHECK';
+  const retry = parsed.slotMiss ? "I didn't catch that. " : '';
+  if (parsed.awaiting === 'ACTIVITY') {
+    return {
+      intent: parsed.intent,
+      message: `${retry}${isCheck ? 'What activity would you like to check?' : 'What would you like to find a time for?'} Pick one below or type an activity, like “workout”.`,
+      cards: [{ type: 'CLARIFICATION', options: activityChoiceTitles() }],
+      context: parsed,
+    };
+  }
+  const activityTitle = FULL_ACTIVITY_CATALOG.find((a) => a.id === parsed.activityId)?.title ?? 'this';
+  const day = dayLabelFor(parsed);
+  if (parsed.exactTime && !day) {
+    return {
+      intent: parsed.intent,
+      message: `${retry}Which day should I check ${activityTitle} at ${parsed.exactTime}?`,
+      cards: [{ type: 'CLARIFICATION', options: ['Today', 'Tomorrow'] }],
+      context: parsed,
+    };
+  }
+  if (day && !parsed.exactTime) {
+    return {
+      intent: parsed.intent,
+      message: `${retry}What time ${day} should I check ${activityTitle}?`,
+      cards: [{ type: 'CLARIFICATION', options: ['9 AM', '1 PM', '6 PM'] }],
+      context: parsed,
+    };
+  }
+  return {
+    intent: parsed.intent,
+    message: `${retry}When would you like to do ${activityTitle}? Give a day and time, like “tomorrow 9 AM”, or say “now”.`,
+    cards: [{ type: 'CLARIFICATION', options: ['Now', 'Today 6 PM', 'Tomorrow 9 AM'] }],
+    context: parsed,
+  };
+}
+
+export function unknownRequestResponse(parsed: ParsedAskAuraRequest): AskAuraResponse {
+  return {
+    intent: 'UNKNOWN',
+    message: "I'm not sure what you'd like to time. Choose an option below, or ask something like “When should I work out tomorrow?”",
+    cards: [{ type: 'CLARIFICATION', options: [ASK_AURA_STARTERS.FIND, ASK_AURA_STARTERS.CHECK, ASK_AURA_STARTERS.PANCHANG] }],
+    context: parsed,
+  };
+}
+
+/** NOT_FOUND / AMBIGUOUS person resolution. The context waits for a
+ * person, so a chosen name or "Try General instead" continues THIS
+ * request; "Add this person" opens My People. */
+export function personClarificationResponse(intent: AskAuraIntent, parsed: ParsedAskAuraRequest, resolution: Exclude<PersonResolution, { status: 'RESOLVED' }>): AskAuraResponse {
+  const context: ParsedAskAuraRequest = { ...parsed, followUp: undefined, awaiting: 'PERSON' };
+  if (resolution.status === 'AMBIGUOUS') {
+    // Only names that identify exactly one person are offered: an identical
+    // name would resolve AMBIGUOUS again, forever.
+    const counts = new Map<string, number>();
+    for (const m of resolution.matches) counts.set(m.name.trim().toLowerCase(), (counts.get(m.name.trim().toLowerCase()) ?? 0) + 1);
+    const distinct = resolution.matches.filter((m) => counts.get(m.name.trim().toLowerCase()) === 1).map((m) => m.name);
+    const hasDuplicates = distinct.length < resolution.matches.length;
+    return {
+      intent,
+      message: hasDuplicates
+        ? `You have more than one person saved with the same name as "${parsed.personNameQuery}". Rename one in My People to tell them apart, or try General instead.`
+        : `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
+      cards: [{ type: 'CLARIFICATION', options: hasDuplicates ? [...distinct, ASK_AURA_TRY_GENERAL] : distinct }],
+      actions: hasDuplicates ? [{ type: 'OPEN_PEOPLE', label: 'Open My People' }] : undefined,
+      // The offered names: a tapped option resolves to exactly that person.
+      context: { ...context, personChoices: distinct },
+    };
+  }
+  return {
+    intent,
+    message: `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.`,
+    cards: [{ type: 'CLARIFICATION', options: [ASK_AURA_TRY_GENERAL] }],
+    actions: [{ type: 'OPEN_PEOPLE', label: 'Add this person' }],
+    context,
+  };
+}
+
+export function personSlotMissResponse(parsed: ParsedAskAuraRequest): AskAuraResponse {
+  return {
+    intent: parsed.intent,
+    message: "I didn't catch a name. Type the person's name as saved in My People, or try General instead.",
+    cards: [{ type: 'CLARIFICATION', options: [ASK_AURA_TRY_GENERAL] }],
+    actions: [{ type: 'OPEN_PEOPLE', label: 'Open My People' }],
+    context: parsed,
+  };
+}
+
+/** The client-echoed previous context, as the route accepts it: any object
+ * with a string intent (unchanged), with the AURA-ASK-FIX-01 workflow fields
+ * kept only when well-formed, so a malformed value can never fail a request. */
+export function sanitizeAskAuraPreviousContext(value: unknown): ParsedAskAuraRequest | undefined {
+  if (!value || typeof value !== 'object' || typeof (value as { intent?: unknown }).intent !== 'string') return undefined;
+  const { personChoices, awaiting, slotMiss, ...rest } = value as ParsedAskAuraRequest;
+  const validChoices = Array.isArray(personChoices) && personChoices.every((c) => typeof c === 'string') ? personChoices : undefined;
+  const validAwaiting = awaiting === 'ACTIVITY' || awaiting === 'WHEN' || awaiting === 'PERSON' ? awaiting : undefined;
+  return {
+    ...rest,
+    ...(validAwaiting ? { awaiting: validAwaiting } : {}),
+    ...(validAwaiting && slotMiss === true ? { slotMiss: true } : {}),
+    ...(validAwaiting === 'PERSON' && validChoices ? { personChoices: validChoices } : {}),
+  };
+}
+
+/** An unrecognised reply must not erase the conversation: the previous
+ * request stays the context, so "Why?", "Other times" or "What about
+ * tomorrow?" still refer to it. A failed guided workflow is dropped. */
+export function retainContextOnUnknown(response: AskAuraResponse, previous: ParsedAskAuraRequest | undefined): AskAuraResponse {
+  if (response.intent !== 'UNKNOWN' || !previous || previous.intent === 'UNKNOWN' || previous.awaiting) return response;
+  const { followUp: _followUp, slotMiss: _slotMiss, ...kept } = previous;
+  return { ...response, context: kept };
 }
 
 // ============================================================
@@ -549,6 +683,10 @@ function handleNonTimingQuestion(parsed: ParsedAskAuraRequest, deps: AskAuraOrch
 // ============================================================
 
 export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestratorDeps): Promise<AskAuraResponse> {
+  // AURA-ASK-FIX-01 -- a guided workflow still needs one detail: ask for it.
+  if (parsed.awaiting === 'ACTIVITY' || parsed.awaiting === 'WHEN') return awaitingSlotResponse(parsed);
+  // A reply to "Who did you mean?" that was not a name: ask again once.
+  if (parsed.awaiting === 'PERSON' && parsed.slotMiss) return personSlotMissResponse(parsed);
   // UX-01 F1 -- a follow-up ("Why?", "Other times", "Plan it") after a
   // non-timing reply has no timing result to refer to: repeat the clear
   // non-timing answer instead of timing-result wording.
@@ -560,14 +698,7 @@ export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: Ask
   // UX-01 F1 -- clear, useful non-timing answers; never a timing window or Plan action.
   if (parsed.intent === 'STYLE_QUESTION' || parsed.intent === 'OUT_OF_SCOPE') return handleNonTimingQuestion(parsed, deps);
 
-  if (parsed.confidence === 'LOW' || parsed.intent === 'UNKNOWN') {
-    return {
-      intent: 'UNKNOWN',
-      message: "I'm not sure what you'd like to time. What would help?",
-      cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time', 'Ask about Panchang'] }],
-      context: parsed,
-    };
-  }
+  if (parsed.confidence === 'LOW' || parsed.intent === 'UNKNOWN') return unknownRequestResponse(parsed);
 
   switch (parsed.intent) {
     case 'GOOD_RIGHT_NOW':
@@ -641,12 +772,7 @@ export async function orchestrateAskAura(parsed: ParsedAskAuraRequest, deps: Ask
       }
       return handleForwardPlan(parsed, deps);
     default:
-      return {
-        intent: 'UNKNOWN',
-        message: "I'm not sure what you'd like to time. What would help?",
-        cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time', 'Ask about Panchang'] }],
-        context: parsed,
-      };
+      return unknownRequestResponse(parsed);
   }
 }
 
@@ -806,22 +932,7 @@ async function handleEverydaySharedTimingCheck(
   candidateStart: string
 ): Promise<AskAuraResponse> {
   const resolution = await resolvePersonByName(deps.userId, parsed.personNameQuery!);
-  if (resolution.status === 'NOT_FOUND') {
-    return {
-      intent: 'TIMING_CHECK',
-      message: `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.`,
-      cards: [{ type: 'CLARIFICATION', options: ['Add this person', 'Try General instead'] }],
-      context: parsed,
-    };
-  }
-  if (resolution.status === 'AMBIGUOUS') {
-    return {
-      intent: 'TIMING_CHECK',
-      message: `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
-      cards: [{ type: 'CLARIFICATION', options: resolution.matches.map((m) => m.name) }],
-      context: parsed,
-    };
-  }
+  if (resolution.status !== 'RESOLVED') return personClarificationResponse('TIMING_CHECK', parsed, resolution);
   const activity = FULL_ACTIVITY_CATALOG.find((a) => a.id === parsed.activityId);
   if (!activity) {
     // SAME wording handleTimingFind's own SHARED branch already uses for
@@ -832,7 +943,7 @@ async function handleEverydaySharedTimingCheck(
     return {
       intent: 'TIMING_CHECK',
       message: "I don't have that activity in my catalog yet.",
-      cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time'] }],
+      cards: [{ type: 'CLARIFICATION', options: [ASK_AURA_STARTERS.FIND, ASK_AURA_STARTERS.CHECK] }],
       context: parsed,
     };
   }
@@ -997,14 +1108,7 @@ async function handleMuhurthamTimingCheck(parsed: ParsedAskAuraRequest, deps: As
 
   if (parsed.scope === 'SHARED' && parsed.personNameQuery) {
     const resolution = await resolvePersonByName(deps.userId, parsed.personNameQuery);
-    if (resolution.status !== 'RESOLVED') {
-      return {
-        intent: 'TIMING_CHECK',
-        message: resolution.status === 'NOT_FOUND' ? `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.` : `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
-        cards: resolution.status === 'AMBIGUOUS' ? [{ type: 'CLARIFICATION', options: resolution.matches.map((m) => m.name) }] : undefined,
-        context: parsed,
-      };
-    }
+    if (resolution.status !== 'RESOLVED') return personClarificationResponse('TIMING_CHECK', parsed, resolution);
     const person = resolution.person;
     const partnerContext = natalContextForSavedPerson(person);
     if (!partnerContext) {
@@ -1103,27 +1207,12 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
   // section 10), NOT plain Timing Search.
   if (parsed.scope === 'SHARED' && parsed.personNameQuery) {
     const resolution = await resolvePersonByName(deps.userId, parsed.personNameQuery);
-    if (resolution.status === 'NOT_FOUND') {
-      return {
-        intent: 'TIMING_FIND',
-        message: `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.`,
-        cards: [{ type: 'CLARIFICATION', options: ['Add this person', 'Try General instead'] }],
-        context: parsed,
-      };
-    }
-    if (resolution.status === 'AMBIGUOUS') {
-      return {
-        intent: 'TIMING_FIND',
-        message: `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
-        cards: [{ type: 'CLARIFICATION', options: resolution.matches.map((m) => m.name) }],
-        context: parsed,
-      };
-    }
+    if (resolution.status !== 'RESOLVED') return personClarificationResponse('TIMING_FIND', parsed, resolution);
     if (!activity) {
       return {
         intent: 'TIMING_FIND',
         message: "I don't have that activity in my catalog yet.",
-        cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time'] }],
+        cards: [{ type: 'CLARIFICATION', options: [ASK_AURA_STARTERS.FIND, ASK_AURA_STARTERS.CHECK] }],
         context: parsed,
       };
     }
@@ -1545,14 +1634,7 @@ async function handleMuhurthamSearch(parsed: ParsedAskAuraRequest, deps: AskAura
 
   if (parsed.scope === 'SHARED' && parsed.personNameQuery) {
     const resolution = await resolvePersonByName(deps.userId, parsed.personNameQuery);
-    if (resolution.status !== 'RESOLVED') {
-      return {
-        intent: 'MUHURTHAM_SEARCH',
-        message: resolution.status === 'NOT_FOUND' ? `I couldn't find anyone named "${parsed.personNameQuery}" in your People list.` : `You have more than one "${parsed.personNameQuery}" saved. Who did you mean?`,
-        cards: resolution.status === 'AMBIGUOUS' ? [{ type: 'CLARIFICATION', options: resolution.matches.map((m) => m.name) }] : undefined,
-        context: parsed,
-      };
-    }
+    if (resolution.status !== 'RESOLVED') return personClarificationResponse('MUHURTHAM_SEARCH', parsed, resolution);
     const person = resolution.person;
     const partnerContext = natalContextForSavedPerson(person);
     if (!partnerContext) {
@@ -1645,6 +1727,8 @@ function handlePlanOpen(parsed: ParsedAskAuraRequest): AskAuraResponse {
   return {
     intent: 'PLAN_OPEN',
     message: activity ? `Want me to find a time for ${activity.title}?` : 'Want me to help plan this?',
+    // AURA-ASK-FIX-01 -- "Yes" answers the question (parseAskAuraRequest).
+    cards: activity ? [{ type: 'CLARIFICATION', options: ['Yes, find a time'] }] : undefined,
     actions: [{ type: 'OPEN_PLAN', label: 'Open in Plan', activityId: parsed.activityId }],
     context: parsed,
   };

@@ -5,10 +5,10 @@ import { parseJsonObject } from '../../../lib/request';
 import { resolveTzOffsetMinutes } from '../../../lib/timezone';
 import { buildPersonalMuhurtaContextForUser } from '../../../lib/natalContext';
 import { DailyAssistantContext } from '../../../../../packages/recommendation/src/dailyAssistant';
-import { extractLocationQuery, parseAskAuraRequest, parseFollowUpChange, ParsedAskAuraRequest } from '../../../../../packages/recommendation/src/askAuraIntent';
+import { extractLocationQuery, parseAskAuraRequest, parseFollowUpChange } from '../../../../../packages/recommendation/src/askAuraIntent';
 import { findActivityIntent } from '../../../../../packages/recommendation/src/personalizedTasks';
 import { isSupportedMuhurthamActivity } from '../../../../../packages/recommendation/src/muhurthamFinder';
-import { orchestrateAskAura, resolveEventLocationQuery } from '../../../lib/askAuraOrchestrator';
+import { orchestrateAskAura, resolveEventLocationQuery, retainContextOnUnknown, sanitizeAskAuraPreviousContext } from '../../../lib/askAuraOrchestrator';
 import { recordProductEvent } from '../../../lib/productEvents';
 
 export const runtime = 'nodejs';
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
   // conversation context", never raw chat history as product state) -- the
   // client echoes back exactly the `context` field the PREVIOUS response
   // returned, nothing else.
-  const previous = isParsedAskAuraRequest(body.previousContext) ? body.previousContext : undefined;
+  const previous = sanitizeAskAuraPreviousContext(body.previousContext);
 
   void recordProductEvent({ eventName: 'ASK_AURA_SUBMITTED', userId: session.userId });
 
@@ -61,7 +61,11 @@ export async function POST(req: NextRequest) {
   // call (no async two-pass re-parsing) precisely because this lookup is a
   // synchronous, in-memory CITY_OPTIONS scan, never a remote geocoding
   // round-trip.
-  const preParseLocationQuery = extractLocationQuery(prompt);
+  // AURA-ASK-FIX-01 -- a reply to a pending workflow question inherits the
+  // workflow's activity and stated location, so a ceremonial date reply
+  // ("tomorrow 9 AM") is interpreted in the event location's timezone too.
+  const pendingWorkflow = previous?.awaiting ? previous : undefined;
+  const preParseLocationQuery = extractLocationQuery(prompt) ?? pendingWorkflow?.locationQuery;
   const preParseEventLocation = preParseLocationQuery ? resolveEventLocationQuery(preParseLocationQuery) : undefined;
 
   // Ceremonial-only ceiling on the timezone gate itself (fix for the
@@ -80,7 +84,7 @@ export async function POST(req: NextRequest) {
   // isSupportedMuhurthamActivity() only ever recognizes a real catalog
   // activityId) -- reused here verbatim, pre-parse, rather than adding a
   // second capability list or duplicating any activity-resolution logic.
-  const promptActivity = findActivityIntent(prompt);
+  const promptActivity = findActivityIntent(prompt) ?? (pendingWorkflow?.activityId ? { id: pendingWorkflow.activityId } : undefined);
   const promptTargetsCeremonialActivity = Boolean(promptActivity && isSupportedMuhurthamActivity(promptActivity.id));
   const useEventTimezoneForParse = Boolean(preParseEventLocation) && promptTargetsCeremonialActivity;
   // An unresolved "in X" on a ceremonial prompt still parses fine here --
@@ -136,9 +140,6 @@ export async function POST(req: NextRequest) {
   });
 
   const response = await orchestrateAskAura(parsed, { userId: session.userId, user, context, activeWindow, eventLocation });
-  return NextResponse.json(response);
-}
-
-function isParsedAskAuraRequest(value: unknown): value is ParsedAskAuraRequest {
-  return Boolean(value) && typeof value === 'object' && typeof (value as { intent?: unknown }).intent === 'string';
+  // AURA-ASK-FIX-01 -- an unrecognised turn keeps the previous request as context.
+  return NextResponse.json(retainContextOnUnknown(response, previous));
 }

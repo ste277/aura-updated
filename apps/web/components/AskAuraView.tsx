@@ -2,7 +2,7 @@
 import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { colors, spacing, typography, radius } from './theme';
 import { PageHeader, TextButton, SecondaryButton, StatusBadge } from './ui';
 import { trackEvent } from '../lib/trackEvent';
@@ -33,7 +33,7 @@ interface AskAuraCard {
   [key: string]: unknown;
 }
 interface AskAuraAction {
-  type: 'PLAN_THIS' | 'CREATE_MOMENT' | 'OPEN_PLAN' | 'OPEN_TIMELINE' | 'OPEN_HOME_TIMELINE' | 'OPEN_PANCHANG' | 'OPEN_MUHURTHAM' | 'SCHEDULE_FORWARD_PLAN';
+  type: 'PLAN_THIS' | 'CREATE_MOMENT' | 'OPEN_PLAN' | 'OPEN_TIMELINE' | 'OPEN_HOME_TIMELINE' | 'OPEN_PANCHANG' | 'OPEN_MUHURTHAM' | 'SCHEDULE_FORWARD_PLAN' | 'OPEN_PEOPLE';
   label: string;
   planPayload?: Record<string, unknown>;
   momentPayload?: { activityId: string; startAt: string; endAt: string; savedPersonId?: string };
@@ -82,6 +82,8 @@ interface AskAuraProps {
   onOpenPlan?: (activityTitle?: string, activityId?: string) => void;
   onOpenPanchang?: () => void;
   onOpenMuhurthamWithActivity?: (activityId: string) => void;
+  /** AURA-ASK-FIX-01 -- "Add this person" when a named person isn't saved. */
+  onOpenPeople?: () => void;
   // HOME-INTENT-1 -- Home's own "What would you like to do?" entry point
   // hands a free-text request off into this exact existing pipeline
   // (never a second classifier/chat UI/API call site). `pendingHandoffRequest`
@@ -109,6 +111,7 @@ export function AskAuraView({
   onOpenPlan,
   onOpenPanchang,
   onOpenMuhurthamWithActivity,
+  onOpenPeople,
   pendingHandoffRequest,
   onHandoffConsumed,
 }: AskAuraProps) {
@@ -120,7 +123,9 @@ export function AskAuraView({
   const [actionState, setActionState] = useSessionState<Record<string, AskAuraActionState>>({});
   // AURA-PLAN-WRITE-01 -- the outcome text for a plan save that is not a confirmed success, per action key.
   const [actionNotice, setActionNotice] = useSessionState<Record<string, string>>({});
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  // AURA-ASK-FIX-01 -- the transcript scrolls itself; the page never does.
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const keyboardInset = useKeyboardInset();
   const saveIdentities = useRef(new PlanSaveIdentities('ask-aura'));
   // HOME-INTENT-1 -- this surface had no request-generation/staleness
   // guard at all before (handleSend's own `loading` check already
@@ -183,14 +188,25 @@ export function AskAuraView({
     ];
   }, [activeWindow]);
 
+  // AURA-ASK-FIX-01 -- a quick reply is answered against the LATEST
+  // context, so only the most recent Aura answer's quick replies are
+  // tappable; an older card's reply could otherwise act on a later request.
+  // The local request-failure reply (UNKNOWN with no context -- every server
+  // answer carries one) leaves the context unchanged, so it does not count.
+  const lastAuraIndex = messages.reduce((last, m, i) => (m.sender === 'aura' && !(m.response.intent === 'UNKNOWN' && !m.response.context) ? i : last), -1);
   const recentQuestions = messages
     .filter((m): m is Message & { sender: 'user' } => m.sender === 'user')
     .slice(-3)
     .reverse();
   const canSendInput = Boolean(input.trim()) && !loading;
 
+  // AURA-ASK-FIX-01 -- scrollIntoView() also scrolled the PAGE so the last
+  // message sat at the bottom of the viewport, pushing the composer below
+  // the fold (behind the fixed navigation dock) on mobile. Only the
+  // transcript's own scroll position moves now.
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const el = transcriptRef.current;
+    if (el && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
   }, [messages, loading]);
 
   const handleSend = async (textToSend?: string) => {
@@ -264,6 +280,7 @@ export function AskAuraView({
     if (action.type === 'OPEN_PANCHANG') return onOpenPanchang?.();
     if (action.type === 'OPEN_MUHURTHAM') return onOpenMuhurthamWithActivity?.(action.activityId ?? '');
     if (action.type === 'OPEN_PLAN') return onOpenPlan?.(activityTitleFor(action.activityId), action.activityId);
+    if (action.type === 'OPEN_PEOPLE') return onOpenPeople?.();
 
     sessionOp.track('ASK_AURA_RESULT_ACTION', { metadata: { action: action.type } });
     setActionState((prev) => ({ ...prev, [key]: 'saving' }));
@@ -348,9 +365,12 @@ export function AskAuraView({
       </div>
 
       <div
+        ref={transcriptRef}
+        data-ask-transcript=""
+        className={hasConversationStarted ? 'as-ask-transcript' : undefined}
         style={
           hasConversationStarted
-            ? { background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg, maxHeight: 460, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: spacing.md }
+            ? { background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg, overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: spacing.md }
             : { display: 'flex', flexDirection: 'column', gap: spacing.md }
         }
       >
@@ -368,7 +388,7 @@ export function AskAuraView({
             <div key={index} style={bubbleStyle('aura')}>
               <div style={{ whiteSpace: 'pre-line' }}>{msg.response.message}</div>
               {msg.response.cards?.map((card, cardIndex) => (
-                <AskAuraCardView key={cardIndex} card={card} onQuickReply={(text) => handleSend(text)} />
+                <AskAuraCardView key={cardIndex} card={card} onQuickReply={index === lastAuraIndex ? (text) => handleSend(text) : undefined} />
               ))}
               {msg.response.actions?.map((_, actionIndex) => {
                 const notice = actionNotice[`${index}-${actionIndex}`];
@@ -401,7 +421,6 @@ export function AskAuraView({
             Aura is thinking...
           </div>
         )}
-        <div ref={chatEndRef} />
       </div>
 
       {!hasConversationStarted && (
@@ -458,12 +477,22 @@ export function AskAuraView({
         </div>
       )}
 
+      {/* AURA-ASK-FIX-01 -- the composer stays on screen on mobile: sticky
+        * above the fixed navigation dock (and its safe-area inset), or above
+        * the on-screen keyboard while it is open. */}
       <div
+        data-ask-composer=""
         style={{
+          position: 'sticky',
+          bottom: keyboardInset > 0 ? keyboardInset + 8 : 'calc(76px + env(safe-area-inset-bottom, 0px))',
+          zIndex: 2,
+          boxShadow: '0 0 0 8px var(--as-bg, #0b0f2e)',
           display: 'flex',
           alignItems: 'center',
           minHeight: 52,
-          background: colors.surfaceSubtle,
+          // Opaque: the same subtle tint over the page background, so the
+          // transcript never shows through the sticky composer.
+          background: `linear-gradient(${colors.surfaceSubtle}, ${colors.surfaceSubtle}), var(--as-bg, #0b0f2e)`,
           border: `1px solid ${isInputFocused ? colors.borderFocus : colors.borderSubtle}`,
           borderRadius: radius.pill,
           padding: '6px 6px 6px 16px',
@@ -479,8 +508,11 @@ export function AskAuraView({
           onFocus={() => setIsInputFocused(true)}
           onBlur={() => setIsInputFocused(false)}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-          style={{ background: 'none', border: 'none', color: colors.textPrimary, fontSize: 14, fontFamily: 'sans-serif', outline: 'none', flex: 1, minWidth: 0 }}
+          onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleSend()}
+          enterKeyHint="send"
+          aria-label="Message Ask Aura"
+          // 16px: iOS Safari/Chrome zoom the page on focus for smaller inputs.
+          style={{ background: 'none', border: 'none', color: colors.textPrimary, fontSize: 16, fontFamily: 'sans-serif', outline: 'none', flex: 1, minWidth: 0 }}
         />
         <button
           type="button"
@@ -509,6 +541,29 @@ export function AskAuraView({
       </div>
     </div>
   );
+}
+
+/** AURA-ASK-FIX-01 -- how far the on-screen keyboard covers the layout
+ * viewport (iOS Safari/Chrome keep the layout viewport full height and
+ * overlay the keyboard). 0 when closed or when visualViewport is absent. */
+function useKeyboardInset(): number {
+  const [inset, setInset] = useSessionState(0);
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    const update = () => {
+      const covered = window.innerHeight - vv.height - vv.offsetTop;
+      setInset(covered > 80 ? Math.round(covered) : 0);
+    };
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, []);
+  return inset;
 }
 
 function bubbleStyle(sender: 'user' | 'aura'): React.CSSProperties {
@@ -548,7 +603,7 @@ function actionButtonStyle(state: AskAuraActionState | undefined): React.CSSProp
 // visual language introduced.
 // ============================================================
 
-function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickReply: (text: string) => void }) {
+function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickReply?: (text: string) => void }) {
   if (card.type === 'ACTIVITY_OPTIONS') {
     const options = (card.options as Array<{ id: string; icon?: string; title: string; description?: string }>) ?? [];
     return (
@@ -669,8 +724,8 @@ function AskAuraCardView({ card, onQuickReply }: { card: AskAuraCard; onQuickRep
     if (options.length === 0) return null;
     return (
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
-        {options.map((opt) => (
-          <SecondaryButton key={opt} onClick={() => onQuickReply(opt)} style={{ minHeight: 32, padding: '0 12px', fontSize: 11 }}>
+        {options.map((opt, i) => (
+          <SecondaryButton key={`${i}-${opt}`} disabled={!onQuickReply} onClick={() => onQuickReply?.(opt)} style={{ minHeight: 32, padding: '0 12px', fontSize: 11 }}>
             {opt}
           </SecondaryButton>
         ))}
