@@ -33,8 +33,18 @@ const SENTINELS = [
   'C1-IN-PITR-KNOWLEDGE', // catalogue record id (Indian)
   'C1-WE-HEART-JUPITER', // catalogue record id (Western)
 ];
+// AURA-PALM-V1R-I1 -- the V1R engine (development-only, no app consumer) and its unapproved research catalogue are
+// excluded from every release artifact the same way, in the same scan. Its package tests verify that every
+// V1R_SENTINELS entry occurs in the V1R source or library and nowhere else under apps/ or packages/.
+const V1R_SENTINELS = [
+  'aura.palm.v1r-reading', // V1R engine identity
+  'v1r-descriptors@', // V1R descriptor algorithm version
+  'v1r-research-catalogue@0.1.0', // research catalogue version
+  'v1r-approval-register@', // approval register version
+  'V1R-WE-HEART-JUPITER', // research record id
+];
 const SCAN_DIRS = ['.next/static', '.next/server', '.next/standalone', 'public'];
-const NEEDLES = SENTINELS.map((s) => [s, Buffer.from(s, 'utf8')]);
+const NEEDLES = [...SENTINELS, ...V1R_SENTINELS].map((s) => [s, Buffer.from(s, 'utf8')]);
 
 function scanTree(base, label, out) {
   const realBase = fs.realpathSync(base);
@@ -283,11 +293,11 @@ function report(res, where) {
     for (const e of res.errors.slice(0, 20)) console.error(`  ${e}`);
   }
   if (res.hits.length) {
-    console.error('[palm-e1-bundle] FAIL: the personalised interpretation engine or its catalogue is in the release artifact:');
+    console.error('[palm-e1-bundle] FAIL: a personalised interpretation engine (E1 or V1R) or its catalogue is in the release artifact:');
     for (const h of res.hits.slice(0, 20)) console.error(`  ${h.sentinel}  ->  ${h.file}`);
   }
   if (res.errors.length || res.hits.length) process.exit(1);
-  console.log(`[palm-e1-bundle] OK: none of ${SENTINELS.length} E1 sentinels in ${res.files} file(s) under ${where}.${out_standaloneRoot !== null ? ` Artifact complete; standalone app root: ${out_standaloneRoot}.` : ' Artifact complete.'} Startup: ${out_startup.join(', ') || 'none'}.`);
+  console.log(`[palm-e1-bundle] OK: none of ${SENTINELS.length} E1 sentinels and none of ${V1R_SENTINELS.length} V1R sentinels in ${res.files} file(s) under ${where}.${out_standaloneRoot !== null ? ` Artifact complete; standalone app root: ${out_standaloneRoot}.` : ' Artifact complete.'} Startup: ${out_startup.join(', ') || 'none'}.`);
 }
 
 if (require.main === module) {
@@ -304,4 +314,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { SENTINELS, SCAN_DIRS, REQUIRED, BUILD_ID_RE, checkStructure, findStandaloneApps, scan, scanAll };
+module.exports = { SENTINELS, V1R_SENTINELS, SCAN_DIRS, REQUIRED, BUILD_ID_RE, checkStructure, findStandaloneApps, scan, scanAll };

@@ -1462,6 +1462,17 @@ jobs:
         run: node --test test/*.test.mjs
       - name: Run personalised interpretation end-to-end tests (PALM-03-E1)
         run: npx ts-node test/palm03E1Engine.test.ts
+      # PALM-V1R-I1: development-only V1R reading engine (synthetic inputs only; unapproved
+      # research content; empty approval register; no app consumer). The package suite covers
+      # the pinned library, descriptors, eligibility (content and parameter approvals), the
+      # reading contract, the V1R guard and mutation controls; the root suite checks parity with
+      # PALM-03-I1 and the release-guard sentinels.
+      - name: Run V1R reading engine tests (PALM-V1R-I1)
+        working-directory: packages/palm-reading-engine/v1r
+        # code generation from strings (eval, Function) throws during the whole suite
+        run: node --disallow-code-generation-from-strings --test test/*.test.mjs
+      - name: Run V1R parity and release-exclusion tests (PALM-V1R-I1)
+        run: npx ts-node test/palmV1rI1Engine.test.ts
       # G5-R4.4: the reader differential needs libarchive's bsdtar (the reader
       # behind HR2R1-F1/F2); G5-D7-A: real xz/bzip2/zstd/lz4/7z streams and the
       # 7-Zip extraction precondition. Without them those checks report NOT RUN.
