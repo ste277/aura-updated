@@ -128,6 +128,12 @@ jobs:
       # construction), consent Origin rules (missing / null / foreign refused). No DB.
       - name: Run STG-03-FIX-01 offline key and consent-origin test
         run: npx ts-node test/mcpStg03Fix01.test.ts
+      # AURA-MCP-STG-03-FIX-02 (F-4): oidc-provider keys its store by model class name; server
+      # minification of the App Router bundle made them anonymous. Staging-remote builds skip server
+      # minification (next.config matrix), the fail-closed model-name guard, and the internal-only
+      # verifier reason codes. No DB.
+      - name: Run STG-03-FIX-02 model-name guard and verifier diagnostics test
+        run: npx ts-node test/mcpStg03Fix02.test.ts
       - name: Run panchang day service test
         run: npx ts-node test/panchangDay.test.ts
       - name: Run panchang month service test
@@ -1911,6 +1917,16 @@ jobs:
           # Synthetic, CI-only: the local MCP gate refuses the public development fallback.
           AUTH_SECRET: ci-i2r2-synthetic-session-secret-0123456789
         run: npx ts-node test/mcpConsentFinalizationDb.test.ts
+      # AURA-MCP-STG-03-FIX-02 (F-4): SESSION-BOUND access tokens (refresh disabled,
+      # no offline_access -- the staging configuration) issued through the real
+      # code+PKCE flow on the staging-shaped server, verified by /api/mcp across
+      # instances, plus every refusal gate's internal audit reason code. Same two
+      # databases.
+      - name: Run MCP session-bound token DB test (MCP-STG-03-FIX-02)
+        env:
+          AURA_MCP_OAUTH_DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci_mcp_oauth
+          AUTH_SECRET: ci-fix02-synthetic-session-secret-0123456789
+        run: npx ts-node test/mcpStg03Fix02Db.test.ts
       # AURA-AUTH-SESSION-01-I2-R3 (39253): natural session expiry at the
       # finalization boundary (incl. a row-lock wait), GET /api/mcp/connections
       # 503 on a listing outage (real route), and the consent body read inside

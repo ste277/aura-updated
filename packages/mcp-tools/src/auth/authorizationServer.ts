@@ -2,8 +2,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import type { IncomingMessage, ServerResponse } from 'http';
 import Provider, { errors, interactionPolicy, type InteractionDetails } from 'oidc-provider';
-import { MCP_SCOPE, type AccessTokenVerifier } from '../http/remoteMcpHandler';
-import { noopAuditSink, type McpAuditSink } from '../security/audit';
+import { MCP_SCOPE, type AccessTokenVerifier, type DetailedAccessTokenVerifier } from '../http/remoteMcpHandler';
+import { noopAuditSink, type McpAuditSink, type TokenRejectReason } from '../security/audit';
 import { nodeAddressRequest, resolveClientAddressDetailed, type ClientAddressSource } from '../security/clientAddress';
 import { isStoreUnavailableError, outsideRequestBudget, requestBudgetRemainingMs, runWithRequestBudget, StoreUnavailableError } from '../security/deadline';
 import { grantAuthorizationItems, withConsentFinalization, type ConsentFinalizationHooks } from './consentFinalization';
@@ -263,6 +263,8 @@ export interface AuraOAuthServer {
   handle(req: IncomingMessage, res: ServerResponse, path: string, search?: string): Promise<void>;
   /** Resource-server token verifier for remoteMcpHandler. */
   verifyAccessToken: AccessTokenVerifier;
+  /** FIX-02: the same decision with the refusing gate (audit reason code only). */
+  verifyAccessTokenDetailed: DetailedAccessTokenVerifier;
   /** Client identity binding for remoteMcpHandler. */
   isClientAllowed(clientId: string): boolean;
   /** Revokes every token of every grant a user holds for a client (disconnect). */
@@ -287,6 +289,35 @@ export function isLoopbackPeer(address: string | undefined): boolean {
   return typeof address === 'string' && LOOPBACK_PEERS.has(address);
 }
 const MAX_TOKEN_LENGTH = 512;
+/**
+ * AURA-MCP-STG-03-FIX-02 (F-4): oidc-provider names each model's storage
+ * adapter after the model's JavaScript class name (`new Adapter(Model.name)`
+ * in lib/models/base_model.js) and checks `kind` against it. A minifying
+ * bundler that drops or mangles those class names (Next's App Router server
+ * bundle did: every model became an anonymous class, name "") makes that copy
+ * read and write rows under the wrong model name -- tokens issued by an intact
+ * copy are then "not found" by the broken one. Refuse to build an
+ * authorization server from such a copy: fail closed at construction rather
+ * than refuse every token at run time.
+ */
+export const PROVIDER_STORE_MODELS = ['AccessToken', 'AuthorizationCode', 'RefreshToken', 'Grant', 'Session', 'Interaction', 'Client'] as const;
+export function assertProviderModelNames(provider: unknown): void {
+  const p = provider as Record<string, { name?: unknown } | undefined>;
+  const wrong = PROVIDER_STORE_MODELS.filter((m) => p[m]?.name !== m);
+  if (wrong.length) throw new Error(`oidc-provider model class names were altered by bundling (${wrong.join(', ')}); its store would use wrong model keys -- load oidc-provider unbundled`);
+}
+
+/** Session-binding fields oidc-provider sets on tokens but leaves out of its type definitions. */
+interface SessionBoundFields {
+  expiresWithSession?: boolean;
+  sessionUid?: string;
+}
+interface SessionModelHost {
+  Session: { findByUid(uid: string): Promise<{ accountId?: string; grantIdFor(clientId: string | undefined): string | undefined } | undefined> };
+}
+function noReason(reason: TokenRejectReason): { ok: false; reason: TokenRejectReason } {
+  return { ok: false, reason };
+}
 
 function isOriginOnly(value: string): boolean {
   try {
@@ -572,6 +603,8 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
       ctx.body = `<!doctype html><meta charset="utf-8"><title>Authorization error</title><p>Authorization failed: ${escapeHtml(code)}</p><p>${hint}</p>`;
     },
   });
+  // FIX-02 (F-4): the store is keyed by these names (see assertProviderModelNames).
+  assertProviderModelNames(provider);
 
   // Audit hooks: ids and error codes only.
   provider.on('grant.success', (ctx: { oidc?: { params?: { grant_type?: string }; client?: { clientId?: string }; entities?: { AccessToken?: { accountId?: string } } } }) =>
@@ -1086,22 +1119,51 @@ ${duration}${manage}
     }
   }
 
-  const verifyAccessToken: AccessTokenVerifier = async (token, resource) => {
-    if (typeof token !== 'string' || token.length === 0 || token.length > MAX_TOKEN_LENGTH) return null;
-    if (resource !== resourceUrl) return null;
-    const at = await provider.AccessToken.find(token);
-    if (!at || at.isExpired) return null;
+  /**
+   * FIX-02: one gate per refusal reason, in the library's own order. The
+   * session-binding gate is oidc-provider's checkSessionBinding
+   * (models/token_helpers.js) stated explicitly -- same lookup, same three
+   * conditions -- so a refusal can say which condition failed. Nothing is
+   * relaxed: every check that refused a token before still refuses it.
+   */
+  const verifyAccessTokenDetailed: DetailedAccessTokenVerifier = async (token, resource) => {
+    if (typeof token !== 'string' || token.length === 0 || token.length > MAX_TOKEN_LENGTH) return noReason('token_malformed');
+    if (resource !== resourceUrl) return noReason('resource_mismatch');
+    // The library's checkSessionBinding is skipped here only because the next block applies it verbatim.
+    const at = (await (provider.AccessToken.find as (t: string, o: object) => Promise<unknown>)(token, { ignoreExpiration: true, ignoreSessionBinding: true })) as
+      | (Awaited<ReturnType<typeof provider.AccessToken.find>> & SessionBoundFields)
+      | undefined;
+    if (!at) return noReason('token_not_found');
+    // ignoreExpiration also skips the library's `exp` type check (lib/helpers/jwt.js assertPayload): restore it.
+    if (typeof at.exp !== 'number') return noReason('token_malformed');
+    if (at.isExpired) return noReason('token_expired');
+    if (at.expiresWithSession) {
+      const session = typeof at.sessionUid === 'string' ? await (provider as unknown as SessionModelHost).Session.findByUid(at.sessionUid) : undefined;
+      if (!session) return noReason('session_not_found');
+      if (at.accountId !== session.accountId) return noReason('session_account_mismatch');
+      if (at.grantId !== session.grantIdFor(at.clientId)) return noReason('session_grant_mismatch');
+    }
     const aud = Array.isArray(at.aud) ? at.aud : [at.aud];
-    if (!aud.includes(resourceUrl)) return null;
-    if (!at.accountId || !at.clientId || !at.grantId) return null;
+    if (!aud.includes(resourceUrl)) return noReason('audience_mismatch');
+    if (!at.accountId || !at.clientId || !at.grantId) return noReason('token_incomplete');
     // Revoked grants (disconnect) invalidate their tokens immediately.
     const grant = await provider.Grant.find(at.grantId);
-    if (!grant || grant.accountId !== at.accountId || grant.clientId !== at.clientId) return null;
+    if (!grant) {
+      // Diagnostics only (refusal path): was the grant gone, or present but not finalized?
+      // A failure of this extra lookup never changes the outcome (still a 401 refusal).
+      const raw = await new adapterStore.factory('Grant').find(at.grantId).catch(() => undefined);
+      return noReason(raw ? 'grant_unfinalized' : 'grant_missing');
+    }
+    if (grant.accountId !== at.accountId || grant.clientId !== at.clientId) return noReason('grant_mismatch');
     // STG-01: a CIMD client is checked against the allowlist (no metadata fetch on the resource path).
     if (cimdById.has(at.clientId)) {
-      if (!resourceClients.has(at.clientId)) return null;
-    } else if (!(await provider.Client.find(at.clientId))) return null;
-    return { userId: at.accountId, clientId: at.clientId, scopes: (at.scope ?? '').split(' ').filter(Boolean) };
+      if (!resourceClients.has(at.clientId)) return noReason('client_not_allowed');
+    } else if (!(await provider.Client.find(at.clientId))) return noReason('client_not_found');
+    return { ok: true, access: { userId: at.accountId, clientId: at.clientId, scopes: (at.scope ?? '').split(' ').filter(Boolean) } };
+  };
+  const verifyAccessToken: AccessTokenVerifier = async (token, resource) => {
+    const v = await verifyAccessTokenDetailed(token, resource);
+    return v.ok ? v.access : null;
   };
 
   async function revokeUserClientGrants(userId: string, clientId: string): Promise<number> {
@@ -1130,6 +1192,7 @@ ${duration}${manage}
     resourceUrl,
     handle,
     verifyAccessToken,
+    verifyAccessTokenDetailed,
     isClientAllowed: (clientId) => resourceClients.has(clientId),
     revokeUserClientGrants,
     listUserConnections,
