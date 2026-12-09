@@ -137,7 +137,7 @@ async function settleSave(n: number) {
 }
 async function run(mode: 'ADD' | 'EDIT', steps: Step[], cardName?: string) {
   // AURA-MP-R4-01: nothing from a previous step may still be in flight when a step starts.
-  capture.assertQuiet('run(): start'); // nothing from a previous step may still be in flight
+  await capture.assertQuiet('run(): start'); // nothing from a previous step may still be in flight
   const { h, root } = await openForm(mode, cardName);
   const before = view(root);
   await fill(root, steps);
@@ -148,7 +148,7 @@ async function run(mode: 'ADD' | 'EDIT', steps: Step[], cardName?: string) {
   const text = root.textContent ?? '';
   await h.unmount();
   // AURA-MP-R4-01: the step's requests are complete; nothing may be appended after this point.
-  capture.assertQuiet('run(): after the save settled'); // nothing may be appended after this point
+  await capture.assertQuiet('run(): after the save settled'); // nothing may be appended after this point
   return { requests: sent.slice(n), text, before };
 }
 const COLS = `name, "relationshipType", "birthDate"::date::text AS "birthDate", "birthTime", "birthTimezone", "birthCityName", "birthLatitude", "birthLongitude", notes, interests`;
@@ -327,7 +327,7 @@ async function main() {
   check('No implicit PARTNER: only explicitly chosen people are PARTNER', rows.filter((r: any) => r.relationshipType === 'PARTNER').every((r: any) => /Rel PARTNER/.test(r.name)), rows.filter((r: any) => r.relationshipType === 'PARTNER'));
   check('No implicit Chennai location anywhere', !rows.some((r: any) => r.birthCityName === 'Chennai'));
   console.log(`(R4 suite: ${count} checks)`);
-  capture.assertQuiet('end of suite');
+  await capture.assertQuiet('end of suite');
   await pool.query(`DELETE FROM "SavedPerson" WHERE "ownerUserId" = $1`, [ownerId]);
 }
 

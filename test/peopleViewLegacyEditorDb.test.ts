@@ -82,7 +82,7 @@ const setFlags = (server: boolean, presentation: boolean) => {
 
 /** Opens the edit form for the person named `name`; returns the mounted root. */
 async function openEditor(name: string) {
-  capture.assertQuiet(`openEditor(${name})`); // AURA-CI-DEBT-14: no unfinished write may reach this scenario
+  await capture.assertQuiet(`openEditor(${name})`); // AURA-CI-DEBT-14: no unfinished write may reach this scenario
   const h = await mount(React.createElement(PeopleView, { onBack: () => {} }));
   await settle();
   const root = h.container as HTMLElement;
@@ -176,7 +176,7 @@ async function main() {
     await h.unmount();
   }
 
-  capture.assertQuiet('end of suite');
+  await capture.assertQuiet('end of suite');
   await pool.query(`DELETE FROM "SavedPerson" WHERE "ownerUserId" = $1`, [user.id]);
 }
 

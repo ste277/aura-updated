@@ -32,7 +32,10 @@ export const SAVE_WAIT_MS = 10_000;
 export const MIN_OBSERVE_MS = 30;
 const POLL_MS = 10;
 
-/** A dispatched request was still unanswered (or the page still pending) at SAVE_WAIT_MS. Stops the suite. */
+/**
+ * At SAVE_WAIT_MS a dispatched request was still unanswered, or every request was answered but the page still showed
+ * a pending save ("Saving…" / "Removing…"). Stops the suite.
+ */
 export class SaveWaitTimeoutError extends Error {
   constructor(message: string) {
     super(message);
@@ -148,14 +151,17 @@ export function createWriteCapture(handle: RouteHandler, opts: { captureResponse
   }
 
   /**
-   * Contamination guard: throws unless every request dispatched so far has been answered. Called at the start of
-   * each scenario and at the end of each suite, so an unfinished write can never be attributed to (or land
+   * Contamination guard, called at the start of each scenario and at the end of each suite. A request still running
+   * from the previous scenario (e.g. its list-reload GET) is waited for, bounded by SAVE_WAIT_MS; anything still
+   * unanswered after that -- a write above all -- throws, so an unfinished write can never be attributed to (or land
    * during) another scenario.
    */
-  function assertQuiet(label: string): void {
+  async function assertQuiet(label: string): Promise<void> {
+    const start = Date.now();
+    while (inFlight > 0 && Date.now() - start < SAVE_WAIT_MS) await tick();
     const open = writes.filter((w) => w.status === undefined && w.error === undefined);
     if (inFlight > 0 || open.length > 0) {
-      throw new Error(`${label}: ${inFlight} request(s) still in flight from an earlier step [${open.map((w) => `${w.method} ${w.url.replace(/[0-9a-f-]{36}/g, ':id')}`).join('; ')}]`);
+      throw new Error(`${label}: ${inFlight} request(s) still in flight from an earlier step after ${Date.now() - start}ms [unanswered writes: ${open.map((w) => `${w.method} ${w.url.replace(/[0-9a-f-]{36}/g, ':id')}`).join('; ') || 'none'}]`);
     }
   }
 
