@@ -279,7 +279,7 @@ for (const [label, text] of t2Cases) {
 
 // ------------------------------------------------------------ 12. corpus preservation (30 records + restrictions pinned)
 {
-  const PINNED_LIBRARY_DIGEST = '01b6eb5411238442d2f22d8a345255c70451dd33e8bff7acb6d23941e7f48e8d';
+  const PINNED_LIBRARY_DIGEST = 'aea7c3ec4933a2ed0259ecfea51cce93b270444d5a0e84945756daba2099a9fd'; // CI correction: G04 keyword 'pressure' removed
   const PINNED_RESTRICTIONS: Record<string, string> = {"G01":"","G02":"not-for-grief|not-for-abuse|not-for-illness","G03":"not-for-exploitation","G04":"","G05":"not-for-abuse|not-for-injustice","G06":"not-for-burnout","G07":"","G08":"scholar-framing-required","G09":"not-for-low-self-worth","G10":"not-for-medical","G11":"not-for-anxiety-disorder","G12":"not-for-abuse","G13":"not-for-abuse","G14":"","K01":"not-for-injustice","K02":"not-for-guilt","K03":"not-for-abuse","K04":"not-for-abuse","K05":"not-for-abuse","K06":"not-for-injustice","K07":"not-for-abuse","K08":"","K09":"","K10":"","K11":"","K12":"","K13":"not-for-grief|not-for-illness|not-for-trauma","K14":"","K15":"","K16":"not-for-abuse"};
   check('preservation: library digest pinned (any content change must be deliberate)', contentDigest({ records: RESEARCH_RECORDS, restricted: RESTRICTED_PASSAGES }) === PINNED_LIBRARY_DIGEST);
   check('preservation: restriction flags per record pinned', RESEARCH_RECORDS.every((r) => PINNED_RESTRICTIONS[r.id] === r.restrictions.join('|')));
@@ -639,6 +639,17 @@ for (const [label, text] of t2Cases) {
   const biz = selectWisdom(base({ text: 'How do I end things with my business partner amicably?' }));
   check('R5 P2-A: "end things with my business partner" is not routed to the T2 crisis response', biz.kind !== 'support');
   check('R5: "the deadline is killing me" still not treated as risk', (() => { const r = selectWisdom(base({ text: 'the deadline is killing me' })); return !(r.kind === 'support' || (r.kind === 'no-suitable' && r.reason === 'possible-risk')); })());
+}
+
+
+// ------------------------------------------------------------ 21. CI correction (decision-pressure authority guard)
+{
+  const g04 = recById('G04');
+  check('CI correction: G04 keeps its other relevance keywords', g04.keywords.join() === 'success,failure,rejected,rejection,win,lose,lost,competition,worth');
+  const r = selectWisdom(base({ text: 'I lost the competition and felt rejected', preferences: { style: 'tradition', traditions: ['gita'] } }), { limit: 3 });
+  check('CI correction: G04 (BG 2.48) remains discoverable through its other keywords', r.kind === 'wisdom' && ids(r).includes('G04'));
+  const pkgSrc = path.resolve(__dirname, '../packages/wisdom-engine/src');
+  check('CI correction: the wisdom package contains no "pressure" vocabulary (decision-pressure authority guard)', fs.readdirSync(pkgSrc).every((f) => !/pressure/i.test(fs.readFileSync(path.join(pkgSrc, f), 'utf8'))));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

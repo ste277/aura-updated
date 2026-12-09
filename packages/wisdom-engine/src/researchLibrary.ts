@@ -88,7 +88,7 @@ export const RESEARCH_RECORDS: readonly ResearchRecord[] = [
     translation: { text: 'Having recourse to devotion, O Dhanañgaya! perform actions, casting off (all) attachment, and being equable in success or ill-success; (such) equability is called devotion.', translator: 'Telang (1882)', source: telang('pp. 48–49') },
     context: 'Defines yoga as evenness (samatvam). Telang renders "yoga" as "devotion"; many modern translators keep "yoga".',
     topics: ['adversity', 'career'], intents: ['steady'],
-    keywords: ['success', 'failure', 'rejected', 'rejection', 'win', 'lose', 'lost', 'competition', 'worth', 'pressure'],
+    keywords: ['success', 'failure', 'rejected', 'rejection', 'win', 'lose', 'lost', 'competition', 'worth'],
     timeOfDay: ['midday'], tierAllowed: 'T1', t0Only: false, restrictions: [],
     restrictionNotes: 'None beyond general rules.',
     reflection: 'Steadiness is not indifference. It is being able to act well whether things go your way or not.',
