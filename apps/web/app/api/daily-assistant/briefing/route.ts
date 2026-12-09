@@ -71,9 +71,9 @@ export async function GET(req: NextRequest) {
       };
       // Defense in depth: the suggestion is optional -- any unexpected
       // failure degrades it to UNAVAILABLE, never the whole briefing to 500.
-      const greenLight = await selectDailyGreenLight({ briefing: result.briefing, context }, createRealDailyGreenLightDeps(user, now, context)).catch(
-        () => ({ status: 'UNAVAILABLE' as const })
-      );
+      const greenLight = await Promise.resolve()
+        .then(() => selectDailyGreenLight({ briefing: result.briefing, context }, createRealDailyGreenLightDeps(user, now, context)))
+        .catch(() => ({ status: 'UNAVAILABLE' as const }));
       return NextResponse.json({ status: 'OK', briefing: { ...result.briefing, greenLight }, personalContext }, { headers: NO_STORE_HEADERS });
     }
 

@@ -24,6 +24,7 @@ import { buildDailyBriefingResult, type DailyGreenLight } from '../packages/reco
 import { runTimingSearch } from '../packages/recommendation/src/timingSearch';
 import { selectDailyGreenLight } from '../apps/web/lib/dailyGreenLight';
 import { runConstrainedTimingSearch } from '../apps/web/lib/constrainedTimingSearch';
+import { WRITE_OUTCOME_HEADER, WRITE_NOT_APPLIED } from '../apps/web/lib/writeOutcomeContract';
 
 const store = new Map<string, string>();
 const ls = {
@@ -52,6 +53,7 @@ const CONTEXT = { now: new Date(INSTANT), latitude: USER.latitude, longitude: US
 
 let greenLight: DailyGreenLight | null = null;
 let forceCheckLabel: string | null = null;
+let overlapOnFirstSave = false;
 const calls: Array<{ method: string; url: string; body: any }> = [];
 (global as any).fetch = async (input: string, init?: { method?: string; body?: string }) => {
   const method = (init?.method ?? 'GET').toUpperCase();
@@ -73,6 +75,13 @@ const calls: Array<{ method: string; url: string; body: any }> = [];
       result.candidates = [result.requestedCandidate];
     }
     return json(200, result);
+  }
+  if (method === 'POST' && url === '/api/plans' && overlapOnFirstSave && body?.overlapPolicy === 'REJECT_ACTIVE_OVERLAP') {
+    // The real route attests a not-applied rejection with the write-outcome header.
+    return new Response(JSON.stringify({ code: 'PLAN_OVERLAP', error: 'Overlaps an existing plan.', conflict: { title: 'Team call', plannedStartAt: body.plannedStartAt, plannedEndAt: body.plannedEndAt } }), {
+      status: 409,
+      headers: { 'content-type': 'application/json', [WRITE_OUTCOME_HEADER]: WRITE_NOT_APPLIED },
+    });
   }
   if (method === 'POST' && url === '/api/plans') {
     // A complete plan record echoing what was sent (isPlanRecord-valid).
@@ -159,6 +168,28 @@ async function main() {
       await settle(10);
       check('G3 the save is confirmed (no error shown)', !/couldn't confirm|Could not plan this/i.test(root.textContent ?? ''));
       check('G3 the suggestion now shows as planned, with no second "Plan this"', !!root.querySelector('[data-home-green-light-planned]') && ![...root.querySelectorAll('[data-home-green-light] button')].some((b) => /Plan this/.test(b.textContent ?? '')));
+      await h.unmount();
+    }
+
+    // ---- G3b overlap conflict -> "Save anyway" carries the same instant and marks it planned ----------
+    {
+      overlapOnFirstSave = true;
+      const { h, root } = await mountHome();
+      const planThis = [...root.querySelectorAll('[data-home-green-light] button')].find((b) => /Plan this/.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+      calls.length = 0;
+      if (planThis) await click(planThis);
+      let t0 = Date.now();
+      while (!root.querySelector('[data-home-green-light] [data-testid="home-overlap-conflict"]') && Date.now() - t0 < 8000) await settle(2);
+      check('G3b an overlapping plan shows the conflict panel beside the suggestion', !!root.querySelector('[data-home-green-light] [data-testid="home-overlap-conflict"]'));
+      const saveAnyway = [...root.querySelectorAll('[data-home-green-light] button')].find((b) => /Save anyway/i.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+      if (saveAnyway) await click(saveAnyway);
+      t0 = Date.now();
+      while (!root.querySelector('[data-home-green-light-planned]') && Date.now() - t0 < 8000) await settle(2);
+      const saves = calls.filter((c) => c.method === 'POST' && c.url === '/api/plans');
+      const g = greenLight as Extract<DailyGreenLight, { status: 'SUGGESTED' }>;
+      check('G3b "Save anyway" re-sends the SAME instant with overlapPolicy ALLOW', saves.length === 2 && saves[1].body.overlapPolicy === 'ALLOW' && saves[1].body.plannedStartAt === g.opportunity.start && saves[1].body.clientRequestId === saves[0].body.clientRequestId, saves.map((c) => ({ p: c.body.overlapPolicy, s: c.body.plannedStartAt })));
+      check('G3b ...and the suggestion then shows as planned', !!root.querySelector('[data-home-green-light-planned]'));
+      overlapOnFirstSave = false;
       await h.unmount();
     }
 
