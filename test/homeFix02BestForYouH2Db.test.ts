@@ -165,6 +165,7 @@ async function main() {
     check('...but not once its evaluated start is past the grace (19:51, 20:30, 21:10) -- most of it would already have elapsed', ['19:51', '20:30', '21:10'].every((t) => rn(t).kind !== 'OPPORTUNITY'), ['19:51', '20:30', '21:10'].map((t) => rn(t).kind));
     check('...while it stays on the full-day timeline', fresh.timeline.some((i) => i.id === dinner.id));
     const later = await homeAt((await getUserById(user0.id))!, at('20:30'));
+    check('Fresh guidance fetched at 20:30 still finds opportunities, none starting before now', later.opportunities.length > 0 && later.opportunities.every((o) => istMin(o.start) >= istMin(at('20:30'))), later.opportunities.map((o) => [o.title, ist(o.start)]));
     check('Fresh guidance fetched at 20:30 re-evaluates from now: any Right Now opportunity starts within the grace of 20:30', later.rightNow.kind !== 'OPPORTUNITY' || Math.abs(istMin(later.rightNow.item.start) - istMin(at('20:30'))) <= RIGHT_NOW_OPPORTUNITY_GRACE_MINUTES, later.rightNow.kind === 'OPPORTUNITY' ? ist(later.rightNow.item.start) : later.rightNow.kind);
   } finally {
     await reset();

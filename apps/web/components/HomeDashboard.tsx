@@ -959,11 +959,12 @@ export function HomeDashboard({
   // AURA-HOME-FIX-02 (H2) -- Right Now only offers an Opportunity close to the
   // start it was evaluated for (rightNowSelection.ts withoutStaleOpportunities);
   // an Opportunity whose start has passed the grace triggers ONE fresh guidance
-  // request (per item) so the engine re-evaluates from now.
+  // request (per item AND evaluated start, so a re-evaluated intention that
+  // goes stale again is re-searched once more) so the engine re-evaluates from now.
   const rightNowNow = new Date();
   const staleNowOpportunityIds = homeTimeline
     .filter((item) => item.kind === 'OPPORTUNITY' && item.end && Date.parse(item.end) >= rightNowNow.getTime() && isStaleOpportunity(item, rightNowNow))
-    .map((item) => item.id)
+    .map((item) => `${item.id}@${item.start}`)
     .join('|');
   const rightNowState = useMemo(() => selectRightNowState(withoutStaleOpportunities(homeTimeline, new Date()), new Date()), [homeTimeline, currentMinuteOfDay]);
   const staleGuidanceRequestedFor = useRef('');

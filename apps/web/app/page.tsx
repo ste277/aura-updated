@@ -981,6 +981,24 @@ function HomeApp() {
       setGuidance({ status: 'error' });
     }
   }, []);
+  // AURA-HOME-FIX-02 (H2) -- the automatic re-evaluation Home asks for when a
+  // Right Now opportunity's evaluated start has passed. Unlike loadGuidance,
+  // a failed refresh keeps guidance that is already showing (it is still the
+  // day's valid guidance) instead of replacing it with the error state.
+  const refreshStaleGuidance = useCallback(async () => {
+    const keepReadyOnFailure = () => setGuidance((prev) => (prev.status === 'loading' || prev.status === 'error' ? { status: 'error' } : prev));
+    try {
+      const res = await authFetch('/api/daily-assistant/guidance');
+      if (res.ok) {
+        setGuidance(await res.json());
+      } else {
+        keepReadyOnFailure();
+      }
+    } catch (err) {
+      console.error('Failed to refresh daily guidance:', err);
+      keepReadyOnFailure();
+    }
+  }, []);
 
   // New Aura Home V1 -- resets to 'loading' on EVERY user?.id change
   // (including a transition to no user at all) BEFORE fetching, so a
@@ -2388,7 +2406,7 @@ function HomeApp() {
             timezone={userTz}
             currentMinuteOfDay={currentMinuteOfDay}
             onMyDayChanged={handleMyDayOrGuidanceChanged}
-            onGuidanceStale={loadGuidance}
+            onGuidanceStale={refreshStaleGuidance}
             onPlanCompleted={handleHomePlanCompleted}
             guidance={guidance}
             goalRhythmSuggestions={goalRhythmSuggestions}

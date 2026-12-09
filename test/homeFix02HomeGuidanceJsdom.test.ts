@@ -275,9 +275,10 @@ async function main() {
       guidanceBody = old;
       const { h, root } = await mountHome();
       await settle(10);
+      await settle(10); // a looping refetch would keep adding requests here
       const guidanceFetches = calls.filter((c) => c.method === 'GET' && c.url === '/api/daily-assistant/guidance').length;
       check('R6 a stale opportunity (start 10 min ago) is NOT offered as Right Now', !/Meditation is a strong option right now/.test(root.textContent ?? '') && !root.querySelector('[data-home-right-now-personal]'));
-      check('R6 ...and Home asks for fresh guidance (re-evaluated from now)', guidanceFetches >= 2, guidanceFetches);
+      check('R6 ...and Home asks for fresh guidance (re-evaluated from now)', guidanceFetches === 2, guidanceFetches);
       await h.unmount();
     }
     {
