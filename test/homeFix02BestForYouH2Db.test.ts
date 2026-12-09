@@ -30,9 +30,8 @@ import {
 import { buildPersonalDailyGuidance } from '../apps/web/lib/dailyGuidanceOrchestrator';
 import { buildDailyAgenda } from '../apps/web/lib/dailyAgenda';
 import { buildHomeTimeline } from '../apps/web/lib/homeTimelineComposer';
-import { selectRightNowState } from '../apps/web/lib/rightNowSelection';
+import { selectRightNowState, withoutStaleOpportunities, RIGHT_NOW_OPPORTUNITY_GRACE_MINUTES } from '../apps/web/lib/rightNowSelection';
 import { runConstrainedTimingSearch, isSuitableOpportunity } from '../apps/web/lib/constrainedTimingSearch';
-import { describeIntervalCautionOverlaps } from '../apps/web/lib/cautionOverlapText';
 import { localDayBoundsUTC } from '../apps/web/lib/myDayOrchestrator';
 import type { User } from '../apps/web/lib/db';
 
@@ -62,7 +61,7 @@ async function homeAt(user: User, now: Date) {
     timezone: TZ,
   });
   const opportunities = timeline.filter((i) => i.kind === 'OPPORTUNITY');
-  return { guidance, timeline, opportunities, rightNow: selectRightNowState(timeline, now) };
+  return { guidance, timeline, opportunities, rightNow: selectRightNowState(withoutStaleOpportunities(timeline, now), now) };
 }
 
 async function main() {
@@ -109,29 +108,46 @@ async function main() {
       check('Consistency: the Right Now opportunity is a Find a Time candidate for identical inputs and constraints', !!sameInstant, { item: [activityId, duration, ist(item.start)], fat: fat.candidates.map((c) => ist(c.start) + ' ' + c.label) });
     }
 
-    // ---- Right Now during work hours ------------------------------------------------------------
+    // Each constrained scenario below is CONTRASTED with this baseline: the same
+    // 90-minute family dinner is offered at 19:45 when nothing constrains it.
+    const baseDinner = base.opportunities.find((o) => o.metadata?.activityId === 'family-dinner');
+    check('Baseline: a 90-minute family dinner is offered at 19:45 (positive control for the scenarios below)', !!baseDinner && ist(baseDinner.start) === '19:45' && istMin(baseDinner.end!) - istMin(baseDinner.start) === 90, baseDinner ? [ist(baseDinner.start), ist(baseDinner.end!)] : base.opportunities.map((o) => o.title));
+
+    // ---- Right Now after work hours (work 09:00-18:00): offered, outside work ----------------
+    await setDailyWorkPreferences(user0.id, { workStart: '09:00', workEnd: '18:00', workDays: [1, 2, 3, 4, 5] });
+    const afterWork = await homeAt((await getUserById(user0.id))!, at('19:45'));
+    check('Outside work hours (work 09:00-18:00, now 19:45): Right Now offers a personalised opportunity', afterWork.rightNow.kind === 'OPPORTUNITY' && afterWork.opportunities.length > 0, afterWork.rightNow.kind);
+    check('...and every personal opportunity lies outside working hours', afterWork.opportunities.length > 0 && afterWork.opportunities.every((o) => !overlapsSpan(o.start, o.end!, '09:00', '18:00')), afterWork.opportunities.map((o) => [o.title, ist(o.start)]));
+
+    // ---- Right Now during work hours (work 09:00-21:00): the 19:45 dinner is NOT offered -----
     await setDailyWorkPreferences(user0.id, { workStart: '09:00', workEnd: '21:00', workDays: [1, 2, 3, 4, 5] });
     const work = await homeAt((await getUserById(user0.id))!, at('19:45'));
-    check('During work hours (09:00-21:00): Right Now never offers a personal opportunity inside working hours', work.rightNow.kind !== 'OPPORTUNITY' || !overlapsSpan(work.rightNow.item.start, work.rightNow.item.end!, '09:00', '21:00'), work.rightNow.kind === 'OPPORTUNITY' ? ist(work.rightNow.item.start) : work.rightNow.kind);
-    check('During work hours: personal opportunities move outside working hours (or none are offered)', work.opportunities.every((o) => !overlapsSpan(o.start, o.end!, '09:00', '21:00')), work.opportunities.map((o) => [o.title, ist(o.start)]));
-    const afterWork = await homeAt((await getUserById(user0.id))!, at('21:00'));
-    check('Outside work hours (21:00, same day): Right Now can offer a personal opportunity again', afterWork.rightNow.kind === 'OPPORTUNITY' || afterWork.opportunities.length === 0, afterWork.rightNow.kind);
+    check('During work hours (09:00-21:00, now 19:45): Right Now is NOT a personal opportunity (baseline offered one)', work.rightNow.kind !== 'OPPORTUNITY', work.rightNow.kind);
+    check('During work hours: no personal opportunity is placed inside working hours (the baseline 19:45 dinner is gone)', !work.opportunities.some((o) => overlapsSpan(o.start, o.end!, '09:00', '21:00')) && !work.opportunities.some((o) => o.metadata?.activityId === 'family-dinner' && ist(o.start) === '19:45'), work.opportunities.map((o) => [o.title, ist(o.start)]));
     await clearDailyWorkPreferences(user0.id);
 
     // ---- Existing plans blocking the current window ---------------------------------------------
     await plan('Busy evening', '19:30', '21:00');
     const blocked = await homeAt((await getUserById(user0.id))!, at('19:45'));
     check('Plan 19:30-21:00: Right Now is the plan itself, not an opportunity', blocked.rightNow.kind === 'ACTIVE_PLAN', blocked.rightNow.kind);
-    check('Plan 19:30-21:00: no opportunity overlaps the plan', blocked.opportunities.every((o) => !overlapsSpan(o.start, o.end!, '19:30', '21:00')), blocked.opportunities.map((o) => [o.title, ist(o.start), ist(o.end!)]));
+    check('Plan 19:30-21:00: no opportunity overlaps the plan (the baseline 19:45 dinner is gone)', blocked.opportunities.every((o) => !overlapsSpan(o.start, o.end!, '19:30', '21:00')), blocked.opportunities.map((o) => [o.title, ist(o.start), ist(o.end!)]));
     await reset();
 
-    // ---- Activity duration exceeding the remaining suitable window -------------------------------
-    // Saved availability on Wednesdays ends at 20:30: a 90-minute activity starting 19:45 would run past it.
-    await createUserAvailabilityPeriod(user0.id, 3, '06:00', '20:30');
+    // ---- Activity duration vs the remaining suitable window ------------------------------------
+    // Availability ending 21:30 leaves room for the full 90 minutes from 19:45 (positive) ...
+    await createUserAvailabilityPeriod(user0.id, 3, '06:00', '21:30');
+    await setAvailabilityConfigured(user0.id, true);
+    const roomy = await homeAt((await getUserById(user0.id))!, at('19:45'));
+    const roomyDinner = roomy.opportunities.find((o) => o.metadata?.activityId === 'family-dinner');
+    check('Availability until 21:30: the 90-minute dinner at 19:45 fits and is offered', !!roomyDinner && ist(roomyDinner.start) === '19:45' && istMin(roomyDinner.end!) <= istMin(at('21:30')), roomy.opportunities.map((o) => [o.title, ist(o.start), ist(o.end!)]));
+    await reset();
+    // ... availability ending 21:00 leaves only 75 minutes: the 90-minute dinner must NOT be offered at 19:45.
+    await createUserAvailabilityPeriod(user0.id, 3, '06:00', '21:00');
     await setAvailabilityConfigured(user0.id, true);
     const tight = await homeAt((await getUserById(user0.id))!, at('19:45'));
-    check('Availability ends 20:30: every opportunity fits ENTIRELY inside it (duration respected)', tight.opportunities.every((o) => istMin(o.end!) <= istMin(at('20:30')) && istMin(o.start) >= istMin(at('06:00'))), tight.opportunities.map((o) => [o.title, ist(o.start), ist(o.end!)]));
-    check('Availability ends 20:30: Right Now never offers an activity that would overrun it', tight.rightNow.kind !== 'OPPORTUNITY' || istMin(tight.rightNow.item.end!) <= istMin(at('20:30')), tight.rightNow.kind === 'OPPORTUNITY' ? [ist(tight.rightNow.item.start), ist(tight.rightNow.item.end!)] : tight.rightNow.kind);
+    check('Availability until 21:00 (75 min left): the 90-minute dinner is NOT offered at 19:45 (duration exceeds the remaining window)', !tight.opportunities.some((o) => o.metadata?.activityId === 'family-dinner' && ist(o.start) === '19:45'), tight.opportunities.map((o) => [o.title, ist(o.start), ist(o.end!)]));
+    check('Availability until 21:00: every offered opportunity fits entirely inside it', tight.opportunities.every((o) => istMin(o.end!) <= istMin(at('21:00'))), tight.opportunities.map((o) => [o.title, ist(o.start), ist(o.end!)]));
+    check('Availability until 21:00: Right Now never offers an activity that would overrun it', tight.rightNow.kind !== 'OPPORTUNITY' || istMin(tight.rightNow.item.end!) <= istMin(at('21:00')), tight.rightNow.kind);
     await reset();
 
     // ---- No suitable activity or time ------------------------------------------------------------
@@ -141,16 +157,15 @@ async function main() {
     check('Day fully booked: Right Now is the plan (never a fabricated opportunity)', none.rightNow.kind === 'ACTIVE_PLAN', none.rightNow.kind);
     await reset();
 
-    // ---- Multiple overlapping cautions: any midday opportunity names every overlap ---------------
-    const midday = await homeAt((await getUserById(user0.id))!, at('09:30'));
-    const dayWindows = [
-      { name: 'GULIKA', startMinute: 636, endMinute: 722 },
-      { name: 'ABHIJIT', startMinute: 698, endMinute: 744 },
-      { name: 'RAHU KALAM', startMinute: 722, endMinute: 807 },
-    ];
-    const notes = midday.opportunities.map((o) => ({ o: [o.title, ist(o.start), ist(o.end!)], note: describeIntervalCautionOverlaps(o.start, o.end!, TZ, dayWindows) }));
-    const crossing = notes.filter((n) => overlapsSpan(`${DATE}T${n.o[1]}:00+05:30`, `${DATE}T${n.o[2]}:00+05:30`, '11:38', '12:24'));
-    check('Any opportunity spanning the Abhijit overlap names Gulika and/or Rahu (never just one silently)', crossing.every((n) => /Gulika Kalam|Rahu Kalam/.test(n.note)), crossing);
+    // ---- Right Now only while the evaluated start is fresh (review H-1) ------------------------
+    const fresh = await homeAt((await getUserById(user0.id))!, at('19:45'));
+    const dinner = fresh.opportunities.find((o) => o.metadata?.activityId === 'family-dinner')!;
+    const rn = (hhmm: string) => selectRightNowState(withoutStaleOpportunities(fresh.timeline, at(hhmm)), at(hhmm));
+    check(`Right Now offers the 19:45 dinner at 19:45 and within the ${RIGHT_NOW_OPPORTUNITY_GRACE_MINUTES}-minute grace (19:50)`, rn('19:45').kind === 'OPPORTUNITY' && rn('19:50').kind === 'OPPORTUNITY');
+    check('...but not once its evaluated start is past the grace (19:51, 20:30, 21:10) -- most of it would already have elapsed', ['19:51', '20:30', '21:10'].every((t) => rn(t).kind !== 'OPPORTUNITY'), ['19:51', '20:30', '21:10'].map((t) => rn(t).kind));
+    check('...while it stays on the full-day timeline', fresh.timeline.some((i) => i.id === dinner.id));
+    const later = await homeAt((await getUserById(user0.id))!, at('20:30'));
+    check('Fresh guidance fetched at 20:30 re-evaluates from now: any Right Now opportunity starts within the grace of 20:30', later.rightNow.kind !== 'OPPORTUNITY' || Math.abs(istMin(later.rightNow.item.start) - istMin(at('20:30'))) <= RIGHT_NOW_OPPORTUNITY_GRACE_MINUTES, later.rightNow.kind === 'OPPORTUNITY' ? ist(later.rightNow.item.start) : later.rightNow.kind);
   } finally {
     await reset();
   }

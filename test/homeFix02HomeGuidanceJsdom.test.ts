@@ -267,6 +267,35 @@ async function main() {
       await h.unmount();
     }
 
+    {
+      // R6 (review H-1): an opportunity evaluated for 09:50 (10 min ago) is past the Right Now grace.
+      const old = guidanceWithOpportunityNow() as any;
+      old.guidance.recommendations[0].timing.start = '2026-12-09T04:20:00.000Z';
+      old.guidance.recommendations[0].timing.end = '2026-12-09T04:40:00.000Z';
+      guidanceBody = old;
+      const { h, root } = await mountHome();
+      await settle(10);
+      const guidanceFetches = calls.filter((c) => c.method === 'GET' && c.url === '/api/daily-assistant/guidance').length;
+      check('R6 a stale opportunity (start 10 min ago) is NOT offered as Right Now', !/Meditation is a strong option right now/.test(root.textContent ?? '') && !root.querySelector('[data-home-right-now-personal]'));
+      check('R6 ...and Home asks for fresh guidance (re-evaluated from now)', guidanceFetches >= 2, guidanceFetches);
+      await h.unmount();
+    }
+    {
+      // R7: a Right Now opportunity spanning the Abhijit window names BOTH overlapping cautions.
+      const span = guidanceWithOpportunityNow() as any;
+      span.guidance.recommendations[0].timing.start = '2026-12-09T06:00:00.000Z'; // 11:30 IST
+      span.guidance.recommendations[0].timing.end = '2026-12-09T06:45:00.000Z'; // 12:15 IST
+      guidanceBody = span;
+      const saveInstant = INSTANT;
+      const clock2 = pinClock(Date.parse('2026-12-09T06:00:00.000Z'));
+      const { h, root } = await mountHome();
+      const note = text(root.querySelector('[data-home-opportunity-overlap]'));
+      check('R7 Right Now opportunity 11:30-12:15 names every overlapping caution with coverage', note === '⚠ Overlaps Gulika Kalam (32 min, partial) and Rahu Kalam (13 min, partial)', note);
+      await h.unmount();
+      clock2.restore();
+      void saveInstant;
+    }
+
     // ---- G5 honest fallback states --------------------------------------------------------------
     {
       greenLight = { status: 'NONE_SUITABLE', evaluatedTitles: ['Workout', 'Yoga'] };

@@ -38,7 +38,7 @@ import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib
 import type { DailyIntentionGroupId } from '../lib/dailyIntentions';
 import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
-import { selectRightNowState } from '../lib/rightNowSelection';
+import { selectRightNowState, withoutStaleOpportunities, isStaleOpportunity } from '../lib/rightNowSelection';
 import type { HomeTimelineContextWindow, HomeTimelineItem } from '../lib/homeTimelineTypes';
 import { buildWhyAuraExplanation } from '../lib/whyAuraViewModel';
 import type { GuidanceUiState } from '../lib/bestForYouViewModel';
@@ -213,6 +213,10 @@ interface HomeDashboardProps {
   currentMinuteOfDay: number;
   logEntries?: LoggedEntryItem[];
   onMyDayChanged?: () => void;
+  /** AURA-HOME-FIX-02 (H2) -- asks the page for fresh personalised guidance
+   * (GET /api/daily-assistant/guidance) when an Opportunity active now has
+   * passed its Right Now grace, so the engine re-evaluates from now. */
+  onGuidanceStale?: () => void;
   /** Daily Experience V1 PR B -- called after the server CONFIRMS a plan was logged from Home; page.tsx passes the same handler the Plan tab uses (refreshes logs, My Day, guidance). */
   onPlanCompleted?: () => Promise<void> | void;
   onOpenAgendaItem?: (item: DailyAgendaItem) => void;
@@ -536,6 +540,7 @@ export function HomeDashboard({
   currentMinuteOfDay,
   logEntries = [],
   onMyDayChanged,
+  onGuidanceStale,
   onPlanCompleted,
   onOpenAgendaItem,
   onPlanTomorrow,
@@ -951,7 +956,22 @@ export function HomeDashboard({
   // future -> imminent -> active -> past happens on a mounted Home without
   // refetching the agenda.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const rightNowState = useMemo(() => selectRightNowState(homeTimeline, new Date()), [homeTimeline, currentMinuteOfDay]);
+  // AURA-HOME-FIX-02 (H2) -- Right Now only offers an Opportunity close to the
+  // start it was evaluated for (rightNowSelection.ts withoutStaleOpportunities);
+  // an Opportunity whose start has passed the grace triggers ONE fresh guidance
+  // request (per item) so the engine re-evaluates from now.
+  const rightNowNow = new Date();
+  const staleNowOpportunityIds = homeTimeline
+    .filter((item) => item.kind === 'OPPORTUNITY' && item.end && Date.parse(item.end) >= rightNowNow.getTime() && isStaleOpportunity(item, rightNowNow))
+    .map((item) => item.id)
+    .join('|');
+  const rightNowState = useMemo(() => selectRightNowState(withoutStaleOpportunities(homeTimeline, new Date()), new Date()), [homeTimeline, currentMinuteOfDay]);
+  const staleGuidanceRequestedFor = useRef('');
+  useEffect(() => {
+    if (!staleNowOpportunityIds || staleGuidanceRequestedFor.current === staleNowOpportunityIds) return;
+    staleGuidanceRequestedFor.current = staleNowOpportunityIds;
+    onGuidanceStale?.();
+  }, [staleNowOpportunityIds, onGuidanceStale]);
   const spotlightItem = rightNowState.kind !== 'CONTEXT_OPEN' ? rightNowState.item : undefined;
   const completablePlanIdNow = completablePlanId(rightNowState);
   const skippablePlanIdNow = skippablePlanId(rightNowState);

@@ -2388,6 +2388,7 @@ function HomeApp() {
             timezone={userTz}
             currentMinuteOfDay={currentMinuteOfDay}
             onMyDayChanged={handleMyDayOrGuidanceChanged}
+            onGuidanceStale={loadGuidance}
             onPlanCompleted={handleHomePlanCompleted}
             guidance={guidance}
             goalRhythmSuggestions={goalRhythmSuggestions}

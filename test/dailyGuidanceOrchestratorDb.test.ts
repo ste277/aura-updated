@@ -150,7 +150,7 @@ async function main() {
     const dailyRhythmUserWideWork = await getUserById(dailyRhythmUserBase.id);
     const wideWorkCandidates = await collectDayBuilderCandidates(dailyRhythmUserWideWork!, NOW);
     const workoutWideWork = wideWorkCandidates.find((c) => c.activityId === 'workout');
-    check('DAILY RHYTHM (all candidates inside a wide work window): fallback preserves the full original candidate count (never excluded)', workoutWideWork?.timingCandidates.length === workoutBaseline?.timingCandidates.length);
+    check('DAILY RHYTHM (wide work window 09:00-17:00): the workout still gets constrained timing candidates (outside-work times exist today, nothing over-excluded)', (workoutWideWork?.timingCandidates.length ?? 0) > 0);
     // AURA-HOME-FIX-02 (H2): the shared constrained search re-searches the
     // day OUTSIDE working hours (the same soft preference Find a Time
     // applies), so a personal workout moves to an outside-work time when the
@@ -215,7 +215,21 @@ async function main() {
     const cw = cautionWindow ?? { workStart: '10:00', workEnd: '17:00' };
     check('DAILY RHYTHM (only CAUTION outside work, H2): any WORKOUT recommendation is outside working hours and never CAUTION', cautionOnlyRec === undefined || (outsideWork(cautionOnlyRec.timing, cw.workStart, cw.workEnd) && cautionOnlyRec.timing.label !== 'CAUTION'));
     check('DAILY RHYTHM DISPLAY/COMMIT CONSISTENCY (only CAUTION outside work): a recommended time is exactly one of the constrained candidates', cautionOnlyRec === undefined || (workoutCautionOnly?.timingCandidates ?? []).some((c) => c.start === cautionOnlyRec.timing.start));
-    check('DAILY RHYTHM (only CAUTION outside work): guidance still resolves (no crash, no fabricated item)', cautionOnlyReady.status === 'READY' || cautionOnlyReady.status === 'NO_ACTIVITY_INTENT');
+    check('DAILY RHYTHM (narrow work window around the baseline): guidance still resolves (no crash, no fabricated item)', cautionOnlyReady.status === 'READY' || cautionOnlyReady.status === 'NO_ACTIVITY_INTENT');
+
+    // AURA-HOME-FIX-02 (H2, review M-2) -- the actual behaviour change at the
+    // GUIDANCE level: when every time left today is inside working hours
+    // (work 05:00-23:59), a personal workout is NOT recommended at all
+    // (previously #349's fallback placed it inside work hours), and no
+    // personal recommendation is placed inside working hours.
+    await setDailyWorkPreferences(dailyRhythmUserBase.id, { workStart: '05:00', workEnd: '23:59', workDays: [1, 2, 3, 4, 5] });
+    const allDayWorkUser = await getUserById(dailyRhythmUserBase.id);
+    const allDayWorkout = (await collectDayBuilderCandidates(allDayWorkUser!, NOW)).find((c) => c.activityId === 'workout');
+    check('DAILY RHYTHM (work all day, H2): the workout has NO constrained timing candidate inside working hours', !allDayWorkout || allDayWorkout.timingCandidates.every((c) => outsideWork(c, '05:00', '23:59')));
+    const allDayReady = await buildPersonalDailyGuidance(allDayWorkUser!, NOW);
+    const allDayRecs = allDayReady.status === 'READY' ? allDayReady.guidance.recommendations : [];
+    check('DAILY RHYTHM (work all day, H2): no WORKOUT recommendation (honestly none, not pushed into work hours)', !allDayRecs.some((r) => r.activityFamily === 'WORKOUT'));
+    check('DAILY RHYTHM (work all day, H2): no Day Builder recommendation is placed inside working hours', allDayReady.status !== 'READY' || allDayRecs.every((r) => outsideWork(r.timing, '05:00', '23:59') || allDayReady.selectedActivities[r.activityFamily]?.source === 'PLAN'));
 
     // CASE B -- an eligible candidate outside work: Daily Rhythm narrows to the eligible outside-work set.
     const eligibleK = firstIndex((k) => isEligible(String(baselineList[k].label)));

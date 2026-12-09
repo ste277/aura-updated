@@ -6,7 +6,8 @@ import { buildPersonalMuhurtaContextForUser } from './natalContext';
 import { natalContextForSavedPerson } from './savedPersonNatalContext';
 import { DailyAssistantContext } from '../../../packages/recommendation/src/dailyAssistant';
 import type { TimingSearchRequest, TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
-import { runConstrainedTimingSearch } from './constrainedTimingSearch';
+import { runConstrainedTimingSearch, memoizeConstraintLoader } from './constrainedTimingSearch';
+import { loadFindATimeConstraintInputs } from './findATimeConstraints';
 import { findEverydaySharedTiming } from '../../../packages/recommendation/src/everydayTimingFit';
 import { getActivityDefinition } from '../../../packages/recommendation/src/activityDefinitions';
 import {
@@ -228,11 +229,13 @@ export async function buildIntentionalDaySuggestions(input: {
   deps?: Partial<IntentionalDaySuggestionDeps>;
 }): Promise<IntentionalDaySuggestion[]> {
   const { user, agenda, minuteOfDay, now, preferredDurationByActivityId, behavioralDurationByActivityId } = input;
+  const constraintDeps = { loadConstraintInputs: memoizeConstraintLoader(loadFindATimeConstraintInputs) };
   const deps: IntentionalDaySuggestionDeps = {
     listSavedPeople,
     listDayBuilderDismissals,
     // A recommendation Aura volunteers: work hours are REQUIRED, not merely preferred.
-    constrainedTimingSearch: (request) => runConstrainedTimingSearch(user, request, now, undefined, { workHours: 'REQUIRE' }),
+    // One availability/plans read per build, shared by every intention's search.
+    constrainedTimingSearch: (request) => runConstrainedTimingSearch(user, request, now, constraintDeps, { workHours: 'REQUIRE' }),
     ...input.deps,
   };
 

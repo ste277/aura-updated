@@ -106,7 +106,12 @@ export async function runConstrainedTimingSearch(
     // the engine's own diversification).
     const requested = searchRequest.limit ?? REQUIRE_DEFAULT_LIMIT;
     const wide = runTimingSearchWithDailyRhythm({ ...searchRequest, limit: Math.max(requested * REQUIRE_POOL_FACTOR, requested) }, user.timezone, prefs);
-    searched = { ...wide, candidates: keepWorkHoursPreferredOnly(wide.candidates, searchRequest.activityId, user.timezone, prefs).slice(0, requested) };
+    const kept = keepWorkHoursPreferredOnly(wide.candidates, searchRequest.activityId, user.timezone, prefs).slice(0, requested);
+    // Notes only for the candidates actually returned (never for a dropped in-work one).
+    const keptStarts = new Set(kept.map((c) => c.start));
+    const notes = Object.fromEntries(Object.entries(wide.dailyRhythmNotes ?? {}).filter(([start]) => keptStarts.has(start)));
+    const { dailyRhythmNotes: _wideNotes, ...rest } = wide;
+    searched = { ...rest, candidates: kept, ...(Object.keys(notes).length > 0 ? { dailyRhythmNotes: notes } : {}) };
   } else {
     searched = runTimingSearchWithDailyRhythm(searchRequest, user.timezone, prefs);
   }
@@ -128,4 +133,20 @@ export async function runConstrainedTimingSearch(
  */
 export function isSuitableOpportunity(candidate: Pick<TimingCandidate, 'label' | 'conflicts'>): boolean {
   return candidate.label !== 'CAUTION' && !(candidate.conflicts ?? []).some((c) => c.type === 'FRICTION_WINDOW_BLOCKED');
+}
+
+/** One read per distinct bounds for the lifetime of the returned loader
+ * (one briefing request). A failed read is not cached. */
+export function memoizeConstraintLoader(load: typeof loadFindATimeConstraintInputs): typeof loadFindATimeConstraintInputs {
+  const reads = new Map<string, ReturnType<typeof loadFindATimeConstraintInputs>>();
+  return (user, bounds) => {
+    const key = `${user.id}|${bounds.start.toISOString()}|${bounds.end.toISOString()}`;
+    let read = reads.get(key);
+    if (!read) {
+      read = load(user, bounds);
+      reads.set(key, read);
+      read.catch(() => reads.delete(key));
+    }
+    return read;
+  };
 }
