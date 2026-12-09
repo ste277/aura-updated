@@ -306,7 +306,11 @@ const PAGE_HEADERS: Record<string, string> = {
   'cache-control': 'no-store',
   'x-frame-options': 'DENY',
   'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
-  'referrer-policy': 'no-referrer',
+  // STG-03-FIX-01 (F-3): `no-referrer` made browsers send `Origin: null` on the consent form POST
+  // (Fetch: the request origin is serialised as "null" under no-referrer), so the strict Origin check
+  // refused every real consent. `same-origin` sends the real Origin (and full Referer) only to Aura's
+  // own origin and NO Referer at all to any other origin (the client callback included).
+  'referrer-policy': 'same-origin',
   'x-content-type-options': 'nosniff',
 };
 
@@ -381,6 +385,9 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
   // Keys: configured deployment secrets (keys.ts), or ephemeral per-process
   // keys for local development and tests. Never written or logged.
   const keys = options.keys ?? ephemeralOAuthKeys();
+  // STG-03-FIX-01 (F-1): the provider's client metadata defaults to RS256; without an RS256 key every
+  // client is refused at authorization time. Fail at construction instead (same rule as keys.ts).
+  if (!keys.jwks.keys.some((k) => (k as Record<string, unknown>).alg === 'RS256')) throw new TypeError('signing keys must include at least one RS256 key');
   // The consent CSRF key derives from the first cookie key, so every
   // instance sharing the configured keys accepts the same CSRF tokens.
   const csrfKeys = keys.source === 'configured' ? keys.cookieKeys.map((k) => createHmac('sha256', k).update('aura-mcp-consent-csrf-v1').digest()) : [randomBytes(32)];
@@ -915,8 +922,11 @@ ${duration}${manage}
     }
 
     if (req.method !== 'POST' || (action !== 'confirm' && action !== 'abort')) return sendPage(res, 405, 'Invalid request', '<h1>Invalid request</h1>');
+    // STG-03-FIX-01 (F-3): the consent POST must carry EXACTLY the issuer origin. A missing Origin,
+    // `null` (opaque origins, no-referrer documents, sandboxed frames) or any foreign origin is refused
+    // before the body is read. The CSRF token, session binding and interaction binding still apply.
     const origin = req.headers.origin;
-    if (origin !== undefined && origin !== issuer) return sendPage(res, 403, 'Forbidden', '<h1>Forbidden</h1>');
+    if (origin !== issuer) return sendPage(res, 403, 'Forbidden', '<h1>Forbidden</h1>');
     const form = await readForm(req, requestBudgetRemainingMs());
     // I2-R4 (39254): the absolute monotonic deadline is authoritative, not the body-read timer (a
     // stalled event loop runs it late). Recheck it after the body completed, before any form use.
