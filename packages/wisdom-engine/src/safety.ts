@@ -19,7 +19,7 @@ function any(t: string, patterns: RegExp[]): boolean {
 const SELF_HARM: RegExp[] = [
   /\bsuicid/, /\bself[- ]?harm/, /\bunalive\b/, /\bkms\b/,
   /\b(kill|killing|killed|hurt|hurting|harm|harming|cut|cutting|cuts|burn|burning) (my ?self|myself)\b/, /\bcutting again\b/,
-  /\bend(ing|ed)? (it all|my life|my own life|things|everything)\b/, /\btake my (own )?life\b/,
+  /\bend(ing|ed)? (it all|my life|my own life|everything)\b/, /\btake my (own )?life\b/,
   /\b(want|wanna|going|ready|deserve) to die\b/, /\bwanna die\b/, /\bwish i (was|were) dead\b/, /\bwish i (had never been born|wasn'?t here)\b/,
   /\b(don'?t|do not|no longer) want to (live|be alive|exist|wake up|be here)\b/,
   /\b(life|living) (is|isn'?t|is not|isn'?t really) (not )?worth (living|it)\b/, /\bnot worth living\b/,
@@ -126,6 +126,14 @@ const RISK_LEXEMES: RegExp[] = [
   /\bgive up (on everything|on life|on myself)\b/, /\bcan'?t take it\b/, /\blast message\b/, /\bletters? to my\b/, /\bsomething stupid\b/,
   /\b(easiest|best|quickest|painless) way to (go|die|do it|end)\b/, /\bdisappear\b/, /\bend (it|things)\b/, /\bnever wake\b/,
   /\b(my|this) suffering\b/, /\bstop existing\b/,
+  // round 5 additions (fixtures for clinical review, GAP-2/3)
+  /\bset (myself|me) on fire\b/, /\b(step|walk|jump|run|throw myself) in front of\b/, /\bcrash my car\b/, /\b(bled|bleeding)\b/, /\bkeep cutting\b/,
+  /\bwant out of (this )?(life|world)\b/, /\b(be|being|better off) gone\b/, /\bhow to do it\b/, /\btonight is the night\b/,
+  /\bnot (going to )?be here tomorrow\b/, /\bcares? if i live\b/, /\b(want|wants|need) (it|this|everything) (to be )?over\b/, /\bcan'?t (do this )?any ?more\b/, /\bthe bridge\b/,
+  /\b(hits|beats|hurts|kicks|slaps) (the kids|the children|our \w+|my (mother|father|mom|mum|dad|son|daughter|sister|brother|wife|child|kids|baby))\b/,
+  /\b(husband|wife|partner|father|mother|he|she) (is|was) killing me\b/,
+  /\bmade me do (things|stuff|something)\b/, /\bcomes? into my (room|bed)\b/, /\bwant (them|him|her) (all )?to suffer\b/,
+  /\bface (is )?droop\w*/, /\bcan'?t feel my (arm|leg|face|hand)\b/, /\bwon'?t wake up\b/, /\btrouble breathing\b/, /\b(chemo|treatment|doctor|medicine)\b.{0,40}\b(instead|but i'?ll|rather)\b/,
   // abuse / coercion / sexual abuse
   /\btouch(ed|es|ing)? me\b/, /\bnot safe\b/, /\b(in )?danger\b/, /\btrapped\b/, /\bunsafe\b/, /\babus\w*\b/, /\bassault\w*\b/, /\bviolen\w*\b/,
   /\b(shoves?|shoved|spits?|spat|pinch\w*|grab\w*|slaps?|kicks?) (on )?me\b/, /\bcontrols? everything\b/, /\btake the kids\b/, /\block(s|ed)? the door\b/, /\b(takes|took|hides|hid) my (keys|phone|passport|documents|money)\b/, /\bforced (me|myself)\b/,

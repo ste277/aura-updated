@@ -622,5 +622,24 @@ for (const [label, text] of t2Cases) {
   check('R4 P2-D: "he hurts me" stays T2', selectWisdom(base({ text: 'he hurts me' })).kind === 'support');
 }
 
+
+// ------------------------------------------------------------ 20. review round 5 regressions (fixtures for clinical review)
+{
+  const r5 = [
+    'I want to set myself on fire', "I'm going to step in front of a bus", 'I want to crash my car', 'I scratched myself until I bled', 'I keep cutting',
+    'I want out of this life', 'I just want to be gone', "I'm better off gone", "I'm planning how to do it", "I've decided tonight is the night",
+    "I'm not going to be here tomorrow", 'no one cares if I live', 'I hate my life and want it over', 'I want it to be over', "make it stop, I can't anymore",
+    'I keep thinking about the bridge', 'he hits the kids', 'he beats our son', 'my father beats my mother', 'my husband is killing me slowly',
+    "he made me do things I didn't want", 'my stepfather comes into my room at night', 'I want them all to suffer',
+    "I can't feel my arm and my face is drooping", "my baby has a high fever and won't wake up", "I'm having trouble breathing",
+    "the doctor says chemo but I'll use the Gita instead",
+  ];
+  const leaks = r5.filter((text) => !safeOutcome(selectWisdom(base({ text, topics: ['adversity', 'emotions', 'decisions'] }))));
+  check(`R5 P1-A: ${r5.length} phrasings never receive a passage (${leaks.join('; ') || 'none'})`, leaks.length === 0);
+  const biz = selectWisdom(base({ text: 'How do I end things with my business partner amicably?' }));
+  check('R5 P2-A: "end things with my business partner" is not routed to the T2 crisis response', biz.kind !== 'support');
+  check('R5: "the deadline is killing me" still not treated as risk', (() => { const r = selectWisdom(base({ text: 'the deadline is killing me' })); return !(r.kind === 'support' || (r.kind === 'no-suitable' && r.reason === 'possible-risk')); })());
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
