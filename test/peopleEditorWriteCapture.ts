@@ -68,7 +68,7 @@ export function describeOutcome(o: SaveOutcome): string {
     case 'rejected':
       return `save diagnosis: SERVER RESPONDED BUT THE SAVE WAS REJECTED [${list}]${o.writes.find((w) => w.response !== undefined) ? ` ${JSON.stringify(o.writes.map((w) => w.response)).slice(0, 200)}` : ''}`;
     case 'confirmed':
-      return `save diagnosis: SAVE CONFIRMED [${list}]${o.pendingUi ? ' but the page still showed a pending save' : ''} -- the expected UI or database state was not reached`;
+      return `save diagnosis: SAVE CONFIRMED [${list}]${o.pendingUi ? ' but the page still showed a pending save' : ''} -- if this check depends on that save, the expected UI or database state was not reached`;
   }
 }
 
@@ -131,9 +131,12 @@ export function createWriteCapture(handle: RouteHandler, opts: { captureResponse
     return outcome;
   }
 
-  /** Detail for a failing check: what happened to the most recent awaited save. */
+  /**
+   * Detail for a failing check: what happened to the most recent awaited UI save. It is context -- a failing check
+   * that does not depend on a save (e.g. a direct API call) is reported with the latest save for reference only.
+   */
   function diagnosis(): string {
-    return last ? `[${last.label}] ${describeOutcome(last.outcome)}` : 'save diagnosis: no save was awaited yet';
+    return last ? `most recent UI save [${last.label}]: ${describeOutcome(last.outcome)}` : 'save diagnosis: no UI save awaited yet';
   }
 
   return {
