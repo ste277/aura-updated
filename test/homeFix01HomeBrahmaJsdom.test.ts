@@ -76,8 +76,12 @@ async function mountHomeAt(user: Record<string, unknown>, instantIso: string) {
   const clock = pinClock(Date.parse(instantIso));
   const Page = require('../apps/web/app/page').default;
   const h = await mount(React.createElement(Page));
-  await settle();
   const root = h.container as HTMLElement;
+  // Wait for the Right Now hero itself (not a fixed tick count): bounded at
+  // 15s so a slow runner never reads the page before HomeDashboard mounts.
+  const t0 = Date.now();
+  while (!root.querySelector('[data-home-right-now-label]') && Date.now() - t0 < 15000) await settle(2);
+  await settle(5);
   const dash = findFiber(root, (f) => typeof f.type === 'function' && f.type.name === 'HomeDashboard');
   // The Right Now hero badge: the StatusBadge rendered as the sibling of
   // the `data-home-right-now-label` eyebrow (HomeDashboard has two badges).
@@ -98,7 +102,7 @@ async function main() {
     const user = { id: 'u-fix01', email: 'fix01@example.test', cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: 'Asia/Kolkata' };
     const { h, root, clock, dash, badge, badgeText } = await mountHomeAt(user, '2026-12-08T23:47:00.000Z');
     const text = root.textContent ?? '';
-    check('Chennai: the real Home page mounted signed in with HomeDashboard', !!dash, text.slice(0, 200));
+    check('Chennai: the real Home page mounted signed in with HomeDashboard and the Right Now hero', !!dash && !!root.querySelector('[data-home-right-now-label]'), text.slice(0, 200));
     const props = dash?.memoizedProps ?? {};
     check('Chennai 05:17: page computed the active window as BRAHMA', props.activeWindowName === 'BRAHMA', props.activeWindowName);
     check('Chennai 05:17: HomeDashboard receives a real score (7.8), not null', props.energyScore === 7.8, props.energyScore);
@@ -121,7 +125,8 @@ async function main() {
     check('Polar night: page classifies the window as UNAVAILABLE with a null score', props.activeWindowName === 'UNAVAILABLE' && props.energyScore === null, { a: props.activeWindowName, s: props.energyScore });
     check('Polar night: the rendered Right Now badge reads "Unavailable"', badgeText === 'Unavailable' && badge?.memoizedProps?.label === 'Unavailable', { badgeText, props: badge?.memoizedProps });
     check('Polar night: badge uses the neutral tone (was "positive")', badge?.memoizedProps?.tone === 'neutral', badge?.memoizedProps);
-    check('Polar night: the genuine solar-failure copy is kept', SOLAR_FAILURE_COPY.test(text) || /Solar timing unavailable/i.test(text));
+    check('Polar night: the genuine solar-failure tone description is kept', SOLAR_FAILURE_COPY.test(text));
+    check('Polar night: the solar-unavailable hero headline is kept', /Solar timing unavailable for your location today/.test(text));
     await h.unmount();
     clock.restore();
   }

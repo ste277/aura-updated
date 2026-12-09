@@ -217,11 +217,17 @@ for (const loc of LOCATIONS) {
   for (const type of ALL_SOLAR_WINDOW_TYPES) {
     const caseRe = new RegExp(`\\n    case '${type}':(?: \\/\\/[^\\n]*)?\\n`);
     check(`Exhaustiveness: the ${type} case is present`, caseRe.test(original));
-    // Drop just the case label: the body then belongs to the next case or is
-    // unreachable, and `type` can no longer narrow to never in default.
-    const mutated = original.replace(caseRe, '\n');
+    // Comment out the case label (whole line), leaving the body in place:
+    // for a later case the body joins the previous case; for the FIRST case
+    // it would sit before any label, a syntax error -- so there the label
+    // is replaced by an unrelated dummy case instead. Either way the file
+    // stays syntactically valid and only the exhaustiveness error remains.
+    const isFirst = new RegExp(`switch \\(type\\) \\{\\n    case '${type}':`).test(original);
+    const mutated = original.replace(caseRe, isFirst ? `\n    case ('__removed_${type}__' as never):\n` : `\n    // case '${type}': (removed by mutation test)\n`);
     const errors = typeErrors(mutated);
-    check(`Exhaustiveness: removing the ${type} case is a compile error ("not assignable to type 'never'")`, errors.some((e) => /not assignable to type 'never'/.test(e)), errors);
+    const diags = errors.join('\n');
+    check(`Exhaustiveness: removing the ${type} case is a compile error ("not assignable to type 'never'")`, /not assignable to type 'never'/.test(diags), errors);
+    check(`Exhaustiveness: the ${type} mutation is syntactically valid (no unrelated parse error masks the result)`, errors.length === 1, errors);
   }
   fs.rmSync(dir, { recursive: true, force: true });
 }
