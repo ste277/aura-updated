@@ -28,44 +28,47 @@ const personRoute = require('../apps/web/app/api/people/[personId]/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
 const { CITY_OPTIONS } = require('../apps/web/lib/cities');
 import { verifyClientSessionForTests } from './clientSessionTestSupport';
+import { createWriteCapture } from './peopleEditorWriteCapture';
 // I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
 verifyClientSessionForTests();
 
 let allPassed = true;
 function check(label: string, condition: boolean, detail?: unknown) {
   console.log(`${condition ? 'OK  ' : 'FAIL'} ${label}${!condition && detail !== undefined ? ` -- ${JSON.stringify(detail).slice(0, 500)}` : ''}`);
+  // AURA-CI-DEBT-14: a failing check also says what happened to the most recent save.
+  if (!condition) console.log(`     ${capture.diagnosis()}`);
   if (!condition) allPassed = false;
 }
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 let token = '';
-const sent: Array<{ method: string; url: string; body: any; status: number; response: any }> = [];
 const routeReq = (body: unknown, url: string): any => ({
   cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE ? { value: token } : undefined) },
   json: async () => body,
   headers: new Headers(),
   nextUrl: new URL(`http://localhost${url}`),
 });
-(global as any).fetch = async (url: string, init: any = {}) => {
-  const method = init.method ?? 'GET';
-  const body = init.body ? JSON.parse(init.body) : undefined;
-  let res: Response;
-  if (url === '/api/cities/custom') res = new Response('[]', { status: 200 });
-  else if (url === '/api/people') res = await (method === 'POST' ? peopleRoute.POST(routeReq(body, url)) : peopleRoute.GET(routeReq(body, url)));
-  else {
-    const m = /^\/api\/people\/([^/]+)$/.exec(url);
-    if (!m) throw new Error(`unrouted ${method} ${url}`);
-    const ctx = { params: { personId: m[1] } };
-    res = await (method === 'PATCH' ? personRoute.PATCH(routeReq(body, url), ctx) : personRoute.GET(routeReq(body, url), ctx));
-  }
-  if (method !== 'GET') sent.push({ method, url, body, status: res.status, response: await res.clone().json().catch(() => null) });
-  return res;
-};
+// AURA-CI-DEBT-14: writes are recorded when DISPATCHED (status / response filled in when the route answers).
+const capture = createWriteCapture(async (method, url, body) => {
+  if (url === '/api/cities/custom') return new Response('[]', { status: 200 });
+  if (url === '/api/people') return method === 'POST' ? peopleRoute.POST(routeReq(body, url)) : peopleRoute.GET(routeReq(body, url));
+  const m = /^\/api\/people\/([^/]+)$/.exec(url);
+  if (!m) throw new Error(`unrouted ${method} ${url}`);
+  const ctx = { params: { personId: m[1] } };
+  return method === 'PATCH' ? personRoute.PATCH(routeReq(body, url), ctx) : personRoute.GET(routeReq(body, url), ctx);
+}, { captureResponse: true });
+const sent = capture.writes;
+(global as any).fetch = capture.fetch;
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 const settle = async () => { for (let i = 0; i < 5; i++) await flush(); };
 const buttons = (root: HTMLElement) => Array.from(root.querySelectorAll('button')) as HTMLButtonElement[];
-const submit = (form: HTMLFormElement) => act(async () => { form.dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 30)); });
+/** AURA-CI-DEBT-14: submit, then wait explicitly (bounded) for its saves to be answered and "Saving…" to clear. */
+const submit = async (form: HTMLFormElement) => {
+  const n = sent.length;
+  await act(async () => { form.dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); });
+  await capture.awaitWrites(n, 'person form submit');
+};
 const selectValue = async (el: HTMLSelectElement, value: string) => {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!;
   await act(async () => { setter.call(el, value); el.dispatchEvent(new (window as any).Event('change', { bubbles: true })); });

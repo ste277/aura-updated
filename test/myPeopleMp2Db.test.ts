@@ -27,6 +27,7 @@ const occasionRoute = require('../apps/web/app/api/people/[personId]/occasions/[
 const upcomingRoute = require('../apps/web/app/api/people/occasions/upcoming/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
 import { verifyClientSessionForTests } from './clientSessionTestSupport';
+import { createWriteCapture } from './peopleEditorWriteCapture';
 // I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
 verifyClientSessionForTests();
 
@@ -35,13 +36,14 @@ let count = 0;
 function check(label: string, condition: boolean, detail?: unknown) {
   count++;
   console.log(`${condition ? 'OK  ' : 'FAIL'} ${label}${!condition && detail !== undefined ? ` -- ${JSON.stringify(detail).slice(0, 600)}` : ''}`);
+  // AURA-CI-DEBT-14: a failing check also says what happened to the most recent save.
+  if (!condition) console.log(`     ${capture.diagnosis()}`);
   if (!condition) allPassed = false;
 }
 
 const TZ = 'Asia/Kolkata';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 let token = '';
-const sent: Array<{ method: string; url: string; body: any; status: number }> = [];
 const routeReq = (body: unknown, url: string, as = token): any => ({
   cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE ? { value: as } : undefined) },
   json: async () => body,
@@ -62,19 +64,22 @@ async function route(method: string, url: string, body?: unknown, as = token): P
   if (m) { const ctx = { params: { personId: m[1] } }; return method === 'PATCH' ? personRoute.PATCH(req, ctx) : method === 'DELETE' ? personRoute.DELETE(req, ctx) : personRoute.GET(req, ctx); }
   throw new Error(`unrouted ${method} ${url}`);
 }
-(global as any).fetch = async (url: string, init: any = {}) => {
-  const method = init.method ?? 'GET';
-  const body = init.body ? JSON.parse(init.body) : undefined;
-  const res = await route(method, url, body);
-  if (method !== 'GET') sent.push({ method, url, body, status: res.status });
-  return res;
-};
+// AURA-CI-DEBT-14: writes are recorded when DISPATCHED (status filled in when the route answers), not after.
+const capture = createWriteCapture((method, url, body) => route(method, url, body));
+const sent = capture.writes;
+(global as any).fetch = capture.fetch;
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
 const buttons = (root: HTMLElement) => Array.from(root.querySelectorAll('button')) as HTMLButtonElement[];
 const btn = (root: HTMLElement, re: RegExp) => buttons(root).find((b) => re.test(b.textContent?.trim() ?? ''));
-const submit = async (form: HTMLFormElement) => { await act(async () => { form.dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); }); await settle(); };
+/** AURA-CI-DEBT-14: submit, wait explicitly (bounded) for its saves to be answered and "Saving…" to clear, then settle. */
+const submit = async (form: HTMLFormElement) => {
+  const n = sent.length;
+  await act(async () => { form.dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); });
+  await capture.awaitWrites(n, 'form submit');
+  await settle();
+};
 const selectValue = async (el: HTMLSelectElement, value: string) => {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!;
   await act(async () => { setter.call(el, value); el.dispatchEvent(new (window as any).Event('change', { bubbles: true })); });
@@ -270,7 +275,7 @@ async function main() {
     // remove the day
     await click(btn(root, /^Remove day$/)!); await settle();
     const k = sent.length;
-    await click(btn(root, /^Yes, remove day$/)!); await settle();
+    await click(btn(root, /^Yes, remove day$/)!); await capture.awaitWrites(k, 'remove day'); await settle();
     const del = since(k);
     check('Remove special day (confirmed) -> DELETE 200; row gone; person kept', del.length === 1 && del[0].method === 'DELETE' && del[0].status === 200 && (await occasionsOf(meera.id)).length === 0 && Boolean(await person(user.id, 'Meera')), del);
     await h.unmount();
@@ -331,7 +336,7 @@ async function main() {
     await click(btn(root, /^Remove Ravi/)!); await settle();
     const confirm = root.textContent ?? '';
     const k = sent.length;
-    await click(btn(root, /^Yes, remove$/)!); await settle();
+    await click(btn(root, /^Yes, remove$/)!); await capture.awaitWrites(k, 'remove person'); await settle();
     const del = since(k);
     const left = (await pool.query(`SELECT count(*)::int AS n FROM "PersonOccasion" WHERE "savedPersonId" = $1`, [ravi.id])).rows[0].n;
     check('Delete person: confirmation says special days and notes go and plans stay; DELETE 200; person and all 3 special days removed', /special days will be deleted/.test(confirm) && /plans stay in your calendar/.test(confirm) && del.length === 1 && del[0].status === 200 && !(await person(user.id, 'Ravi')) && left === 0, { del, left });
