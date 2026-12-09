@@ -244,7 +244,7 @@ export function formatWindowName(type: SolarWindowType | string): string {
   if (cleanType.includes('VIJAYA')) return 'Victorious Window (Vijaya)';
   if (cleanType.includes('BRAHMA')) return 'Deep Focus (Brahma)';
   if (cleanType.includes('RAHU')) return 'Friction Period (Rahu Kalam)';
-  if (cleanType.includes('YAMA')) return 'Caution Window (Yamaganda)';
+  if (cleanType.includes('YAMA')) return 'Caution Window (Yama Gandam)';
   if (cleanType.includes('GULIKA')) return 'Steady Foundation (Gulika)';
   return 'Neutral Flow';
 }

@@ -58,6 +58,7 @@ export function createRealDailyGreenLightDeps(user: User, now: Date, context: Da
       const plans = await listPlannedActivitiesOverlappingRange(user.id, localDateTimeToUTC(today, '00:00', user.timezone), localDateTimeToUTC(nextDateStr(today), '00:00', user.timezone));
       return plans.map((p) => p.activityId).filter((id): id is string => Boolean(id));
     },
-    constrainedTimingSearch: (request) => runConstrainedTimingSearch(user, { ...request, context }, now, constraintDeps),
+    // A recommendation Aura volunteers: work hours are REQUIRED (H2), as for Best For You.
+    constrainedTimingSearch: (request) => runConstrainedTimingSearch(user, { ...request, context }, now, constraintDeps, { workHours: 'REQUIRE' }),
   };
 }

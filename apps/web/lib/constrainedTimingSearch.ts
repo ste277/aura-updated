@@ -17,7 +17,7 @@
  */
 import type { User } from './db';
 import type { TimingCandidate, TimingSearchRequest } from '../../../packages/recommendation/src/timingSearch';
-import { runTimingSearchWithDailyRhythm, type TimingSearchResponseWithDailyRhythm } from './timingSearchDailyRhythm';
+import { runTimingSearchWithDailyRhythm, keepWorkHoursPreferredOnly, isWorkHoursRuleApplicable, type TimingSearchResponseWithDailyRhythm } from './timingSearchDailyRhythm';
 import { isDailyRhythmConfigured, type DailyRhythmPreferencesInput } from './dailyRhythmScheduling';
 import {
   buildFindATimeConstraints,
@@ -41,6 +41,22 @@ export interface ConstrainedTimingSearchDeps {
   loadConstraintInputs: typeof loadFindATimeConstraintInputs;
 }
 
+/**
+ * AURA-HOME-FIX-02 (H2) -- how working hours constrain a FIND:
+ *   PREFER  (default; Find a Time, Ask Aura -- searches the USER started):
+ *           outside-work times first, falling back to in-work times (with a
+ *           note) when a day has none -- the user still sees an option.
+ *   REQUIRE (recommendations Aura VOLUNTEERS -- Best For You, Right Now, the
+ *           Home timeline, Daily Guidance): the same rule without the
+ *           fallback, so a personal activity is never suggested inside the
+ *           user's working hours (nothing suitable is stated instead).
+ */
+export type WorkHoursPolicy = 'PREFER' | 'REQUIRE';
+/** REQUIRE searches this many times the requested count before filtering. */
+const REQUIRE_POOL_FACTOR = 4;
+/** runTimingSearch's own FIND default when a request sets no limit. */
+const REQUIRE_DEFAULT_LIMIT = 3;
+
 const realDeps: ConstrainedTimingSearchDeps = { loadConstraintInputs: loadFindATimeConstraintInputs };
 
 /** The same defaulting getDailyWorkPreferences (db.ts) applies. */
@@ -60,7 +76,8 @@ export async function runConstrainedTimingSearch(
   user: ConstrainedTimingUser,
   request: TimingSearchRequest,
   now: Date,
-  deps: ConstrainedTimingSearchDeps = realDeps
+  deps: ConstrainedTimingSearchDeps = realDeps,
+  options: { workHours?: WorkHoursPolicy } = {}
 ): Promise<ConstrainedTimingSearchResponse> {
   const prefs = dailyRhythmPrefsForUser(user);
   let searchRequest = request;
@@ -79,7 +96,20 @@ export async function runConstrainedTimingSearch(
     }
   }
 
-  const searched = runTimingSearchWithDailyRhythm(searchRequest, user.timezone, prefs);
+  let searched: TimingSearchResponseWithDailyRhythm;
+  if (options.workHours === 'REQUIRE' && searchRequest.mode === 'FIND' && isWorkHoursRuleApplicable(searchRequest.activityId, prefs)) {
+    // Filter BEFORE trimming to the requested count, so preferred times that
+    // rank below in-work ones are not lost: keep more of the (already
+    // expanded, DR4-B) pool, keep only the work-hours-preferred candidates
+    // (engine order), then trim. Only when the rule applies -- otherwise the
+    // request is byte-identical to PREFER (a different limit would change
+    // the engine's own diversification).
+    const requested = searchRequest.limit ?? REQUIRE_DEFAULT_LIMIT;
+    const wide = runTimingSearchWithDailyRhythm({ ...searchRequest, limit: Math.max(requested * REQUIRE_POOL_FACTOR, requested) }, user.timezone, prefs);
+    searched = { ...wide, candidates: keepWorkHoursPreferredOnly(wide.candidates, searchRequest.activityId, user.timezone, prefs).slice(0, requested) };
+  } else {
+    searched = runTimingSearchWithDailyRhythm(searchRequest, user.timezone, prefs);
+  }
   if (!constraints) return searched;
   const emptyReason = !searched.unavailable ? resolveFindATimeEmptyReason(constraints, searched.candidates.length) : undefined;
   return {

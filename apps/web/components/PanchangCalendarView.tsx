@@ -8,6 +8,7 @@ import type { ObservancePeriodStatus, PanchangCalendarDay } from '../lib/panchan
 import { PANCHANG_EXPLANATIONS, type PanchangExplanationKey } from '../lib/panchangCalendarExplanations';
 import { findWindowOverlaps, describeCautionOverlaps, formatCautionOverlapList, type CautionOverlap } from '../../../packages/panchang/src/windowOverlap';
 import { isInauspiciousCommencementWindow } from '../../../packages/panchang/src/windows';
+import { CANONICAL_WINDOW_LABEL } from '../lib/cautionOverlapText';
 import { getGoodForDayCategories } from '../../../packages/recommendation/src/dayActivitySuggestions';
 import { getDatePartsInTimezone } from '../lib/timezone';
 import { ExploreModeToggle } from './ExploreModeToggle';
@@ -52,10 +53,12 @@ const WEEKDAY_HEADER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const FAVORABLE_WINDOW_TYPES = new Set(['BRAHMA', 'ABHIJIT']);
 const CAUTION_WINDOW_TYPES = new Set(['RAHU_KALAM', 'YAMA', 'GULIKA']);
+// AURA-HOME-FIX-02 (H2 item 7) -- the shared display names (lib/cautionOverlapText.ts,
+// = the engine's windows.ts labels), so Explore says "Yama Gandam" like every other surface.
 const CAUTION_LABEL: Record<string, string> = {
-  RAHU_KALAM: 'Rahu Kalam',
-  YAMA: 'Yamagandam',
-  GULIKA: 'Gulika Kalam',
+  RAHU_KALAM: CANONICAL_WINDOW_LABEL.RAHU_KALAM!,
+  YAMA: CANONICAL_WINDOW_LABEL.YAMA!,
+  GULIKA: CANONICAL_WINDOW_LABEL.GULIKA!,
 };
 
 function pad2(n: number): string {
@@ -409,7 +412,7 @@ const EXPLANATION_TITLE: Record<PanchangExplanationKey, string> = {
   BRAHMA: 'Brahma Muhurta',
   ABHIJIT: 'Abhijit Muhurta',
   RAHU_KALAM: 'Rahu Kalam',
-  YAMA: 'Yamagandam',
+  YAMA: CANONICAL_WINDOW_LABEL.YAMA!,
   GULIKA: 'Gulika Kalam',
   KHARMAS: 'Kharmas',
   ADHIKA_MASA: 'Adhika Masa',
@@ -670,9 +673,9 @@ export function panchangWindowOverlaps(windows: readonly PanchangWindowSpan[], t
   );
 }
 
-/** Display name for a window. The ranking-facing PanchangDay label (windows.ts)
- * is left unchanged; only the caution names are standardised for display
- * (e.g. "Yamagandam"). */
+/** Display name for a window. AURA-HOME-FIX-02 (H2 item 7): the caution names
+ * now use the shared display names (lib/cautionOverlapText.ts), which equal
+ * the engine's windows.ts labels ("Yama Gandam") -- one spelling everywhere. */
 function windowDisplayLabel(w: PanchangWindowSpan): string {
   return CAUTION_LABEL[w.type] ?? w.label;
 }

@@ -2450,6 +2450,13 @@ jobs:
       # end-to-end, including the display/commit-consistency guarantee.
       - name: Run Daily Guidance orchestrator DB test
         run: npx ts-node test/dailyGuidanceOrchestratorDb.test.ts
+      # AURA-HOME-FIX-02 (H2) -- personalised Best For You / Right Now /
+      # timeline opportunities through the shared constrained engine, with
+      # real work hours, availability and plans: work vs outside work, a plan
+      # blocking the current window, duration vs remaining availability, no
+      # suitable time, overlapping cautions, Find a Time consistency.
+      - name: Run HOME-FIX-02 H2 Best For You DB test
+        run: npx ts-node test/homeFix02BestForYouH2Db.test.ts
       # AURA-MP-1 -- My People data and API foundation on a real Postgres
       # with migration 0056 applied: partial PATCH preserves chart details,
       # special days, account isolation on every route (incl. the composite

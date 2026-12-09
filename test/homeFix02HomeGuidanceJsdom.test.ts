@@ -54,6 +54,15 @@ const CONTEXT = { now: new Date(INSTANT), latitude: USER.latitude, longitude: US
 let greenLight: DailyGreenLight | null = null;
 let forceCheckLabel: string | null = null;
 let overlapOnFirstSave = false;
+// H2 -- what GET /api/daily-assistant/guidance returns (personalised Best For You).
+let guidanceBody: unknown = { status: 'NO_ACTIVITY_INTENT' };
+const RN_START = '2026-12-09T04:30:00.000Z'; // 10:00 IST (now)
+const RN_END = '2026-12-09T04:50:00.000Z'; // 20-minute meditation
+const guidanceWithOpportunityNow = () => ({
+  status: 'READY',
+  guidance: { engineVersion: 't', selectionPolicyVersion: 't', evaluationTime: RN_START, evidence: [], recommendations: [{ rank: 1, activityFamily: 'SELF', personalRelevance: 'RELEVANT', relevantThemes: [], timing: { start: RN_START, end: RN_END, score: 7.6, label: 'GOOD', windowRank: 1 }, selectionReason: 'X', evidence: [] }] },
+  selectedActivities: { SELF: { activityId: 'meditation', title: 'Meditation', source: 'DAY_BUILDER_INTENTION', sourceEntityId: 's1', durationMinutes: 20 } },
+});
 const calls: Array<{ method: string; url: string; body: any }> = [];
 (global as any).fetch = async (input: string, init?: { method?: string; body?: string }) => {
   const method = (init?.method ?? 'GET').toUpperCase();
@@ -63,6 +72,7 @@ const calls: Array<{ method: string; url: string; body: any }> = [];
   const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
   if (method === 'GET' && url === '/api/auth/session') return json(200, { user: USER, onboardingResolved: true });
   if (method === 'GET' && ['/api/plans', '/api/habit-logs', '/api/habits'].includes(url)) return json(200, []);
+  if (method === 'GET' && url === '/api/daily-assistant/guidance') return json(200, guidanceBody);
   if (method === 'GET' && url === '/api/daily-assistant/briefing') {
     const r = buildDailyBriefingResult({ ...CONTEXT, now: new Date() });
     if (r.status !== 'OK') return json(200, r);
@@ -205,6 +215,55 @@ async function main() {
       check('G4 nothing is saved when the time is no longer suitable', !calls.some((c) => c.method === 'POST' && c.url === '/api/plans'));
       check('G4 the user is told why', /no longer a good fit/i.test(root.textContent ?? ''));
       forceCheckLabel = null;
+      await h.unmount();
+    }
+
+    // ---- R1-R4 Right Now (H2): personalised vs general, exact Plan, revalidation, no duplication ----
+    {
+      guidanceBody = guidanceWithOpportunityNow();
+      const { h, root } = await mountHome();
+      const t = text(root);
+      check('R1 Right Now shows the personalised opportunity, labelled as personalised', t.includes('Best option right now') && t.includes('Meditation is a strong option right now.') && !!root.querySelector('[data-home-right-now-personal]'), t.slice(t.indexOf('Right Now'), t.indexOf('Right Now') + 300));
+      check('R1 ...and is NOT presented as general guidance', !root.querySelector('[data-home-right-now-general]'));
+      const planBtn = [...root.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === 'Plan') as HTMLButtonElement | undefined;
+      calls.length = 0;
+      if (planBtn) await click(planBtn);
+      let t0 = Date.now();
+      while (!calls.some((c) => c.method === 'POST' && c.url === '/api/plans') && Date.now() - t0 < 8000) await settle(2);
+      const chk = calls.find((c) => c.method === 'POST' && c.url === '/api/timing-search');
+      const save = calls.find((c) => c.method === 'POST' && c.url === '/api/plans');
+      check('R2 Right Now "Plan" revalidates the EXACT activity and instant (CHECK) before saving', chk?.body?.mode === 'CHECK' && chk.body.activityId === 'meditation' && chk.body.candidateStart === RN_START && chk.body.durationMinutes === 20, chk?.body);
+      check('R2 ...and saves exactly that activity and time', !!save && save.body.activityId === 'meditation' && save.body.plannedStartAt === RN_START && save.body.plannedEndAt === RN_END, save?.body);
+      await h.unmount();
+    }
+    {
+      guidanceBody = guidanceWithOpportunityNow();
+      forceCheckLabel = 'CAUTION';
+      const { h, root } = await mountHome();
+      const planBtn = [...root.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === 'Plan') as HTMLButtonElement | undefined;
+      calls.length = 0;
+      if (planBtn) await click(planBtn);
+      await settle(30);
+      check('R3 revalidation: a Right Now opportunity no longer suitable at re-check is NOT saved', calls.some((c) => c.url === '/api/timing-search') && !calls.some((c) => c.method === 'POST' && c.url === '/api/plans'));
+      check('R3 ...and the user is told why', /no longer a good fit/i.test(root.textContent ?? ''));
+      forceCheckLabel = null;
+      await h.unmount();
+    }
+    {
+      // Daily Guidance suggests the SAME activity at the SAME time Right Now spotlights -> no duplicate.
+      const saved = greenLight;
+      greenLight = { status: 'SUGGESTED', activityId: 'meditation', title: 'Meditation', source: 'RECOMMENDED', durationMinutes: 20, opportunity: { start: RN_START, end: RN_END, label: 'GOOD', score: 7.6, windowType: 'GULIKA', windowLabel: 'Gulika', cautionOverlaps: [] } };
+      guidanceBody = guidanceWithOpportunityNow();
+      const { h, root } = await mountHome();
+      check('R4 distinct purposes: Daily Guidance points to Right Now instead of repeating the same suggestion', !!root.querySelector('[data-home-green-light-in-right-now]') && !/Suggested for you: Meditation/.test(root.textContent ?? ''));
+      greenLight = saved;
+      await h.unmount();
+    }
+    {
+      guidanceBody = { status: 'NO_ACTIVITY_INTENT' };
+      const { h, root } = await mountHome();
+      check('R5 no personalised opportunity: Right Now shows GENERAL Panchang guidance, labelled as general', !!root.querySelector('[data-home-right-now-general]') && /not checked against your schedule/.test(root.textContent ?? ''));
+      check('R5 ...and never labels it as personalised', !root.querySelector('[data-home-right-now-personal]'));
       await h.unmount();
     }
 

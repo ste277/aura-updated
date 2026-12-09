@@ -151,6 +151,27 @@ async function main() {
   }
 
   // =========================================================================
+  // 4b. H2 -- work-hours policy: PREFER (user-initiated searches) vs REQUIRE
+  //     (recommendations Aura volunteers), one shared rule.
+  // =========================================================================
+  {
+    // Work 05:00-23:59: no outside-work time is left today, so PREFER falls back to in-work times.
+    const LONG: ConstrainedTimingUser = { ...NO_WORK, dailyRhythmWorkStart: '05:00', dailyRhythmWorkEnd: '23:59', dailyRhythmWorkDays: [1, 2, 3, 4, 5] } as ConstrainedTimingUser;
+    const req = { mode: 'FIND' as const, activityId: 'workout', durationMinutes: 30, horizon: 'TODAY' as const, context: at(T1000), limit: 3 };
+    const prefer = await runConstrainedTimingSearch(LONG, req, new Date(T1000), constraintDeps());
+    const require = await runConstrainedTimingSearch(LONG, req, new Date(T1000), constraintDeps(), { workHours: 'REQUIRE' });
+    const inWork = (c: { start: string; end: string }) => istMinute(c.start) < 23 * 60 + 59 && istMinute(c.end) > 5 * 60;
+    check('PREFER (Find a Time/Ask Aura): falls back to in-work times when none are outside (user still sees options)', prefer.candidates.length > 0 && prefer.candidates.some(inWork), prefer.candidates.map((c) => ist(c.start)));
+    check('REQUIRE (Home recommendations): never an in-work time for a personal activity', require.candidates.every((c) => !inWork(c)), require.candidates.map((c) => ist(c.start)));
+    const office = await runConstrainedTimingSearch(OFFICE, req, new Date(T1000), constraintDeps());
+    const officeReq = await runConstrainedTimingSearch(OFFICE, req, new Date(T1000), constraintDeps(), { workHours: 'REQUIRE' });
+    check('When outside-work times exist, REQUIRE == PREFER (same instants, same order)', JSON.stringify(officeReq.candidates.map((c) => c.start)) === JSON.stringify(office.candidates.filter((c) => !(istMinute(c.start) < 18 * 60 && istMinute(c.end) > 9 * 60)).map((c) => c.start)), { prefer: office.candidates.map((c) => ist(c.start)), require: officeReq.candidates.map((c) => ist(c.start)) });
+    const noRhythm = await runConstrainedTimingSearch(NO_WORK, req, new Date(T1000), constraintDeps());
+    const noRhythmReq = await runConstrainedTimingSearch(NO_WORK, req, new Date(T1000), constraintDeps(), { workHours: 'REQUIRE' });
+    check('No work hours configured: REQUIRE is byte-identical to PREFER', JSON.stringify(noRhythm) === JSON.stringify(noRhythmReq));
+  }
+
+  // =========================================================================
   // 5. No suitable opportunity -> stated honestly
   // =========================================================================
   {

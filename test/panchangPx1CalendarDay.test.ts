@@ -169,7 +169,8 @@ async function call(route: any, url: string) {
   check('E2. no fear/fate wording or festival claims', texts.every((t) => !/bad luck|danger|negative energy|doom|festival|vrat/i.test(t)));
   check('E3. Brahma explanation documents the fixed 96/48-minute convention and that ranking uses it', /96 to 48 minutes/.test(PANCHANG_EXPLANATIONS.BRAHMA) && /same fixed window/.test(PANCHANG_EXPLANATIONS.BRAHMA));
   check('E5. Muhurtham and caution interpretations are traditional associations, not established effects', /traditionally associated with quiet mental work/.test(PANCHANG_EXPLANATIONS.BRAHMA) && /traditionally regarded as broadly favorable/.test(PANCHANG_EXPLANATIONS.ABHIJIT) && /traditionally associated with friction/.test(PANCHANG_EXPLANATIONS.RAHU_KALAM) && /traditionally associated with friction/.test(PANCHANG_EXPLANATIONS.YAMA) && /traditionally treated with care/.test(PANCHANG_EXPLANATIONS.GULIKA) && texts.every((t) => !/high-friction period|supports quiet/.test(t)));
-  check('E6. explanations use "daylight midpoint" and the single Yamagandam spelling', /daylight midpoint/.test(PANCHANG_EXPLANATIONS.SUN_TIMES) && /daylight midpoint/.test(PANCHANG_EXPLANATIONS.ABHIJIT) && texts.every((t) => !/solar noon|Yama Gandam/i.test(t)));
+  // AURA-HOME-FIX-02 (H2 item 7, owner): one spelling across surfaces, the shared "Yama Gandam".
+  check('E6. explanations use "daylight midpoint" and the single shared "Yama Gandam" spelling', /daylight midpoint/.test(PANCHANG_EXPLANATIONS.SUN_TIMES) && /daylight midpoint/.test(PANCHANG_EXPLANATIONS.ABHIJIT) && texts.every((t) => !/solar noon|Yamagandam/i.test(t)) && /Yama Gandam/.test(PANCHANG_EXPLANATIONS.YAMA));
   check('E4. basis explanation says values are a noon snapshot (not sunrise)', /12:00 local time/.test(PANCHANG_EXPLANATIONS.BASIS) && /sunrise/.test(PANCHANG_EXPLANATIONS.BASIS));
 
   // ============ A. day API ============

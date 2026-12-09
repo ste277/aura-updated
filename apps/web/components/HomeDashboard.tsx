@@ -1578,10 +1578,11 @@ export function HomeDashboard({
       // a contract violation surfaces as a clean failure instead of a
       // silently-wrong save.
       if (candidate.start !== item.start) throw new Error('CHECK returned a different instant than the opportunity displayed');
-      // AURA-HOME-FIX-02 -- Daily Guidance's suggestion was evaluated as
-      // suitable; if the re-check at that exact instant no longer agrees
-      // (e.g. a stale briefing), nothing is saved and the user is told.
-      if (source === 'GUIDANCE' && candidate.label === 'CAUTION') {
+      // AURA-HOME-FIX-02 (H2) -- revalidation before saving, for EVERY Home
+      // opportunity (Daily Guidance, Right Now, timeline): each was evaluated
+      // as suitable; if the re-check at that exact instant no longer agrees
+      // (e.g. a stale briefing/guidance), nothing is saved and the user is told.
+      if (candidate.label === 'CAUTION') {
         setOpportunityError('This time is no longer a good fit for this activity. Use Find a Time to choose another.');
         setOpportunityErrorItemId(item.id);
         return;
@@ -1864,7 +1865,15 @@ export function HomeDashboard({
              * or the data could not be read. */}
             {/* Offered only while its start is still ahead (re-evaluated on
              * every minute tick); once planned here it shows as planned. */}
-            {suggestion && greenLightItem && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()) && (
+            {/* AURA-HOME-FIX-02 (H2) -- distinct purposes: when Right Now is
+             * already spotlighting this exact activity at this exact time,
+             * Daily Guidance points to it instead of repeating it. */}
+            {suggestion && rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start && (
+              <p data-home-green-light-in-right-now style={{ margin: '4px 0 0', color: colors.textFaint, fontSize: 12, lineHeight: 1.4 }}>
+                Your top suggestion, {suggestion.title.toLowerCase()}, fits right now — see Right Now above.
+              </p>
+            )}
+            {suggestion && greenLightItem && !(rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start) && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()) && (
               <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
                 <p style={{ margin: 0, color: colors.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
                   <span style={{ color: colors.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
@@ -1945,6 +1954,12 @@ export function HomeDashboard({
                 {rightNowState.kind === 'IMMINENT_PLAN' && `${spotlightItem.title} starts soon.`}
                 {rightNowState.kind === 'OPPORTUNITY' && `${spotlightItem.title} is a strong option right now.`}
               </div>
+              {/* AURA-HOME-FIX-02 (H2) -- personalised, and says what it was checked against. */}
+              {rightNowState.kind === 'OPPORTUNITY' && (
+                <div data-home-right-now-personal style={{ ...typography.caption, color: colors.textSecondary, marginTop: 2 }}>
+                  For you · checked against your plans, availability, work hours and today&apos;s Panchang
+                </div>
+              )}
               {/* Goals V2 G3.3 -- SECONDARY tier (title is PRIMARY, existing
                   timing/status/Why stays TERTIARY below): at most one Goal-
                   context line plus one completion-detail line, both plain
@@ -2062,6 +2077,10 @@ export function HomeDashboard({
           ) : (
             goodRightNow[0] && (
               <div style={{ maxWidth: 240 }}>
+                {/* AURA-HOME-FIX-02 (H2) -- general guidance, never presented as personalised. */}
+                <div data-home-right-now-general style={{ ...typography.caption, color: colors.textFaint, marginBottom: spacing.xs }}>
+                  General Panchang guidance for this window · not checked against your schedule
+                </div>
                 <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} />
               </div>
             )
