@@ -2,10 +2,14 @@ const { applyPalmistryExclusion } = require('./palmistry-build-exclusion');
 const { applyPalmImageInputExclusion } = require('./palm-image-input-build-exclusion');
 const { applyNumerologyExclusion } = require('./numerology-build-exclusion');
 const { applyStyleExclusion } = require('./style-build-exclusion');
+const { mcpRemoteBuildFlag } = require('./mcpRemoteBuild');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // AURA-MCP-STG-01 (D5): '' in every build except a staging-remote build of the pinned aura-staging
+  // project (mcpRemoteBuild.js). Inlined, so the OAuth routes stay dead code in Production builds (F15).
+  env: { AURA_MCP_REMOTE_BUILD: mcpRemoteBuildFlag(process.env) },
   // Self-contained server bundle for the Docker image (deploy/Dockerfile) —
   // copies only the files the server actually needs instead of node_modules.
   output: 'standalone',

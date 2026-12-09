@@ -1,5 +1,6 @@
 import { loadOAuthKeysFromEnv } from '../../../packages/mcp-tools/src/auth/keys';
 import { parseClientRegistry } from '../../../packages/mcp-tools/src/auth/clientPolicy';
+import { parseCimdRegistry } from '../../../packages/mcp-tools/src/auth/cimd';
 import { parseClientAddressSource } from '../../../packages/mcp-tools/src/security/clientAddress';
 import { parseRemoteMcpConfig } from '../../../packages/mcp-tools/src/http/remoteMcpConfig';
 
@@ -8,11 +9,8 @@ import { parseRemoteMcpConfig } from '../../../packages/mcp-tools/src/http/remot
  *
  * A pure check of an environment against everything a non-local
  * (staging/Production) authorization server would need. It ENABLES NOTHING:
- * no route imports it, and lib/mcpAuthGate.ts -- which still rejects every
- * Vercel deployment, the staging project and the Production project -- is
- * unchanged. A future, separately approved ticket would amend the gate to
- * allow a remote mode only when this preflight returns `ready: true` (see
- * packages/mcp-tools/README.md, "Deployment requirements").
+ * STG-01: lib/mcpAuthGate.ts grants staging_remote only when this preflight
+ * returns `ready: true` (plus project, origin and database identity checks).
  *
  * Requirements checked:
  *   - remote MCP config enabled with https issuer/resource on one origin;
@@ -27,7 +25,8 @@ import { parseRemoteMcpConfig } from '../../../packages/mcp-tools/src/http/remot
  *     into one shared bounded pre-auth bucket (I2b-R-3);
  *   - signing keys, cookie keys, pairwise salt, audit key (keys.ts);
  *   - a valid static client registry (clientPolicy.ts), https or loopback
- *     redirect URIs only;
+ *     redirect URIs only, and/or (STG-01) a valid CIMD allowlist
+ *     (AURA_MCP_OAUTH_CIMD_CLIENTS, cimd.ts); at least one client overall;
  *   - optional AURA_MCP_OAUTH_REFRESH_DAYS within 1..90.
  * Values are never echoed back: problems name the variable, not its content.
  */
@@ -59,8 +58,11 @@ export function assessRemoteMcpReadiness(env: Record<string, string | undefined>
   } catch (err) {
     problems.push(err instanceof Error ? err.message : 'OAuth key material invalid');
   }
-  const registry = parseClientRegistry(env.AURA_MCP_OAUTH_CLIENTS);
+  const cimd = parseCimdRegistry(env.AURA_MCP_OAUTH_CIMD_CLIENTS);
+  problems.push(...cimd.errors);
+  const registry = parseClientRegistry(env.AURA_MCP_OAUTH_CLIENTS, { allowEmpty: cimd.clients.length > 0 });
   problems.push(...registry.errors);
+  if (registry.clients.length === 0 && cimd.clients.length === 0 && registry.errors.length === 0 && cimd.errors.length === 0) problems.push('at least one OAuth client (static or CIMD) is required');
   for (const c of registry.clients) {
     for (const r of c.redirect_uris) {
       const u = new URL(r);

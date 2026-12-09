@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import { AccountScoped } from '../../../components/AccountScoped';
 import { remoteMcpConfigFromEnv } from '../../../lib/mcpRemoteConfig';
-import { resolveRuntimeMcpAuthMode } from '../../../lib/mcpAuthGate';
+import { isMcpAuthEnabled, resolveRuntimeMcpAuthMode } from '../../../lib/mcpAuthGate';
 import { ConnectedAppsClient } from './ConnectedAppsClient';
 
 /**
@@ -12,8 +12,9 @@ import { ConnectedAppsClient } from './ConnectedAppsClient';
 export const dynamic = 'force-dynamic';
 
 export default function ConnectedAppsPage() {
-  if (process.env.NODE_ENV === 'production') notFound();
-  if (resolveRuntimeMcpAuthMode(remoteMcpConfigFromEnv()).mode !== 'local') notFound();
+  // STG-01: production builds serve this only when built as a staging-remote build (literal, inlined).
+  if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote') notFound();
+  if (!isMcpAuthEnabled(resolveRuntimeMcpAuthMode(remoteMcpConfigFromEnv()))) notFound();
   // AURA-ANDROID-REL-04 (R3): client-fetched account data -> remount on account change.
   return <AccountScoped><ConnectedAppsClient /></AccountScoped>;
 }

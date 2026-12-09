@@ -10,6 +10,7 @@ import { grantAuthorizationItems, withConsentFinalization, type ConsentFinalizat
 import { buildPreAuthRules, type BucketHasher } from '../security/preAuthRules';
 import type { McpRateLimiter } from '../security/rateLimit';
 import { validateClientRegistry } from './clientPolicy';
+import { CIMD_CACHE, CIMD_REWRITTEN_MAX_BYTES, CimdFetchError, cimdClientProblem, createCimdFetch, prepareCimdDocument, validateCimdRegistry, type CimdClient, type ResolvedCimdClient } from './cimd';
 import { ephemeralOAuthKeys, type OAuthKeyMaterial } from './keys';
 import { createMemoryAdapterStore } from './memoryAdapter';
 import type { IssuedActivation, OAuthStore } from './oauthStore';
@@ -25,7 +26,8 @@ import type { IssuedActivation, OAuthStore } from './oauthStore';
  * What it is (deliberately minimal for an MCP resource server):
  *   - Authorization Code + PKCE, S256 only, PKCE required for every client;
  *   - public clients (token_endpoint_auth_method "none"), statically
- *     registered by the caller -- no DCR, no CIMD (both deferred to I2b/I4);
+ *     registered by the caller, or (STG-01, D2) allowlisted Client ID
+ *     Metadata Document clients (cimd.ts) -- never DCR;
  *   - RFC 8707 resource indicators: exactly one resource (the MCP URL),
  *     exactly one resource scope (`aura.planning.read`), opaque access
  *     tokens with a short TTL stored in the adapter, so revocation is
@@ -82,7 +84,7 @@ interface ProviderCtx {
   status: number;
   body: unknown;
   type: string;
-  oidc?: { route?: string; entities?: unknown; params?: Record<string, unknown>; client?: { clientId?: string } };
+  oidc?: { route?: string; entities?: unknown; params?: Record<string, unknown>; client?: { clientId?: string; redirectUris?: readonly string[] } };
   req: IncomingMessage;
   res: ServerResponse;
   response: { get(name: string): string };
@@ -184,6 +186,14 @@ export interface AuraOAuthServerOptions {
   /** The only resource tokens can be issued for, e.g. http://localhost:3000/api/mcp. */
   resourceUrl: string;
   clients: readonly AuraOAuthClient[];
+  /**
+   * AURA-MCP-STG-01 (D2): allowlisted Client ID Metadata Document clients
+   * (cimd.ts). Default none: CIMD is then disabled and not advertised. With
+   * at least one, `clients` may be empty.
+   */
+  cimdClients?: readonly CimdClient[];
+  /** Test hook: the metadata fetch (default: createCimdFetch over the allowlisted origins). */
+  cimdFetch?: (input: string | URL, init?: { signal?: AbortSignal }) => Promise<Response>;
   /**
    * Resolves the signed-in Aura user from the request, or null when there is
    * no valid session. THROWS when the session cannot be verified (session
@@ -354,11 +364,19 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
   const ttl = options.accessTokenTtlSeconds ?? 600;
   const audit = options.audit ?? noopAuditSink;
   const adapterStore: OAuthStore = options.adapterStore ?? createMemoryAdapterStore();
-  // I2b: static registration policy (clientPolicy.ts) -- no DCR, no CIMD.
-  const registry = validateClientRegistry(options.clients);
+  // I2b: static registration policy (clientPolicy.ts); STG-01: plus allowlisted CIMD clients. Never DCR.
+  const cimd = validateCimdRegistry(options.cimdClients ?? []);
+  if (cimd.errors.length) throw new TypeError(`invalid CIMD client allowlist: ${cimd.errors.join('; ')}`);
+  const cimdById: ReadonlyMap<string, CimdClient> = new Map(cimd.clients.map((c) => [c.client_id, c]));
+  const registry = validateClientRegistry(options.clients, { allowEmpty: cimdById.size > 0 });
   if (registry.errors.length) throw new TypeError(`invalid OAuth client registry: ${registry.errors.join('; ')}`);
   const clientsById = new Map(options.clients.map((c) => [c.client_id, c]));
-  const resourceClients: ReadonlySet<string> = new Set(options.resourceAllowedClientIds ?? clientsById.keys());
+  /** Aura's own record of a client (static or allowlisted CIMD): label and refresh policy. */
+  const auraClient = (clientId: string): { client_id: string; label: string; allow_refresh?: boolean } | undefined => clientsById.get(clientId) ?? cimdById.get(clientId);
+  const resourceClients: ReadonlySet<string> = new Set(options.resourceAllowedClientIds ?? [...clientsById.keys(), ...cimdById.keys()]);
+  const cimdOrigins: ReadonlySet<string> = new Set(cimd.clients.map((c) => new URL(c.client_id).origin));
+  // Every outbound fetch the provider could make goes through this (fail closed when CIMD is off).
+  const cimdFetch = options.cimdFetch ?? createCimdFetch({ allowedOrigins: cimdOrigins });
 
   // Keys: configured deployment secrets (keys.ts), or ephemeral per-process
   // keys for local development and tests. Never written or logged.
@@ -368,6 +386,7 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
   const csrfKeys = keys.source === 'configured' ? keys.cookieKeys.map((k) => createHmac('sha256', k).update('aura-mcp-consent-csrf-v1').digest()) : [randomBytes(32)];
   const idTokens = options.idTokens ?? 'disabled';
   if (idTokens === 'pairwise') {
+    if (cimdById.size > 0) throw new TypeError('idTokens "pairwise" is not supported with CIMD clients');
     for (const c of options.clients) {
       if (new Set(c.redirect_uris.map((u) => new URL(u).host)).size !== 1) throw new TypeError(`idTokens "pairwise" requires client ${c.client_id} redirect_uris to share one host`);
     }
@@ -378,7 +397,7 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
   const refreshIdle = options.refreshTokens?.ttlSeconds ?? 7 * 24 * 3600;
   const refreshAbsolute = options.refreshTokens?.absoluteLifetimeSeconds ?? 30 * 24 * 3600;
   if (refresh && !(refreshIdle > 0 && refreshAbsolute >= refreshIdle)) throw new TypeError('refreshTokens: absoluteLifetimeSeconds must be >= ttlSeconds > 0');
-  const refreshAllowed = (clientId: string) => refresh && clientsById.get(clientId)?.allow_refresh === true;
+  const refreshAllowed = (clientId: string) => refresh && auraClient(clientId)?.allow_refresh === true;
 
   // F1: never trust the provider's own login session on its own.
   // I2-R1 (39246-03): null = not signed in (invalid, missing or revoked
@@ -435,6 +454,20 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
       : {}),
     jwks: keys.jwks,
     cookies: { keys: keys.cookieKeys },
+    fetch: async (input: string | URL, init?: { signal?: AbortSignal }) => {
+      if (cimdById.size === 0) throw new TypeError('outbound fetch disabled');
+      // Review P3-3: only an exact allowlisted client_id is ever fetched (no other fetch purpose).
+      if (!cimdById.has(String(input))) throw new CimdFetchError('not an allowlisted client_id');
+      const res = await cimdFetch(input, init);
+      if (res.status !== 200) return res;
+      // STG-01 R1/R3: external size limit, negotiation, internal size limit (prepareCimdDocument).
+      const prepared = prepareCimdDocument(await res.text());
+      if (!prepared.ok) throw new CimdFetchError(prepared.reason);
+      return new Response(prepared.body, { status: 200, headers: res.headers });
+    },
+    // STG-01 R3 (P3-4): the provider sees only the re-serialised document (CIMD_REWRITTEN_MAX_BYTES);
+    // the external download limit (CIMD_MAX_BYTES) is enforced before it, in the fetch.
+    fetchResponseBodyLimits: { 'client_id metadata document': CIMD_REWRITTEN_MAX_BYTES, jwks_uri: 0, sector_identifier_uri: 0 },
     routes: OAUTH_ROUTES,
     responseTypes: ['code'],
     clientAuthMethods: ['none'],
@@ -486,6 +519,19 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
       introspection: { enabled: false },
       registration: { enabled: false },
       pushedAuthorizationRequests: { enabled: false },
+      // STG-01 (D2): only when clients are allowlisted. allowFetch: exact client_id; allowClient:
+      // cimdClientProblem on every use (cached documents included).
+      ...(cimdById.size > 0
+        ? {
+            clientIdMetadataDocument: {
+              enabled: true,
+              ack: 'draft-02',
+              allowFetch: async (_ctx: unknown, clientId: string) => cimdById.has(clientId),
+              allowClient: async (_ctx: unknown, client: ResolvedCimdClient) => cimdClientProblem(client, cimdById) === null,
+              cacheDuration: { ...CIMD_CACHE },
+            },
+          }
+        : {}),
       // RFC 7009: a client may revoke only its own tokens (others get a
       // silent 200, so token existence is not disclosed).
       revocation: { enabled: true, allowedPolicy: async (_ctx: unknown, client: { clientId: string }, token: { clientId?: string }) => token.clientId === client.clientId },
@@ -622,7 +668,10 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
       const params = ctx.oidc?.params ?? {};
       const redirectUri = typeof params.redirect_uri === 'string' ? params.redirect_uri : '';
       const clientId = ctx.oidc?.client?.clientId;
-      const registered = options.clients.some((c) => c.client_id === clientId && c.redirect_uris.includes(redirectUri));
+      const registered =
+        options.clients.some((c) => c.client_id === clientId && c.redirect_uris.includes(redirectUri)) ||
+        // STG-01: a CIMD client's callbacks are those of its policy-checked document (cimdClientProblem).
+        (typeof clientId === 'string' && cimdById.has(clientId) && (ctx.oidc?.client?.redirectUris ?? []).includes(redirectUri));
       const state = typeof params.state === 'string' ? params.state : undefined;
       const validRedirect = registered && validateAuthorizationRedirect({ status: ctx.status, location, code, redirectUri, state, issuer });
       const deliverable = validRedirect && !connectionGone(ctx) && !ctx.res.headersSent;
@@ -841,7 +890,7 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
 
     if (details.prompt.name !== 'consent') return finish(req, res, { error: 'access_denied' });
 
-    const client = clientsById.get(String(details.params.client_id));
+    const client = auraClient(String(details.params.client_id));
     if (!client) return finish(req, res, { error: 'unauthorized_client' });
 
     if (req.method === 'GET' && !action) {
@@ -1038,7 +1087,10 @@ ${duration}${manage}
     // Revoked grants (disconnect) invalidate their tokens immediately.
     const grant = await provider.Grant.find(at.grantId);
     if (!grant || grant.accountId !== at.accountId || grant.clientId !== at.clientId) return null;
-    if (!(await provider.Client.find(at.clientId))) return null;
+    // STG-01: a CIMD client is checked against the allowlist (no metadata fetch on the resource path).
+    if (cimdById.has(at.clientId)) {
+      if (!resourceClients.has(at.clientId)) return null;
+    } else if (!(await provider.Client.find(at.clientId))) return null;
     return { userId: at.accountId, clientId: at.clientId, scopes: (at.scope ?? '').split(' ').filter(Boolean) };
   };
 
@@ -1053,7 +1105,7 @@ ${duration}${manage}
     const out: AuraConnection[] = [];
     const finalizedGrants = new providerStore.factory('Grant');
     for (const g of grants) {
-      const client = clientsById.get(g.clientId);
+      const client = auraClient(g.clientId);
       if (!client) continue;
       // Rev 4 B3: an unfinalized grant is not a connection (it can never be used). Outages throw (503).
       if (options.consentFinalization && !(await finalizedGrants.find(g.grantId))) continue;

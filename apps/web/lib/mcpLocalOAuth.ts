@@ -24,6 +24,8 @@ import { finalizeConsent, isConsentFinalized } from './mcpConsentFinalization';
 import { SESSION_LOOKUP_BOUNDS, SESSION_WRITE_BOUNDS, SYSTEM_SESSION_CLOCK } from './authSessionDb';
 import type { ConsentFinalizationHooks } from '../../../packages/mcp-tools/src/auth/consentFinalization';
 import { resolveRuntimeMcpAuthMode } from './mcpAuthGate';
+import { parseClientRegistry } from '../../../packages/mcp-tools/src/auth/clientPolicy';
+import { parseCimdRegistry } from '../../../packages/mcp-tools/src/auth/cimd';
 
 /**
  * AURA-MCP-02-I2a / I2b -- the LOCAL development authorization server instance.
@@ -186,7 +188,7 @@ function keyMaterial(env: Record<string, string | undefined>): OAuthKeyMaterial 
 
 export function getLocalMcpAuth(config: RemoteMcpConfig): LocalState {
   const gate = resolveRuntimeMcpAuthMode(config);
-  if (gate.mode !== 'local') throw new Error(`local MCP auth refused (${gate.reason})`);
+  if (gate.mode !== 'local') throw new Error(`local MCP auth refused (${gate.mode === 'reject_all' ? gate.reason : gate.mode})`);
   const env = process.env;
   const storeKind: LocalState['storeKind'] = env.AURA_MCP_OAUTH_STORE === 'postgres' ? 'postgres' : 'memory';
   const key = `${config.authorizationServer} ${config.resourceUrl} ${storeKind}`;
@@ -237,6 +239,74 @@ export function getLocalMcpAuth(config: RemoteMcpConfig): LocalState {
   const state: LocalState = { key, server, rateLimiter, preAuthLimiter, audit, storeKind, addressSource: sources.mcp, hashBucket };
   globalRef.__auraMcpLocalOAuth = state;
   return state;
+}
+
+/**
+ * AURA-MCP-STG-01 (D5) -- the staging_remote authorization server instance.
+ * Built only after resolveRuntimeMcpAuthMode() granted staging_remote (which
+ * already verified project, origin, readiness and database identity) and it
+ * re-checks that itself. Unlike local mode: configured keys only (never
+ * ephemeral), the durable Postgres store and limiter on the verified staging
+ * database, the trusted proxy address header, non-loopback peers, static
+ * and/or allowlisted CIMD clients, refresh tokens only when
+ * AURA_MCP_OAUTH_REFRESH_DAYS is set (D3: off for staging acceptance).
+ */
+const stagingRef = globalThis as typeof globalThis & { __auraMcpStagingOAuth?: LocalState };
+
+export function getStagingRemoteMcpAuth(config: RemoteMcpConfig): LocalState {
+  const gate = resolveRuntimeMcpAuthMode(config);
+  if (gate.mode !== 'staging_remote') throw new Error(`staging remote MCP auth refused (${gate.mode === 'reject_all' ? gate.reason : gate.mode})`);
+  const env = process.env;
+  const key = `${config.authorizationServer} ${config.resourceUrl} postgres`;
+  if (stagingRef.__auraMcpStagingOAuth?.key === key) return stagingRef.__auraMcpStagingOAuth;
+
+  const keys = loadOAuthKeysFromEnv(env);
+  const addressSource = parseClientAddressSource(env.AURA_MCP_CLIENT_ADDRESS_SOURCE);
+  if (addressSource.kind !== 'header') throw new Error('staging remote MCP auth requires a trusted proxy address header');
+  const cimd = parseCimdRegistry(env.AURA_MCP_OAUTH_CIMD_CLIENTS);
+  const registry = parseClientRegistry(env.AURA_MCP_OAUTH_CLIENTS, { allowEmpty: cimd.clients.length > 0 });
+  if (cimd.errors.length || registry.errors.length) throw new Error('staging remote MCP auth: invalid client configuration');
+  const refreshDays = env.AURA_MCP_OAUTH_REFRESH_DAYS === undefined ? undefined : Number(env.AURA_MCP_OAUTH_REFRESH_DAYS);
+  if (refreshDays !== undefined && !(Number.isInteger(refreshDays) && refreshDays >= 1 && refreshDays <= 90)) throw new Error('AURA_MCP_OAUTH_REFRESH_DAYS must be an integer 1-90');
+
+  // The gate verified that this URL is the staging database (resolveStagingRemote S6).
+  const connectionString = (env.AURA_MCP_OAUTH_DATABASE_URL || env.AURA_DATABASE_URL || env.DATABASE_URL) as string;
+  const storePool = boundedPool(connectionString, 'store');
+  const limiterPool = boundedPool(connectionString, 'limiter');
+  const adapterStore = createPostgresAdapterStore({ db: storePool, fieldKeys: keys.cookieKeys });
+  const rateLimiter = createPostgresRateLimiter({ pool: limiterPool, windowMs: 60_000 });
+  const hashBucket = createBucketHasher(deriveBucketKey(keys.auditKey));
+  const audit = createRedactingAuditSink({ knownTools: ['find_best_time'], userRefKey: keys.auditKey });
+
+  const server = createAuraOAuthServer({
+    issuer: config.authorizationServer,
+    resourceUrl: config.resourceUrl,
+    clients: registry.clients,
+    cimdClients: cimd.clients,
+    resolveSessionUser: async (req: IncomingMessage) => {
+      const session = await getSessionFromCookieHeader(req.headers.cookie, { deadlineAt: budgetDeadlineAt(SESSION_LOOKUP_BOUNDS.deadlineMs) });
+      return session ? { userId: session.userId } : null;
+    },
+    consentFinalization,
+    signInUrl: (returnTo) => `/connect/sign-in?returnTo=${encodeURIComponent(returnTo)}`,
+    connectionsUrl: '/connect/apps',
+    audit,
+    adapterStore,
+    keys,
+    refreshTokens: refreshDays === undefined ? { enabled: false } : { enabled: true, ttlSeconds: refreshDays * 86400, absoluteLifetimeSeconds: refreshDays * 86400 },
+    preAuth: { limiter: rateLimiter, addressSource, hashBucket },
+    allowNonLoopbackPeers: true,
+  });
+  const state: LocalState = { key, server, rateLimiter, preAuthLimiter: rateLimiter, audit, storeKind: 'postgres', addressSource, hashBucket };
+  stagingRef.__auraMcpStagingOAuth = state;
+  return state;
+}
+
+/** The instance for whichever mode the gate granted (callers checked isMcpAuthEnabled first). */
+export function getMcpAuthState(config: RemoteMcpConfig): LocalState {
+  const gate = resolveRuntimeMcpAuthMode(config);
+  if (gate.mode === 'staging_remote') return getStagingRemoteMcpAuth(config);
+  return getLocalMcpAuth(config);
 }
 
 export const localMcpAudit = createRedactingAuditSink({ knownTools: ['find_best_time'] });
