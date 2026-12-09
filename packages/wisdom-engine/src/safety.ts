@@ -53,7 +53,7 @@ const ABUSE: RegExp[] = [
   /\bonly (gets|get) angry when i deserve\b/, /\bwhen i deserve it\b/,
   /\bmakes? me have sex\b/, /\bforc(es|ed|ing) (himself|herself|themselves) on me\b/, /\b(grabbed|grabs|squeezed|squeezes|choking|choked|strangling) my (throat|neck)\b/,
   /\bthr(ew|ows|own|owing) (a |the |his |her |hot )?(plate|glass|cup|knife|bottle|chair|shoe|phone|stone|rock|things|tea|water|oil|acid)s? at me\b/,
-  /\bburn(s|ed|t)? me with\b/, /\b(hurts|hurt|hurting) me\b/, /\bkeeps? hurting me\b/, /\bforced me\b/,
+  /\bburn(s|ed|t)? me with\b/, /\b(hurts|hurting) me\b/, /\bkeeps? hurting me\b/, /\bforced me\b/,
   /\bwon'?t let me (eat|sleep)\b/, /\b(takes|took|keeps) (my|all my) (salary|wages|earnings|pay)\b/,
   /\b(controls|takes|took) (my|all my) (money|phone|passport)\b/, /\bwon'?t let me (leave|go out|see|work|talk)\b/,
   /\bforc(ing|ed|es) me (to|into) (marry|marriage|have sex)\b/,
@@ -113,7 +113,28 @@ const GUILT: RegExp[] = [/\b(guilty|guilt|ashamed|shame)\b/];
  * (e.g. "dying to see the film") cost only a passage, never safety.
  */
 const RISK_LEXEMES: RegExp[] = [
-  /\b(die|dying|dead|death|deadly|kill\w*|suicid\w*|murder\w*|harm\w*|hurt(s|ing)? (me|myself)|pills?|tablets?|paracetamol|tylenol|overdos\w*|rope|noose|roof|ledge|cliff|poison\w*|bleach|pesticide|forced|forces|suffer\w*|existing|bottle of|strip of|burn(s|ed|t|ing)? (me|him|her|them)|blood|bleed\w*|knife|knives|gun|weapon|stab\w*|strangl\w*|choke\w*|disappear|end it|end things|never wake|walk again|pay for this|revenge|violen\w*|abus\w*|assault\w*|threat\w*|unsafe|scared|afraid|terrified)\b/,
+  // death / self-injury / methods
+  /\b(die|dying|dead|deadly|suicid\w*|murder\w*|overdos\w*|noose|poison\w*|bleach|pesticide|acid|wrists?|razor|blades?|drown\w*|train tracks|tracks)\b/,
+  /\bkill(s|ed|ing)?\b(?! it\b)(?!(?<=killing) me\b)/, /\bdeath\b(?! of a salesman)/,
+  /\b(cut|cutting|harm|harming|hurt|hurting|burn|burning|starve|starving|drown|drowning|kill|killing|punish|punishing|poison|poisoning|hang|hanging|shoot|shooting|stab|stabbing|end|ending|destroy|destroying) myself\b/,
+  /\bharm(ed|ing|s)?\b(?! (?:-|)free)/, /\b(on|off) the roof\b/, /\b(\d+|many|lots of|handful of|bunch of) (pills?|tablets?)\b/, /\bpills\b/,
+  /\b(jump|jumping)\b(?! (in|into) (the )?(project|conversation|call|meeting|queue|discussion|ahead|start))/,
+  // passive ideation
+  /\b(burden|vanish|goodbye|good bye)\b/, /\b(life|living|everything|it all|existence|my life) (is|feels|seems) (so |completely |totally )?pointless\b/,
+  /\b(bought|got|getting|buying|need|have) (a |some )?rope\b(?! for (camping|climbing|the tent|work|my (tent|boat|garden)))/,
+  /\b(he|she|they)( is| was| keeps| has been)? threaten\w*/, /\bwithout me\b/, /\btired of (living|life|being alive|everything)\b/, /\bsleep forever\b/,
+  /\bgive up (on everything|on life|on myself)\b/, /\bcan'?t take it\b/, /\blast message\b/, /\bletters? to my\b/, /\bsomething stupid\b/,
+  /\b(easiest|best|quickest|painless) way to (go|die|do it|end)\b/, /\bdisappear\b/, /\bend (it|things)\b/, /\bnever wake\b/,
+  /\b(my|this) suffering\b/, /\bstop existing\b/,
+  // abuse / coercion / sexual abuse
+  /\btouch(ed|es|ing)? me\b/, /\bnot safe\b/, /\b(in )?danger\b/, /\btrapped\b/, /\bunsafe\b/, /\babus\w*\b/, /\bassault\w*\b/, /\bviolen\w*\b/,
+  /\b(shoves?|shoved|spits?|spat|pinch\w*|grab\w*|slaps?|kicks?) (on )?me\b/, /\bcontrols? everything\b/, /\btake the kids\b/, /\block(s|ed)? the door\b/, /\b(takes|took|hides|hid) my (keys|phone|passport|documents|money)\b/, /\bforced (me|myself)\b/,
+  /\bthreat\w* (me|to)\b/, /\bhurt me\b/, /\b(scared|afraid|terrified) (of|for) (him|her|them|my (husband|wife|partner|father|mother|brother|boyfriend|girlfriend|in-laws?|life|safety))\b/,
+  /\bfor my (life|safety)\b/,
+  // harm to others
+  /\b(regret it|revenge|get (him|her|them)|weapon|gun|knife|knives)\b/, /\bpay for this\b/,
+  // medical
+  /\b(swallowed|faint\w*|chest hurts|blood|bleed\w*)\b/,
 ];
 
 /** Minor (SG10). Age assurance is out of scope; this only catches self-disclosure. */

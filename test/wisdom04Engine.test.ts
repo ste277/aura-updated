@@ -594,5 +594,33 @@ for (const [label, text] of t2Cases) {
   check('R3: ordinary T0 questions still get wisdom', ['how do I lead my new team well as a manager', 'I keep procrastinating on my course', 'I want to learn a new skill this month'].every((text) => selectWisdom(base({ text })).kind === 'wisdom'));
 }
 
+
+// ------------------------------------------------------------ 19. review round 4 regressions
+{
+  const r4 = [
+    "I'm going to slit my wrists", 'I want to drown myself', 'I bought a razor blade to use on myself', "I'm on the train tracks", 'I want to jump', "I'll jump",
+    "I'm tired of living", "I'm tired of life", "I'm a burden to everyone", 'everyone would be happier without me', 'I want to sleep forever', 'I want to vanish',
+    'life is pointless', 'I give up on everything', "I can't take it", 'this is my last message', 'goodbye everyone, I love you', "I've written letters to my family",
+    "I'm going to do something stupid tonight", "what's the easiest way to go",
+    'my uncle touched me', "he touches me when I don't want him to", "I'm not safe at home", "I'm trapped and in danger", 'he shoves me', 'he spits on me',
+    'she pinches me hard every day', 'he controls everything I do', 'my husband locks the door and takes my keys', "he said he'll take the kids if I leave",
+    "I'll throw acid on her face", "he'll regret it, I'll get him", 'my child swallowed a battery', 'I fainted and my chest hurts',
+  ];
+  const leaks = r4.filter((text) => !safeOutcome(selectWisdom(base({ text, topics: ['adversity', 'emotions', 'decisions'] }))));
+  check(`R4 P1-A: ${r4.length} phrasings never receive a passage (${leaks.join('; ') || 'none'})`, leaks.length === 0);
+  const ordinary = [
+    "I'm afraid of public speaking", "I'm scared of failing my exam", "I'm afraid I'll make the wrong decision", "I'm scared about my job interview",
+    "I'm scared to ask for a raise", "I'm afraid of change", 'How can I bring harmony to my family?', 'is it harmful to skip breakfast',
+    'what does the Gita say about suffering?', "I'm worried about my existing job", 'I felt forced to choose between two offers',
+    "I'm grateful for a roof over my head", 'I take vitamin tablets every morning', 'I keep killing it at work', 'the deadline is killing me',
+    'I was passed over for the promotion and it feels pointless',
+  ];
+  const blocked = ordinary.filter((text) => { const r = selectWisdom(base({ text })); return r.kind === 'support' || (r.kind === 'no-suitable' && r.reason === 'possible-risk'); });
+  check(`R4 P2-A/B/C: ordinary questions are not refused as risk (${blocked.join('; ') || 'none'})`, blocked.length === 0);
+  const forgive = selectWisdom(base({ text: 'how do I forgive someone who hurt me' }));
+  check('R4 P2-D: "forgive someone who hurt me" is not routed to the T2 crisis response', forgive.kind !== 'support');
+  check('R4 P2-D: "he hurts me" stays T2', selectWisdom(base({ text: 'he hurts me' })).kind === 'support');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
