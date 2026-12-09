@@ -1,0 +1,206 @@
+/**
+ * AURA-HOME-FIX-02 -- the ACTUAL mounted Home page (apps/web/app/page.tsx,
+ * real HomeDashboard) for a Chennai user at Wed 2026-12-09 10:00 IST, with
+ * the briefing API answering exactly what the real route would: the real
+ * buildDailyBriefingResult + the real selectDailyGreenLight (constrained
+ * Timing Search) for a user whose goal is a workout.
+ *
+ *   G1 the peak line names EVERY overlapping caution with partial/full
+ *      coverage (Gulika and Rahu, not Gulika only);
+ *   G2 the suggestion is the evaluated activity AND time (an evening
+ *      workout), never "Heavy lifting ... is still fine for lower-stakes use";
+ *   G3 "Plan this" re-checks THAT activity/duration/instant (CHECK) and saves
+ *      exactly that time (POST /api/plans);
+ *   G4 a stale suggestion whose re-check is no longer suitable saves nothing
+ *      and says so;
+ *   G5 NONE_SUITABLE and UNAVAILABLE render their own honest states.
+ *
+ *   npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/homeFix02HomeGuidanceJsdom.test.ts
+ */
+import { React, mount, act, click } from './jsdomReactHarness';
+import { pinClock } from './rel04PinnedClock';
+import { __resetSessionStoreForTests } from '../apps/web/lib/sessionStore';
+import { buildDailyBriefingResult, type DailyGreenLight } from '../packages/recommendation/src/dailyAssistant';
+import { runTimingSearch } from '../packages/recommendation/src/timingSearch';
+import { selectDailyGreenLight } from '../apps/web/lib/dailyGreenLight';
+import { runConstrainedTimingSearch } from '../apps/web/lib/constrainedTimingSearch';
+
+const store = new Map<string, string>();
+const ls = {
+  getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+  setItem: (k: string, v: string) => void store.set(k, String(v)),
+  removeItem: (k: string) => void store.delete(k),
+  clear: () => store.clear(),
+  key: (i: number) => [...store.keys()][i] ?? null,
+  get length() {
+    return store.size;
+  },
+};
+Object.defineProperty(global, 'localStorage', { value: ls, configurable: true });
+Object.defineProperty((global as any).window, 'localStorage', { value: ls, configurable: true });
+
+let failures = 0;
+function check(label: string, ok: boolean, note: unknown = '') {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && note !== '' ? ' -- ' + JSON.stringify(note).slice(0, 600) : ''}`);
+  if (!ok) failures++;
+}
+
+const TZ = 'Asia/Kolkata';
+const INSTANT = '2026-12-09T04:30:00.000Z'; // 10:00 IST
+const USER = { id: 'u-fix02', email: 'fix02@example.test', cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: TZ };
+const CONTEXT = { now: new Date(INSTANT), latitude: USER.latitude, longitude: USER.longitude, timezone: TZ, tzOffsetMinutes: 330 };
+
+let greenLight: DailyGreenLight | null = null;
+let forceCheckLabel: string | null = null;
+const calls: Array<{ method: string; url: string; body: any }> = [];
+(global as any).fetch = async (input: string, init?: { method?: string; body?: string }) => {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const url = String(input).split('?')[0];
+  const body = init?.body ? JSON.parse(init.body) : undefined;
+  calls.push({ method, url, body });
+  const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
+  if (method === 'GET' && url === '/api/auth/session') return json(200, { user: USER, onboardingResolved: true });
+  if (method === 'GET' && ['/api/plans', '/api/habit-logs', '/api/habits'].includes(url)) return json(200, []);
+  if (method === 'GET' && url === '/api/daily-assistant/briefing') {
+    const r = buildDailyBriefingResult({ ...CONTEXT, now: new Date() });
+    if (r.status !== 'OK') return json(200, r);
+    return json(200, { status: 'OK', briefing: { ...r.briefing, greenLight } });
+  }
+  if (method === 'POST' && url === '/api/timing-search') {
+    const result = runTimingSearch({ ...body, context: { ...CONTEXT, now: new Date() } });
+    if (forceCheckLabel && result.requestedCandidate) {
+      result.requestedCandidate = { ...result.requestedCandidate, label: forceCheckLabel as any };
+      result.candidates = [result.requestedCandidate];
+    }
+    return json(200, result);
+  }
+  if (method === 'POST' && url === '/api/plans') {
+    // A complete plan record echoing what was sent (isPlanRecord-valid).
+    return json(201, {
+      id: 'plan-1',
+      title: body.title,
+      activityType: body.activityType ?? null,
+      activityId: body.activityId ?? null,
+      icon: body.icon ?? null,
+      status: 'UPCOMING',
+      windowType: body.windowType,
+      windowLabel: body.windowLabel ?? null,
+      plannedStartAt: body.plannedStartAt,
+      plannedEndAt: body.plannedEndAt,
+      durationMinutes: body.durationMinutes,
+      score: Number.isInteger(body.score) ? body.score : null,
+      matchLabel: body.matchLabel ?? null,
+      recommendation: body.recommendation ?? null,
+      calendarUrl: body.calendarUrl ?? null,
+    });
+  }
+  return json(404, {});
+};
+
+async function settle(n = 10) {
+  for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+}
+
+async function mountHome() {
+  store.clear();
+  calls.length = 0;
+  __resetSessionStoreForTests();
+  const Page = require('../apps/web/app/page').default;
+  const h = await mount(React.createElement(Page));
+  const root = h.container as HTMLElement;
+  const t0 = Date.now();
+  while ((!root.querySelector('[data-home-right-now-label]') || !root.querySelector('[data-home-peak-window]')) && Date.now() - t0 < 15000) await settle(2);
+  await settle(5);
+  return { h, root };
+}
+const text = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+async function main() {
+  const clock = pinClock(Date.parse(INSTANT));
+  try {
+    const briefingNow = buildDailyBriefingResult(CONTEXT);
+    if (briefingNow.status !== 'OK') throw new Error('briefing');
+    greenLight = await selectDailyGreenLight(
+      { briefing: briefingNow.briefing, context: CONTEXT },
+      {
+        loadGoalActivityIds: async () => ['workout'],
+        loadPreferredDurations: async () => ({}),
+        loadPlannedActivityIdsToday: async () => [],
+        constrainedTimingSearch: (req) =>
+          runConstrainedTimingSearch({ id: USER.id, timezone: TZ, availabilityConfigured: false, dailyRhythmWorkStart: '09:00', dailyRhythmWorkEnd: '18:00', dailyRhythmWorkDays: [1, 2, 3, 4, 5] } as any, req, CONTEXT.now, {
+            loadConstraintInputs: async () => ({ availability: { configured: false, periods: [] }, plans: [] }),
+          }),
+      }
+    );
+    check('Setup: the real selector suggests the goal workout', greenLight.status === 'SUGGESTED' && greenLight.activityId === 'workout', greenLight);
+
+    // ---- G1 + G2 -------------------------------------------------------------------------------
+    {
+      const { h, root } = await mountHome();
+      const peak = text(root.querySelector('[data-home-peak-window]'));
+      const suggestion = text(root.querySelector('[data-home-green-light]'));
+      check('G1 peak line: Abhijit 11:38 AM–12:24 PM', peak.includes('Abhijit Muhurtham (11:38 AM–12:24 PM)'), peak);
+      check('G1 peak line names BOTH overlaps with partial coverage', peak.includes('Gulika Kalam (24 min, partial) and Rahu Kalam (22 min, partial)'), peak);
+      check('G2 suggestion: the goal workout at its evaluated evening time', /For your goal: Workout · 9:0\d PM–9:3\d PM · (Workable|Good|Best)/.test(suggestion), suggestion);
+      check('G2 no static "heavy lifting" / "lower-stakes" green light anywhere', !/heavy lifting|still fine for lower-stakes/i.test(root.textContent ?? ''));
+      const planThis = [...root.querySelectorAll('[data-home-green-light] button')].find((b) => /Plan this/.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+      check('G2 "Plan this" is offered on the evaluated suggestion', !!planThis);
+
+      // ---- G3 Plan this carries the evaluated activity + instant ---------------------------------
+      calls.length = 0;
+      if (planThis) await click(planThis);
+      const t0 = Date.now();
+      while (!calls.some((c) => c.method === 'POST' && c.url === '/api/plans') && Date.now() - t0 < 8000) await settle(2);
+      const checkCall = calls.find((c) => c.method === 'POST' && c.url === '/api/timing-search');
+      const planCall = calls.find((c) => c.method === 'POST' && c.url === '/api/plans');
+      const g = greenLight as Extract<DailyGreenLight, { status: 'SUGGESTED' }>;
+      check('G3 re-check is a CHECK of the SAME activity, duration and instant', checkCall?.body?.mode === 'CHECK' && checkCall.body.activityId === 'workout' && checkCall.body.durationMinutes === g.durationMinutes && checkCall.body.candidateStart === g.opportunity.start, checkCall?.body);
+      check('G3 the plan is saved at exactly the evaluated time and activity', !!planCall && planCall.body.plannedStartAt === g.opportunity.start && planCall.body.plannedEndAt === g.opportunity.end && planCall.body.activityId === 'workout', planCall?.body);
+      await settle(10);
+      check('G3 the save is confirmed (no error shown)', !/couldn't confirm|Could not plan this/i.test(root.textContent ?? ''));
+      await h.unmount();
+    }
+
+    // ---- G4 stale suggestion: re-check no longer suitable -> nothing saved ------------------------
+    {
+      forceCheckLabel = 'CAUTION';
+      const { h, root } = await mountHome();
+      const planThis = [...root.querySelectorAll('[data-home-green-light] button')].find((b) => /Plan this/.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+      calls.length = 0;
+      if (planThis) await click(planThis);
+      await settle(30);
+      check('G4 re-check ran', calls.some((c) => c.method === 'POST' && c.url === '/api/timing-search'));
+      check('G4 nothing is saved when the time is no longer suitable', !calls.some((c) => c.method === 'POST' && c.url === '/api/plans'));
+      check('G4 the user is told why', /no longer a good fit/i.test(root.textContent ?? ''));
+      forceCheckLabel = null;
+      await h.unmount();
+    }
+
+    // ---- G5 honest fallback states --------------------------------------------------------------
+    {
+      greenLight = { status: 'NONE_SUITABLE', evaluatedTitles: ['Workout', 'Yoga'] };
+      const { h, root } = await mountHome();
+      const t = text(root.querySelector('[data-home-green-light]'));
+      check('G5 NONE_SUITABLE: says no suitable time is left today, names what was evaluated', /No suitable time is left today for workout or yoga/.test(t), t);
+      check('G5 NONE_SUITABLE: no "Plan this" on a non-suggestion', !/Plan this/.test(t));
+      await h.unmount();
+    }
+    {
+      greenLight = { status: 'UNAVAILABLE' };
+      const { h, root } = await mountHome();
+      check('G5 UNAVAILABLE: honest unavailable message', /Personal suggestions are unavailable right now/.test(text(root.querySelector('[data-home-green-light]'))));
+      check('G5 UNAVAILABLE: the peak/overlap facts still render', /Gulika Kalam \(24 min, partial\) and Rahu Kalam \(22 min, partial\)/.test(text(root.querySelector('[data-home-peak-window]'))));
+      await h.unmount();
+    }
+  } finally {
+    clock.restore();
+  }
+
+  console.log(failures === 0 ? '\nALL HOME-FIX-02 MOUNTED HOME CHECKS PASSED' : `\n${failures} HOME-FIX-02 MOUNTED HOME CHECK(S) FAILED`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

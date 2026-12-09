@@ -412,6 +412,20 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/homeFix01BrahmaScore.test.ts
       - name: Run HOME-FIX-01 mounted Home Brahma (jsdom) test
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/homeFix01HomeBrahmaJsdom.test.ts
+      # AURA-HOME-FIX-02 -- Daily Guidance recommendation consistency: the
+      # evaluated, personalised green light (constrained Timing Search shared
+      # with Find a Time and Ask Aura), every caution overlap with partial/
+      # full coverage on every surface, truthful fallbacks (no hard-coded
+      # next-shift times/scores), Plan this carrying the evaluated activity
+      # and time. DB-free (injected loaders); real engine throughout.
+      - name: Run HOME-FIX-02 guidance consistency test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/homeFix02GuidanceConsistency.test.ts
+      - name: Run HOME-FIX-02 overlap surfaces test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node test/homeFix02OverlapSurfaces.test.ts
+      - name: Run HOME-FIX-02 mounted Home guidance (jsdom) test
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/homeFix02HomeGuidanceJsdom.test.ts
       # AURA-MR3 -- mounted RhythmSettingsEditor: minimal PATCH bodies,
       # cancel, validation, failed/duplicate saves, pause/resume.
       - name: Run MR3 My Rhythm preferences editor (jsdom) test

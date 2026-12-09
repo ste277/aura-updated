@@ -6,7 +6,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { PanchangDay, PanchangDaySummary, PanchangWindowSpan } from '../../../packages/panchang/src/panchangDay';
 import type { ObservancePeriodStatus, PanchangCalendarDay } from '../lib/panchangCalendarDay';
 import { PANCHANG_EXPLANATIONS, type PanchangExplanationKey } from '../lib/panchangCalendarExplanations';
-import { findWindowOverlaps } from '../../../packages/panchang/src/windowOverlap';
+import { findWindowOverlaps, describeCautionOverlaps, formatCautionOverlapList, type CautionOverlap } from '../../../packages/panchang/src/windowOverlap';
+import { isInauspiciousCommencementWindow } from '../../../packages/panchang/src/windows';
 import { getGoodForDayCategories } from '../../../packages/recommendation/src/dayActivitySuggestions';
 import { getDatePartsInTimezone } from '../lib/timezone';
 import { ExploreModeToggle } from './ExploreModeToggle';
@@ -237,7 +238,10 @@ export function PanchangCalendarView({ timezone, onBack, onViewTodayRhythm, onEx
   const isSelectedDatePast = selectedDate < todayParts.dateStr;
 
   const overlaps = useMemo(() => (dayDetail ? findWindowOverlaps(dayDetail.windows) : []), [dayDetail]);
-  const overlapsFor = (type: string): PanchangWindowSpan[] => overlaps.find((o) => o.window.type === type)?.overlaps ?? [];
+  // AURA-HOME-FIX-02 (D3) -- see panchangWindowOverlaps below. `overlaps`
+  // above still drives the existing symmetric presence check.
+  const overlapsFor = (type: string): CautionOverlap[] =>
+    dayDetail && (overlaps.find((o) => o.window.type === type)?.overlaps.length ?? 0) > 0 ? panchangWindowOverlaps(dayDetail.windows, type) : [];
   const goodForDay = useMemo(() => (dayDetail ? getGoodForDayCategories(dayDetail) : []), [dayDetail]);
 
   return (
@@ -448,7 +452,7 @@ function PanchangDayDetail({
   day: PanchangDayResponse;
   timezone: string;
   isToday: boolean;
-  overlapsFor: (type: string) => PanchangWindowSpan[];
+  overlapsFor: (type: string) => CautionOverlap[];
   goodForDay: ReturnType<typeof getGoodForDayCategories>;
   onViewTodayRhythm?: () => void;
   onExploreActivities?: () => void;
@@ -648,6 +652,24 @@ function PersonalCard({ calendar, timezone, onOpenBirthProfile }: { calendar: Pa
   );
 }
 
+/** AURA-HOME-FIX-02 (D3) -- the same shared describeCautionOverlaps helper
+ * (epoch-ms axis) every other surface uses: a favourable window lists the
+ * cautions it overlaps, a caution window the favourable windows, each with
+ * its overlap span and partial/full coverage. */
+export function panchangWindowOverlaps(windows: readonly PanchangWindowSpan[], type: string): CautionOverlap[] {
+  const target = windows.find((w) => w.type === type);
+  if (!target) return [];
+  const others = windows
+    .filter((w) => w !== target)
+    .map((w) => ({ type: w.type, label: windowDisplayLabel(w), start: Date.parse(w.start), end: Date.parse(w.end) }));
+  return describeCautionOverlaps(
+    Date.parse(target.start),
+    Date.parse(target.end),
+    others,
+    isInauspiciousCommencementWindow(target.type) ? (t) => !isInauspiciousCommencementWindow(t) : undefined
+  );
+}
+
 /** Display name for a window. The ranking-facing PanchangDay label (windows.ts)
  * is left unchanged; only the caution names are standardised for display
  * (e.g. "Yamagandam"). */
@@ -655,7 +677,7 @@ function windowDisplayLabel(w: PanchangWindowSpan): string {
   return CAUTION_LABEL[w.type] ?? w.label;
 }
 
-function WindowRow({ window, timezone, accent, label, overlaps }: { window: PanchangWindowSpan; timezone: string; accent: string; label?: string; overlaps: PanchangWindowSpan[] }) {
+export function WindowRow({ window, timezone, accent, label, overlaps }: { window: PanchangWindowSpan; timezone: string; accent: string; label?: string; overlaps: CautionOverlap[] }) {
   return (
     <div style={{ borderLeft: `3px solid ${accent}`, paddingLeft: 10 }}>
       <div style={{ fontSize: 13, fontWeight: 800 }}>{label ?? window.label}</div>
@@ -664,7 +686,8 @@ function WindowRow({ window, timezone, accent, label, overlaps }: { window: Panc
       </div>
       {overlaps.length > 0 && (
         <div style={{ fontSize: 11, color: '#facc15', marginTop: 4 }}>
-          ⚠ overlaps {overlaps.map((o) => windowDisplayLabel(o)).join(', ')} ({overlaps.map((o) => `${formatClockTime(o.start, timezone)}–${formatClockTime(o.end, timezone)}`).join(', ')})
+          ⚠ overlaps {formatCautionOverlapList(overlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapLength / 60000 })))}
+          {' '}({overlaps.map((o) => `${formatClockTime(new Date(o.overlapStart).toISOString(), timezone)}–${formatClockTime(new Date(o.overlapEnd).toISOString(), timezone)}`).join(', ')})
         </div>
       )}
     </div>

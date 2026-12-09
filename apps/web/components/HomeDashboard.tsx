@@ -5,6 +5,7 @@ import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/se
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserChartContext, FULL_ACTIVITY_CATALOG, normalizeWindowType } from '../../../packages/recommendation/src/personalizedTasks';
 import { getActionCards, getActivityDiscoveryCards, ActionCard } from '../../../packages/recommendation/src/actionCards';
+import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
 import type { PersonalMuhurtaContext } from '../../../packages/recommendation/src/auraFitEngine';
 import { getActivityDefinition, ImmediateAction, ActivityDurationMode } from '../../../packages/recommendation/src/activityDefinitions';
 import type { DailyBriefing } from '../../../packages/recommendation/src/dailyAssistant';
@@ -78,8 +79,9 @@ interface HomeDashboardProps {
   themeText: string;
   nextShift: {
     windowName: string;
-    startsIn: string;
-    startTime: string;
+    /** AURA-HOME-FIX-02 -- null when no upcoming window exists. */
+    startsIn: string | null;
+    startTime: string | null;
     score: number | null;
     themeText: string;
   };
@@ -274,6 +276,26 @@ interface HomeDayWindow {
 
 const PROMPT_CHIPS = ['Workout', 'Deep work', 'Study', 'Date night'];
 
+/** AURA-HOME-FIX-02 -- the engine's own label, in Home's existing
+ * Best/Good/Workable vocabulary (homeTimelineComposer's mapping). */
+const SUGGESTION_LABEL: Record<'EXCELLENT' | 'VERY_GOOD' | 'GOOD' | 'USABLE', string> = {
+  EXCELLENT: 'Best',
+  VERY_GOOD: 'Good',
+  GOOD: 'Good',
+  USABLE: 'Workable',
+};
+
+export function formatSuggestionTime(startIso: string, endIso: string, timezone: string): string {
+  const fmt = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: timezone });
+  return `${fmt(startIso)}–${fmt(endIso)}`;
+}
+
+function joinTitles(titles: readonly string[]): string {
+  const lower = titles.map((t) => t.toLowerCase());
+  if (lower.length <= 1) return lower.join('');
+  return `${lower.slice(0, -1).join(', ')} or ${lower[lower.length - 1]}`;
+}
+
 /** AURA-HOME-FIX-01 -- the one neutral colour every "unavailable" tone uses
  * (solar failure and missing rating alike); toneToStatusTone maps it to the
  * 'neutral' badge, never to a judgment tone. */
@@ -306,6 +328,19 @@ export function getWindowTone(score: number | null, windowName: string) {
       pill: 'Flexible',
       color: '#38bdf8',
       description: 'Flexible period for steady progress. Good for existing work, everyday tasks, and activities that don’t need a special window.',
+    };
+  }
+  // AURA-HOME-FIX-02 -- Brahma Muhurtham's own guidance. The pill still
+  // comes from the general window rating (score thresholds below, unchanged);
+  // only the label/description stop reusing the generic "momentum-building
+  // work" copy, which does not fit a quiet pre-dawn window.
+  if (cleanWindow.includes('BRAHMA') && score !== null) {
+    const pill = score >= 7.5 ? 'Best Time' : score >= 5 ? 'Good Time' : 'Steady Time';
+    return {
+      label: 'Quiet Clarity',
+      pill,
+      color: score >= 5 ? '#4ade80' : '#facc15',
+      description: 'Calm pre-dawn time for meditation, reflection, study and unhurried planning. Save intense effort for later in the day.',
     };
   }
   // AURA-HOME-FIX-01 -- a MISSING RATING, deliberately distinct from the
@@ -560,6 +595,10 @@ export function HomeDashboard({
   }, [captureConfirmed]);
   const [planningOpportunityId, setPlanningOpportunityId] = useSessionState<string | null>(null);
   const [opportunityError, setOpportunityError] = useSessionState('');
+  // AURA-HOME-FIX-02 -- which opportunity the current error belongs to, so
+  // the Daily Guidance suggestion's error renders beside it (not under the
+  // Right Now spotlight) and vice versa.
+  const [opportunityErrorItemId, setOpportunityErrorItemId] = useSessionState<string | null>(() => null);
   // AURA-HPG5-V2-I3 (I3-B) -- a Home "Plan" refused at save time (409
   // PLAN_OVERLAP: another plan now overlaps it). Holds the EXACT refused
   // save (candidate + duration + options) so "Save anyway" re-sends it with
@@ -568,7 +607,7 @@ export function HomeDashboard({
   const [homeOverlap, setHomeOverlap] = useSessionState<{
     itemId: string;
     itemStart: string;
-    source: 'SPOTLIGHT' | 'TIMELINE';
+    source: 'SPOTLIGHT' | 'TIMELINE' | 'GUIDANCE';
     candidate: TimingCandidate;
     durationMinutes: number;
     options: { activityId: string; clientRequestId: string };
@@ -582,7 +621,7 @@ export function HomeDashboard({
   const planningOpportunityRef = useRef(false);
   // AURA-HPG5-V2-I3 -- set to 'SPOTLIGHT' by a capture-phase click on the
   // Right Now Plan button; read once and reset by handlePlanOpportunity.
-  const planSourceRef = useRef<'SPOTLIGHT' | 'TIMELINE'>('TIMELINE');
+  const planSourceRef = useRef<'SPOTLIGHT' | 'TIMELINE' | 'GUIDANCE'>('TIMELINE');
 
   // Cross-tab handoff target for focusTimelineKey above -- same
   // requestAnimationFrame + scrollIntoView convention PlanWithAuraView's
@@ -651,7 +690,12 @@ export function HomeDashboard({
   // caution as active after it had genuinely ended because no refetch
   // ever fired to clear it).
   const activeCautionWindowNames = liveCommencementCaution?.activeCautionWindows.map((w) => w.name).join(' and ') ?? '';
-  const cautionWindowNames = dailyBriefing?.commencementCaution?.cautionWindows.map((w) => w.name).join(' and ') ?? '';
+  const activeCautionCount = liveCommencementCaution?.activeCautionWindows.length ?? 0;
+  // AURA-HOME-FIX-02 (D3) -- every caution overlapping the peak window, with
+  // its overlap length and partial/full coverage (shared helper output).
+  const peakCautionOverlapText = formatCautionOverlapList(
+    (dailyBriefing?.commencementCaution?.cautionWindows ?? []).map((w) => ({ label: w.name, coverage: w.coverage ?? 'PARTIAL', minutes: w.overlapMinutes ?? 0 }))
+  );
   const baseTone = getWindowTone(energyScore, activeWindowName);
   const tone = cautionAppliesNow
     ? {
@@ -659,7 +703,7 @@ export function HomeDashboard({
         label: 'Use Caution',
         pill: 'Caution',
         color: '#fb6b6b',
-        description: `${activeCautionWindowNames || 'A commencement caution period'} also overlaps right now — fine for routine, low-stakes tasks; hold off starting anything important.`,
+        description: `${activeCautionWindowNames || 'A commencement caution period'} also ${activeCautionCount > 1 ? 'overlap' : 'overlaps'} right now — fine for routine, low-stakes tasks; hold off starting anything important.`,
       }
     : baseTone;
   // PANCH-OVERLAP-01-I1-F1 -- the hero headline (rendered just below, in the
@@ -691,8 +735,10 @@ export function HomeDashboard({
       ? currentWindow.startTime !== null
         ? `${currentWindow.startTime} - ${currentWindow.endTime}`
         : `Open until ${currentWindow.endTime}${currentWindow.boundaryIsTomorrow ? ' tomorrow' : ''}`
-      : `Next shift ${nextShift.startTime}`;
-  const remainingText = currentWindow ? `${currentWindow.timeRemaining} left` : nextShift.startsIn;
+      : nextShift.startTime
+        ? `Next shift ${nextShift.startTime}`
+        : 'No upcoming timing change';
+  const remainingText = currentWindow ? `${currentWindow.timeRemaining} left` : nextShift.startsIn ?? '';
 
   const [justLoggedTitles, setJustLoggedTitles] = useSessionState<Set<string>>(() => new Set());
   const handleCardLogged = (title: string) => {
@@ -1476,6 +1522,31 @@ export function HomeDashboard({
    * truthful TimingCandidate, then hands it to the one canonical Plan
    * creation path -- never a second save implementation.
    */
+  // AURA-HOME-FIX-02 -- Daily Guidance's evaluated suggestion as a Home
+  // opportunity, so "Plan this" carries forward the evaluated activity,
+  // duration and exact time through the SAME re-check + save flow the
+  // timeline's own opportunities use (handlePlanOpportunity).
+  const suggestion = dailyBriefing?.greenLight?.status === 'SUGGESTED' ? dailyBriefing.greenLight : null;
+  const greenLightItem: HomeTimelineItem | null = useMemo(
+    () =>
+      suggestion
+        ? {
+            id: `green-light:${suggestion.activityId}:${suggestion.opportunity.start}`,
+            kind: 'OPPORTUNITY',
+            start: suggestion.opportunity.start,
+            end: suggestion.opportunity.end,
+            title: suggestion.title,
+            planned: false,
+            source: 'DAY_BUILDER_INTENTION',
+            metadata: { activityId: suggestion.activityId, durationMinutes: suggestion.durationMinutes },
+          }
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [suggestion?.activityId, suggestion?.opportunity.start, suggestion?.opportunity.end, suggestion?.durationMinutes, suggestion?.title]
+  );
+  const isLiveOpportunity = (itemId: string, itemStart: string) =>
+    homeTimeline.some((entry) => entry.id === itemId && entry.start === itemStart) || (greenLightItem !== null && greenLightItem.id === itemId && greenLightItem.start === itemStart);
+
   const handlePlanOpportunity = async (item: HomeTimelineItem) => {
     // Which surface was tapped (beside which the conflict panel renders): the
     // Right Now button marks itself in the capture phase; anything else
@@ -1486,6 +1557,7 @@ export function HomeDashboard({
     planningOpportunityRef.current = true;
     setPlanningOpportunityId(item.id);
     setOpportunityError('');
+    setOpportunityErrorItemId(item.id);
     setHomeOverlap(null);
     try {
       // AURA-ANDROID-REL-04 IR-01 (R2) -- the account the user acted under,
@@ -1502,6 +1574,14 @@ export function HomeDashboard({
       // a contract violation surfaces as a clean failure instead of a
       // silently-wrong save.
       if (candidate.start !== item.start) throw new Error('CHECK returned a different instant than the opportunity displayed');
+      // AURA-HOME-FIX-02 -- Daily Guidance's suggestion was evaluated as
+      // suitable; if the re-check at that exact instant no longer agrees
+      // (e.g. a stale briefing), nothing is saved and the user is told.
+      if (source === 'GUIDANCE' && candidate.label === 'CAUTION') {
+        setOpportunityError('This time is no longer a good fit for this activity. Use Find a Time to choose another.');
+        setOpportunityErrorItemId(item.id);
+        return;
+      }
       // AURA-ANDROID-REL-04 IR-01 (R2) -- the binding captured at the tap
       // (above) travels in `options`, so the explicit overlap override re-sends
       // for the SAME account.
@@ -1543,7 +1623,7 @@ export function HomeDashboard({
   const handleHomeOverlapSaveAnyway = async () => {
     const pending = homeOverlap;
     if (!pending || planningOpportunityId || planningOpportunityRef.current) return;
-    if (!homeTimeline.some((entry) => entry.id === pending.itemId && entry.start === pending.itemStart)) {
+    if (!isLiveOpportunity(pending.itemId, pending.itemStart)) {
       setHomeOverlap(null);
       return;
     }
@@ -1578,13 +1658,14 @@ export function HomeDashboard({
 
   // Stale cleanup: the refused opportunity left the timeline or moved.
   useEffect(() => {
-    if (homeOverlap && !homeTimeline.some((entry) => entry.id === homeOverlap.itemId && entry.start === homeOverlap.itemStart)) setHomeOverlap(null);
-  }, [homeTimeline, homeOverlap]);
+    if (homeOverlap && !isLiveOpportunity(homeOverlap.itemId, homeOverlap.itemStart)) setHomeOverlap(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [homeTimeline, homeOverlap, greenLightItem]);
   useEffect(() => {
     if (homeOverlap) homeOverlapHeadingRef.current?.focus();
   }, [homeOverlap]);
 
-  const renderHomeOverlap = (itemId: string | undefined, source: 'SPOTLIGHT' | 'TIMELINE') => {
+  const renderHomeOverlap = (itemId: string | undefined, source: 'SPOTLIGHT' | 'TIMELINE' | 'GUIDANCE') => {
     if (!homeOverlap || homeOverlap.itemId !== itemId || homeOverlap.source !== source) return null;
     return (
       <div style={{ marginTop: spacing.sm }}>
@@ -1739,51 +1820,75 @@ export function HomeDashboard({
             {dailyBriefing.nextAction && !nextActionExpired && cautionAppliesNow && (
               <p style={{ margin: 0, color: colors.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
                 <span style={{ color: colors.textPrimary, fontWeight: 800 }}>Next: </span>
-                {activeCautionWindowNames || 'A commencement caution period'} is also active right now — hold off starting anything important; lower-stakes tasks are fine.
+                {activeCautionWindowNames || 'A commencement caution period'} {activeCautionCount > 1 ? 'are' : 'is'} also active right now — hold off starting anything important; lower-stakes tasks are fine.
               </p>
             )}
-            {dailyBriefing.greenLight?.title && dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired && (
-              <div style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
-                <p style={{ margin: 0, color: colors.textFaint, fontSize: 12, lineHeight: 1.4, fontStyle: 'italic' }}>
-                  {cautionAppliesToPeakWindow ? (
-                    <>
-                      {dailyBriefing.peakWindow?.name ?? 'Peak window'}
-                      {dailyBriefing.peakWindow?.startTime && dailyBriefing.peakWindow?.endTime
-                        ? ` (${dailyBriefing.peakWindow.startTime}–${dailyBriefing.peakWindow.endTime})`
-                        : ''}
-                      {dailyBriefing.briefingState === 'ACTIVE' ? ' is active, but ' : ' is coming up, but '}
-                      {/* PANCH-OVERLAP-01-I1-F1 -- ACTIVE names the DYNAMIC
-                       * caution(s) genuinely active right now;
-                       * UPCOMING/else names the STATIC peak-overlap
-                       * caution(s) (the window hasn't started yet, so
-                       * there's no "active now" caution to name -- the
-                       * static "overlaps part of this window" fact is the
-                       * correct and only thing to describe here). */}
-                      {(dailyBriefing.briefingState === 'ACTIVE' ? activeCautionWindowNames : cautionWindowNames) || 'a commencement caution period'}
-                      {dailyBriefing.briefingState === 'ACTIVE' ? ' also applies right now' : ' overlaps part of this window'}
-                      {' — hold off starting anything important; '}
-                      {dailyBriefing.greenLight.title}
-                      {' is still fine for lower-stakes use'}
-                    </>
-                  ) : (
-                    <>
-                      {dailyBriefing.briefingState === 'ACTIVE' ? 'Active now: ' : 'Coming up: '}
-                      {dailyBriefing.peakWindow?.name ?? 'Peak window'}
-                      {dailyBriefing.peakWindow?.startTime && dailyBriefing.peakWindow?.endTime
-                        ? ` (${dailyBriefing.peakWindow.startTime}–${dailyBriefing.peakWindow.endTime})`
-                        : ''}
-                      {' — favorable for '}
-                      {dailyBriefing.greenLight.title}
-                      {dailyBriefing.greenLight.description ? ` — ${dailyBriefing.greenLight.description}` : ''}
-                    </>
-                  )}
+            {/* AURA-HOME-FIX-02 (D3) -- the peak window as a fact, naming
+             * EVERY caution window that overlaps it (static peak-overlap list,
+             * shared describeCautionOverlaps helper) with partial/full
+             * coverage; while ACTIVE, the live list names what applies now. */}
+            {dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired && (
+              <p data-home-peak-window style={{ margin: '4px 0 0', color: colors.textFaint, fontSize: 12, lineHeight: 1.4, fontStyle: 'italic' }}>
+                {dailyBriefing.briefingState === 'ACTIVE' ? 'Active now: ' : 'Coming up: '}
+                {dailyBriefing.peakWindow?.name ?? 'Peak window'}
+                {dailyBriefing.peakWindow?.startTime && dailyBriefing.peakWindow?.endTime
+                  ? ` (${dailyBriefing.peakWindow.startTime}–${dailyBriefing.peakWindow.endTime})`
+                  : ''}
+                {cautionAppliesToPeakWindow
+                  ? dailyBriefing.briefingState === 'ACTIVE' && activeCautionWindowNames
+                    ? ` — ${activeCautionWindowNames} also ${activeCautionCount > 1 ? 'apply' : 'applies'} right now; hold off starting anything important.`
+                    : ` — overlaps ${peakCautionOverlapText || 'a commencement caution period'}; hold off starting anything important during the overlap.`
+                  : '.'}
+              </p>
+            )}
+            {/* AURA-HOME-FIX-02 (D1/D2) -- the evaluated, personalised
+             * suggestion: an activity AND the exact time the constrained
+             * Timing Search (Find a Time's own evaluation) found suitable --
+             * never an activity recommended merely because a favourable
+             * window is approaching. Honest states when nothing is suitable
+             * or the data could not be read. */}
+            {suggestion && greenLightItem && Date.parse(suggestion.opportunity.end) > Date.now() && (
+              <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
+                <p style={{ margin: 0, color: colors.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
+                  <span style={{ color: colors.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
+                  {suggestion.title}
+                  {` · ${formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}`}
+                  {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
+                  {suggestion.opportunity.cautionOverlaps.length > 0
+                    ? ` · overlaps ${formatCautionOverlapList(suggestion.opportunity.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}`
+                    : ''}
                 </p>
-                {onPlanClick && (
-                  <TextButton onClick={() => onPlanClick(dailyBriefing.greenLight.title)} style={{ fontSize: 12 }}>
-                    Plan this →
+                {onTimingSearch && (
+                  <TextButton
+                    onClick={() => {
+                      planSourceRef.current = 'GUIDANCE';
+                      void handlePlanOpportunity(greenLightItem);
+                    }}
+                    disabled={planningOpportunityId !== null}
+                    style={{ fontSize: 12 }}
+                  >
+                    {planningOpportunityId === greenLightItem.id ? 'Planning…' : 'Plan this →'}
                   </TextButton>
                 )}
+                {opportunityError && !homeOverlap && opportunityErrorItemId === greenLightItem.id ? <div role="alert" style={{ color: colors.danger, fontSize: 12, width: '100%' }}>{opportunityError}</div> : null}
+                {renderHomeOverlap(greenLightItem.id, 'GUIDANCE')}
               </div>
+            )}
+            {dailyBriefing.greenLight?.status === 'NONE_SUITABLE' && (
+              <p data-home-green-light style={{ margin: '4px 0 0', color: colors.textFaint, fontSize: 12, lineHeight: 1.4 }}>
+                No suitable time is left today for {joinTitles(dailyBriefing.greenLight.evaluatedTitles) || 'your usual activities'}.
+                {onPlanClick ? ' ' : ''}
+                {onPlanClick && (
+                  <TextButton onClick={() => onPlanClick()} style={{ fontSize: 12 }}>
+                    Find another day →
+                  </TextButton>
+                )}
+              </p>
+            )}
+            {dailyBriefing.greenLight?.status === 'UNAVAILABLE' && (
+              <p data-home-green-light style={{ margin: '4px 0 0', color: colors.textFaint, fontSize: 12, lineHeight: 1.4 }}>
+                Personal suggestions are unavailable right now.
+              </p>
             )}
           </div>
         )}
@@ -1920,7 +2025,7 @@ export function HomeDashboard({
               )}
               {moveablePlanIdNow && movePickerFor === moveablePlanIdNow && spotlightItem && renderMovePicker(moveablePlanIdNow, spotlightItem.title, spotlightItem.start, spotlightItem.metadata?.durationMinutes)}
               {rightNowState.kind === 'OPPORTUNITY' && opportunityError && (
-                homeOverlap ? null : <div style={{ color: colors.danger, fontSize: 12, marginTop: spacing.xs }}>{opportunityError}</div>
+                homeOverlap || (greenLightItem !== null && opportunityErrorItemId === greenLightItem.id) ? null : <div style={{ color: colors.danger, fontSize: 12, marginTop: spacing.xs }}>{opportunityError}</div>
               )}
               {rightNowState.kind === 'OPPORTUNITY' && renderHomeOverlap(spotlightItem?.id, 'SPOTLIGHT')}
               {spotlightWhyExpanded && spotlightExplanation && spotlightExplanation.length > 0 && (

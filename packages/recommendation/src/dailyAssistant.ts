@@ -10,10 +10,10 @@ import {
   WeekdayIndex,
   WindowSpan,
 } from '../../panchang/src/windows';
+import { describeCautionOverlaps, type CautionOverlapCoverage } from '../../panchang/src/windowOverlap';
 import { evaluateMuhurta, MuhurtaActivityFamily } from '../../muhurta/src/muhurtaEngine';
 import type { MuhurtaClassification } from '../../muhurta/src/activityOntology';
 import type { ActionPhase } from '../../muhurta/src/actionPhase';
-import { getActionCards } from './actionCards';
 import { ActivityProfile, findActivityIntent } from './personalizedTasks';
 import { evaluateActivityFit, familyForActivityProfile, PersonalMuhurtaContext } from './auraFitEngine';
 import { getActivityDefinition } from './activityDefinitions';
@@ -45,6 +45,10 @@ export interface DailyBriefing {
      * window's real expiry without parsing a locale-formatted display
      * string (`endTime`) back into a timestamp. */
     endTimestamp?: string;
+    /** AURA-HOME-FIX-02 -- additive: the peak window's own type and start
+     * instant (the green light ranks activities for this window). */
+    windowType?: SolarWindowType;
+    startTimestamp?: string;
   };
   nextWindow: {
     name: string;
@@ -62,12 +66,19 @@ export interface DailyBriefing {
     windowType: SolarWindowType;
     state: 'UPCOMING' | 'ACTIVE' | 'COMPLETED';
   }>;
+  /** AURA-HOME-FIX-02 -- a timing-state fact only (when the peak starts /
+   * that it is active / what comes next). It never names an activity: the
+   * old "Prepare heavy lifting for the peak window" text recommended a
+   * fixed activity solely because a favourable window was approaching. */
   nextAction: string;
-  greenLight: {
-    title: string;
-    description: string;
-    windowType: SolarWindowType;
-  };
+  /** AURA-HOME-FIX-02 (D1/D2) -- the evaluated, personalised activity
+   * suggestion for today, or null. buildDailyBriefing() itself never fills
+   * this (it has no user data); the briefing API route attaches the result
+   * of apps/web/lib/dailyGreenLight.ts, which evaluates each candidate with
+   * the SAME constrained Timing Search Find a Time uses. Previously a fixed
+   * table lookup (always "Heavy lifting or a hard training session" for an
+   * Abhijit peak), regardless of user, cautions or availability. */
+  greenLight: DailyGreenLight | null;
   /** PANCH-OVERLAP-01-I1 -- additive, optional for backward compatibility.
    * greenLight/peakWindow above ONLY ever name the favorable side
    * (peak = findWindow(windows, 'ABHIJIT') ?? windows[0]); they have no way
@@ -134,12 +145,54 @@ export interface DailyBriefing {
       endTime: string;
       startTimestamp: string;
       endTimestamp: string;
+      /** AURA-HOME-FIX-02 (D3) -- the part of peakWindow this caution
+       * shares (shared describeCautionOverlaps() helper): its length, its
+       * span, and whether it covers the WHOLE peak window (FULL) or only
+       * part of it (PARTIAL). */
+      overlapMinutes: number;
+      overlapStartTime: string;
+      overlapEndTime: string;
+      coverage: CautionOverlapCoverage;
     }>;
   };
   notificationText: string;
   widgetText: string;
   activeWindow: SolarWindowType;
 }
+
+/** AURA-HOME-FIX-02 (D1/D2) -- see DailyBriefing.greenLight. */
+export type DailyGreenLight =
+  | {
+      status: 'SUGGESTED';
+      activityId: string;
+      title: string;
+      /** Why this activity was considered: a personal goal due this week,
+       * or the existing personalised activity ranking for today's peak. */
+      source: 'GOAL' | 'RECOMMENDED';
+      durationMinutes: number;
+      /** The evaluated opportunity -- the constrained Timing Search's own
+       * candidate, unmodified (activity-specific suitability). */
+      opportunity: {
+        start: string;
+        end: string;
+        label: 'EXCELLENT' | 'VERY_GOOD' | 'GOOD' | 'USABLE';
+        score: number;
+        windowType: SolarWindowType;
+        windowLabel: string;
+        cautionOverlaps: Array<{ windowType: SolarWindowType; label: string; overlapStart: string; overlapEnd: string; overlapMinutes: number; coverage: CautionOverlapCoverage }>;
+      };
+    }
+  | {
+      /** Every candidate was evaluated and none has a suitable time left
+       * today -- stated honestly instead of suggesting one anyway. */
+      status: 'NONE_SUITABLE';
+      evaluatedTitles: string[];
+    }
+  | {
+      /** The user's data needed to evaluate a suggestion could not be read
+       * (never presented as "nothing suitable"). */
+      status: 'UNAVAILABLE';
+    };
 
 export interface TaskSlotRecommendation {
   taskTitle: string;
@@ -270,7 +323,6 @@ export function buildDailyBriefing(context: DailyAssistantContext): DailyBriefin
   const minuteOfDay = localDate.getUTCHours() * 60 + localDate.getUTCMinutes();
   const activeWindow = getActiveWindow(windows, minuteOfDay);
   const peak = findWindow(windows, 'ABHIJIT') ?? windows[0];
-  const action = getActionCards(peak?.type ?? activeWindow)[0] ?? getActionCards(activeWindow)[0];
   const peakName = peak?.label ?? 'Peak Solar Window';
   const peakStart = formatMinute(peak?.startMinutes ?? 720);
   const peakEnd = formatMinute(peak?.endMinutes ?? 780);
@@ -323,9 +375,15 @@ export function buildDailyBriefing(context: DailyAssistantContext): DailyBriefin
   // this could name a caution that already ended, or miss a standalone
   // caution with no Abhijit overlap at all).
   const currentOverlap = evaluatePanchangOverlap(windows, minuteOfDay);
+  // AURA-HOME-FIX-02 (D3) -- the shared describeCautionOverlaps() helper
+  // (same half-open rule as intervalsOverlap above), so this list, Find a
+  // Time/Ask Aura's candidate overlaps, the full-day timeline and Explore
+  // all name the same cautions with the same partial/full coverage.
   const cautionWindowsOverlappingPeak = peak
-    ? windows.filter(
-        (w) => isInauspiciousCommencementWindow(w.type) && intervalsOverlap(peak.startMinutes, peak.endMinutes, w.startMinutes, w.endMinutes)
+    ? describeCautionOverlaps(
+        peak.startMinutes,
+        peak.endMinutes,
+        windows.map((w) => ({ type: w.type, label: w.label, start: w.startMinutes, end: w.endMinutes }))
       )
     : [];
   const commencementCaution = {
@@ -337,13 +395,17 @@ export function buildDailyBriefing(context: DailyAssistantContext): DailyBriefin
       endTime: formatMinute(w.endMinutes),
     })),
     overlapsPeakWindow: cautionWindowsOverlappingPeak.length > 0,
-    cautionWindows: cautionWindowsOverlappingPeak.map((w) => ({
-      name: w.label,
-      windowType: w.type,
-      startTime: formatMinute(w.startMinutes),
-      endTime: formatMinute(w.endMinutes),
-      startTimestamp: localInstantForMinute(context, w.startMinutes).toISOString(),
-      endTimestamp: localInstantForMinute(context, w.endMinutes).toISOString(),
+    cautionWindows: cautionWindowsOverlappingPeak.map((o) => ({
+      name: o.label,
+      windowType: o.type,
+      startTime: formatMinute(o.windowStart),
+      endTime: formatMinute(o.windowEnd),
+      startTimestamp: localInstantForMinute(context, o.windowStart).toISOString(),
+      endTimestamp: localInstantForMinute(context, o.windowEnd).toISOString(),
+      overlapMinutes: o.overlapLength,
+      overlapStartTime: formatMinute(o.overlapStart),
+      overlapEndTime: formatMinute(o.overlapEnd),
+      coverage: o.coverage,
     })),
   };
 
@@ -360,17 +422,16 @@ export function buildDailyBriefing(context: DailyAssistantContext): DailyBriefin
       startTime: peakStart,
       endTime: peakEnd,
       endTimestamp: peakEndTimestamp,
+      ...(peak ? { windowType: peak.type, startTimestamp: localInstantForMinute(context, peak.startMinutes).toISOString() } : {}),
     },
-    greenLight: {
-      title: action.title,
-      description: action.description,
-      windowType: peak?.type ?? activeWindow,
-    },
+    // AURA-HOME-FIX-02 -- attached by the briefing route after evaluation
+    // (apps/web/lib/dailyGreenLight.ts); never a fixed table entry here.
+    greenLight: null,
     commencementCaution,
     nextWindow,
     otherFavorableWindows,
-    nextAction: buildNextAction(briefingState, action.title, nextWindow),
-    notificationText: `Good morning. Today's peak focus window begins at ${peakStart}. ${action.title} is your top green light.`,
+    nextAction: buildNextAction(briefingState, peakName, peakStart, nextWindow),
+    notificationText: `Good morning. Today's ${peakName} begins at ${peakStart}.`,
     widgetText: `${peakName}: ${peakStart} - ${peakEnd}`,
     activeWindow,
   };
@@ -445,11 +506,14 @@ function findNextFavorableWindow(
 
 function buildNextAction(
   state: DailyBriefing['briefingState'],
-  actionTitle: string,
+  peakName: string,
+  peakStart: string,
   nextWindow: DailyBriefing['nextWindow']
 ): string {
-  if (state === 'UPCOMING') return `Prepare ${actionTitle.toLowerCase()} for the peak window.`;
-  if (state === 'ACTIVE') return `Do your highest-value ${actionTitle.toLowerCase()} now.`;
+  // AURA-HOME-FIX-02 -- timing facts only; no activity is recommended
+  // merely because a favourable window is approaching (D2).
+  if (state === 'UPCOMING') return `${peakName} begins at ${peakStart}.`;
+  if (state === 'ACTIVE') return `${peakName} is active now.`;
   if (nextWindow) return `Shift to ${nextWindow.name.toLowerCase()} work at ${nextWindow.startTime}.`;
   return "Today's key windows are complete. Shift to lower-intensity tasks and recovery.";
 }

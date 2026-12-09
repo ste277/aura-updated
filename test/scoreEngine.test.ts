@@ -42,8 +42,12 @@ check('Symmetric case: nextShift.themeText reflects the caution description, not
 // score/themeText field (not undefined), since HomeDashboard always reads
 // nextShift.score/nextShift.themeText unconditionally.
 const emptyInsight = computeDailyEnergyInsight([], 'NEUTRAL', 600);
-check('With no windows, the fallback nextShift still carries a numeric score', typeof emptyInsight.nextShift.score === 'number');
-check('With no windows, the fallback nextShift still carries a non-empty themeText', emptyInsight.nextShift.themeText.length > 0);
+// AURA-HOME-FIX-02 (owner-approved): no upcoming window -> an explicit empty
+// state (null score/time), never NEUTRAL's fabricated 7.8 / "Soon" / "--:--".
+// HomeDashboard renders "No upcoming timing change" for it.
+check('With no windows, the fallback nextShift carries NO fabricated score (FIX-02)', emptyInsight.nextShift.score === null);
+check('With no windows, the fallback nextShift carries no fabricated time (FIX-02)', emptyInsight.nextShift.startTime === null && emptyInsight.nextShift.startsIn === null);
+check('With no windows, the fallback nextShift still carries a non-empty, honest themeText', emptyInsight.nextShift.themeText.length > 0 && !/Balanced and stable/.test(emptyInsight.nextShift.themeText));
 
 console.log(allPassed ? '\nALL SCORE ENGINE CHECKS PASSED' : '\nSOME SCORE ENGINE CHECKS FAILED');
 process.exit(allPassed ? 0 : 1);

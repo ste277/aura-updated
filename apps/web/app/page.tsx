@@ -1492,27 +1492,17 @@ function HomeApp() {
     return computeDailyEnergyInsight(windows, activeType, currentMinuteOfDay);
   }, [windows, activeType, currentMinuteOfDay]);
 
-  // Safe Next Shift fallback computation
+  // AURA-HOME-FIX-02 -- the next timing change exactly as computed
+  // (computeDailyEnergyInsight), or an explicit empty state. The former
+  // "safe" fallback invented times and a score ("In 1h 20m", "04:30 AM",
+  // 7.8, "In 45m", "11:40 AM") whenever the computed values were missing.
   const safeNextShift = useMemo(() => {
-    if (!energyInsight?.nextShift) {
-      return {
-        windowName: 'Next Shift',
-        startsIn: 'In 1h 20m',
-        startTime: '04:30 AM',
-        score: 7.8,
-        themeText: 'Balanced and stable energy. Good for consistent, incremental execution.',
-      };
-    }
-
     const { windowName, startsIn, startTime, score, themeText } = energyInsight.nextShift;
-
-    const validStartsIn = startsIn && !startsIn.includes('NaN') ? startsIn : 'In 45m';
-    const validStartTime = startTime && !startTime.includes('NaN') ? startTime : '11:40 AM';
-
+    const valid = (value: string | null) => (value && !value.includes('NaN') ? value : null);
     return {
-      windowName: windowName ? String(windowName).replace('_', ' ') : 'Next Shift',
-      startsIn: validStartsIn,
-      startTime: validStartTime,
+      windowName: windowName ? String(windowName).replace('_', ' ') : 'Next Window',
+      startsIn: valid(startsIn),
+      startTime: valid(startTime),
       score,
       themeText,
     };

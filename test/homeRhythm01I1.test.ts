@@ -60,8 +60,11 @@ const normalContext: DailyAssistantContext = {
 {
   const briefing: DailyBriefing = buildDailyBriefing(normalContext);
   check('A1. nextAction is a non-empty descriptive string, not an object/identifier', typeof briefing.nextAction === 'string' && briefing.nextAction.length > 0);
-  check('A2. greenLight is a distinct {title, description, windowType} shape, never equal to the nextAction string', typeof briefing.greenLight === 'object' && typeof briefing.greenLight.title === 'string' && briefing.greenLight.title !== briefing.nextAction);
-  check('A3. greenLight carries no activityId/scheduling identifier (the type has none -- confirms I1-A must not invent one)', !('activityId' in (briefing.greenLight as object)));
+  // AURA-HOME-FIX-02: buildDailyBriefing() no longer invents a green light
+  // (it was a fixed table entry); the briefing route attaches the evaluated
+  // one (lib/dailyGreenLight.ts), which DOES carry an activityId + time.
+  check('A2. buildDailyBriefing() leaves greenLight null (evaluated later, never a fixed table entry) (FIX-02)', briefing.greenLight === null);
+  check('A3. nextAction names no activity (timing facts only) (FIX-02)', !/heavy|lifting|workout|training/i.test(briefing.nextAction));
   check('A4. nextAction never claims something is "scheduled" (descriptive instruction only, per dailyAssistant.ts buildNextAction())', !/scheduled/i.test(briefing.nextAction));
 }
 
@@ -79,7 +82,9 @@ check(
 );
 check(
   "B4. The new nextAction line and the new greenLight line are two separate conditionals, not one merged block (kept visually/semantically distinct)",
-  /dailyBriefing\.nextAction &&/.test(homeDashboardSrc) && /dailyBriefing\.greenLight\?\.title &&/.test(homeDashboardSrc)
+  // AURA-HOME-FIX-02: the suggestion line is gated on the evaluated
+  // greenLight (`suggestion`), still a separate conditional from nextAction.
+  /dailyBriefing\.nextAction &&/.test(homeDashboardSrc) && /\{suggestion && greenLightItem &&/.test(homeDashboardSrc)
 );
 check(
   "B5. The nextAction line has no onClick/button attached to it directly (informational only -- never implies an already-scheduled commitment)",
@@ -94,8 +99,11 @@ check(
   })()
 );
 check(
-  "B6. The greenLight CTA calls onPlanClick with the title string only -- no second argument (no activityId invented)",
-  /onPlanClick\(dailyBriefing\.greenLight\.title\)/.test(homeDashboardSrc) && !/onPlanClick\(dailyBriefing\.greenLight\.title,/.test(homeDashboardSrc)
+  // AURA-HOME-FIX-02 (owner requirement): "Plan this" now carries the
+  // EVALUATED activityId + time (handlePlanOpportunity re-check + save), the
+  // activityId coming from the server's evaluation, never invented here.
+  "B6. The greenLight CTA plans the evaluated suggestion through handlePlanOpportunity (activity + exact time carried forward) (FIX-02)",
+  /planSourceRef\.current = 'GUIDANCE';\s*\n\s*void handlePlanOpportunity\(greenLightItem\)/.test(homeDashboardSrc) && /metadata: \{ activityId: suggestion\.activityId, durationMinutes: suggestion\.durationMinutes \}/.test(homeDashboardSrc)
 );
 check(
   'B7. The greenLight CTA reuses the existing onPlanClick prop/destructure -- no new handler/prop name was introduced for this',
@@ -103,7 +111,10 @@ check(
 );
 check(
   'B8 (superseded by F1.* below -- see HOME-RHYTHM-01-I1-F1). The greenLight line still frames its activity text as "favorable for" rather than a scheduled commitment, now alongside the window name/time (copy changed by the P1 fix, intent preserved)',
-  /favorable for/i.test(homeDashboardSrc)
+  // AURA-HOME-FIX-02: an activity is no longer called "favorable" merely
+  // because the peak is approaching; the suggestion line states the
+  // evaluated time and the engine's own label instead.
+  !/' — favorable for '/.test(homeDashboardSrc) && /Suggested for you: /.test(homeDashboardSrc)
 );
 
 // ============================================================
@@ -173,7 +184,8 @@ check('D5. The Right Now SurfaceCard padding was reduced from spacing.xxl to spa
   // which E1 above proves it never is. This PR made no edit to
   // safeNextShift or computeDailyEnergyInsight, so the guard and its
   // hardcoded content are both still present, unmodified, and dead.
-  check('E4. page.tsx\'s safeNextShift hardcoded fallback is unmodified by this PR (still gated on `!energyInsight?.nextShift`)', /if \(!energyInsight\?\.nextShift\)/.test(pageSrc));
+  // AURA-HOME-FIX-02 (owner requirement): the hard-coded fallback is removed.
+  check('E4. page.tsx\'s safeNextShift no longer invents times/scores (FIX-02)', !/'04:30 AM'|'11:40 AM'|'In 1h 20m'|'In 45m'/.test(pageSrc));
   check('E5. computeDailyEnergyInsight itself was not touched by this PR (scoreEngine.ts is outside I1\'s presentation-layer scope)', /case 'UNAVAILABLE':/.test(fs.readFileSync('apps/web/lib/scoreEngine.ts', 'utf8')));
 }
 
@@ -200,7 +212,10 @@ check('F2. HomeDashboard.tsx introduces no new fetch/useEffect data-fetching for
 
 check(
   'G1. dailyAssistant.ts\'s greenLight/nextAction CONSTRUCTION logic itself is untouched by this PR -- F1 added two additive, optional type fields (peakWindow.endTimestamp/nextWindow.startTimestamp) to let consumers detect expiry, but buildNextAction()/the greenLight object-literal construction were never edited',
-  /nextAction: buildNextAction\(briefingState, action\.title, nextWindow\)/.test(fs.readFileSync('packages/recommendation/src/dailyAssistant.ts', 'utf8'))
+  // AURA-HOME-FIX-02: nextAction is built from timing facts only, and the
+  // package no longer constructs a green light (greenLight: null).
+  /nextAction: buildNextAction\(briefingState, peakName, peakStart, nextWindow\)/.test(fs.readFileSync('packages/recommendation/src/dailyAssistant.ts', 'utf8'))
+  && /greenLight: null,/.test(fs.readFileSync('packages/recommendation/src/dailyAssistant.ts', 'utf8'))
 );
 
 // ============================================================
@@ -246,12 +261,15 @@ check(
   // were ever decoupled from the window briefingState/peakWindow describe,
   // this specific equality would break.
   'H5. During ACTIVE, greenLight.windowType equals activeWindow -- confirms briefingState really is the authoritative temporal signal for greenLight\'s own window, not an unrelated flag',
-  activeBriefing.greenLight.windowType === activeBriefing.activeWindow
-  && upcomingBriefing.greenLight.title.length > 0 && completedBriefing.greenLight.title.length > 0 // greenLight itself stays populated (producer contract unchanged)
+  // AURA-HOME-FIX-02: the peak's own type is now on peakWindow.windowType;
+  // the package green light is null until evaluated.
+  activeBriefing.peakWindow.windowType === activeBriefing.activeWindow
+  && [upcomingBriefing, activeBriefing, completedBriefing].every((b) => b.greenLight === null)
 );
 check(
   'H6. HomeDashboard gates the greenLight block on briefingState !== \'COMPLETED\' AND the client-side !greenLightExpired guard, in addition to the existing dailyBriefingStatus gate -- the exact fix for the confirmed P1 (HOME-RHYTHM-01-I1-F2 added the second condition after F1\'s briefingState-only gate was found to still show a stale ACTIVE response past the real inclusive-minute boundary)',
-  /dailyBriefing\.greenLight\?\.title && dailyBriefing\.briefingState !== 'COMPLETED' && !greenLightExpired &&/.test(homeDashboardSrc)
+  // AURA-HOME-FIX-02: the peak-window line keeps exactly this temporal gate.
+  /\{dailyBriefing\.briefingState !== 'COMPLETED' && !greenLightExpired && \(/.test(homeDashboardSrc)
 );
 check(
   'H7. When shown, the greenLight block displays the real peakWindow name and start/end time (never fabricated) and distinguishes ACTIVE from UPCOMING wording',
@@ -263,8 +281,10 @@ check(
 check(
   'H8. The Plan-this CTA for greenLight is nested inside the SAME briefingState !== COMPLETED && !greenLightExpired gate as the text (the CTA cannot render for an expired window without its text also rendering, and vice versa)',
   (() => {
-    const match = homeDashboardSrc.match(/\{dailyBriefing\.greenLight\?\.title && dailyBriefing\.briefingState !== 'COMPLETED' && !greenLightExpired && \(([\s\S]*?)\n        \)\}/);
-    return !!match && /onPlanClick\(dailyBriefing\.greenLight\.title\)/.test(match[1]);
+    // AURA-HOME-FIX-02: the suggestion has its OWN validity -- its CTA renders
+    // only while the evaluated opportunity has not ended.
+    const match = homeDashboardSrc.match(/\{suggestion && greenLightItem && Date\.parse\(suggestion\.opportunity\.end\) > Date\.now\(\) && \(([\s\S]*?)\n            \)\}/);
+    return !!match && /handlePlanOpportunity\(greenLightItem\)/.test(match[1]);
   })()
 );
 check(
@@ -460,15 +480,15 @@ check(
   const atFirstExclusiveInstant = buildDailyBriefing({ latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata', tzOffsetMinutes: 330, now: new Date(peakEndMs + 60_000) });
   const wellAfter = buildDailyBriefing({ latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata', tzOffsetMinutes: 330, now: new Date(peakEndMs + 3_600_000) });
 
-  check('K1. The minute immediately before the inclusive end: peak is ACTIVE', atMinuteBefore.briefingState === 'ACTIVE' && atMinuteBefore.activeWindow === atMinuteBefore.greenLight.windowType);
+  check('K1. The minute immediately before the inclusive end: peak is ACTIVE', atMinuteBefore.briefingState === 'ACTIVE' && atMinuteBefore.activeWindow === atMinuteBefore.peakWindow.windowType);
   check('K2. The START of the final inclusive minute (= peakWindow.endTimestamp itself): peak is STILL ACTIVE -- this is the exact instant F1\'s refresh timer fired at, and why it got ACTIVE back instead of COMPLETED', atInclusiveStart.briefingState === 'ACTIVE');
   check('K3. During the final inclusive minute: peak is still ACTIVE', duringInclusiveMinute.briefingState === 'ACTIVE');
   check(
     'K4. At the FIRST EXCLUSIVE instant (end+60s, where F2\'s corrected timer now fires): the peak is no longer active -- activeWindow is no longer the peak\'s own type, so greenLight (still describing the expired peak) must not be presented as currently favorable',
-    atFirstExclusiveInstant.activeWindow !== atFirstExclusiveInstant.greenLight.windowType || atFirstExclusiveInstant.briefingState !== 'ACTIVE'
+    atFirstExclusiveInstant.activeWindow !== atFirstExclusiveInstant.peakWindow.windowType || atFirstExclusiveInstant.briefingState !== 'ACTIVE'
   );
   check('K5. At the first exclusive instant, this fixture\'s briefingState is COMPLETED (real producer output, not assumed)', atFirstExclusiveInstant.briefingState === 'COMPLETED');
-  check('K6. Well after expiry, briefingState remains non-ACTIVE for the expired peak', wellAfter.briefingState !== 'ACTIVE' || wellAfter.activeWindow !== wellAfter.greenLight.windowType);
+  check('K6. Well after expiry, briefingState remains non-ACTIVE for the expired peak', wellAfter.briefingState !== 'ACTIVE' || wellAfter.activeWindow !== wellAfter.peakWindow.windowType);
 }
 
 {
@@ -709,7 +729,8 @@ function evalGreenLightExpired(peakEndTimestampIso: string, nowMs: number): bool
   );
   check(
     'N6. The greenLight CTA block remains gated by the SAME !greenLightExpired as before (F3 did not touch or weaken F2\'s own guard)',
-    /dailyBriefing\.greenLight\?\.title && dailyBriefing\.briefingState !== 'COMPLETED' && !greenLightExpired &&/.test(homeDashboardSrc)
+    // AURA-HOME-FIX-02: the peak-window line keeps this exact F2 guard.
+    /\{dailyBriefing\.briefingState !== 'COMPLETED' && !greenLightExpired && \(/.test(homeDashboardSrc)
   );
 }
 

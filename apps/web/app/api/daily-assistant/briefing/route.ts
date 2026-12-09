@@ -4,6 +4,8 @@ import { getUserById } from '../../../../lib/db';
 import { resolveTzOffsetMinutes } from '../../../../lib/timezone';
 import { buildPersonalMuhurtaContextForUser } from '../../../../lib/natalContext';
 import { buildDailyBriefingResult } from '../../../../../../packages/recommendation/src/dailyAssistant';
+import { selectDailyGreenLight } from '../../../../lib/dailyGreenLight';
+import { createRealDailyGreenLightDeps } from '../../../../lib/dailyGreenLightDeps';
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' } as const;
 
@@ -56,7 +58,19 @@ export async function GET(req: NextRequest) {
       // error, no special casing, exactly buildPersonalMuhurtaContextForUser's
       // own existing contract.
       const personalContext = buildPersonalMuhurtaContextForUser(user);
-      return NextResponse.json({ status: 'OK', briefing: result.briefing, personalContext }, { headers: NO_STORE_HEADERS });
+      // AURA-HOME-FIX-02 (D1/D2) -- the evaluated, personalised suggestion
+      // (lib/dailyGreenLight.ts) replaces buildDailyBriefing()'s former
+      // fixed table entry. Same constrained evaluation as Find a Time.
+      const context = {
+        now,
+        latitude: user.latitude,
+        longitude: user.longitude,
+        timezone: user.timezone,
+        tzOffsetMinutes: resolveTzOffsetMinutes(user.timezone, now),
+        personalContext,
+      };
+      const greenLight = await selectDailyGreenLight({ briefing: result.briefing, context }, createRealDailyGreenLightDeps(user, now, context));
+      return NextResponse.json({ status: 'OK', briefing: { ...result.briefing, greenLight }, personalContext }, { headers: NO_STORE_HEADERS });
     }
 
     if (result.status === 'UNAVAILABLE') {

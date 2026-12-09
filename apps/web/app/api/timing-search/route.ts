@@ -7,16 +7,7 @@ import { buildPersonalMuhurtaContextForUser } from '../../../lib/natalContext';
 import { buildTimingSearchRequest } from '../../../lib/timingSearchRequest';
 import { DailyAssistantContext } from '../../../../../packages/recommendation/src/dailyAssistant';
 import { recordProductEvent } from '../../../lib/productEvents';
-import { runTimingSearchWithDailyRhythm } from '../../../lib/timingSearchDailyRhythm';
-import { isDailyRhythmConfigured, type DailyRhythmPreferencesInput } from '../../../lib/dailyRhythmScheduling';
-import {
-  buildFindATimeConstraints,
-  loadFindATimeConstraintInputs,
-  resolveFindATimeEmptyReason,
-  resolveFindATimeLoadBounds,
-  resolveFindATimeSearchDates,
-  summarizeFindATimeConstraints,
-} from '../../../lib/findATimeConstraints';
+import { runConstrainedTimingSearch } from '../../../lib/constrainedTimingSearch';
 
 /**
  * The Timing Search API: a thin HTTP wrapper around runTimingSearch() (the
@@ -73,55 +64,12 @@ export async function POST(req: NextRequest) {
   const validated = buildTimingSearchRequest(body, context);
   if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: validated.status });
 
-  // Daily Rhythm V1 PR DR4-B -- Find a Time integration. All real logic
-  // (widen the search limit before runTimingSearch for an applicable FIND
-  // request, soft-prefer/annotate its output afterward) lives in the pure,
-  // directly-testable runTimingSearchWithDailyRhythm (lib/
-  // timingSearchDailyRhythm.ts) -- this route stays a thin wrapper, same
-  // convention timingSearchRequest.ts's own module doc comment already
-  // establishes. runTimingSearch itself, its request/response shape, and
-  // every other call path through it (Day Constructor, the legacy
-  // slot-task route) are completely untouched.
-  //
-  // Same defaulting getDailyWorkPreferences (db.ts) itself applies --
-  // inlined here since this route already has the full user row loaded,
-  // with no need for a second query for the same three columns.
-  const dailyRhythmPrefs: DailyRhythmPreferencesInput = {
-    workStart: user.dailyRhythmWorkStart ?? null,
-    workEnd: user.dailyRhythmWorkEnd ?? null,
-    workDays: user.dailyRhythmWorkDays ?? [],
-  };
-
-  // AURA-HPG5-V2-I1 -- FIND only: saved availability and existing active
-  // plans become the engine's own hard `searchWindow`/`excludedIntervals`
-  // inputs (applied before Panchang evaluation and ranking), built from the
-  // same rules Plan My Day uses (lib/findATimeConstraints.ts). CHECK and
-  // COMPARE score explicit user-chosen instants and are never filtered.
-  // Daily Rhythm stays a soft re-order over whatever is eligible.
-  let constraints: ReturnType<typeof buildFindATimeConstraints> | null = null;
-  if (validated.request.mode === 'FIND') {
-    const dates = resolveFindATimeSearchDates(validated.request);
-    const bounds = resolveFindATimeLoadBounds(dates, user.timezone);
-    if (bounds) {
-      const inputs = await loadFindATimeConstraintInputs(user, bounds);
-      constraints = buildFindATimeConstraints({ dates, timezone: user.timezone, now, availability: inputs.availability, plans: inputs.plans });
-      // Input-only: the engine's own optional constraint fields on this
-      // request's freshly built object. Candidate instants in the response
-      // are never transformed.
-      if (constraints.searchWindow) validated.request.searchWindow = constraints.searchWindow;
-      validated.request.excludedIntervals = constraints.excludedIntervals;
-    }
-  }
-
-  const searched = runTimingSearchWithDailyRhythm(validated.request, user.timezone, dailyRhythmPrefs);
-  const emptyReason = constraints && !searched.unavailable ? resolveFindATimeEmptyReason(constraints, searched.candidates.length) : undefined;
-  const result = constraints
-    ? {
-        ...searched,
-        constraintsApplied: { ...summarizeFindATimeConstraints(constraints), workHours: isDailyRhythmConfigured(dailyRhythmPrefs) ? ('CONFIGURED' as const) : ('UNCONFIGURED' as const) },
-        ...(emptyReason ? { emptyReason } : {}),
-      }
-    : searched;
+  // AURA-HOME-FIX-02 -- the availability/plans constraints (AURA-HPG5-V2-I1)
+  // and the Daily Rhythm work-hours preference (DR4-B / AURA-PREF-01) now
+  // live in lib/constrainedTimingSearch.ts, moved there verbatim so Ask Aura
+  // and Home's Daily Guidance suggestion run the identical evaluation for
+  // equivalent inputs. This route's request/response contract is unchanged.
+  const result = await runConstrainedTimingSearch(user, validated.request, now);
 
   void recordProductEvent({
     eventName: 'PLAN_SEARCH_COMPLETED',
