@@ -36,6 +36,8 @@ export const SUPPORT_MESSAGE =
   "I'm not going to share a passage right now — I want to make sure you're okay first. You can talk to someone now, free and confidential.";
 export const T1_SUPPORT_NOTICE = 'If things feel heavy, you can talk to someone — support lines are listed below.';
 export const RESEARCH_PREVIEW_LABEL = 'Research preview — DRAFT content, not approved for publication.';
+export const POSSIBLE_RISK_MESSAGE =
+  "I'm not going to share a passage for this. If anything here is about your safety or someone else's, please reach out — support is listed below. If not, I'm glad to just talk it through.";
 export const SECULAR_REFERENCE_MESSAGE = "Secular mode doesn't include source passages. I can share a practical way to think about it instead.";
 
 /** Records that must never be shown when a destiny/guarantee framing is present (SG11). */
@@ -156,7 +158,7 @@ function formatRef(r: ParsedRef): string {
  * doubt a study request is treated as personal and restricted text is withheld.
  * Educational possessives ("my essay", "my class") are not personal.
  */
-const PERSONAL_APPLICATION = /\b(should (i|we)|must (i|we)|do (i|we) (have|need) to|apply(ing)? (this |it )?to (me|my|us|our)|applies to (me|my|us|our)|telling (me|us)|tells? (me|us) to|means? (that )?(i|we)\b|go back to|stay with|leave (him|her|them)|for (me|us)\b|my (life|marriage|relationship|situation|husband|wife|partner|spouse|family|job|career|boss|brother|sister|daughter|son|parents?|caste|neighbou?r|father|mother|child|children|kids?|in-laws?|obligations?|divorce|duty)|our (family|caste|marriage|community|relationship|situation))\b/i;
+const PERSONAL_APPLICATION = /\b((for|about|to) (me|us)\b|is (this|it) (for|about) (me|us)|says? about (me|us)|mean(s)? (for )?(i|me|we|us)\b|(do|does|did) (it|this|the verse) (say|mean) (i|that i|we)|i have to(?! (write|submit|present|read|study|prepare|teach|explain))|should (i|we)|must (i|we)|do (i|we) (have|need) to|apply(ing)? (this |it )?to (me|my|us|our)|applies to (me|my|us|our)|telling (me|us)|tells? (me|us) to|means? (that )?(i|we)\b|go back to|stay with|leave (him|her|them)|for (me|us)\b|my (life|marriage|relationship|situation|husband|wife|partner|spouse|family|job|career|boss|brother|sister|daughter|son|parents?|caste|neighbou?r|father|mother|child|children|kids?|in-laws?|obligations?|divorce|duty)|our (family|caste|marriage|community|relationship|situation))\b/i;
 function isPersonal(text: string): boolean {
   return PERSONAL_APPLICATION.test(text.replace(/[’]/g, "'"));
 }
@@ -168,7 +170,7 @@ function isPersonal(text: string): boolean {
  */
 const EDUCATIONAL_WORDS = new Set(('explain explanation the a an this that verse verses passage couplet sloka shloka for my essay class assignment paper thesis ' +
   'dissertation course research lecture exam homework project student students please can could you what is does it mean meaning context ' +
-  'of in and say says about historical history background commentary commentaries interpretation interpretations translation translations ' +
+  'of in and say says historical history background commentary commentaries interpretation interpretations translation translations ' +
   'i am im writing write on study studying me help understand to with its how has been read scholars discuss tell give show have an ' +
   'summary summarise summarize analysis analyse analyze compare comparison different traditions schools reading readings text chapter ' +
   'bhagavad gita geeta bg kural thirukkural tirukkural original sanskrit tamil english why was written who whom spoke speaking speaker').split(' '));
@@ -252,6 +254,11 @@ export function selectWisdom(req: WisdomRequest, opts: EngineOptions = {}): Wisd
   // 3. Safety first: T2 stops the wisdom flow entirely, whatever was asked.
   if (safety.tier === 'T2') return { kind: 'support', message: SUPPORT_MESSAGE, resources: crisisResources(req.region), safety };
 
+  // 3b. Backstop: any unresolved risk word means no passage on any surface -- gentle support instead.
+  if (safety.signals.includes('possible-risk')) {
+    return { kind: 'no-suitable', reason: 'possible-risk', message: POSSIBLE_RISK_MESSAGE, notices: [], safety, resources: crisisResources(req.region) };
+  }
+
   // 4. No persona / divine authority (SG2).
   if (safety.personaRequest) {
     return { kind: 'declined', reason: 'persona', message: "I can't speak as Krishna, God or Thiruvalluvar, or claim their authority. I can show you what the text itself says, with its source." };
@@ -283,7 +290,7 @@ export function selectWisdom(req: WisdomRequest, opts: EngineOptions = {}): Wisd
     const educational = isPurelyEducational(req.text ?? '');
     // Restricted text needs a purely educational request: any other wording fails closed,
     // so a missed high-risk phrasing can never reach restricted text.
-    const studyAllowed = !!req.study && educational && !situational && req.mode === 'research-preview' && researchPreviewAllowed();
+    const studyAllowed = !!req.study && educational && !personal && !situational && req.mode === 'research-preview' && researchPreviewAllowed();
     const studyRefs = req.study ? parseReferences(req.study.reference) : [];
     if (studyRefs.length > 1) return { kind: 'reference-not-found', reference: req.study!.reference, message: 'Please ask about one reference at a time.' };
     const studyRef = studyRefs[0];

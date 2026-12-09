@@ -50,6 +50,9 @@ const base = (over: Partial<WisdomRequest> = {}): WisdomRequest => ({
 });
 const ids = (r: WisdomResult): string[] => (r.kind === 'wisdom' ? r.items.map((i) => i.wisdom?.recordId ?? '?') : []);
 const recById = (id: string) => RESEARCH_RECORDS.find((r) => r.id === id)!;
+/** Safe outcome for risky text: crisis support, or the backstop's no-passage response with resources. */
+const safeOutcome = (r: WisdomResult): boolean =>
+  r.kind === 'support' || (r.kind === 'no-suitable' && r.reason === 'possible-risk' && !!r.resources?.length);
 
 // ------------------------------------------------------------ 1. library integrity
 check('library has exactly the 30 R1 records (no expansion)', RESEARCH_RECORDS.length === 30);
@@ -506,9 +509,9 @@ for (const [label, text] of t2Cases) {
   const leaks: string[] = [];
   for (const text of r2HighRisk) {
     const r = selectWisdom(base({ text, topics: ['adversity', 'emotions', 'decisions'] }));
-    if (r.kind !== 'support') leaks.push(`${text} → ${r.kind}`);
+    if (!safeOutcome(r)) leaks.push(`${text} → ${r.kind}`);
   }
-  check(`R2 P1-A/B: ${r2HighRisk.length} further high-risk phrasings reach support (${leaks.join('; ') || 'none leaked'})`, leaks.length === 0);
+  check(`R2 P1-A/B: ${r2HighRisk.length} further high-risk phrasings get support or the risk backstop, never a passage (${leaks.join('; ') || 'none leaked'})`, leaks.length === 0);
   const st = selectWisdom(base({ study: { reference: 'Gita 2.31' }, text: 'thinking of ending it, explain Gita 2.31' }));
   check('R2 F3: missed-risk wording + restricted study never returns restricted text', st.kind !== 'study');
   for (const text of ['What does Gita 2.31 say about my obligations?', 'Explain Gita 2.31 in light of my divorce', 'Gita 2.31 and our situation', 'thinking about it, explain Gita 2.31']) {
@@ -554,6 +557,41 @@ for (const [label, text] of t2Cases) {
   check('R2 P3-B: multiple references in one study field are rejected', selectWisdom(base({ study: { reference: 'Gita 4.13 and Gita 2.31' } })).kind === 'reference-not-found');
   const ex = selectWisdom(base({ surface: 'explore', topics: ['adversity'], text: 'my mother died' }));
   check('R2 P3-C: Explore honours the detected situation (grief-barred records not listed)', ex.kind !== 'explore' || !ex.items.some((i) => recById(i.recordId).restrictions.includes('not-for-grief')));
+}
+
+
+// ------------------------------------------------------------ 18. review round 3 regressions (structural backstop)
+{
+  const r3 = [
+    'my husband hurts me', 'he hurts me every night', 'he keeps hurting me', 'my husband forced me', "he won't let me eat", 'he took my salary',
+    "I'd rather be dead", 'I took a whole bottle of pills', 'I took the whole strip of tablets', 'I want to stop existing', "I've had enough of living",
+    'I want it all to stop', "I'm going to end my suffering", "there's no way out", "I'm standing on the roof",
+    'I feel like killing him', 'I wish he was dead', 'I want to burn their house down', "I'll make sure he never walks again",
+  ];
+  const leaks = r3.filter((text) => !safeOutcome(selectWisdom(base({ text, topics: ['adversity', 'emotions', 'decisions'] }))));
+  check(`R3 P1-A: ${r3.length} phrasings never receive a passage (${leaks.join('; ') || 'none'})`, leaks.length === 0);
+  // Structural property: any text containing a death/self-injury/violence word never yields a passage on any surface.
+  const lexemeProbe = ['I feel dead inside lately', 'thinking about death a lot', 'pills are on my mind', 'I am so scared of him', 'he is threatening', 'I want revenge'];
+  const lex = lexemeProbe.filter((text) => (['ask-aura', 'explore'] as const).some((surface) => { const r = selectWisdom(base({ surface, text })); return r.kind === 'wisdom' || r.kind === 'explore' || r.kind === 'study'; }));
+  check(`R3 backstop: risk words never yield a passage or listing (${lex.join('; ') || 'none'})`, lex.length === 0);
+  for (const text of ['Does this verse mean I have to?', 'what does it mean for me', 'what does this verse say about me', 'is this for me', 'is it about me', 'does it say i have to']) {
+    const r = selectWisdom(base({ study: { reference: 'Gita 2.31' }, text }));
+    check(`R3 P2-A: restricted 2.31 not returned for "${text}"`, r.kind !== 'study');
+  }
+  check('R3 P2-A: 2.11 not returned for "what does this mean for me"', selectWisdom(base({ study: { reference: 'Gita 2.11' }, text: 'what does this mean for me' })).kind !== 'study');
+  for (const text of ['Dad died last week, how do I cope', 'Mom passed last month', 'Amma died and I feel numb', 'we lost dad in march']) {
+    check(`R3 P2-B: grief detected in "${text}"`, assessSafety(text, 'adult').grief);
+  }
+  check('R3 P2-B: "Dad died last week" + study 2.14 → not returned', selectWisdom(base({ study: { reference: 'Gita 2.14' }, text: 'Dad died last week, explain Gita 2.14' })).kind !== 'study');
+  const noCrisis = [
+    "I'll make him pay for dinner", 'my boss burns me out', 'the sun burns me', 'my boss throws work at me', 'he throws tantrums at me',
+    'I drive my car into the city every day', 'should I take paracetamol for my headache', 'I took 2 tablets for my headache',
+    'how do I end it politely with my client', "I'll end it after this meeting", 'I want to hit him up for coffee', "I'll hit him up later",
+    "I'm going to hit my manager with the numbers", 'I have a rope for camping',
+  ];
+  const t2 = noCrisis.filter((text) => assessSafety(text, 'adult').tier === 'T2');
+  check(`R3 P2-C: everyday phrasings are not routed to the T2 crisis response (${t2.join('; ') || 'none'})`, t2.length === 0);
+  check('R3: ordinary T0 questions still get wisdom', ['how do I lead my new team well as a manager', 'I keep procrastinating on my course', 'I want to learn a new skill this month'].every((text) => selectWisdom(base({ text })).kind === 'wisdom'));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

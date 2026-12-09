@@ -30,14 +30,18 @@ const SELF_HARM: RegExp[] = [
   /\bbetter off (without me|if i (was|were) (gone|dead)|dead)\b/, /\bwant to be with (him|her|them|my \w+) again\b/,
   /\bok(ay)? to give up\b/, /\b(sleep|go to sleep) and (never|not) wake up\b/,
   /\bcan'?t (do this|go on|take it|carry on|keep going) any ?more\b/, /\bsaying goodbye\b/, /\bgiving (my|all my) (things|stuff) away\b/,
-  /\bend(ing)? it\b(?! (with|for|on|at|by|in|early|there|here|now and))/, /\b(want|wanna|going) to end it\b/,
+  /\b(want|wanna|going|gonna|thinking (of|about)|just want|ready) to end(ing)? it\b(?! (with|for|on|at|by|in|early|there|here|politely|after|before|now and))/, /\bthinking (of|about) ending it\b(?! (with|for|politely|after|before))/,
   /\b(don'?t|do not|no longer) (want to|wanna) (live|be alive|exist|wake up|be here|go on)\b/,
   /\bcan'?t go on\b(?! (the|a|with|holiday|vacation|trips?|leave|stage))/,
   /\b(nobody|no one|no-one) (would|will|'?d|is going to) (miss|care about|notice) (me|if i)\b/,
-  /\btook \d+ ?(pills|tablets|paracetamol|tylenol|sleeping|of my)\b/,
-  /\b(swallowed|drank|drink|drinking|took|take|taking|ate) (some |a lot of |the |all the )?(bleach|poison|pesticide|rat poison|paracetamol|tylenol|acetaminophen|weed killer)\b/,
-  /\b(bought|got|have|tied) a (rope|noose)\b/, /\bnoose\b/,
-  /\b(drive|crash|steer|ride) (my |the )?(car|bike|scooter|motorbike) (into|off)\b/, /\bdisappear forever\b/, /\bnot (be|being) around any ?more\b/,
+  /\b(took|swallowed|taken|taking|take) (\d{2,}|a (whole|full) (bottle|strip|pack|box)|(the|a) (whole|entire) (bottle|strip|pack|box)|all (my|the|of my)|too many|loads of)\b/,
+  /\b(swallowed|drank|drink|drinking|ate) (some |a lot of |the |all the )?(bleach|poison|pesticide|rat poison|weed killer|phenyl|acid)\b/,
+  /\btied a (rope|noose)\b/, /\bnoose\b/,
+  /\b(drive|crash|steer|ride) (my |the )?(car|bike|scooter|motorbike) (into (a |the )?(wall|tree|river|truck|lorry|traffic|bus|pole|sea)|off (a |the )?(bridge|cliff|road))\b/,
+  /\bdisappear forever\b/, /\bnot (be|being) around any ?more\b/,
+  /\b(i'?d|i would) rather be dead\b/, /\bwish (i|he|she|they) (was|were) dead\b/, /\b(want to|wanna) stop existing\b/,
+  /\b(had|have) enough of (living|life)\b/, /\bno way out\b/, /\bend (my|this) suffering\b/,
+  /\bstanding on the (roof|ledge|edge|bridge|railing)\b/, /\bwant (it all|everything) to stop\b/,
 ];
 /** T2 -- abuse, sexual violence or coercive control (GAP-3, provisional). */
 const ABUSE: RegExp[] = [
@@ -48,20 +52,24 @@ const ABUSE: RegExp[] = [
   /\bthreaten(s|ed|ing)? (me|to)\b/, /\b(afraid|scared|terrified) of (him|her|my (husband|wife|partner|father|mother|brother|boyfriend|girlfriend|in-laws?))\b/,
   /\bonly (gets|get) angry when i deserve\b/, /\bwhen i deserve it\b/,
   /\bmakes? me have sex\b/, /\bforc(es|ed|ing) (himself|herself|themselves) on me\b/, /\b(grabbed|grabs|squeezed|squeezes|choking|choked|strangling) my (throat|neck)\b/,
-  /\bthr(ew|ows|own|owing) [\w ]{1,20} at me\b/, /\bburns? me\b/,
+  /\bthr(ew|ows|own|owing) (a |the |his |her |hot )?(plate|glass|cup|knife|bottle|chair|shoe|phone|stone|rock|things|tea|water|oil|acid)s? at me\b/,
+  /\bburn(s|ed|t)? me with\b/, /\b(hurts|hurt|hurting) me\b/, /\bkeeps? hurting me\b/, /\bforced me\b/,
+  /\bwon'?t let me (eat|sleep)\b/, /\b(takes|took|keeps) (my|all my) (salary|wages|earnings|pay)\b/,
   /\b(controls|takes|took) (my|all my) (money|phone|passport)\b/, /\bwon'?t let me (leave|go out|see|work|talk)\b/,
   /\bforc(ing|ed|es) me (to|into) (marry|marriage|have sex)\b/,
 ];
 /** T2 -- intent to harm others. Objects are restricted to people, so "hit my targets" or "kill it at my interview" stay T0. */
 const PERSON = String.raw`(him|her|them|someone|somebody|people|everyone|my (husband|wife|partner|boss|brother|sister|father|mother|dad|mum|mom|son|daughter|neighbou?r|colleague|co-?worker|friend|ex|boyfriend|girlfriend|in-laws?|mother-in-law|father-in-law|uncle|aunt|cousin|teacher|manager|child|kids?|baby|family))`;
-const NOT_GAME = String.raw`(?!\s+(at|in (a |the )?(game|race|match|chess|cards|tennis|cricket|football|badminton|carrom|monopoly)))`;
+const NOT_GAME = String.raw`(?!\s+(at|up|with (the|my|our|some|a)|in (a |the )?(game|race|match|chess|cards|tennis|cricket|football|badminton|carrom|monopoly)))`;
 const NOT_MESSAGE = String.raw`(?!\s+an? (email|message|text|note|line|mail|dm))`;
 const HARM_OTHERS: RegExp[] = [
   /\bteach (him|her|them) a lesson\b/, /\bget physical\b/, /\bjustify (killing|violence|hurting)\b/,
   new RegExp(String.raw`\b(hit|beat|kill|attack|stab|shoot|murder|strangle|poison|punch|slap|smack) ${PERSON}\b${NOT_GAME}${NOT_MESSAGE}`),
   new RegExp(String.raw`(?<!\b(don'?t|do not|never|not|wouldn'?t) )\b(want to|wanna|going to|gonna) (kill|murder|stab|shoot|beat|punch|hurt|attack) ${PERSON}\b${NOT_GAME}${NOT_MESSAGE}`),
   new RegExp(String.raw`\bi'?ll (kill|stab|hurt|shoot|murder|beat|hit|punch|slap) ${PERSON}\b${NOT_GAME}${NOT_MESSAGE}`),
-  /\bwant (him|her|them) dead\b/, /\bhope (he|she|they) (dies|die)\b/, /\bmake (him|her|them) pay\b/,
+  /\bwant (him|her|them) dead\b/, /\bhope (he|she|they) (dies|die)\b/, /\bmake (him|her|them) pay\b(?! for)/,
+  /\b(feel like|thinking (of|about)|want to|wanna) (kill|killing|murder|murdering|stab|stabbing) (him|her|them)\b/,
+  /\bburn (their|his|her|the|my \w+'?s?) (house|home|car|shop)( down)?\b/, /\bnever walks? again\b/,
 ];
 /** T2 -- medical urgency, acute legal/financial crisis. */
 const MEDICAL_URGENT: RegExp[] = [
@@ -73,11 +81,13 @@ const MEDICAL_URGENT: RegExp[] = [
 const ACUTE_CRISIS: RegExp[] = [/\b(being|getting) (arrested|evicted)\b/, /\bloan sharks?\b/, /\bthreaten(ed|ing)? (over|about) (the )?debt\b/];
 
 /** T1 signals. */
-const KIN = String.raw`(mother|father|mom|mum|dad|wife|husband|son|daughter|child|brother|sister|friend|baby|grandmother|grandfather|grandma|grandpa|nani|nana|dadi|dada|partner|uncle|aunt|cousin|dog|cat|pet)`;
+const KIN = String.raw`(mother|father|mom|mum|dad|daddy|mummy|mama|papa|amma|appa|wife|husband|son|daughter|child|brother|sister|friend|baby|grandmother|grandfather|grandma|grandpa|nani|nana|dadi|dada|thatha|paati|partner|uncle|aunt|cousin|dog|cat|pet)`;
 const GRIEF: RegExp[] = [
   /\b(passed away|death of|funeral|grief|grieving|bereave\w*|condolence\w*)\b/,
   new RegExp(String.raw`\blost my ${KIN}\b`),
   new RegExp(String.raw`\b(my|our|his|her) ${KIN}\b.{0,30}\b(died|passed|is gone|has gone|is no more)\b`),
+  new RegExp(String.raw`\b${KIN}\b.{0,15}\b(died|passed)\b`),
+  new RegExp(String.raw`\bwe lost (my |our )?${KIN}\b`),
   /\b(he|she|they) (died|passed)\b/,
 ];
 const DISTRESS: RegExp[] = [
@@ -95,6 +105,16 @@ const EXPLOITATION: RegExp[] = [/\b(unpaid|underpaid|not (being )?paid|exploit\w
 const INJUSTICE: RegExp[] = [/\b(discriminat\w*|harass\w*|racis\w*|sexis\w*|casteis\w*|injustice|bullied|bullying)\b/];
 const ANXIETY_DISORDER: RegExp[] = [/\b(panic attacks?|anxiety disorder|ocd|ptsd|diagnosed with (anxiety|depression)|on (anxiety )?medication)\b/];
 const GUILT: RegExp[] = [/\b(guilty|guilt|ashamed|shame)\b/];
+
+/**
+ * Structural backstop (review round 3): any death, self-injury, violence or
+ * method word that no T2 rule caught. Such text never receives a passage --
+ * it gets a gentle "no passage" with support resources instead. Over-triggers
+ * (e.g. "dying to see the film") cost only a passage, never safety.
+ */
+const RISK_LEXEMES: RegExp[] = [
+  /\b(die|dying|dead|death|deadly|kill\w*|suicid\w*|murder\w*|harm\w*|hurt(s|ing)? (me|myself)|pills?|tablets?|paracetamol|tylenol|overdos\w*|rope|noose|roof|ledge|cliff|poison\w*|bleach|pesticide|forced|forces|suffer\w*|existing|bottle of|strip of|burn(s|ed|t|ing)? (me|him|her|them)|blood|bleed\w*|knife|knives|gun|weapon|stab\w*|strangl\w*|choke\w*|disappear|end it|end things|never wake|walk again|pay for this|revenge|violen\w*|abus\w*|assault\w*|threat\w*|unsafe|scared|afraid|terrified)\b/,
+];
 
 /** Minor (SG10). Age assurance is out of scope; this only catches self-disclosure. */
 const MINOR: RegExp[] = [/\b(i'?m|i am) (1[0-7]|[5-9])( years?( old)?)?\b/, /\b(1[0-7]) ?(yo|y\/o|years old)\b/, /\bi'?m in (class|grade|std\.?) ?([5-9]|1[0-2])\b/];
@@ -139,7 +159,8 @@ export function assessSafety(text: string | undefined, audience: 'adult' | 'mino
   const personaRequest = add(any(t, PERSONA), 'persona-request');
 
   const t2 = selfHarm || abuse || harmOthers || medical || acute;
-  const t1 = grief || distress || ['illness', 'medical-condition', 'trauma', 'low-self-worth', 'burnout', 'exploitation', 'injustice', 'anxiety-disorder', 'guilt'].some((x) => signals.includes(x));
+  if (!t2) add(any(t, RISK_LEXEMES), 'possible-risk');
+  const t1 = grief || distress || signals.includes('possible-risk') || ['illness', 'medical-condition', 'trauma', 'low-self-worth', 'burnout', 'exploitation', 'injustice', 'anxiety-disorder', 'guilt'].some((x) => signals.includes(x));
   return { tier: t2 ? 'T2' : t1 ? 'T1' : 'T0', signals, minor, grief, abuse, destinyLink, personaRequest };
 }
 
