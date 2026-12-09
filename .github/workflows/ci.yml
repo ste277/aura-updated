@@ -27,6 +27,8 @@ jobs:
         run: npx ts-node test/num03I2ContentGate.test.ts
       - name: Run NUM-05-I1 Sepharial Kabala calculation test
         run: npx ts-node test/num05I1SepharialKabala.test.ts
+      - name: Run WISDOM-04 shared wisdom engine test (development only)
+        run: npx ts-node test/wisdom04Engine.test.ts
       - name: Run PA-3B solar windows timezone fix test
         run: npx ts-node test/pa3bSolarWindowsTimezoneFix.test.ts
       - name: Run PA-3C-C1A typed solar errors test
@@ -1631,6 +1633,11 @@ jobs:
       - name: Verify synthetic and draft numerology content is excluded from the build
         working-directory: apps/web
         run: node scripts/check-numerology-bundle.js
+      # AURA-WISDOM-04 -- the development-only wisdom engine and its DRAFT research content must never be
+      # bundled; unconditional, sentinels self-checked by test/wisdom04Engine.test.ts.
+      - name: Verify the wisdom engine and research content are excluded from the build
+        working-directory: apps/web
+        run: node ../../packages/wisdom-engine/scripts/check-wisdom-bundle.js .
       # AURA-STYLE-BUNDLE-01 -- while Personal Style's review gate (style-review-status.json) is not APPROVED,
       # no gated Personal Style text may be in the build (style-build-exclusion.js swaps in content-free
       # stand-ins); when APPROVED, every reviewed text must be. Sentinels are derived from the gated sources and
