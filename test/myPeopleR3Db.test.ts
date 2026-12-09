@@ -90,6 +90,7 @@ async function fill(root: HTMLElement, steps: Step[]) {
   }
 }
 async function addViaForm(steps: Step[]) {
+  capture.assertQuiet('addViaForm'); // AURA-CI-DEBT-14: no unfinished write may reach this scenario
   const h = await mount(React.createElement(PeopleView, { onBack: () => {} }));
   await settle();
   const root = h.container as HTMLElement;
@@ -106,6 +107,7 @@ async function addViaForm(steps: Step[]) {
   return { requests: sent.slice(n), text, tzBefore, cityBefore };
 }
 async function editViaForm(cardName: string, steps: Step[]) {
+  capture.assertQuiet(`editViaForm(${cardName})`);
   const h = await mount(React.createElement(PeopleView, { onBack: () => {} }));
   await settle();
   const root = h.container as HTMLElement;
@@ -258,6 +260,7 @@ async function main() {
   const explicit = new Set(['With Mumbai ENABLED', 'With Mumbai DISABLED', 'City Changed ENABLED', 'City Changed DISABLED', 'Tz Override ENABLED', 'Tz Override DISABLED']);
   check('No implicit location: the ONLY persisted cities are the ones explicitly chosen (no Chennai default anywhere)', leaked.every((r: any) => explicit.has(r.name)) && !leaked.some((r: any) => r.birthCityName === 'Chennai'), leaked);
 
+  capture.assertQuiet('end of suite');
   await pool.query(`DELETE FROM "SavedPerson" WHERE "ownerUserId" = $1`, [user.id]);
 }
 

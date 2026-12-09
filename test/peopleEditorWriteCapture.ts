@@ -10,10 +10,15 @@
  * This helper:
  *   1. records every write when it is DISPATCHED (status / response are filled in when the route answers);
  *   2. waits explicitly -- bounded by SAVE_WAIT_MS -- until every dispatched request has been answered AND the
- *      page has left its pending-save state ("Saving…" / "Removing…"), instead of a fixed delay;
- *   3. classifies the outcome so a failing check says which case it was:
+ *      page has left its pending-save state ("Saving…" / "Removing…"), instead of a fixed delay. The wait never
+ *      ends before MIN_OBSERVE_MS, the suites' original post-submit observation window, so a "no request" check
+ *      watches at least as long as before (and now also sees a request that is still unanswered);
+ *   3. FAILS EXPLICITLY (throws SaveWaitTimeoutError, stopping the suite) when a dispatched request is still
+ *      unanswered at the bound, so a late write can never land inside a later scenario; assertQuiet() guards each
+ *      scenario's start and the suite's end against any unfinished request;
+ *   4. classifies the outcome so a failing check says which case it was:
  *        no_write   -- no save request was dispatched (an editor / product problem, never a timing one);
- *        unanswered -- a save request was dispatched but no response arrived within the bound;
+ *        unanswered -- a save request was dispatched but no response arrived within the bound (thrown, see 3);
  *        rejected   -- the server answered, but refused the save (status >= 400, or the route threw);
  *        confirmed  -- every save was confirmed (2xx): a failing check then means the expected UI or database
  *                      state was not reached despite a successful response.
@@ -23,7 +28,17 @@ import { act } from './jsdomReactHarness';
 
 /** The explicit bound on waiting for a dispatched save to be answered and the page to settle. */
 export const SAVE_WAIT_MS = 10_000;
+/** The original fixed post-submit wait (30 ms) of these suites: the minimum time a submit is observed for. */
+export const MIN_OBSERVE_MS = 30;
 const POLL_MS = 10;
+
+/** A dispatched request was still unanswered (or the page still pending) at SAVE_WAIT_MS. Stops the suite. */
+export class SaveWaitTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SaveWaitTimeoutError';
+  }
+}
 
 export interface CapturedWrite {
   method: string;
@@ -116,19 +131,32 @@ export function createWriteCapture(handle: RouteHandler, opts: { captureResponse
   }
 
   /**
-   * Waits until every request dispatched so far has been answered and the page has left its pending-save state
-   * (bounded by SAVE_WAIT_MS), then classifies the writes dispatched since index `since`. Always lets React
-   * process at least one turn. Never retries anything.
+   * Waits at least MIN_OBSERVE_MS and until every request dispatched so far has been answered and the page has left
+   * its pending-save state (bounded by SAVE_WAIT_MS), then classifies the writes dispatched since index `since`.
+   * At the bound it THROWS (SaveWaitTimeoutError) with the diagnosis. Never retries anything.
    */
   async function awaitWrites(since: number, label = 'save'): Promise<SaveOutcome> {
     const start = Date.now();
+    const busy = () => inFlight > 0 || pendingUi();
     do await tick();
-    while ((inFlight > 0 || pendingUi()) && Date.now() - start < SAVE_WAIT_MS);
-    const timedOut = inFlight > 0 || pendingUi();
+    while ((Date.now() - start < MIN_OBSERVE_MS || busy()) && Date.now() - start < SAVE_WAIT_MS);
+    const timedOut = busy();
     const outcome = classify(since, Date.now() - start, timedOut);
     last = { label, outcome };
-    if (timedOut) console.log(`SAVE-WAIT BOUND REACHED (${label}, inFlight=${inFlight}): ${describeOutcome(outcome)}`);
+    if (timedOut) throw new SaveWaitTimeoutError(`SAVE-WAIT BOUND REACHED (${label}, inFlight=${inFlight}${outcome.pendingUi ? ', page still pending' : ''}): ${describeOutcome(outcome)}`);
     return outcome;
+  }
+
+  /**
+   * Contamination guard: throws unless every request dispatched so far has been answered. Called at the start of
+   * each scenario and at the end of each suite, so an unfinished write can never be attributed to (or land
+   * during) another scenario.
+   */
+  function assertQuiet(label: string): void {
+    const open = writes.filter((w) => w.status === undefined && w.error === undefined);
+    if (inFlight > 0 || open.length > 0) {
+      throw new Error(`${label}: ${inFlight} request(s) still in flight from an earlier step [${open.map((w) => `${w.method} ${w.url.replace(/[0-9a-f-]{36}/g, ':id')}`).join('; ')}]`);
+    }
   }
 
   /**
@@ -143,6 +171,7 @@ export function createWriteCapture(handle: RouteHandler, opts: { captureResponse
     writes,
     fetch: fetchImpl,
     awaitWrites,
+    assertQuiet,
     diagnosis,
     get inFlight() { return inFlight; },
     get pendingUi() { return pendingUi(); },

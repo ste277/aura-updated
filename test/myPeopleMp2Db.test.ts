@@ -103,6 +103,7 @@ function addDays(today: string, n: number) {
 }
 
 async function screen() {
+  capture.assertQuiet('screen()'); // AURA-CI-DEBT-14: no unfinished write may reach this scenario
   const h = await mount(React.createElement(PeopleView, { onBack: () => {} }));
   await settle();
   return { h, root: h.container as HTMLElement };
@@ -378,6 +379,7 @@ async function main() {
   const you = fs.readFileSync('apps/web/components/YouView.tsx', 'utf8');
   check('You: the row reads "My People" only behind isMyPeoplePresentationEnabled(); the legacy "People" row is kept otherwise; no new navigation tab', /isMyPeoplePresentationEnabled\(\) \?/.test(you) && /title="My People"/.test(you) && /title="People" detail="Manage the people you plan with"/.test(you));
 
+  capture.assertQuiet('end of suite');
   await pool.query(`DELETE FROM "SavedPerson" WHERE "ownerUserId" = ANY($1)`, [[user.id, other.id]]);
   console.log(allPassed ? `\nALL MY PEOPLE MP-2 DB CHECKS PASSED (${count})` : '\nSOME MY PEOPLE MP-2 DB CHECKS FAILED');
 }

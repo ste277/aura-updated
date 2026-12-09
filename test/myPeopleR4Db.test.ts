@@ -132,13 +132,12 @@ async function openForm(mode: 'ADD' | 'EDIT', cardName?: string) {
  * the write landed during the NEXT step (runs 46414115061 and 47282423482 att.1). Bounded; fails explicitly.
  */
 async function settleSave(n: number) {
-  // AURA-CI-DEBT-14: the shared bounded wait (answered + no longer "Saving…"); still fails explicitly at the bound.
-  const outcome = await capture.awaitWrites(n, 'run() save');
-  if (outcome.timedOut) throw new Error(`run(): the save did not settle (inFlight=${capture.inFlight}) -- ${capture.diagnosis()}`);
+  // AURA-CI-DEBT-14: the shared bounded wait (answered + no longer "Saving…"); it throws explicitly at the bound.
+  await capture.awaitWrites(n, 'run() save');
 }
 async function run(mode: 'ADD' | 'EDIT', steps: Step[], cardName?: string) {
   // AURA-MP-R4-01: nothing from a previous step may still be in flight when a step starts.
-  if (capture.inFlight !== 0) throw new Error(`run(): ${capture.inFlight} request(s) from a previous step still in flight`);
+  capture.assertQuiet('run(): start'); // nothing from a previous step may still be in flight
   const { h, root } = await openForm(mode, cardName);
   const before = view(root);
   await fill(root, steps);
@@ -149,7 +148,7 @@ async function run(mode: 'ADD' | 'EDIT', steps: Step[], cardName?: string) {
   const text = root.textContent ?? '';
   await h.unmount();
   // AURA-MP-R4-01: the step's requests are complete; nothing may be appended after this point.
-  if (capture.inFlight !== 0) throw new Error(`run(): ${capture.inFlight} request(s) still in flight after the save settled`);
+  capture.assertQuiet('run(): after the save settled'); // nothing may be appended after this point
   return { requests: sent.slice(n), text, before };
 }
 const COLS = `name, "relationshipType", "birthDate"::date::text AS "birthDate", "birthTime", "birthTimezone", "birthCityName", "birthLatitude", "birthLongitude", notes, interests`;
@@ -328,6 +327,7 @@ async function main() {
   check('No implicit PARTNER: only explicitly chosen people are PARTNER', rows.filter((r: any) => r.relationshipType === 'PARTNER').every((r: any) => /Rel PARTNER/.test(r.name)), rows.filter((r: any) => r.relationshipType === 'PARTNER'));
   check('No implicit Chennai location anywhere', !rows.some((r: any) => r.birthCityName === 'Chennai'));
   console.log(`(R4 suite: ${count} checks)`);
+  capture.assertQuiet('end of suite');
   await pool.query(`DELETE FROM "SavedPerson" WHERE "ownerUserId" = $1`, [ownerId]);
 }
 
