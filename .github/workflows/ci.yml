@@ -128,9 +128,10 @@ jobs:
       # construction), consent Origin rules (missing / null / foreign refused). No DB.
       - name: Run STG-03-FIX-01 offline key and consent-origin test
         run: npx ts-node test/mcpStg03Fix01.test.ts
-      # AURA-MCP-STG-03-FIX-02 (F-4): oidc-provider must never be bundled (its store is keyed by model
-      # class name; the minified App Router bundle made them anonymous) -- next.config externals, the
-      # fail-closed model-name guard, and the internal-only verifier reason codes. No DB.
+      # AURA-MCP-STG-03-FIX-02 (F-4): oidc-provider keys its store by model class name; server
+      # minification of the App Router bundle made them anonymous. Staging-remote builds skip server
+      # minification (next.config matrix), the fail-closed model-name guard, and the internal-only
+      # verifier reason codes. No DB.
       - name: Run STG-03-FIX-02 model-name guard and verifier diagnostics test
         run: npx ts-node test/mcpStg03Fix02.test.ts
       - name: Run panchang day service test

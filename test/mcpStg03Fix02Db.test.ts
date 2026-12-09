@@ -235,6 +235,10 @@ async function main() {
     await patchToken(a2.at, { exp: Math.floor(Date.now() / 1000) - 5 });
     await refused(c, 'S2 expired token', bearer(a2.at), 'token_expired');
 
+    const a2b = await connect(c, app, A.cookie);
+    await patchToken(a2b.at, { exp: String(Math.floor(Date.now() / 1000) + 3600) });
+    await refused(c, 'S2 token whose stored exp is not a number (library type check kept)', bearer(a2b.at), 'token_malformed');
+
     const a3 = await connect(c, app, A.cookie);
     await patchToken(a3.at, { aud: 'http://127.0.0.1:1/api/mcp' });
     await refused(c, 'S2 wrong audience', bearer(a3.at), 'audience_mismatch');

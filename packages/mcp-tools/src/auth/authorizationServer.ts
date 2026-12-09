@@ -300,7 +300,7 @@ const MAX_TOKEN_LENGTH = 512;
  * authorization server from such a copy: fail closed at construction rather
  * than refuse every token at run time.
  */
-export const PROVIDER_STORE_MODELS = ['AccessToken', 'AuthorizationCode', 'RefreshToken', 'Grant', 'Session', 'Interaction'] as const;
+export const PROVIDER_STORE_MODELS = ['AccessToken', 'AuthorizationCode', 'RefreshToken', 'Grant', 'Session', 'Interaction', 'Client'] as const;
 export function assertProviderModelNames(provider: unknown): void {
   const p = provider as Record<string, { name?: unknown } | undefined>;
   const wrong = PROVIDER_STORE_MODELS.filter((m) => p[m]?.name !== m);
@@ -1134,6 +1134,8 @@ ${duration}${manage}
       | (Awaited<ReturnType<typeof provider.AccessToken.find>> & SessionBoundFields)
       | undefined;
     if (!at) return noReason('token_not_found');
+    // ignoreExpiration also skips the library's `exp` type check (lib/helpers/jwt.js assertPayload): restore it.
+    if (typeof at.exp !== 'number') return noReason('token_malformed');
     if (at.isExpired) return noReason('token_expired');
     if (at.expiresWithSession) {
       const session = typeof at.sessionUid === 'string' ? await (provider as unknown as SessionModelHost).Session.findByUid(at.sessionUid) : undefined;
@@ -1148,7 +1150,8 @@ ${duration}${manage}
     const grant = await provider.Grant.find(at.grantId);
     if (!grant) {
       // Diagnostics only (refusal path): was the grant gone, or present but not finalized?
-      const raw = await new adapterStore.factory('Grant').find(at.grantId);
+      // A failure of this extra lookup never changes the outcome (still a 401 refusal).
+      const raw = await new adapterStore.factory('Grant').find(at.grantId).catch(() => undefined);
       return noReason(raw ? 'grant_unfinalized' : 'grant_missing');
     }
     if (grant.accountId !== at.accountId || grant.clientId !== at.clientId) return noReason('grant_mismatch');
