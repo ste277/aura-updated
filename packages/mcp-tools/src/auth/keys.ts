@@ -21,7 +21,8 @@ import { constants, createPrivateKey, createPublicKey, generateKeyPairSync, rand
  * session cookie 1 h, refresh tokens up to their absolute lifetime for
  * cookie-bound state), then remove it.
  *
- * Accepted signing keys: RSA >= 2048 bits (RS256/PS256) or EC P-256 (ES256),
+ * Accepted signing keys: RSA >= 2048 bits (RS256/PS256) or EC P-256 (ES256), and the set must
+ * include at least one RS256 key (STG-03-FIX-01 F-1: the provider's default client algorithm),
  * each with a unique `kid`, `use` "sig" (or absent). Anything else throws, so
  * a misconfigured deployment fails at startup instead of signing with a weak
  * or public key.
@@ -452,6 +453,13 @@ export function validateSigningJwks(raw: string | undefined): { keys: Record<str
       if (derived.x !== jwk.x || derived.y !== jwk.y) throw new TypeError(`AURA_MCP_OAUTH_JWKS key ${kid}: EC public point does not match the private key`);
     }
     if (!signVerifies(jwk.alg, key, pub)) throw new TypeError(`AURA_MCP_OAUTH_JWKS key ${kid}: signature probe does not verify against the published key`);
+  }
+  // STG-03-FIX-01 (F-1): oidc-provider defaults every client's id_token_signed_response_alg to RS256.
+  // A set without an RS256 key (EC-only, PS256-only) validates key by key but then makes EVERY client
+  // fail with invalid_client_metadata at authorization time. Refuse it here, so the readiness preflight
+  // and the server fail before deployment. Mixed and rotation sets that include an RS256 key stay valid.
+  if (!keys.some((k) => (k as Record<string, unknown>).alg === 'RS256')) {
+    throw new TypeError('AURA_MCP_OAUTH_JWKS must include at least one RS256 key (the OAuth provider signs with RS256 by default)');
   }
   return { keys: keys.map((k) => ({ use: 'sig', ...(k as Record<string, unknown>) })) };
 }
