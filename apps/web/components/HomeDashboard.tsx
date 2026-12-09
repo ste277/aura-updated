@@ -274,6 +274,11 @@ interface HomeDayWindow {
 
 const PROMPT_CHIPS = ['Workout', 'Deep work', 'Study', 'Date night'];
 
+/** AURA-HOME-FIX-01 -- the one neutral colour every "unavailable" tone uses
+ * (solar failure and missing rating alike); toneToStatusTone maps it to the
+ * 'neutral' badge, never to a judgment tone. */
+export const UNAVAILABLE_TONE_COLOR = '#94a3b8';
+
 // "Best Time" is a claim of credibility: it should only appear once the engine
 // has actually evaluated a window as genuinely strong. Neutral Flow is the
 // *absence* of a special window, so it always gets its own honest "Flexible"
@@ -288,7 +293,7 @@ export function getWindowTone(score: number | null, windowName: string) {
     return {
       label: 'Timing Unavailable',
       pill: 'Unavailable',
-      color: '#94a3b8',
+      color: UNAVAILABLE_TONE_COLOR,
       description: 'Solar timing could not be computed for your location today. Your plans and activities are unaffected.',
     };
   }
@@ -303,27 +308,38 @@ export function getWindowTone(score: number | null, windowName: string) {
       description: 'Flexible period for steady progress. Good for existing work, everyday tasks, and activities that don’t need a special window.',
     };
   }
-  // Defense-in-depth only: every named window type (ABHIJIT/BRAHMA/GULIKA)
-  // and NEUTRAL/UNAVAILABLE are already handled above, so `score` is a
-  // real number by this point for any well-typed caller. A null score
-  // reaching here (an unrecognized windowName) must not read as "Light
-  // Flow" -- that still implies a real, if modest, computed judgment.
+  // AURA-HOME-FIX-01 -- a MISSING RATING, deliberately distinct from the
+  // solar-failure branch above: the window itself was computed (it is not
+  // 'UNAVAILABLE'), only no score exists for it. scoreEngine.ts gives every
+  // computed window type (BRAHMA/ABHIJIT/RAHU_KALAM/YAMA/GULIKA/NEUTRAL) a
+  // real score, enforced at compile time, so this is reached only by an
+  // unrecognized runtime window name. It must neither claim that solar
+  // timing failed (it did not) nor read as "Light Flow" (a real, if modest,
+  // computed judgment). Same neutral styling as the solar-failure state.
   if (score === null) {
-    return { label: 'Timing Unavailable', pill: 'Unavailable', color: '#94a3b8', description: 'Solar timing could not be computed for your location today.' };
+    return {
+      label: 'Rating Unavailable',
+      pill: 'Unavailable',
+      color: UNAVAILABLE_TONE_COLOR,
+      description: 'A timing rating is not available for this window right now. Your plans and activities are unaffected.',
+    };
   }
   if (score >= 7.5) return { label: 'Strong Window', pill: 'Best Time', color: '#4ade80', description: 'Good for focused, important, or momentum-building work.' };
   if (score >= 5) return { label: 'Good Window', pill: 'Good Time', color: '#4ade80', description: 'Good for steady progress, planning, and everyday tasks.' };
   return { label: 'Light Flow', pill: 'Steady Time', color: '#facc15', description: 'Good for maintenance, reflection, and gentle progress.' };
 }
 
-function toneToStatusTone(hexColor: string): 'positive' | 'caution' | 'danger' | 'info' {
+export function toneToStatusTone(hexColor: string): 'positive' | 'caution' | 'danger' | 'info' | 'neutral' {
+  // AURA-HOME-FIX-01 -- an unavailable state is not a judgment: it previously
+  // fell through to 'positive' (a green "Unavailable" badge).
+  if (hexColor === UNAVAILABLE_TONE_COLOR) return 'neutral';
   if (hexColor === '#fb6b6b') return 'danger';
   if (hexColor === '#38bdf8') return 'info';
   if (hexColor === '#facc15') return 'caution';
   return 'positive';
 }
 
-function getHeroHeadline(windowName: string): string {
+export function getHeroHeadline(windowName: string): string {
   const cleanWindow = windowName.toUpperCase();
   if (cleanWindow.includes('UNAVAILABLE')) return 'Solar timing unavailable for your location today';
   if (cleanWindow.includes('RAHU')) return 'Better to avoid important new starts';

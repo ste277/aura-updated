@@ -61,8 +61,23 @@ interface WindowEnergyProfile {
  * silently reuse the current window's score/description (see
  * HomeDashboard.tsx's nextShift.score/themeText usage).
  */
-function energyProfileForWindowType(type: SolarWindowType): WindowEnergyProfile {
+export function energyProfileForWindowType(type: SolarWindowType): WindowEnergyProfile {
   switch (type) {
+    case 'BRAHMA':
+      // AURA-HOME-FIX-01 -- Brahma Muhurtham is a real, successfully
+      // computed window, so it must get a real score. Before PA-3C-C1B-01
+      // (#311) it had no case of its own and fell through to the old
+      // `default`, which returned NEUTRAL's profile; #311 turned `default`
+      // into the null "unrecognized" branch, so every Brahma window then
+      // rendered on Home as "Timing Unavailable". This restores the exact
+      // pre-#311 values (Option A, owner-accepted 2026-12-09) -- no new
+      // scoring model.
+      return {
+        score: 7.8,
+        themeText: 'Balanced and stable energy. Good for consistent, incremental execution.',
+        bestForToday: ['Learning', 'Exercise', 'Planning'],
+        cautionItems: ['Overcommitting'],
+      };
     case 'ABHIJIT':
       return {
         score: 9.5,
@@ -109,17 +124,27 @@ function energyProfileForWindowType(type: SolarWindowType): WindowEnergyProfile 
         bestForToday: [],
         cautionItems: [],
       };
-    default:
-      // Defense-in-depth only: SolarWindowType is exhaustive over the 7
-      // cases above, so this branch is unreachable from well-typed
-      // callers. A persisted/API string that bypasses TypeScript must
-      // still never receive NEUTRAL's favorable 7.8 score.
+    default: {
+      // AURA-HOME-FIX-01 -- compile-time exhaustiveness: every
+      // SolarWindowType member has its own case above, so `type` is
+      // `never` here. Adding a window type without adding its case is now a
+      // TypeScript error instead of a silent null score (the #311 Brahma
+      // regression).
+      const unhandled: never = type;
+      void unhandled;
+      // Runtime defense-in-depth only: a persisted/API string that
+      // bypasses TypeScript must still never receive NEUTRAL's favorable
+      // 7.8 score. Its null score is a MISSING RATING, not a solar
+      // failure -- Home's getWindowTone() renders it with its own
+      // "Rating Unavailable" copy, never the solar-failure copy reserved
+      // for 'UNAVAILABLE'.
       return {
         score: null,
         themeText: 'Unrecognized timing classification.',
         bestForToday: [],
         cautionItems: [],
       };
+    }
   }
 }
 

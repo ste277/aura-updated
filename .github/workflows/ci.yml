@@ -385,6 +385,17 @@ jobs:
         run: npx ts-node test/hpgFix01WeeklyProposal.test.ts
       - name: Run HPG-FIX-01 Home rhythm refresh (jsdom) test
         run: npx ts-node --project tsconfig.jsdom-tests.json test/hpgFix01HomeRefreshJsdom.test.ts
+      # AURA-HOME-FIX-01 -- Brahma Muhurtham must get a real Home score (it
+      # rendered "Timing Unavailable" after #311): every window type,
+      # Chennai 2026-12-09 05:17, Brahma entry/exit, 7 locations/zones,
+      # genuine solar failure, missing-score copy, neutral badges and
+      # compile-time exhaustiveness; then the real mounted Home page at that
+      # instant. Imports HomeDashboard.tsx, hence the jsdom tsconfig and
+      # apps/web deps.
+      - name: Run HOME-FIX-01 Brahma score test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/homeFix01BrahmaScore.test.ts
+      - name: Run HOME-FIX-01 mounted Home Brahma (jsdom) test
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/homeFix01HomeBrahmaJsdom.test.ts
       # AURA-MR3 -- mounted RhythmSettingsEditor: minimal PATCH bodies,
       # cancel, validation, failed/duplicate saves, pause/resume.
       - name: Run MR3 My Rhythm preferences editor (jsdom) test
