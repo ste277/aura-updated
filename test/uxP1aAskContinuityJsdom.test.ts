@@ -50,7 +50,7 @@ function Parent({ show }: { show: boolean }) {
 const parent = (show: boolean) => React.createElement(Parent, { show });
 
 const text = (h: { container: HTMLElement }) => h.container.textContent ?? '';
-const input = (h: { container: HTMLElement }) => h.container.querySelector('input[aria-label="Message Aura"]') as HTMLInputElement;
+const input = (h: { container: HTMLElement }) => h.container.querySelector('input[aria-label="Message Ask Aura"]') as HTMLInputElement;
 const button = (h: { container: HTMLElement }, label: string) =>
   [...h.container.querySelectorAll('button')].filter((b) => (b.textContent ?? '').trim() === label) as HTMLButtonElement[];
 async function ask(h: { container: HTMLElement }, q: string) {
@@ -216,7 +216,7 @@ async function main() {
     freshFetch();
     const h = await mount(parent(true));
     await ask(h, 'hmm');
-    cf.resolve(0, ok({ intent: 'UNKNOWN', message: 'I’m not sure what you’d like to time. What would help?', cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time'] }] }));
+    cf.resolve(0, ok({ intent: 'UNKNOWN', message: 'I’m not sure what you’d like to time. What would help?', cards: [{ type: 'CLARIFICATION', options: ['Find a time', 'Check a time'] }], context: { intent: 'UNKNOWN', confidence: 'LOW' } }));
     await flush();
     await ask(h, 'something else');
     cf.reject(1, new TypeError('offline'));
