@@ -47,3 +47,25 @@
 - Staging redeploy and the STG-03 re-run, which need separate authorization.
 - **STG-03 stays BLOCKED** until the corrected deployment passes live validation. STG-04 stays on HOLD.
 - Staging test accounts A and B are retained.
+
+## Independent review (head 5ad9e7db)
+- **Reviewer:** a fresh Claude subagent, not human or non-Anthropic. It read the code and ran the tests itself, including the Chromium test 6 times and the negative control (10/15 FAIL on base).
+- **Verdict: GO for a disabled merge.** No P0, P1 or P2 findings.
+
+| Area | Verdict |
+|---|---|
+| F-3 correctness and safety | PASS with notes. Real Origin under `same-origin`, per Fetch; no Referer leak along the redirect chain; CSRF, session, account-switch and uid binding unchanged |
+| Every state-changing POST covered | PASS. One check covers `/confirm` and `/abort`; `/api/mcp/connections` already exact and unaffected |
+| F-1 | PASS with notes. Only the ID-token alg default applies in this configuration; mixed sets sign with the first RS256 key; applied in the loader, readiness, gate and construction |
+| Test quality | PASS with notes |
+| Preserved assertions | PASS |
+| Production exclusion | PASS |
+
+| # | Finding | Disposition |
+|---|---|---|
+| 1 (P3) | Two S8 negative tests (alg/kty mismatch, bad EC point) could be masked by the new RS256 set rule | **Fixed in R1.** Each bad key now sits beside a valid RS256 key (also the no-alg test). Mutation check: removing the alg/kty check now fails the targeted S8 test |
+| 2 (P3) | The "FIRST key signs / add new key FIRST" docs were inaccurate | **Fixed in R1.** `keys.ts` docs now say the first RS256 key signs, describe RS256 rotation, and note fail-closed when no RS256 key remains. The I2b label was corrected; assertion unchanged |
+| 3 (P3) | Clients that send no Origin, or `null`, on a same-origin POST (very old browsers, hardened configs, sandboxed frames) can no longer consent | **Accepted** fail-closed trade-off. Optional future fallback: accept `Sec-Fetch-Site: same-origin` when Origin is absent |
+| 4 (P3) | The browser test is Chromium-only and sits in the REL-04 Chromium job; `waitForURL` and `Date.now` stubbing considerations | Noted. All 9 hosted CI jobs must pass. Firefox and WebKit coverage is a possible follow-up |
+| 5 (info) | `same-origin` sends the full Referer (with the interaction uid) to Aura's own links | Accepted. The uid is useless without the interaction cookie |
+| 6 (info) | A CIMD client declaring a non-RS256 ID-token alg would still need a matching key | Not a regression |

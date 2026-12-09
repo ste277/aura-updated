@@ -5,10 +5,13 @@ import { constants, createPrivateKey, createPublicKey, generateKeyPairSync, rand
  * authorization server, with rotation.
  *
  * Inputs (deployment secrets; never logged, never committed):
- *   AURA_MCP_OAUTH_JWKS         JSON `{"keys":[...]}` of PRIVATE JWKs. The
- *                               FIRST key signs; the others stay published in
- *                               /oauth/jwks so tokens they signed keep
- *                               verifying during rotation.
+ *   AURA_MCP_OAUTH_JWKS         JSON `{"keys":[...]}` of PRIVATE JWKs. ID
+ *                               tokens are signed with the FIRST RS256 key in
+ *                               the list (the provider's default client
+ *                               algorithm; STG-03-FIX-01 F-1). Every key stays
+ *                               published in /oauth/jwks, so tokens signed by
+ *                               a retained key keep verifying during rotation.
+ *                               Non-RS256 keys are published but do not sign.
  *   AURA_MCP_OAUTH_COOKIE_KEYS  comma-separated secrets (>= 32 chars each).
  *                               The FIRST signs cookies; the others are still
  *                               accepted (rotation window).
@@ -16,10 +19,11 @@ import { constants, createPrivateKey, createPublicKey, generateKeyPairSync, rand
  *                               subject (ID tokens never carry the Aura id).
  *   AURA_MCP_AUDIT_KEY          >= 32 chars; keys the audit `userRef`.
  *
- * Rotation procedure: add the new key FIRST in the list, keep the old one
- * after it for at least the longest token/cookie lifetime (ID token 5 min,
- * session cookie 1 h, refresh tokens up to their absolute lifetime for
- * cookie-bound state), then remove it.
+ * Rotation procedure: add the new RS256 key BEFORE the old RS256 key (it then
+ * signs), keep the old one for at least the longest token/cookie lifetime (ID
+ * token 5 min, session cookie 1 h, refresh tokens up to their absolute lifetime
+ * for cookie-bound state), then remove it. The set must always contain at least
+ * one RS256 key; removing the last one fails at startup (fail closed).
  *
  * Accepted signing keys: RSA >= 2048 bits (RS256/PS256) or EC P-256 (ES256), and the set must
  * include at least one RS256 key (STG-03-FIX-01 F-1: the provider's default client algorithm),
