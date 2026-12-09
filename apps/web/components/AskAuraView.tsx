@@ -246,6 +246,7 @@ export function AskAuraView({
     // again unchanged could never succeed). It stays in -- or, from a handoff, is placed in -- the composer, unchanged,
     // for editing, with the reason shown.
     if (query.length > ASK_MAX_QUESTION_LENGTH) {
+      // A Home handoff arrives as this view mounts (it remounts on every tab switch), so the composer is empty here.
       if (textToSend !== undefined) setInput(textToSend);
       setInputError(questionTooLongMessage(query.length));
       return;
@@ -317,6 +318,7 @@ export function AskAuraView({
     // Never cancels a write that was already sent: it settles on its own and Plan refreshes as before.
     setConversation((c) => startNewAskConversation(c));
     setInput('');
+    setInputError(null);
   };
 
   const setAction = (conversationId: number, key: string, state: AskActionState) =>

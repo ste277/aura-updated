@@ -832,10 +832,11 @@ const CHOICE_VERB_RE = /\b(wear|wearing|put on|outfit|attire|dressed|clothes|clo
 // my new saree", "When can we meet, and what should I wear?" (asserted in askAuraF1NonTimingIntent.test.ts).
 // Review B2 (#443): a stated clause ends at punctuation OR at a conjunction / new question word, so a genuine
 // timing question later in the sentence ("I know when the wedding is but when should I wear red?") survives.
-// Review R3 (#443): a STATED clause is declarative and clause-initial -- "I/we (already) know when ..." at the start
-// of the text or after punctuation / a linking word. Interrogative and requesting forms ("Can I know when",
-// "May I know when", "Do we know when", "I want to know when") are never stated clauses.
-const STATED_KNOW_WHEN_RE = /(?<=^|[,.;:!?]\s*|\b(?:and|but|so|since|as|because|well|ok|okay|now|yes)\s+)\b(i|we) (already )?know when\b(?:(?!\s(?:but|so|and|yet|then|when|which|what|where|whether|how)\b)[^,.;?!])*/g;
+// Review R3 (#443): a STATED clause is a declarative "I/we (already) know when ..." -- never one introduced by a
+// question or request word: an auxiliary or modal ("Do we", "Can I", "May I", "Could I", "Would I") or an
+// infinitive "to" ("I want to know when", "I'd like to know when"). Any other opener ("Now that", "Actually",
+// "Since", a dash, a quote) leaves it a stated occasion.
+const STATED_KNOW_WHEN_RE = /(?<!\b(do|does|did|don'?t|doesn'?t|didn'?t|to|can|can'?t|could|couldn'?t|may|might|would|wouldn'?t|will|won'?t|shall|should|shouldn'?t|must)\s)\b(i|we) (already )?know when\b(?:(?!\s(?:but|so|and|yet|then|when|which|what|where|whether|how)\b)[^,.;?!])*/g;
 const FRONTED_OCCASION_RE =
   /^\s*(for|on)\s+(the |a |an |my |our |this |that |your |their )?([a-z]+ ){0,2}(muhurt\w*|(auspicious|good|best|right|favou?rable|suitable) (time|day|date|moment|hour|occasion))\b(?!\s+(to|next|this|tomorrow|today|tonight|in|later|soon)\b)\s*,?/;
 const TRAILING_WHEN_CLAUSE_RE = /\bwhen (i|we|you|they) (can|could|will|would|finally|get to|are able to)\b(?:(?!\s(?:but|so|and|yet|then|when|which|what|where|whether|how)\b)[^,.;?!])*/g;
@@ -844,9 +845,11 @@ const TRAILING_WHEN_CLAUSE_RE = /\bwhen (i|we|you|they) (can|could|will|would|fi
 // keeps the timing route; occasion / "when we can" stripping never removes it. Three shapes:
 //   a knowledge / request verb governing "when" ("know when", "tell me when", "let us know when", "find out when"),
 //   or a direct, inverted when-question ("when is a good time", "when should I", "when can we").
-// Every shape is also a TIMING_SIGNAL_RE signal, so this only ever restores the pre-M1 (main) route.
+// R3 delta review F1: every shape is deliberately a subset of TIMING_SIGNAL_RE's own signals, so precedence can only
+// ever restore main's timing route -- never add one ("Remind me when the wedding is" stays a style question).
+// ("let us know when" is covered by "know when".)
 const EXPLICIT_TIMING_REQUEST_RE =
-  /\b(know|knowing|find out|wondering|wonder|ask|asking)\s+when\b|\b(tell|let|show|inform|advise|remind)\s+(me|us)\s+(know\s+|please\s+)?when\b|\bwhen (should|shall|can|could|is|are|will|would|do|does)\b/;
+  /\b(know|knowing|find out|wondering|wonder|ask|asking)\s+when\b|\b(tell me|let me know)\s+when\b|\bwhen (should|shall|can|could|is|are|will|would|do|does)\b/;
 
 /** M1/M2: removes stated-occasion clauses. Returns null when an explicit timing request must keep its timing route. */
 function stripStatedOccasionClauses(text: string): string | null {

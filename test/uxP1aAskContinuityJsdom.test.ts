@@ -263,13 +263,70 @@ async function main() {
     await h.unmount();
   }
 
+  // 12c-e. R3 delta review F6: the put-back never lands where it should not.
+  {
+    // A newer draft typed while the refused question was out is never overwritten.
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'Refused question one');
+    await typeInto(input(h), 'my newer draft');
+    cf.resolve(0, { ok: false, status: 400, json: async () => ({}) } as any);
+    await flush();
+    check('12c. a newer draft is never overwritten by the refused question', input(h).value === 'my newer draft');
+    await h.unmount();
+  }
+  {
+    // A refused question from a conversation that is no longer current is not put into the new one's composer.
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'Refused question two');
+    await click(button(h, 'New conversation')[0]!);
+    cf.resolve(0, { ok: false, status: 400, json: async () => ({}) } as any);
+    await flush();
+    check('12d. nothing from an earlier conversation lands in the new composer', input(h).value === '' && latest.messages.length === 0);
+    await h.unmount();
+  }
+  {
+    // A retry that is refused as written offers no further retry, and the message promises nothing it did not do.
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'Retry me');
+    cf.resolve(0, { ok: false, status: 500, json: async () => ({}) } as any);
+    await flush();
+    await click(button(h, 'Try again')[0]!);
+    await flush();
+    cf.resolve(1, { ok: false, status: 400, json: async () => ({}) } as any);
+    await flush();
+    const last = latest.messages[latest.messages.length - 1] as any;
+    check('12e. a refused retry offers no "Try again" and makes no promise about the message box', button(h, 'Try again').length === 0 && last?.failure === 'rejected' && !/message box/i.test(text(h)));
+    await h.unmount();
+  }
+
+  // 11h. R3 delta review F3: "New conversation" clears an overlength alert with the composer.
+  {
+    freshFetch();
+    const h = await mount(parent(true));
+    await ask(h, 'Short question first');
+    cf.resolve(0, ok({ intent: 'TIMING_FIND', message: 'ok', context: { intent: 'TIMING_FIND' } }));
+    await flush();
+    await typeInto(input(h), 'x'.repeat(450));
+    await pressKey(input(h), 'Enter');
+    await flush();
+    const shown = Boolean(h.container.querySelector('#ask-input-error'));
+    await click(button(h, 'New conversation')[0]!);
+    await flush();
+    check('11h. "New conversation" clears the overlength alert and the invalid state', shown && !h.container.querySelector('#ask-input-error') && input(h).getAttribute('aria-invalid') === null && input(h).value === '');
+    await h.unmount();
+  }
+
   // 13. Review R3: an overlength question handed off from Home is placed in the composer, unsent, with the reason.
   {
     freshFetch();
     const long = 'Plan my week around the puja. '.repeat(20);
-    const h = await mount(React.createElement(AskAuraView, { userName: 'Test', pendingHandoffRequest: { key: 1, text: long }, onHandoffConsumed: () => undefined }));
+    let consumed = 0;
+    const h = await mount(React.createElement(AskAuraView, { userName: 'Test', pendingHandoffRequest: { key: 1, text: long }, onHandoffConsumed: () => { consumed++; } }));
     await flush();
-    check('13a. an overlength handoff is not sent', cf.calls.length === 0, cf.calls.length);
+    check('13a. an overlength handoff is not sent, and is consumed exactly once', cf.calls.length === 0 && consumed === 1, { calls: cf.calls.length, consumed });
     check('13b. it is placed in the composer, unchanged, with the reason shown', input(h).value === long && Boolean(h.container.querySelector('#ask-input-error')));
     await h.unmount();
   }

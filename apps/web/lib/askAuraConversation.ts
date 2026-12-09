@@ -135,7 +135,8 @@ export const ASK_FAILURE_MESSAGES: Readonly<Record<AskFailure, string>> = Object
   offline: 'I couldn’t reach Aura. Check your connection; your question is still here.',
   server: 'Aura had a problem answering that. Nothing was changed.',
   busy: 'Aura is busy for a moment. Nothing was changed.',
-  rejected: 'Aura couldn’t use that question as written. Your question is back in the message box; edit it and send it again.',
+  // R3 delta review F5: no promise about the message box (the question is restored only when that is safe).
+  rejected: 'Aura couldn’t use that question as written. Please edit it and send it again.',
 });
 
 /** The thread entry for a question that got no answer. Asking again is offered only where it can help. */

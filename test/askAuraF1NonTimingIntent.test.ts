@@ -293,6 +293,19 @@ async function main() {
     ['Now I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
     ['Since we already know when the puja is, which colour should I wear?', 'STYLE_QUESTION'],
     ['Which saree should I buy when we can finally go shopping?', 'OUT_OF_SCOPE'],
+    // R3 delta review F2: any declarative opener keeps a stated occasion (only question / request words do not).
+    ['Now that I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['Given that I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['Actually I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['Anyway we know when the puja is, which colour should I wear?', 'STYLE_QUESTION'],
+    ['Hi - I know when the wedding is, what should I wear?', 'STYLE_QUESTION'],
+    ['"I know when the wedding is", what should I wear?', 'STYLE_QUESTION'],
+    // R3 delta review F1: precedence never ADDS a timing route main does not have (a reminder is not a timing ask).
+    ['What should I wear? Remind me when the wedding is', 'STYLE_QUESTION'],
+    ['What should I wear? Show me when the puja is', 'STYLE_QUESTION'],
+    ['What should I wear? Advise me when the puja is', 'STYLE_QUESTION'],
+    ['Which colour should I wear? Tell us when the puja is', 'STYLE_QUESTION'],
+    ['Which saree should I buy? Remind me when the sale starts', 'OUT_OF_SCOPE'],
   ] as const) {
     check(`R3 stated occasion "${q}" -> ${intent} (got ${parse(q).intent})`, parse(q).intent === intent);
   }
