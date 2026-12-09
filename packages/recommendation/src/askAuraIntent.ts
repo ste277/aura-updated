@@ -135,7 +135,37 @@ export interface ParsedAskAuraRequest {
   explainTerm?: string;
 
   followUp?: AskFollowUpKind;
+
+  /** AURA-ASK-FIX-01 -- a guided workflow ("Find a time" / "Check a time")
+   * or a person clarification is waiting for this one detail. The client
+   * echoes this context back, so the user's next reply ("Workout",
+   * "Tomorrow 9 AM", a person's name) fills it rather than being parsed
+   * as a new, context-free question. */
+  awaiting?: AskAwaitingSlot;
+  /** AURA-ASK-FIX-01 -- the previous reply did not fill the awaited slot.
+   * A second miss ends the workflow, so a user is never stuck in it. */
+  slotMiss?: boolean;
+  /** AURA-ASK-FIX-01 -- the saved-person names a "Who did you mean?"
+   * question offered. A reply equal to one of them is that choice exactly,
+   * whatever characters the saved name contains. Resolution stays
+   * ownership-scoped server-side (resolvePersonByName), so a forged list
+   * can only name the caller's own people. */
+  personChoices?: string[];
 }
+
+export type AskAwaitingSlot = 'ACTIVITY' | 'WHEN' | 'PERSON';
+
+/** AURA-ASK-FIX-01 -- the guided starting points Ask Aura offers as
+ * suggested actions. Each label is recognised by parseAskAuraRequest
+ * below, so selecting one always starts its own workflow. */
+export const ASK_AURA_STARTERS = {
+  FIND: 'Find a time',
+  CHECK: 'Check a time',
+  PANCHANG: 'Ask about Panchang',
+} as const;
+
+/** AURA-ASK-FIX-01 -- person-clarification suggested actions. */
+export const ASK_AURA_TRY_GENERAL = 'Try General instead';
 
 // ============================================================
 // Activity resolution (brief section 4) -- reuses findActivityIntent()
@@ -831,7 +861,189 @@ export function classifyNonTimingTopic(text: string): { intent: 'STYLE_QUESTION'
   return null;
 }
 
+// ============================================================
+// AURA-ASK-FIX-01 -- guided workflows and slot filling.
+//
+// Root cause of the Production fallback loop: Ask Aura's own CLARIFICATION
+// options ("Find a time", "Check a time", "Ask about Panchang", "Try
+// General instead", a person's name) are sent back verbatim as the next
+// prompt, and none of them parsed to anything actionable -- "Check a time"
+// and "Ask about Panchang" were UNKNOWN (the same fallback again) and
+// "Find a time" became a free-text task called "find a time". The
+// starters below are recognised explicitly, and a reply to a pending
+// workflow question fills that workflow's missing detail.
+// ============================================================
+
+function normalizeShortReply(text: string): string {
+  return text.replace(/[.!?]+$/, '').replace(/\s+/g, ' ').trim();
+}
+
+function parseStarter(text: string): ParsedAskAuraRequest | null {
+  const t = normalizeShortReply(text);
+  if (/^find (a|the best) time$/.test(t)) return { intent: 'TIMING_FIND', confidence: 'HIGH', awaiting: 'ACTIVITY', scope: 'GENERAL' };
+  if (/^check (a|the) time$/.test(t)) return { intent: 'TIMING_CHECK', confidence: 'HIGH', awaiting: 'ACTIVITY', scope: 'GENERAL' };
+  if (/^ask about (the |today'?s )?panchang(am|a)?$/.test(t)) {
+    return { intent: 'PANCHANG_QUERY', confidence: 'HIGH', panchangField: 'FULL', horizonPhrase: 'TODAY' };
+  }
+  return null;
+}
+
+/** Replies that are never a person's name in the PERSON slot. */
+const PERSON_REPLY_NON_NAME_RE = /^(yes|yeah|yep|no|nope|ok|okay|sure|hmm+|thanks|thank you|cancel|stop|never mind|nevermind|start over|what|why|when|how|who|where|other|plan|and)\b/;
+
+const ACTIVITY_INTENTS: ReadonlySet<AskAuraIntent> = new Set(['TIMING_FIND', 'TIMING_CHECK', 'FORWARD_PLAN', 'TIMING_COMPARE', 'PLAN_OPEN']);
+const AFFIRMATIVE_RE = /^(yes|yeah|yep|sure|ok|okay|please|go ahead)\b/;
+
+/** A reply that is itself a complete, actionable request wins over the
+ * pending workflow (the user changed their mind or asked in full). A
+ * timing intent only counts when it resolved a real catalog activity --
+ * never a free-text title made of the reply's date/time words. */
+function isCompleteFreshRequest(fresh: ParsedAskAuraRequest): boolean {
+  if (fresh.confidence !== 'HIGH' || fresh.intent === 'UNKNOWN' || fresh.intent === 'PLAN_OPEN') return false;
+  if (ACTIVITY_INTENTS.has(fresh.intent)) return Boolean(fresh.activityId);
+  return true;
+}
+
+function withoutTransientFields(previous: ParsedAskAuraRequest): ParsedAskAuraRequest {
+  const { awaiting: _awaiting, slotMiss: _slotMiss, followUp: _followUp, personChoices: _personChoices, ...rest } = previous;
+  return rest;
+}
+
+function continueAwaitedWorkflow(rawText: string, text: string, previous: ParsedAskAuraRequest, context: AskAuraParseContext): ParsedAskAuraRequest {
+  // An offered saved name is that choice exactly, checked before anything
+  // else: a saved name may contain anything ("Mary Anne de la Cruz",
+  // "Priya/Work", "Plan B") and must never be read as a new request.
+  if (previous.awaiting === 'PERSON' && previous.personChoices?.length) {
+    const exact = previous.personChoices.find((choice) => choice.trim().toLowerCase() === text.trim() || normalizeShortReply(choice.trim().toLowerCase()) === normalizeShortReply(text));
+    if (exact) return { ...withoutTransientFields(previous), scope: 'SHARED', personNameQuery: exact.trim() };
+  }
+  const fresh = parseFreshAskAuraRequest(rawText, { ...context, previous: undefined });
+  // Inside "Check a time", an activity + day reply ("Meditation now") is
+  // the answer to the CHECK, not a new FIND -- unless the user explicitly
+  // asked a find question ("When should I meditate?").
+  const freshFindReplacesCheck =
+    previous.intent === 'TIMING_CHECK' && (fresh.intent === 'TIMING_FIND' || fresh.intent === 'FORWARD_PLAN') && !FIND_VERB_RE.test(text);
+  if (isCompleteFreshRequest(fresh) && !freshFindReplacesCheck) return fresh;
+  const base = withoutTransientFields(previous);
+  const reply = normalizeShortReply(text);
+
+  // A second reply that does not answer the pending question ends the
+  // workflow (UNKNOWN -> the recoverable fallback), so no question repeats forever.
+  const endIfRepeatedMiss = (partial: ParsedAskAuraRequest, awaiting: AskAwaitingSlot | undefined = previous.awaiting): ParsedAskAuraRequest =>
+    previous.slotMiss && previous.awaiting === awaiting ? { intent: 'UNKNOWN', confidence: 'LOW' } : { ...partial, awaiting, slotMiss: true };
+
+  if (previous.awaiting === 'PERSON') {
+    if (reply === ASK_AURA_TRY_GENERAL.toLowerCase() || reply === 'general') {
+      const general: ParsedAskAuraRequest = { ...base, scope: 'GENERAL', personNameQuery: undefined };
+      // A free-text shared request ("pottery with Rohini") has the whole
+      // sentence as its task title: a GENERAL search (and any Plan saved
+      // from it) would be titled with that sentence. Ask for the activity
+      // instead, keeping the day/time already given.
+      if (!base.activityId) {
+        return { ...general, taskTitle: undefined, intent: base.intent === 'TIMING_CHECK' ? 'TIMING_CHECK' : 'TIMING_FIND', confidence: 'HIGH', awaiting: 'ACTIVITY' };
+      }
+      return general;
+    }
+    // Only a name-shaped reply is a person: never a question, a follow-up
+    // ("Why?", "What about tomorrow?", "Other times") or an acknowledgement.
+    // Saved names may carry digits, brackets or non-Latin letters ("Priya (work)").
+    const name = reply.replace(/^with\s+/, '').trim();
+    const nameShaped =
+      /^[\p{L}\p{M}\p{N}'.\-()&, ]+$/u.test(name) &&
+      /\p{L}/u.test(name) &&
+      name.split(' ').length <= 4 &&
+      !/\?/.test(text) &&
+      !PERSON_REPLY_NON_NAME_RE.test(name) &&
+      !detectFollowUp(name);
+    if (nameShaped) return { ...base, scope: 'SHARED', personNameQuery: name };
+    return endIfRepeatedMiss(base);
+  }
+
+  // ACTIVITY / WHEN -- the Find a time / Check a time workflows.
+  const activity = findActivityIntent(text);
+  // AURA-ASK-FIX-01 review -- a location stated in a slot reply ("tomorrow
+  // 9 AM in Chennai") is carried, so the orchestrator's event-location gate
+  // still applies (an unresolvable location fails closed, never silently
+  // replaced by the user's own Timing Location).
+  const locationQuery = extractLocationQuery(text);
+  const { horizonPhrase: relativeHorizon, customDate: relativeCustomDate } = parseHorizonPhrase(text);
+  const naturalDate = relativeHorizon ? { status: 'ABSENT' as const } : parseNaturalCalendarDate(text, context.now, context.timezone);
+  if (naturalDate.status === 'INVALID') return endIfRepeatedMiss(base);
+  const horizonPhrase = relativeHorizon ?? (naturalDate.status === 'VALID' ? 'CUSTOM_DATE' : undefined);
+  const customDate = relativeCustomDate ?? (naturalDate.status === 'VALID' ? naturalDate.customDate : undefined);
+  if (customDate && context.timezone && isPastLocalDate(customDate, context.now, context.timezone)) return endIfRepeatedMiss(base);
+  const clock = parseExactClockTime(text);
+  if (clock.status === 'INVALID') return endIfRepeatedMiss(base);
+  const timePreference = parseTimePreference(text);
+  const durationMinutes = parseDurationMinutes(text);
+
+  const merged: ParsedAskAuraRequest = {
+    ...base,
+    activityId: activity?.id ?? base.activityId,
+    taskTitle: undefined,
+    horizonPhrase: horizonPhrase ?? base.horizonPhrase,
+    customDate: horizonPhrase ? customDate : base.customDate,
+    exactTime: clock.status === 'VALID' ? clock.exactTime : base.exactTime,
+    timePreference: timePreference ?? base.timePreference,
+    durationMinutes: durationMinutes ?? base.durationMinutes,
+    locationQuery: locationQuery ?? base.locationQuery,
+    scope: base.scope ?? 'GENERAL',
+  };
+
+  // Progress means the awaited detail itself was supplied: an activity for
+  // ACTIVITY, a day or clock time for WHEN. Anything else ("morning", "this
+  // weekend" for a single-instant check) is a miss, keeping what it added.
+  const isCheck = previous.intent === 'TIMING_CHECK';
+  const usableWhen = Boolean(horizonPhrase && (horizonPhrase === 'NOW' || EXACT_CLOCK_USABLE_HORIZONS.has(horizonPhrase))) || clock.status === 'VALID';
+  // Repeating a day or time already given ("tomorrow" again) is not progress.
+  const newWhen =
+    (clock.status === 'VALID' && clock.exactTime !== base.exactTime) ||
+    Boolean(horizonPhrase && (horizonPhrase !== base.horizonPhrase || customDate !== base.customDate));
+  const progressed = previous.awaiting === 'ACTIVITY' ? Boolean(activity) : isCheck ? usableWhen && newWhen : newWhen;
+  if (!progressed) {
+    // A range cannot be checked at one instant: never keep it on a CHECK.
+    const partial = isCheck && horizonPhrase && !usableWhen ? { ...merged, horizonPhrase: base.horizonPhrase, customDate: base.customDate } : merged;
+    return endIfRepeatedMiss(partial);
+  }
+
+  if (!merged.activityId) return { ...merged, awaiting: 'ACTIVITY' };
+
+  if (isCheck) {
+    if (merged.horizonPhrase === 'NOW') return { ...merged, intent: 'TIMING_CHECK', confidence: 'HIGH', exactTime: undefined };
+    const hasUsableDay = Boolean(merged.horizonPhrase && EXACT_CLOCK_USABLE_HORIZONS.has(merged.horizonPhrase));
+    if (merged.horizonPhrase && !hasUsableDay) {
+      // A range ("this weekend") stated with the activity: ask for a single day.
+      return endIfRepeatedMiss({ ...merged, horizonPhrase: undefined, customDate: undefined }, 'WHEN');
+    }
+    if (!hasUsableDay || !merged.exactTime) return { ...merged, awaiting: 'WHEN' };
+    return { ...merged, intent: 'TIMING_CHECK', confidence: 'HIGH' };
+  }
+
+  // Find a time: the activity is the only required detail (today by default).
+  const findHorizon = merged.horizonPhrase ?? 'TODAY';
+  const intent: AskAuraIntent = isFutureHorizonForPlanning(findHorizon, merged.customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
+  return { ...merged, intent, confidence: 'HIGH', horizonPhrase: findHorizon, exactTime: undefined };
+}
+
 export function parseAskAuraRequest(rawText: string, context: AskAuraParseContext): ParsedAskAuraRequest {
+  const text = rawText.trim().toLowerCase();
+  if (!text) return { intent: 'UNKNOWN', confidence: 'LOW' };
+
+  const starter = parseStarter(text);
+  if (starter) return starter;
+
+  const previous = context.previous;
+  if (previous?.awaiting) return continueAwaitedWorkflow(rawText, text, previous, context);
+
+  // "Want me to find a time for X?" (PLAN_OPEN) answered with "Yes".
+  if (previous?.intent === 'PLAN_OPEN' && previous.activityId && AFFIRMATIVE_RE.test(normalizeShortReply(text))) {
+    return { intent: 'TIMING_FIND', confidence: 'HIGH', activityId: previous.activityId, horizonPhrase: 'TODAY', scope: 'GENERAL' };
+  }
+
+  return parseFreshAskAuraRequest(rawText, context);
+}
+
+function parseFreshAskAuraRequest(rawText: string, context: AskAuraParseContext): ParsedAskAuraRequest {
   const text = rawText.trim().toLowerCase();
   if (!text) return { intent: 'UNKNOWN', confidence: 'LOW' };
 
@@ -1289,6 +1501,10 @@ function applyFollowUp(kind: AskFollowUpKind, text: string, previous: ParsedAskA
  * called by the orchestrator when detectFollowUp() found nothing but the
  * text still looks like a minimal delta on the previous turn. */
 export function parseFollowUpChange(rawText: string, previous: ParsedAskAuraRequest): ParsedAskAuraRequest | null {
+  // AURA-ASK-FIX-01 -- a pending workflow question is answered by
+  // parseAskAuraRequest's own slot filling, and a non-request (UNKNOWN)
+  // has nothing to repeat with changes.
+  if (previous.awaiting || previous.intent === 'UNKNOWN') return null;
   const text = rawText.trim().toLowerCase();
   const whatAboutMatch = text.match(/^what about (.+?)\??$/) || text.match(/^and (.+?)\??$/);
   if (!whatAboutMatch) return null;
