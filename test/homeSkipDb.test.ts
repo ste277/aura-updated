@@ -37,6 +37,14 @@ async function sql(t: string, p: unknown[] = []): Promise<any[]> {
 }
 const item = (day: string, id: string, title: string, h: number): AcceptedProposedItem => ({ intentId: id, title, start: iso(`${day}T${String(h).padStart(2, '0')}:00:00Z`), end: iso(`${day}T${String(h).padStart(2, '0')}:30:00Z`), placementSource: 'SELECTED_CANDIDATE' });
 let n = 0;
+/**
+ * CI-DEBT (2026-12-09, main CI 48266720087): the capture- and goal-linked fixtures used to be pinned to 2026-12-08 /
+ * 2026-12-09 at 10:00Z. On those dates between ~09:10Z and 10:30Z the slot overlapped this test's own wall-clock
+ * active plans (mkActive: now-10m .. now+50m), so the save was correctly REJECTED (OVERLAPS_FRESH_BLOCKER) and the
+ * test crashed. Fixture days are now derived from the test's clock, one week ahead and on distinct days, so a fixture
+ * slot (10:00-10:30Z) can never overlap now-10m .. now+50m, whenever the suite runs.
+ */
+const fixtureDay = (daysAhead: number): string => new Date(Date.now() + daysAhead * 24 * 3600000).toISOString().slice(0, 10);
 const request = (day: string, items: AcceptedProposedItem[]): AcceptConstructedDayRequest => ({ clientRequestId: `home-skip-${Date.now()}-${n++}`, constructionWindow: { date: day, start: iso(`${day}T09:00:00Z`), end: iso(`${day}T17:00:00Z`), timezone: TZ, source: 'EXPLICIT_RANGE' }, proposedItems: items });
 
 async function main() {
@@ -137,7 +145,9 @@ async function main() {
 
     // ---- 50/23 capture-linked ----
     const cap = await createCapture(A.id, 'Call John');
-    const d7 = await save(request('2026-12-08', [item('2026-12-08', 'c1', 'Call John', 10)]), '2026-12-08', new Map([['c1', cap.id]]));
+    const capDay = fixtureDay(7);
+    const d7 = await save(request(capDay, [item(capDay, 'c1', 'Call John', 10)]), capDay, new Map([['c1', cap.id]]));
+    check('50/23 precondition: the capture-linked fixture day is saved (never a conflict with this test\'s own active plans)', d7.status === 'SAVED' && d7.plans?.length === 1);
     const p7 = d7.plans[0].id as string;
     const h7 = await habitCount();
     const r7 = await createPlanExecutor(homeFetch()).skip(p7);
@@ -148,7 +158,9 @@ async function main() {
     const goal = await createGoalWithActivities({ userId: A.id, title: 'Home skip goal', targetDate: null, activities: [] });
     goalIds.push(goal.goal.id);
     const ga = await addGoalActivity(A.id, goal.goal.id, { title: 'Draft deck', activityId: null });
-    const d8 = await save(request('2026-12-09', [item('2026-12-09', 'g1', 'Draft deck', 10)]), '2026-12-09', new Map(), new Map([['g1', ga!.id]]));
+    const goalDay = fixtureDay(8);
+    const d8 = await save(request(goalDay, [item(goalDay, 'g1', 'Draft deck', 10)]), goalDay, new Map(), new Map([['g1', ga!.id]]));
+    check('51/24 precondition: the goal-linked fixture day is saved (never a conflict with this test\'s own active plans)', d8.status === 'SAVED' && d8.plans?.length === 1);
     const p8 = d8.plans[0].id as string;
     const h8 = await habitCount();
     const r8 = await createPlanExecutor(homeFetch()).skip(p8);
