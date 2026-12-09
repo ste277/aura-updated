@@ -337,12 +337,20 @@ async function main(): Promise<void> {
       const csrf = /name="csrf" value="([^"]+)"/.exec(html)?.[1];
       check('consent: page is served with anti-framing headers', res.headers.get('x-frame-options') === 'DENY' && /frame-ancestors 'none'/.test(res.headers.get('content-security-policy') ?? ''), [...res.headers]);
       check('consent: label comes from Aura config, not the client', html.includes('Synthetic MCP client'));
-      const noCsrf = await b.fetch(action!, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: '' });
+      // STG-03-FIX-01: the issuer Origin is sent so these two checks keep exercising the CSRF token
+      // itself (a POST without Origin is now refused by the Origin check before CSRF is read).
+      const noCsrf = await b.fetch(action!, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: h.origin }, body: '' });
       check('csrf: confirm without token -> 403', noCsrf.status === 403, noCsrf.status);
-      const badCsrf = await b.fetch(action!, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'csrf=AAAA' });
+      const badCsrf = await b.fetch(action!, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: h.origin }, body: 'csrf=AAAA' });
       check('csrf: confirm with wrong token -> 403', badCsrf.status === 403, badCsrf.status);
       const foreign = await b.fetch(action!, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://evil.example' }, body: `csrf=${encodeURIComponent(csrf!)}` });
       check('csrf: confirm from a foreign Origin -> 403', foreign.status === 403, foreign.status);
+      // STG-03-FIX-01 (F-3): with a valid CSRF token, a missing or `null` Origin is still refused.
+      const noOrigin = await b.fetch(action!, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `csrf=${encodeURIComponent(csrf!)}` });
+      check('origin (F-3): confirm without Origin -> 403 even with a valid CSRF token', noOrigin.status === 403, noOrigin.status);
+      const nullOrigin = await b.fetch(action!, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'null' }, body: `csrf=${encodeURIComponent(csrf!)}` });
+      check('origin (F-3): confirm with Origin: null -> 403 even with a valid CSRF token', nullOrigin.status === 403, nullOrigin.status);
+      check('referrer (F-3): consent page sends Referrer-Policy: same-origin', res.headers.get('referrer-policy') === 'same-origin', res.headers.get('referrer-policy'));
       // A different signed-in user cannot complete user A's consent with A's CSRF token.
       b.jar.set('test_session', USER_B);
       const otherUser = await b.fetch(action!, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: h.origin }, body: `csrf=${encodeURIComponent(csrf!)}` });

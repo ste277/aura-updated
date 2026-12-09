@@ -100,8 +100,10 @@ async function main() {
     check('R-6 valid RS256, PS256 and ES256 keys are accepted', !rejects(() => validateSigningJwks(jwks(rsa, ps, ec))));
     check('R-6 ephemeral (local) keys still validate', !rejects(() => validateSigningJwks(JSON.stringify(ephemeralOAuthKeys().jwks))));
     const { alg: _alg, ...noAlg } = rsa;
-    check('R-6 a key without alg is refused', rejects(() => validateSigningJwks(jwks({ ...noAlg, kid: 'no-alg-1' }))));
-    check('R-6 alg that does not match kty is refused', rejects(() => validateSigningJwks(jwks({ ...rsa, alg: 'ES256' }))));
+    // STG-03-FIX-01 (review #1): each bad key sits beside a VALID RS256 key, so the per-key check under test
+    // (not the set-level "must include an RS256 key" rule) is what refuses the set.
+    check('R-6 a key without alg is refused', rejects(() => validateSigningJwks(jwks(rsa, { ...noAlg, kid: 'no-alg-1' }))));
+    check('R-6 alg that does not match kty is refused', rejects(() => validateSigningJwks(jwks(rsa, { ...rsa, alg: 'ES256', kid: 'rsa-mismatch-1' }))));
     const rnd = (v: unknown) => b64(randomBytes(Buffer.from(String(v), 'base64url').length));
     const variants: [string, Record<string, unknown>][] = [
       ['random d, dp, dq (S3 reproduction: signs tokens that do not verify)', { d: rnd(rsa.d), dp: rnd(rsa.dp), dq: rnd(rsa.dq) }],
@@ -116,7 +118,7 @@ async function main() {
     }
     check('R-6 RSA public exponent other than 65537 is refused', rejects(() => validateSigningJwks(jwks({ ...jwkOf('rsa', { publicExponent: 3 }), kid: 'rsa-e3-1', alg: 'RS256' }))));
     const other = jwkOf('ec');
-    check('R-6 EC key whose public point is not derived from d is refused', rejects(() => validateSigningJwks(jwks({ ...ec, x: other.x, y: other.y, kid: 'ec-bad-1' })), [String(ec.d)]));
+    check('R-6 EC key whose public point is not derived from d is refused', rejects(() => validateSigningJwks(jwks(rsa, { ...ec, x: other.x, y: other.y, kid: 'ec-bad-1' })), [String(ec.d)]));
     check('R-6 a public-only key is refused', rejects(() => validateSigningJwks(jwks({ kty: 'RSA', n: rsa.n, e: rsa.e, kid: 'pub-only-1', alg: 'RS256' }))));
 
     // I2b-S12: new configuration declares its format.

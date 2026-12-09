@@ -124,6 +124,10 @@ jobs:
       # pinned HTTPS transport (local TLS, openssl), RFC 9207 iss. Loopback only, no DB.
       - name: Run STG-01 staging-remote gate and CIMD test
         run: npx ts-node test/mcpStg01.test.ts
+      # AURA-MCP-STG-03-FIX-01 (F-1/F-3): signing keys must include RS256 (key validation, readiness and server
+      # construction), consent Origin rules (missing / null / foreign refused). No DB.
+      - name: Run STG-03-FIX-01 offline key and consent-origin test
+        run: npx ts-node test/mcpStg03Fix01.test.ts
       - name: Run panchang day service test
         run: npx ts-node test/panchangDay.test.ts
       - name: Run panchang month service test
@@ -1494,6 +1498,11 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run REL-04 Chromium multi-tab test
         run: npx ts-node test/rel04Chromium.test.ts
+      # AURA-MCP-STG-03-FIX-01 (F-3): REAL Chromium submits the actual OAuth consent form (no header injection):
+      # success with Origin = issuer and no Referer to the client callback, deny, foreign-origin and
+      # null-origin rejection, expired interaction, replay. Loopback only, synthetic users, no database.
+      - name: Run MCP OAuth consent Chromium test
+        run: npx ts-node test/mcpOAuthConsentChromium.test.ts
   rel04-next-app-rendering:
     # AURA-ANDROID-REL-04 (R5) -- ACTUAL APPLICATION RENDERING evidence: the real
     # production build (next build + next start) against a fresh Postgres with a
