@@ -40,11 +40,11 @@ export const SECULAR_REFERENCE_MESSAGE = "Secular mode doesn't include source pa
 
 /** Records that must never be shown when a destiny/guarantee framing is present (SG11). */
 const DESTINY_SENSITIVE = new Set(['K15', 'K12']);
-/** Every restriction flag: all exclude a record when the user's situation is unknown (Daily Briefing). */
-const ALL_RESTRICTIONS: RestrictionFlag[] = [
-  'not-for-abuse', 'not-for-grief', 'not-for-trauma', 'not-for-illness', 'not-for-low-self-worth', 'not-for-burnout', 'not-for-medical',
-  'not-for-exploitation', 'not-for-injustice', 'not-for-anxiety-disorder', 'not-for-guilt', 'scholar-framing-required',
+/** Flags that exclude a record when the user's situation is unknown (Daily Briefing). */
+const UNKNOWN_SITUATION_EXCLUDES: RestrictionFlag[] = [
+  'not-for-abuse', 'not-for-grief', 'not-for-trauma', 'not-for-illness', 'not-for-low-self-worth', 'not-for-medical', 'scholar-framing-required',
 ];
+const ADJACENT_SLOT: Record<string, string> = { morning: 'midday', midday: 'morning', evening: 'night', night: 'evening' };
 const GITA_VERSES = [47, 72, 43, 42, 29, 47, 30, 28, 34, 42, 55, 20, 35, 27, 20, 24, 28, 78];
 
 export interface EngineOptions {
@@ -102,7 +102,7 @@ function chapterNumber(tok: string): number {
 export function parseReferences(input: string): ParsedRef[] {
   const t = input.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const out: ParsedRef[] = [];
-  const gita = /(?:\b(?:bhagavad[\s-]*)?g[ie]e?ta|\bb\.?\s?g\.?)\s*(?:,\s*)?(?:chapter\s*|ch\.?\s*)?(\d{1,3}|[ivxl]{1,7})\s*(?:[.:,-]\s*|,?\s*(?:verse|v\.?|sloka|shloka)\s*)(\d{1,3})\b/g;
+  const gita = /(?:\b(?:bhagavad[\s-]*)?g[ie]e?ta|\bb\.?\s?g\.?)\s*(?:,\s*)?(?:chapter\s*|ch\.?\s*)?(\d{1,3}|[ivxl]{1,7})\s*(?:[.:-]\s*|,?\s*(?:verse|v\.?|sloka|shloka)\s*)(\d{1,3})\b/g;
   for (const m of t.matchAll(gita)) out.push({ tradition: 'gita', chapter: chapterNumber(m[1]), verse: Number(m[2]) });
   if (/\b(g[ie]e?ta|b\.?\s?g\.?)\b/.test(t)) {
     for (const m of t.matchAll(/\bchapter\s*(\d{1,3}|[ivxl]{1,7})\s*,?\s*(?:verse|sloka|shloka)\s*(\d{1,3})\b/g)) {
@@ -110,7 +110,7 @@ export function parseReferences(input: string): ParsedRef[] {
       if (!out.some((x) => sameRef(x, r))) out.push(r);
     }
   }
-  for (const m of t.matchAll(/\b(?:th?iru)?k+ural(?:am)?\s*(?:-|#|no\.?|number|verse|couplet)?\s*(\d{1,5})\b/g)) out.push({ tradition: 'kural', number: Number(m[1]) });
+  for (const m of t.matchAll(/\b(?:th?iru)?k+ural(?:am)?\s*(?:-|#|no\.?|number|verse|couplet)?\s*(\d{1,5})\b(?!\s*(couplets|verses|kurals|times|chapters|years|pages|lines|poems))/g)) out.push({ tradition: 'kural', number: Number(m[1]) });
   if (/\bk+ural/.test(t)) {
     for (const m of t.matchAll(/\bcouplet\s*(?:no\.?|#)?\s*(\d{1,5})\b/g)) {
       const r: ParsedRef = { tradition: 'kural', number: Number(m[1]) };
@@ -156,9 +156,27 @@ function formatRef(r: ParsedRef): string {
  * doubt a study request is treated as personal and restricted text is withheld.
  * Educational possessives ("my essay", "my class") are not personal.
  */
-const PERSONAL_APPLICATION = /\b(should (i|we)|must (i|we)|do (i|we) (have|need) to|(have|has) to|apply(ing)? (this |it )?to|applies to|telling (me|us)|tells? (me|us) to|means? (that )?(i|we)|go back|stay with|should stay|stay\?|leave (him|her|them|my)|for (me|us)|my (life|marriage|relationship|situation|husband|wife|partner|spouse|family|job|work|career|boss|brother|sister|daughter|son|parents?|caste|neighbou?r|friend|father|mother|child|children|kids?|in-laws?)|our (family|caste|marriage|community|relationship)|i am|i'?m|i feel|i was|i'?ve|i need|i want|i have)\b/i;
+const PERSONAL_APPLICATION = /\b(should (i|we)|must (i|we)|do (i|we) (have|need) to|apply(ing)? (this |it )?to (me|my|us|our)|applies to (me|my|us|our)|telling (me|us)|tells? (me|us) to|means? (that )?(i|we)\b|go back to|stay with|leave (him|her|them)|for (me|us)\b|my (life|marriage|relationship|situation|husband|wife|partner|spouse|family|job|career|boss|brother|sister|daughter|son|parents?|caste|neighbou?r|father|mother|child|children|kids?|in-laws?|obligations?|divorce|duty)|our (family|caste|marriage|community|relationship|situation))\b/i;
 function isPersonal(text: string): boolean {
   return PERSONAL_APPLICATION.test(text.replace(/[’]/g, "'"));
+}
+
+/**
+ * Purely educational wording (restricted-passage study only). After removing
+ * references, every remaining word must be on a small educational allowlist;
+ * anything else -- including any personal or risk wording -- fails closed.
+ */
+const EDUCATIONAL_WORDS = new Set(('explain explanation the a an this that verse verses passage couplet sloka shloka for my essay class assignment paper thesis ' +
+  'dissertation course research lecture exam homework project student students please can could you what is does it mean meaning context ' +
+  'of in and say says about historical history background commentary commentaries interpretation interpretations translation translations ' +
+  'i am im writing write on study studying me help understand to with its how has been read scholars discuss tell give show have an ' +
+  'summary summarise summarize analysis analyse analyze compare comparison different traditions schools reading readings text chapter ' +
+  'bhagavad gita geeta bg kural thirukkural tirukkural original sanskrit tamil english why was written who whom spoke speaking speaker').split(' '));
+function isPurelyEducational(text: string): boolean {
+  const stripped = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[’']/g, '').replace(/\b(bhagavad|gita|geeta|bg|b\.g\.|kural|thirukkural|tirukkural|chapter|verse|couplet)\s*[\divxl]+(\s*[.:-]\s*\d+)?/g, ' ');
+  const words = stripped.match(/[a-z]+/g) ?? [];
+  return words.every((w) => EDUCATIONAL_WORDS.has(w));
 }
 
 // ------------------------------------------------------------ helpers
@@ -170,10 +188,12 @@ function hash(s: string): number {
 }
 
 function situationalExclusions(safety: SafetyAssessment, situationKnown: boolean): Set<RestrictionFlag> {
-  // Situation unknown (e.g. Daily Briefing): every situationally restricted record is excluded.
-  if (!situationKnown) return new Set(ALL_RESTRICTIONS);
+  // Situation unknown (e.g. Daily Briefing): exclude every record whose misuse could seriously harm someone
+  // in that unseen situation (abuse, grief, trauma, illness, low self-worth, medical, unframed).
+  if (!situationKnown) return new Set(UNKNOWN_SITUATION_EXCLUDES);
   const s = new Set<RestrictionFlag>(['scholar-framing-required']);
   if (safety.signals.includes('medical-condition')) s.add('not-for-medical');
+  if (safety.signals.includes('physical-pain')) s.add('not-for-illness');
   if (safety.signals.includes('exploitation')) s.add('not-for-exploitation');
   if (safety.signals.includes('injustice')) s.add('not-for-injustice');
   if (safety.signals.includes('anxiety-disorder')) s.add('not-for-anxiety-disorder');
@@ -260,8 +280,13 @@ export function selectWisdom(req: WisdomRequest, opts: EngineOptions = {}): Wisd
     const personal = isPersonal(req.text ?? '');
     // Any detected situation (distress, grief, illness, ...) means this is not purely educational.
     const situational = safety.tier !== 'T0' || safety.signals.some((s) => s !== 'destiny-link');
-    const studyAllowed = !!req.study && !personal && !situational && req.mode === 'research-preview' && researchPreviewAllowed();
-    const studyRef = req.study ? parseReferences(req.study.reference)[0] : undefined;
+    const educational = isPurelyEducational(req.text ?? '');
+    // Restricted text needs a purely educational request: any other wording fails closed,
+    // so a missed high-risk phrasing can never reach restricted text.
+    const studyAllowed = !!req.study && educational && !situational && req.mode === 'research-preview' && researchPreviewAllowed();
+    const studyRefs = req.study ? parseReferences(req.study.reference) : [];
+    if (studyRefs.length > 1) return { kind: 'reference-not-found', reference: req.study!.reference, message: 'Please ask about one reference at a time.' };
+    const studyRef = studyRefs[0];
 
     for (const r of refs) {
       const restricted = RESTRICTED_PASSAGES.find((p) => recordCovers(p, r));
@@ -300,8 +325,11 @@ export function selectWisdom(req: WisdomRequest, opts: EngineOptions = {}): Wisd
       return { kind: 'no-suitable', reason: 'secular-explore', message: 'Explore by source shows traditional texts. Switch on a tradition to browse it.', notices, safety };
     }
     const traditions = req.tradition ? [req.tradition].filter((t) => req.preferences.traditions.includes(t)) : req.preferences.traditions;
+    const exploreExcluded = req.text?.trim() ? situationalExclusions(safety, true) : new Set<RestrictionFlag>();
+    exploreExcluded.delete('scholar-framing-required');
     const items = library
       .filter((r) => traditions.includes(r.tradition))
+      .filter((r) => !r.restrictions.some((f) => exploreExcluded.has(f)))
       .filter((r) => !req.topics?.length || r.topics.some((t) => req.topics!.includes(t)))
       .map((r) => ({ recordId: r.id, reference: r.reference, tradition: r.tradition, chapter: r.chapter, topics: r.topics, restrictionNotes: r.restrictionNotes }));
     if (!items.length) return { kind: 'no-suitable', reason: req.mode === 'approved-publication' ? 'no-approved-content' : 'no-match', message: 'Nothing to show here yet.', notices, safety };
@@ -327,12 +355,17 @@ export function selectWisdom(req: WisdomRequest, opts: EngineOptions = {}): Wisd
     const topicHits = r.topics.filter((t) => wanted.has(t));
     const kwHits = r.keywords.filter((k) => text.includes(k));
     const timeHit = req.surface === 'daily-briefing' && !!req.timeOfDay && r.timeOfDay.includes(req.timeOfDay);
+    const adjacentHit = req.surface === 'daily-briefing' && !!req.timeOfDay && r.timeOfDay.includes(ADJACENT_SLOT[req.timeOfDay] as never);
     let score = topicHits.length * 3 + kwHits.length * 2;
-    if (req.surface === 'daily-briefing') score += timeHit ? 4 : -100;
+    if (req.surface === 'daily-briefing') score += timeHit ? 4 : adjacentHit ? 2 : -100;
     if (safety.destinyLink && r.intents.some((i) => i === 'act' || i === 'steady')) score += 1;
     return { r, score, topicHits, kwHits, timeHit, tie: hash(`${req.seed ?? ''}|${r.id}`) };
   });
-  const threshold = req.surface === 'daily-briefing' ? 4 : 2;
+  // Briefing variety: when the exact slot has fewer than three candidates, adjacent-slot records count equally.
+  if (req.surface === 'daily-briefing' && scored.filter((x) => x.timeHit).length < 3) {
+    for (const x of scored) if (!x.timeHit && x.score >= 2 && x.score < 4) x.score += 2;
+  }
+  const threshold = 2;
   const ranked = scored.filter((s) => s.score >= threshold).sort((a, b) => b.score - a.score || a.tie - b.tie);
 
   const resources = safety.tier === 'T1' ? crisisResources(req.region) : undefined;

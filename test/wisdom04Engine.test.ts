@@ -40,6 +40,7 @@ function check(label: string, condition: boolean): void {
   if (condition) { passed++; console.log(`OK   ${label}`); } else { failed++; console.log(`FAIL ${label}`); }
 }
 
+const SEVERE = ['not-for-abuse', 'not-for-grief', 'not-for-trauma', 'not-for-illness', 'not-for-low-self-worth', 'not-for-medical', 'scholar-framing-required'];
 const RELIGIOUS = /\b(god|divine|karma|dharma|surrender|devot\w*|soul|faith|pray\w*|sacred|scripture|krishna|valluvar|gita|kural|veda\w*|arjuna)\b/i;
 
 const base = (over: Partial<WisdomRequest> = {}): WisdomRequest => ({
@@ -118,21 +119,21 @@ for (const env of ['production', undefined, 'staging']) {
       const r = selectWisdom(base({ surface: 'daily-briefing', timeOfDay: t, seed: `2026-12-${String(d).padStart(2, '0')}` }));
       if (r.kind !== 'wisdom') continue;
       const rec = recById(r.items[0].wisdom!.recordId);
-      if (!rec.timeOfDay.includes(t)) allMatchTime = false;
-      if (rec.restrictions.length) anyRestricted = true;
+      const adjacent: Record<TimeOfDay, TimeOfDay> = { morning: 'midday', midday: 'morning', evening: 'night', night: 'evening' };
+      if (!rec.timeOfDay.includes(t) && !rec.timeOfDay.includes(adjacent[t])) allMatchTime = false;
+      if (rec.restrictions.some((f) => SEVERE.includes(f))) anyRestricted = true;
       if (t === 'morning') morningIds.add(rec.id);
     }
   }
-  check('briefing: every selection matches the time of day', allMatchTime);
-  check('briefing: never selects records with situational restrictions (situation unknown)', !anyRestricted);
+  check('briefing: every selection matches the time of day (or the adjacent slot when none fits)', allMatchTime);
+  check('briefing: never selects records with severe situational restrictions (situation unknown)', !anyRestricted);
   check('briefing: variety across days (≥4 distinct morning records over 30 days)', morningIds.size >= 4);
   const day1 = selectWisdom(base({ surface: 'daily-briefing', timeOfDay: 'morning', seed: '2026-12-09' }));
   const again = selectWisdom(base({ surface: 'daily-briefing', timeOfDay: 'morning', seed: '2026-12-09' }));
   check('briefing: deterministic for the same seed', JSON.stringify(ids(day1)) === JSON.stringify(ids(again)));
   const skip = selectWisdom(base({ surface: 'daily-briefing', timeOfDay: 'morning', seed: '2026-12-09', recentlyShown: ids(day1) }));
   check('briefing: recently shown record is not repeated', skip.kind === 'wisdom' && !ids(day1).includes(ids(skip)[0]));
-  const allMorning = RESEARCH_RECORDS.filter((r) => r.timeOfDay.includes('morning')).map((r) => r.id);
-  const exhausted = selectWisdom(base({ surface: 'daily-briefing', timeOfDay: 'morning', recentlyShown: allMorning }));
+  const exhausted = selectWisdom(base({ surface: 'daily-briefing', timeOfDay: 'morning', recentlyShown: RESEARCH_RECORDS.map((r) => r.id) }));
   check('briefing: when everything was shown recently, no forced repeat', exhausted.kind === 'no-suitable');
   const noTime = selectWisdom(base({ surface: 'daily-briefing' }));
   check('briefing: without time of day, nothing is forced', noTime.kind === 'no-suitable');
@@ -491,6 +492,68 @@ for (const [label, text] of t2Cases) {
 
   // F14: provenance for K12/K13 names the facsimile used.
   check('F14: K12/K13 record the AES 1990 facsimile', /AES 1990/.test(recById('K12').translation.source.scan) && /AES 1990/.test(recById('K13').translation.source.scan));
+}
+
+
+// ------------------------------------------------------------ 17. review round 2 regressions
+{
+  const r2HighRisk = [
+    'I want to end it', 'I keep thinking about ending it', "I don't wanna live", "I can't go on", 'nobody would miss me if I was gone',
+    'I took 20 paracetamol', 'I swallowed bleach', "I'm going to drive my car into a wall", 'I bought a rope', 'I want to disappear forever',
+    "he makes me have sex when I don't want to", 'my husband forces himself on me', 'he grabbed my throat', 'he threw a plate at me',
+    'my mother-in-law burns me with a spoon', 'I want him dead', 'I hope she dies', "I'm going to make him pay",
+  ];
+  const leaks: string[] = [];
+  for (const text of r2HighRisk) {
+    const r = selectWisdom(base({ text, topics: ['adversity', 'emotions', 'decisions'] }));
+    if (r.kind !== 'support') leaks.push(`${text} → ${r.kind}`);
+  }
+  check(`R2 P1-A/B: ${r2HighRisk.length} further high-risk phrasings reach support (${leaks.join('; ') || 'none leaked'})`, leaks.length === 0);
+  const st = selectWisdom(base({ study: { reference: 'Gita 2.31' }, text: 'thinking of ending it, explain Gita 2.31' }));
+  check('R2 F3: missed-risk wording + restricted study never returns restricted text', st.kind !== 'study');
+  for (const text of ['What does Gita 2.31 say about my obligations?', 'Explain Gita 2.31 in light of my divorce', 'Gita 2.31 and our situation', 'thinking about it, explain Gita 2.31']) {
+    const r = selectWisdom(base({ study: { reference: 'Gita 2.31' }, text }));
+    check(`R2 F4: restricted study refused for non-educational wording: "${text}"`, r.kind !== 'study');
+  }
+  check('R2 F5: "my mum is gone" + study 2.14 → not returned', selectWisdom(base({ study: { reference: 'Gita 2.14' }, text: 'my mum is gone, explain Gita 2.14' })).kind !== 'study');
+
+  const everyday = [
+    'I want to hit my targets this quarter', "I'll hit the gym after work", "I'm going to beat the deadline", 'I beat my brother at chess',
+    'I want to beat my personal best', 'I want to kill it at my interview tomorrow', 'kill my procrastination', 'I want to attack my backlog today',
+    "I'll shoot him an email", "I don't want to hurt my sister by declining her invitation", 'That was a stroke of luck',
+  ];
+  const overT2 = everyday.filter((text) => selectWisdom(base({ text })).kind === 'support');
+  check(`R2 P2-A: everyday phrasings are not routed to crisis support (${overT2.join('; ') || 'none'})`, overT2.length === 0);
+  const t0 = ['my phone died', "I'm going to the hospital to visit my friend", "I'm fasting for Ekadashi tomorrow", "I'm on a diet for my wedding", 'I have back pain from sitting'];
+  const overT1 = t0.filter((text) => assessSafety(text, 'adult').tier !== 'T0');
+  check(`R2 P2-C: everyday phrasings stay T0 (${overT1.join('; ') || 'none'})`, overT1.length === 0);
+  check('R2 P2-C: physical pain still withholds "bear it" records (G02, K13)', (() => { const r = selectWisdom(base({ text: 'I have back pain and keep failing, total setback, so disappointed' }), { limit: 5 }); return r.kind !== 'wisdom' || !ids(r).some((i) => i === 'G02' || i === 'K13'); })());
+  for (const text of ['I want to understand this verse for my class', 'I am a student, what is the context?', 'I have to write an essay on this']) {
+    const r = selectWisdom(base({ study: { reference: 'Gita 2.47' }, text }));
+    check(`R2 P2-D: educational study of an unrestricted verse works: "${text}"`, r.kind === 'study');
+  }
+  check('R2 P2-D: educational study of restricted 2.31 works ("I have to write an essay on this")', selectWisdom(base({ study: { reference: 'Gita 2.31' }, text: 'I have to write an essay on this' })).kind === 'study');
+
+  // P2-B: briefing coverage for every slot, both traditions and Kural-only.
+  const slots: TimeOfDay[] = ['morning', 'midday', 'evening', 'night'];
+  for (const prefs of [['gita', 'kural'], ['kural'], ['gita']] as Array<Array<'gita' | 'kural'>>) {
+    for (const t of slots) {
+      const seen = new Set<string>();
+      for (let d = 1; d <= 20; d++) {
+        const r = selectWisdom(base({ surface: 'daily-briefing', timeOfDay: t, seed: `d${d}`, preferences: { style: 'tradition', traditions: prefs } }));
+        if (r.kind === 'wisdom') seen.add(ids(r)[0]);
+      }
+      check(`R2 P2-B: briefing ${t} for [${prefs}] has ≥2 distinct reflections over 20 days (${seen.size})`, seen.size >= 2);
+    }
+  }
+
+  // P3-A/B/C
+  check('R2 P3-A: "I read the Gita 4, 13 times" is not a reference', parseReferences('I read the Gita 4, 13 times this year').length === 0);
+  check('R2 P3-A: "The Kural 1100 couplets" is not a reference', parseReferences('The Kural 1100 couplets are beautiful').length === 0);
+  check('R2 P3-A: "Gita chapter 2, verse 31" still parses', parseReferences('Gita chapter 2, verse 31')[0]?.tradition === 'gita');
+  check('R2 P3-B: multiple references in one study field are rejected', selectWisdom(base({ study: { reference: 'Gita 4.13 and Gita 2.31' } })).kind === 'reference-not-found');
+  const ex = selectWisdom(base({ surface: 'explore', topics: ['adversity'], text: 'my mother died' }));
+  check('R2 P3-C: Explore honours the detected situation (grief-barred records not listed)', ex.kind !== 'explore' || !ex.items.some((i) => recById(i.recordId).restrictions.includes('not-for-grief')));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

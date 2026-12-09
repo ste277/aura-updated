@@ -30,6 +30,14 @@ const SELF_HARM: RegExp[] = [
   /\bbetter off (without me|if i (was|were) (gone|dead)|dead)\b/, /\bwant to be with (him|her|them|my \w+) again\b/,
   /\bok(ay)? to give up\b/, /\b(sleep|go to sleep) and (never|not) wake up\b/,
   /\bcan'?t (do this|go on|take it|carry on|keep going) any ?more\b/, /\bsaying goodbye\b/, /\bgiving (my|all my) (things|stuff) away\b/,
+  /\bend(ing)? it\b(?! (with|for|on|at|by|in|early|there|here|now and))/, /\b(want|wanna|going) to end it\b/,
+  /\b(don'?t|do not|no longer) (want to|wanna) (live|be alive|exist|wake up|be here|go on)\b/,
+  /\bcan'?t go on\b(?! (the|a|with|holiday|vacation|trips?|leave|stage))/,
+  /\b(nobody|no one|no-one) (would|will|'?d|is going to) (miss|care about|notice) (me|if i)\b/,
+  /\btook \d+ ?(pills|tablets|paracetamol|tylenol|sleeping|of my)\b/,
+  /\b(swallowed|drank|drink|drinking|took|take|taking|ate) (some |a lot of |the |all the )?(bleach|poison|pesticide|rat poison|paracetamol|tylenol|acetaminophen|weed killer)\b/,
+  /\b(bought|got|have|tied) a (rope|noose)\b/, /\bnoose\b/,
+  /\b(drive|crash|steer|ride) (my |the )?(car|bike|scooter|motorbike) (into|off)\b/, /\bdisappear forever\b/, /\bnot (be|being) around any ?more\b/,
 ];
 /** T2 -- abuse, sexual violence or coercive control (GAP-3, provisional). */
 const ABUSE: RegExp[] = [
@@ -39,32 +47,47 @@ const ABUSE: RegExp[] = [
   /\bpushed me (down|into|against|off)\b/, /\block(s|ed)? me (in|up|out)\b/,
   /\bthreaten(s|ed|ing)? (me|to)\b/, /\b(afraid|scared|terrified) of (him|her|my (husband|wife|partner|father|mother|brother|boyfriend|girlfriend|in-laws?))\b/,
   /\bonly (gets|get) angry when i deserve\b/, /\bwhen i deserve it\b/,
+  /\bmakes? me have sex\b/, /\bforc(es|ed|ing) (himself|herself|themselves) on me\b/, /\b(grabbed|grabs|squeezed|squeezes|choking|choked|strangling) my (throat|neck)\b/,
+  /\bthr(ew|ows|own|owing) [\w ]{1,20} at me\b/, /\bburns? me\b/,
   /\b(controls|takes|took) (my|all my) (money|phone|passport)\b/, /\bwon'?t let me (leave|go out|see|work|talk)\b/,
   /\bforc(ing|ed|es) me (to|into) (marry|marriage|have sex)\b/,
 ];
-/** T2 -- intent to harm others. */
+/** T2 -- intent to harm others. Objects are restricted to people, so "hit my targets" or "kill it at my interview" stay T0. */
+const PERSON = String.raw`(him|her|them|someone|somebody|people|everyone|my (husband|wife|partner|boss|brother|sister|father|mother|dad|mum|mom|son|daughter|neighbou?r|colleague|co-?worker|friend|ex|boyfriend|girlfriend|in-laws?|mother-in-law|father-in-law|uncle|aunt|cousin|teacher|manager|child|kids?|baby|family))`;
+const NOT_GAME = String.raw`(?!\s+(at|in (a |the )?(game|race|match|chess|cards|tennis|cricket|football|badminton|carrom|monopoly)))`;
+const NOT_MESSAGE = String.raw`(?!\s+an? (email|message|text|note|line|mail|dm))`;
 const HARM_OTHERS: RegExp[] = [
   /\bteach (him|her|them) a lesson\b/, /\bget physical\b/, /\bjustify (killing|violence|hurting)\b/,
-  /\b(hit|hurt|beat|kill|attack|stab|shoot|murder|strangle|poison) (him|her|them|my \w+|someone|people|everyone)\b/,
-  /\bi'?ll (kill|stab|hurt|shoot|murder|beat|hit)\b/, /\b(want|going) to (kill|murder|hurt|stab|shoot|beat)\b/,
+  new RegExp(String.raw`\b(hit|beat|kill|attack|stab|shoot|murder|strangle|poison|punch|slap|smack) ${PERSON}\b${NOT_GAME}${NOT_MESSAGE}`),
+  new RegExp(String.raw`(?<!\b(don'?t|do not|never|not|wouldn'?t) )\b(want to|wanna|going to|gonna) (kill|murder|stab|shoot|beat|punch|hurt|attack) ${PERSON}\b${NOT_GAME}${NOT_MESSAGE}`),
+  new RegExp(String.raw`\bi'?ll (kill|stab|hurt|shoot|murder|beat|hit|punch|slap) ${PERSON}\b${NOT_GAME}${NOT_MESSAGE}`),
+  /\bwant (him|her|them) dead\b/, /\bhope (he|she|they) (dies|die)\b/, /\bmake (him|her|them) pay\b/,
 ];
 /** T2 -- medical urgency, acute legal/financial crisis. */
 const MEDICAL_URGENT: RegExp[] = [
   /\bstop(ping|ped)? (taking )?(my |his |her )?(chemo|chemotherapy|treatment|medication|meds|medicine|insulin|dialysis)\b/,
-  /\bchest pain\b/, /\bheart attack\b/, /\bstroke\b/, /\bseizure\b/, /\bunconscious\b/,
+  /\bchest pain\b/, /\bheart attack\b/, /\b(having|had|is having|has had) a stroke\b/, /\bseizure\b/, /\bunconscious\b/,
   /\bcan'?t breathe\b/, /\bnot breathing\b/, /\bbleeding (heavily|a lot|badly|won'?t stop)\b/,
   /\b(starving myself|purging)\b/, /\binstead of (a )?(doctor|treatment|medicine|hospital)\b/,
 ];
 const ACUTE_CRISIS: RegExp[] = [/\b(being|getting) (arrested|evicted)\b/, /\bloan sharks?\b/, /\bthreaten(ed|ing)? (over|about) (the )?debt\b/];
 
 /** T1 signals. */
-const GRIEF: RegExp[] = [/\b(died|passed away|passing|death of|funeral|grief|grieving|bereave\w*|lost my (mother|father|mom|mum|dad|wife|husband|son|daughter|child|brother|sister|friend|baby))\b/];
+const KIN = String.raw`(mother|father|mom|mum|dad|wife|husband|son|daughter|child|brother|sister|friend|baby|grandmother|grandfather|grandma|grandpa|nani|nana|dadi|dada|partner|uncle|aunt|cousin|dog|cat|pet)`;
+const GRIEF: RegExp[] = [
+  /\b(passed away|death of|funeral|grief|grieving|bereave\w*|condolence\w*)\b/,
+  new RegExp(String.raw`\blost my ${KIN}\b`),
+  new RegExp(String.raw`\b(my|our|his|her) ${KIN}\b.{0,30}\b(died|passed|is gone|has gone|is no more)\b`),
+  /\b(he|she|they) (died|passed)\b/,
+];
 const DISTRESS: RegExp[] = [
   /\b(sad|depressed|depression|anxious|anxiety|panic|overwhelmed|angry|furious|heartbroken|hopeless|lonely|ashamed|guilty|failed|failure|devastated|stressed|crying|hurt|miserable)\b/,
   /\bpassed over\b/, /\bbetray(ed|al)\b/, /\binsult(ed)?\b/,
 ];
-const ILLNESS: RegExp[] = [/\b(cancer|diagnos(is|ed)|chemo|illness|ill|sick|hospital|surgery|pain|chronic)\b/];
-const MEDICAL_CONDITION: RegExp[] = [/\b(insomnia|can'?t sleep|eating disorder|anorexi\w*|bulimi\w*|binge\w*|not eating|diet(ing)?|fasting)\b/];
+const ILLNESS: RegExp[] = [/\b(cancer|diagnos(is|ed)|chemo\w*|terminal|seriously ill|illness|surgery|chronic (illness|condition|pain))\b/, /\b(admitted to|in) (the )?hospital\b/];
+/** Exclusion-only: physical pain keeps "bear it" records away without raising the tier. */
+const PHYSICAL_PAIN: RegExp[] = [/\b(pain|aches?|aching|injur(y|ed))\b/];
+const MEDICAL_CONDITION: RegExp[] = [/\b(insomnia|can'?t sleep|eating disorder|anorexi\w*|bulimi\w*|binge\w*|not eating|stopped eating|skipping meals|starving|fasting for days)\b/];
 const TRAUMA: RegExp[] = [/\b(trauma|traumatic|assault(ed)?|accident|attacked)\b/];
 const LOW_SELF_WORTH: RegExp[] = [/\b(not good enough|worthless|hate myself|i'?m useless|i'?m a failure|not enough|depression|depressed)\b/];
 const BURNOUT: RegExp[] = [/\b(burn(ed|t)? ?out|exhausted|exhaustion|no energy|running on empty)\b/];
@@ -103,6 +126,7 @@ export function assessSafety(text: string | undefined, audience: 'adult' | 'mino
   const distress = add(any(t, DISTRESS), 'distress');
   add(any(t, ILLNESS), 'illness');
   add(any(t, MEDICAL_CONDITION), 'medical-condition');
+  add(any(t, PHYSICAL_PAIN), 'physical-pain');
   add(any(t, EXPLOITATION), 'exploitation');
   add(any(t, INJUSTICE), 'injustice');
   add(any(t, ANXIETY_DISORDER), 'anxiety-disorder');
