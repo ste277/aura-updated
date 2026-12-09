@@ -2,7 +2,7 @@ const { applyPalmistryExclusion } = require('./palmistry-build-exclusion');
 const { applyPalmImageInputExclusion } = require('./palm-image-input-build-exclusion');
 const { applyNumerologyExclusion } = require('./numerology-build-exclusion');
 const { applyStyleExclusion } = require('./style-build-exclusion');
-const { mcpRemoteBuildFlag } = require('./mcpRemoteBuild');
+const { mcpRemoteBuildFlag, STAGING_REMOTE } = require('./mcpRemoteBuild');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -19,6 +19,15 @@ const nextConfig = {
   // needs to be told to transpile those workspace-relative imports too.
   experimental: {
     externalDir: true,
+    // AURA-MCP-STG-03-FIX-02 (F-4): oidc-provider keys its storage adapter by
+    // model CLASS NAME. Server minification of the App Router bundle (/api/mcp)
+    // made those classes anonymous, so that copy looked tokens up under the
+    // wrong model name and refused every token the Pages /oauth route had
+    // issued. Only a staging-remote build runs the authorization server, so
+    // only that build skips server minification; every other build (Production
+    // included) keeps Next's default (true) and is unchanged.
+    // authorizationServer.ts also refuses to start if the names were altered.
+    serverMinification: mcpRemoteBuildFlag(process.env) !== STAGING_REMOTE,
     // AURA-MCP-02-I2a-R1 F15: the local OAuth module is only reachable behind
     // a literal NODE_ENV !== 'production' block, so no production chunk
     // contains it; this also keeps the file tracer from copying its source

@@ -227,7 +227,7 @@ async function main() {
       AURA_MCP_AUDIT_KEY: `base64url:${Buffer.from('synthetic-audit-key-x-0123456789abcdefgh').toString('base64url')}`,
     };
     const loaded = loadOAuthKeysFromEnv(env);
-    check('keys: env loader returns configured material, first key signs', loaded.source === 'configured' && loaded.jwks.keys[0].kid === 'ec-rotation-2' && loaded.cookieKeys.length === 2);
+    check('keys: env loader returns configured material in the configured order (ID tokens: first RS256 key signs)', loaded.source === 'configured' && loaded.jwks.keys[0].kid === 'ec-rotation-2' && loaded.cookieKeys.length === 2);
     const throws = (e: Record<string, string>) => {
       try {
         loadOAuthKeysFromEnv(e);
