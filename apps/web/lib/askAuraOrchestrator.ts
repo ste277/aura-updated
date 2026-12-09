@@ -1308,7 +1308,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
     : best
       ? `I'd choose ${formatClock(best.start, deps.context.timezone)}.`
       : onlyUnsuitable
-        ? `I couldn't find a genuinely suitable time${activityTitle !== 'this' ? ` for ${activityTitle.toLowerCase()}` : ''} in that range -- every option overlaps a caution period or falls outside your usual availability.`
+        ? `I couldn't find a genuinely suitable time${activityTitle !== 'this' ? ` for ${activityTitle.toLowerCase()}` : ''} in that range -- none of the options is a good fit. Try another day.`
         : "I couldn't find a strong time in that range.";
 
   return {

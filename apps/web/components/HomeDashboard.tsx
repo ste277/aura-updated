@@ -6,6 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserChartContext, FULL_ACTIVITY_CATALOG, normalizeWindowType } from '../../../packages/recommendation/src/personalizedTasks';
 import { getActionCards, getActivityDiscoveryCards, ActionCard } from '../../../packages/recommendation/src/actionCards';
 import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
+import { describeIntervalCautionOverlaps } from '../lib/cautionOverlapText';
 import type { PersonalMuhurtaContext } from '../../../packages/recommendation/src/auraFitEngine';
 import { getActivityDefinition, ImmediateAction, ActivityDurationMode } from '../../../packages/recommendation/src/activityDefinitions';
 import type { DailyBriefing } from '../../../packages/recommendation/src/dailyAssistant';
@@ -599,6 +600,9 @@ export function HomeDashboard({
   // the Daily Guidance suggestion's error renders beside it (not under the
   // Right Now spotlight) and vice versa.
   const [opportunityErrorItemId, setOpportunityErrorItemId] = useSessionState<string | null>(() => null);
+  // AURA-HOME-FIX-02 -- the evaluated suggestion this Home visit already
+  // planned (so it shows as planned instead of offering "Plan this" again).
+  const [plannedGreenLightId, setPlannedGreenLightId] = useSessionState<string | null>(() => null);
   // AURA-HPG5-V2-I3 (I3-B) -- a Home "Plan" refused at save time (409
   // PLAN_OVERLAP: another plan now overlaps it). Holds the EXACT refused
   // save (candidate + duration + options) so "Save anyway" re-sends it with
@@ -1602,6 +1606,7 @@ export function HomeDashboard({
         throw saveErr;
       }
       opportunityIdentities.current.settle(item.id, 'success');
+      if (source === 'GUIDANCE') setPlannedGreenLightId(item.id);
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
@@ -1634,6 +1639,7 @@ export function HomeDashboard({
       await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
       opportunityIdentities.current.settle(pending.itemId, 'success');
+      if (pending.source === 'GUIDANCE') setPlannedGreenLightId(pending.itemId);
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
@@ -1684,10 +1690,19 @@ export function HomeDashboard({
     );
   };
 
+  // AURA-HOME-FIX-02 (D3) -- an opportunity's caution overlaps, from the
+  // SAME shared helper and the SAME day windows the timeline/briefing use.
+  const opportunityOverlapNote = (item: HomeTimelineItem | undefined) => {
+    if (!item || item.kind !== 'OPPORTUNITY' || !item.end) return null;
+    const text = describeIntervalCautionOverlaps(item.start, item.end, effectiveTimezone, dayWindows ?? []);
+    return text ? <div data-home-opportunity-overlap style={{ color: colors.caution, fontSize: 12, marginTop: spacing.xs }}>⚠ Overlaps {text}</div> : null;
+  };
+
   const renderTimelineRowExtras = (item: HomeTimelineItem) => {
     const recovery = renderMissedRecovery(item);
     const overlap = renderHomeOverlap(item.id, 'TIMELINE');
-    return recovery || overlap ? <>{recovery}{overlap}</> : null;
+    const cautionNote = opportunityOverlapNote(item);
+    return recovery || overlap || cautionNote ? <>{cautionNote}{recovery}{overlap}</> : null;
   };
 
   return (
@@ -1847,7 +1862,9 @@ export function HomeDashboard({
              * never an activity recommended merely because a favourable
              * window is approaching. Honest states when nothing is suitable
              * or the data could not be read. */}
-            {suggestion && greenLightItem && Date.parse(suggestion.opportunity.end) > Date.now() && (
+            {/* Offered only while its start is still ahead (re-evaluated on
+             * every minute tick); once planned here it shows as planned. */}
+            {suggestion && greenLightItem && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()) && (
               <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
                 <p style={{ margin: 0, color: colors.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
                   <span style={{ color: colors.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
@@ -1858,7 +1875,9 @@ export function HomeDashboard({
                     ? ` · overlaps ${formatCautionOverlapList(suggestion.opportunity.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}`
                     : ''}
                 </p>
-                {onTimingSearch && (
+                {plannedGreenLightId === greenLightItem.id ? (
+                  <span data-home-green-light-planned style={{ color: colors.positive, fontSize: 12, fontWeight: 800 }}>Planned ✓</span>
+                ) : onTimingSearch && (
                   <TextButton
                     onClick={() => {
                       planSourceRef.current = 'GUIDANCE';
@@ -2027,6 +2046,7 @@ export function HomeDashboard({
               {rightNowState.kind === 'OPPORTUNITY' && opportunityError && (
                 homeOverlap || (greenLightItem !== null && opportunityErrorItemId === greenLightItem.id) ? null : <div style={{ color: colors.danger, fontSize: 12, marginTop: spacing.xs }}>{opportunityError}</div>
               )}
+              {rightNowState.kind === 'OPPORTUNITY' && opportunityOverlapNote(spotlightItem)}
               {rightNowState.kind === 'OPPORTUNITY' && renderHomeOverlap(spotlightItem?.id, 'SPOTLIGHT')}
               {spotlightWhyExpanded && spotlightExplanation && spotlightExplanation.length > 0 && (
                 <div style={{ marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>

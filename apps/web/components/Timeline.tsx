@@ -3,24 +3,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { getActionCards, getActivityDiscoveryCards, ActionCard } from '../../../packages/recommendation/src/actionCards';
 import { describeCautionOverlaps, formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
-import { isInauspiciousCommencementWindow, isSolarWindowType, type SolarWindowType } from '../../../packages/panchang/src/windows';
+import { isInauspiciousCommencementWindow } from '../../../packages/panchang/src/windows';
+import { CANONICAL_WINDOW_LABEL, toSolarWindowType } from '../lib/cautionOverlapText';
 
-/** AURA-HOME-FIX-02 -- canonical names (packages/panchang/src/windows.ts
- * labels) for overlap text, shared wording with every other surface. */
-const CANONICAL_WINDOW_LABEL: Partial<Record<SolarWindowType, string>> = {
-  BRAHMA: 'Brahma Muhurtham',
-  ABHIJIT: 'Abhijit Muhurtham',
-  RAHU_KALAM: 'Rahu Kalam',
-  GULIKA: 'Gulika Kalam',
-  YAMA: 'Yama Gandam',
-};
-
-/** AURA-HOME-FIX-02 -- this view's window names are `type.replace('_', ' ')`
- * (page.tsx mappedTimelineWindows); map them back to the canonical type. */
-export function toSolarWindowType(name: string): SolarWindowType | null {
-  const candidate = name.trim().toUpperCase().replace(/\s+/g, '_');
-  return isSolarWindowType(candidate) ? candidate : null;
-}
+export { toSolarWindowType };
 import { LoggedEntryItem } from './CalendarViewSection';
 import { triggerHaptic } from '../lib/haptics';
 import { StatusBadge } from './ui';

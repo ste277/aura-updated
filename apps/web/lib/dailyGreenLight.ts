@@ -53,7 +53,7 @@ export interface DailyGreenLightDeps {
 }
 
 export interface DailyGreenLightInput {
-  briefing: Pick<DailyBriefing, 'activeWindow' | 'peakWindow'>;
+  briefing: Pick<DailyBriefing, 'activeWindow' | 'peakWindow'> & Partial<Pick<DailyBriefing, 'briefingState'>>;
   context: DailyAssistantContext;
 }
 
@@ -86,8 +86,11 @@ export async function selectDailyGreenLight(input: DailyGreenLightInput, deps: D
     return { status: 'UNAVAILABLE' };
   }
 
-  const rankingWindow = input.briefing.peakWindow.windowType ?? input.briefing.activeWindow;
-  const rankingDate = input.briefing.peakWindow.startTimestamp ? new Date(input.briefing.peakWindow.startTimestamp) : input.context.now;
+  // Rank for today's peak while it is still ahead or active; once it has
+  // ended, rank for the window the user is actually in now.
+  const peakStillRelevant = input.briefing.briefingState !== 'COMPLETED' && Boolean(input.briefing.peakWindow.windowType);
+  const rankingWindow = peakStillRelevant ? input.briefing.peakWindow.windowType! : input.briefing.activeWindow;
+  const rankingDate = peakStillRelevant && input.briefing.peakWindow.startTimestamp ? new Date(input.briefing.peakWindow.startTimestamp) : input.context.now;
   const ranked = getActivityDiscoveryCards(rankingWindow, DISCOVERY_POOL + goalIds.length, input.context.personalContext, rankingDate)
     .map((card) => card.activityId)
     .filter((id): id is string => Boolean(id));
@@ -110,14 +113,22 @@ export async function selectDailyGreenLight(input: DailyGreenLightInput, deps: D
   for (const { activityId, source } of queue) {
     const activity = FULL_ACTIVITY_CATALOG.find((a) => a.id === activityId)!;
     const durationMinutes = durationFor(activityId, preferred);
-    const result = await deps.constrainedTimingSearch({
-      mode: 'FIND',
-      activityId,
-      durationMinutes,
-      horizon: 'TODAY',
-      context: input.context,
-      limit: 3,
-    });
+    let result: TimingSearchResponse;
+    try {
+      result = await deps.constrainedTimingSearch({
+        mode: 'FIND',
+        activityId,
+        durationMinutes,
+        horizon: 'TODAY',
+        context: input.context,
+        limit: 3,
+      });
+    } catch {
+      // A failed read/evaluation (e.g. the database) makes the suggestion
+      // UNAVAILABLE -- it must never fail the briefing it is attached to,
+      // and is never presented as "nothing suitable".
+      return { status: 'UNAVAILABLE' };
+    }
     if (result.unavailable) continue;
     anyEvaluated = true;
     evaluatedTitles.push(activity.title);

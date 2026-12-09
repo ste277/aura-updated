@@ -158,6 +158,7 @@ async function main() {
       check('G3 the plan is saved at exactly the evaluated time and activity', !!planCall && planCall.body.plannedStartAt === g.opportunity.start && planCall.body.plannedEndAt === g.opportunity.end && planCall.body.activityId === 'workout', planCall?.body);
       await settle(10);
       check('G3 the save is confirmed (no error shown)', !/couldn't confirm|Could not plan this/i.test(root.textContent ?? ''));
+      check('G3 the suggestion now shows as planned, with no second "Plan this"', !!root.querySelector('[data-home-green-light-planned]') && ![...root.querySelectorAll('[data-home-green-light] button')].some((b) => /Plan this/.test(b.textContent ?? '')));
       await h.unmount();
     }
 

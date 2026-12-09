@@ -19,6 +19,8 @@ import { describeCautionOverlaps, formatCautionOverlapList, findWindowOverlaps }
 import { computeDailyEnergyInsight } from '../apps/web/lib/scoreEngine';
 import { runConstrainedTimingSearch, isSuitableOpportunity, type ConstrainedTimingUser, type ConstrainedTimingSearchDeps } from '../apps/web/lib/constrainedTimingSearch';
 import { selectDailyGreenLight, type DailyGreenLightDeps } from '../apps/web/lib/dailyGreenLight';
+import { memoizeConstraintLoader } from '../apps/web/lib/dailyGreenLightDeps';
+import { describeIntervalCautionOverlaps } from '../apps/web/lib/cautionOverlapText';
 import { orchestrateAskAura } from '../apps/web/lib/askAuraOrchestrator';
 import { parseAskAuraRequest } from '../packages/recommendation/src/askAuraIntent';
 import { getWindowTone } from '../apps/web/components/HomeDashboard';
@@ -184,6 +186,31 @@ async function main() {
     check('No goals/preferences at all: still a ranked, evaluated suggestion (source RECOMMENDED)', noGoals.status === 'SUGGESTED' && noGoals.source === 'RECOMMENDED', noGoals);
     const fail = await selectDailyGreenLight({ briefing: briefingAt(T1000), context: at(T1000) }, greenLightDeps({ fail: true, now: T1000 }));
     check('Unreadable user data -> UNAVAILABLE, never "nothing suitable"', fail.status === 'UNAVAILABLE');
+    // Review H1: a failing evaluation (e.g. the DB during a search) must not
+    // escape and fail the briefing route -- it degrades to UNAVAILABLE.
+    const throwing = await selectDailyGreenLight(
+      { briefing: briefingAt(T1000), context: at(T1000) },
+      { ...greenLightDeps({ goals: ['workout'], now: T1000 }), constrainedTimingSearch: async () => { throw new Error('pg: connection terminated'); } }
+    ).then((v) => v, (e) => ({ rejected: String(e) }));
+    check('A search that throws -> UNAVAILABLE (never rejects, never 500s the briefing)', (throwing as any).status === 'UNAVAILABLE', throwing);
+    // Review M2: availability + plans are read once per briefing.
+    let reads = 0;
+    const loader = memoizeConstraintLoader((async () => { reads++; return { availability: { configured: false, periods: [] }, plans: [] }; }) as any);
+    const memoDeps = { loadConstraintInputs: loader };
+    const memoGreen = await selectDailyGreenLight(
+      { briefing: briefingAt(T0517), context: at(T0517) },
+      { ...greenLightDeps({ goals: ['workout'], now: T0517 }), loadPlannedActivityIdsToday: async () => [], constrainedTimingSearch: (req) => runConstrainedTimingSearch(NO_WORK, req, new Date(T0517), memoDeps) }
+    );
+    check('Constraint inputs are loaded once per briefing, however many candidates are searched', reads === 1 && memoGreen.status !== 'UNAVAILABLE', { reads, status: memoGreen.status });
+    // Review M3: Home's own opportunities (timeline rows + spotlight) use the same overlap wording.
+    const homeDayWindows = [
+      { name: 'GULIKA', startMinute: 636, endMinute: 722 },
+      { name: 'ABHIJIT', startMinute: 698, endMinute: 744 },
+      { name: 'RAHU KALAM', startMinute: 722, endMinute: 807 },
+      { name: 'BRAHMA', startMinute: 283, endMinute: 331 },
+    ];
+    check('Home opportunity overlap note (11:38-12:24 IST) == briefing wording', describeIntervalCautionOverlaps('2026-12-09T06:08:00Z', '2026-12-09T06:54:00Z', TZ, homeDayWindows) === 'Gulika Kalam (24 min, partial) and Rahu Kalam (22 min, partial)');
+    check('Home opportunity overlap note: none for a Brahma meditation', describeIntervalCautionOverlaps('2026-12-08T23:15:00Z', '2026-12-08T23:35:00Z', TZ, homeDayWindows) === '');
     const noLocation = buildDailyBriefingResult({ now: new Date(T0517), latitude: Number.NaN, longitude: Number.NaN, timezone: TZ, tzOffsetMinutes: 330 });
     check('Missing location -> CALCULATION_UNAVAILABLE (no briefing, no green light)', noLocation.status === 'CALCULATION_UNAVAILABLE', noLocation.status);
     const polarCtx: DailyAssistantContext = { now: new Date('2026-12-21T10:00:00Z'), latitude: 78.2232, longitude: 15.6267, timezone: 'Arctic/Longyearbyen', tzOffsetMinutes: 60 };
