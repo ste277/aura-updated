@@ -376,8 +376,12 @@ function aliasMisuse(scan: ReturnType<typeof scanOf>, b: Binding): string[] {
         const fn = nearestFn(p);
         const site = fn && ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name) && fn.parent.name.text === V1R_APP_CALLER ? fn : null;
         const owner = site ? nearestFn(site.parent) : null;
+        // review 455 delta R2 P2-a: the owner is the ONE top-level PalmTracingPanel declaration (parent: the source
+        // file), and confirmFeatures is a direct statement of its body (not nested in a block, factory or closure)
+        const confirmStmt = site ? site.parent.parent.parent : null; // ArrowFunction -> VariableDeclaration -> List -> VariableStatement
         const okSite = ts.isVariableDeclaration(decl) && decl.initializer === p && ts.isIdentifier(decl.name) && decl.name.text === 'out' && (decl.parent.flags & ts.NodeFlags.Const) !== 0
-          && !!site && !!owner && ts.isFunctionDeclaration(owner) && owner.name?.text === V1R_APP_OWNER;
+          && !!site && !!owner && ts.isFunctionDeclaration(owner) && owner.name?.text === V1R_APP_OWNER && owner.parent === sf
+          && !!confirmStmt && ts.isVariableStatement(confirmStmt) && !!owner.body && owner.body.statements.includes(confirmStmt);
         if (!okSite) out.push(`${scan.file}: the V1R alias is called other than as \`const out = ${V1R_APP_ALIAS}(...)\` directly in ${V1R_APP_OWNER}'s ${V1R_APP_CALLER}`);
       }
       if (!inImport && !called) out.push(`${scan.file}: the V1R alias is used other than as a direct call (${ts.SyntaxKind[p.kind]} at ${n.getStart(sf)})`);
@@ -390,6 +394,10 @@ function aliasMisuse(scan: ReturnType<typeof scanOf>, b: Binding): string[] {
   const countDecl = (n: any) => { if ((ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n) || ts.isPropertyAssignment(n) || ts.isMethodDeclaration(n)) && n.name && ts.isIdentifier(n.name) && n.name.text === V1R_APP_CALLER) callers++; ts.forEachChild(n, countDecl); };
   countDecl(sf);
   if (callers !== 1) out.push(`${scan.file}: exactly one declaration may be named ${V1R_APP_CALLER} (found ${callers})`);
+  let owners = 0;
+  const countOwner = (n: any) => { if ((ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n)) && n.name && ts.isIdentifier(n.name) && n.name.text === V1R_APP_OWNER) owners++; ts.forEachChild(n, countOwner); };
+  countOwner(sf);
+  if (owners !== 1) out.push(`${scan.file}: exactly one declaration may be named ${V1R_APP_OWNER} (found ${owners})`);
   return out;
 }
 check('B2b-app. (SCAN-03) the designated app module names NO E1 module, and names V1R in exactly one occurrence: the approved executable import, bound to its ImportDeclaration node (no other import or import text, any depth, any spelling)', appImportViolations(realSources).length === 0);
@@ -721,6 +729,42 @@ function dynamicLoadViolations(files: Src[]): string[] {
   return out;
 }
 const REFERENCE_TARGETS = [T_G6, T_E1, T_MANIFEST, T_V1R];
+/** B2j (SCAN-03, review 455 delta R2 P2-b): module resolution can also be rewired by CONFIGURATION, which B2i's
+ *  specifier check does not see. So (a) webpack resolution hooks (resolve.alias / modules / fallback / roots / plugins,
+ *  alias writes, NormalModuleReplacementPlugin) appear only in the four reviewed build-exclusion modules, which contain
+ *  no relative path leaving apps/ and packages/; (b) no package manifest anywhere in the repository declares a local or outward dependency
+ *  (file:, link:, portal:, workspace:, a relative or absolute path) or an `imports` map. */
+const RESOLUTION_HOOK = /resolve\s*\.\s*(?:alias|modules|fallback|roots|plugins)\b|\.alias\s*=|\balias\s*\[|\bresolve\s*:\s*\{|NormalModuleReplacementPlugin|\bresolveAlias\b|turbopack/;
+const RESOLUTION_HOOK_FILES = ['apps/web/palm-image-input-build-exclusion.js', 'apps/web/palmistry-build-exclusion.js', 'apps/web/numerology-build-exclusion.js', 'apps/web/style-build-exclusion.js'];
+const stripComments = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+function configEscapes(files: Src[], manifests: Src[]): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    if (!inAppsOrPackages(f.rel) || !/\.(m?[jt]sx?|c?js)$/.test(f.rel) || /(^|\/)(test|tests|__tests__)\//.test(f.rel)) continue;
+    const code = stripComments(f.text);
+    if (!RESOLUTION_HOOK.test(code)) continue;
+    if (!RESOLUTION_HOOK_FILES.includes(f.rel)) out.push(`${f.rel}: module-resolution hook outside the reviewed build-exclusion modules`);
+    else for (const m of code.matchAll(/['"`](\.{1,2}(?:\/[^'"`\n]*)?)['"`]/g)) {
+      const n = path.posix.normalize(path.posix.join(path.posix.dirname(f.rel), m[1]));
+      if (!inUniverse(n)) out.push(`${f.rel}: a relative path leaving apps/ and packages/ in a build-exclusion module (${m[1]})`);
+    }
+  }
+  const seen = new Set<string>();
+  for (const m of [...files, ...manifests]) {
+    if (seen.has(m.rel) || path.posix.basename(m.rel) !== 'package.json') continue;
+    seen.add(m.rel);
+    let j: any = null;
+    try { j = JSON.parse(m.text); } catch { out.push(`${m.rel}: unparseable package manifest`); continue; }
+    if (j && typeof j === 'object' && 'imports' in j) out.push(`${m.rel}: an imports map`);
+    for (const k of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'bundledDependencies', 'bundleDependencies', 'overrides', 'resolutions']) {
+      const d = j?.[k];
+      if (!d || typeof d !== 'object') continue;
+      const walk = (o: any, at: string) => { for (const [n, v] of Object.entries(o)) { if (v && typeof v === 'object') walk(v, `${at}.${n}`); else if (typeof v === 'string' && /^(?:file:|link:|portal:|workspace:|\.{1,2}\/|\/|~\/)/.test(v)) out.push(`${m.rel}: ${at}.${n} -> ${v} is a local or outward dependency`); } };
+      walk(d, k);
+    }
+  }
+  return out;
+}
 /** B2i (SCAN-03, review 455 P2-1): the scanner universe is apps/ and packages/. A module there that loads code from
  *  OUTSIDE that universe (test/, the repository root, an absolute path) could re-export V1R or E1 through a file no
  *  closure follows, creating a second consumer. So every module reference in apps/ and packages/ -- executable or as
@@ -808,6 +852,7 @@ function authoritativeVerdict(prod: Src[], tests: Src[] = testSources, manifests
     ...dynamicLoadViolations(prod).map((x) => `B2g: ${x}`),
     ...v1rTreePinViolations(prod).map((x) => `B2h: ${x}`),
     ...outsideUniverseLoads(prod).map((x) => `B2i: ${x}`),
+    ...configEscapes(prod, manifests).map((x) => `B2j: ${x}`),
   ];
 }
 const realVerdict = [...[...new Set(scopeProblems)].map((x) => `scope: ${x}`), ...authoritativeVerdict(realSources)]; // a link seen by two scopes is one problem
@@ -974,7 +1019,9 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   check('V1R-0b. each V1R bridge statement binds to exactly one parsed ImportDeclaration node in the bridge (raw bytes once, at that node)', !!bridgeFile && EX_V1R.every((ex) => bindException(scanOf(bridgeFile), ex).ok));
   check('B2e. no module in apps/ or packages/ outside E1 reaches into the E1 package except the bound exception nodes (EX-APP, EX-G6, EX-V1R-1..3)', e1BoundaryViolations(realSources).length === 0);
   if (e1BoundaryViolations(realSources).length) console.log('  B2e:', e1BoundaryViolations(realSources).slice(0, 8));
-  check('B2i. (SCAN-03) no module in apps/ or packages/ loads code from outside apps/ and packages/ (test/, the repository root, absolute paths)', outsideUniverseLoads(realSources).length === 0);
+  check('B2j. (SCAN-03) module resolution is not rewired by configuration: webpack resolution hooks only in the four reviewed build-exclusion modules (no path leaving the universe), no local/outward package dependency and no imports map in any package manifest', configEscapes(realSources, realManifests).length === 0);
+if (configEscapes(realSources, realManifests).length) console.log('  B2j:', configEscapes(realSources, realManifests).slice(0, 6));
+check('B2i. (SCAN-03) no module in apps/ or packages/ loads code from outside apps/ and packages/ (test/, the repository root, absolute paths)', outsideUniverseLoads(realSources).length === 0);
 check('B2f. (SCAN-03) no module in apps/ or packages/ outside V1R reaches into V1R, except exactly one bound app consumer (EX-APP) and its two bound guard assertions (EX-G6, EX-E1G2)', v1rIsolationViolations(realSources).length === 0);
   check(`B2g. no computed module loading in apps/ or packages/ outside E1, except the ${Object.values(LEGACY_COMPUTED_LOADS).flat().length} bound legacy development-tooling sites; the V1R source has no dynamic loading and imports only V1R and the bound bridge statements`, dynamicLoadViolations(realSources).length === 0);
   if (dynamicLoadViolations(realSources).length) console.log('  B2g:', dynamicLoadViolations(realSources).slice(0, 8));
@@ -1060,7 +1107,7 @@ const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e:
   const IMP = V1R_APP_IMPORT;
   const SPEC = '../../../../packages/palm-reading-engine/v1r/src/reading.mjs';
   const CALL = 'const out = readV1R(m.toFeatureSetInput(';
-  const s03Reason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^consumer: |^B2: |^reaches E1: |^consumers: |^B2e: |^B2f: |^B2g: |^B2i: |V1R target|E1 G2 target|G6 target/.test(x) && !/parse-error|parse error|incomplete/.test(x));
+  const s03Reason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^consumer: |^B2: |^reaches E1: |^consumers: |^B2e: |^B2f: |^B2g: |^B2i: |^B2j: |V1R target|E1 G2 target|G6 target/.test(x) && !/parse-error|parse error|incomplete/.test(x));
   const controls: Array<[string, Src[]]> = [
     // second consumers
     ['a second app module (PalmistryView) imports the V1R entry', add(realSources, 'apps/web/components/PalmistryView.tsx', IMP.replace('../../../../', '../../../'))],
@@ -1086,6 +1133,10 @@ const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e:
     ['a package module requires a file outside the universe by absolute path', add(realSources, 'packages/palmistry/src/s03probe.js', "module.exports = require('/tmp/s03probeR.cjs');")],
     ['(review 455 delta) an app module leaves the universe through the existing @/ alias', add(realSources, 'apps/web/lib/s03probe.ts', "import { readPalm } from '@/../../test/support/s03probeR.mjs';\nexport const s03probe = readPalm;")],
     ['(review 455 delta) a new tsconfig paths entry pointing outside its project', edit(realSources, 'apps/web/tsconfig.json', '"@/*": [', '"@t/*": [\n        "../../test/*"\n      ],\n      "@/*": [')],
+    ['(review 455 delta R2) a shadow PalmTracingPanel inside an exported factory holds the call', add(edit(edit(realSources, APP_CONSUMER, 'const out = readV1R(m.toFeatureSetInput({ hand, dominantHand: dominant }), options);', 'const out = s03Reader()(m, hand, dominant, options);'), APP_CONSUMER, 'const confirmFeatures = () => {', 'const confirmFeaturesNow = () => {'), APP_CONSUMER, 'export function s03Reader() { function PalmTracingPanel() { const confirmFeatures = (m: any, hand: any, dominant: any, options: any) => { const out = readV1R(m.toFeatureSetInput({ hand, dominantHand: dominant }), options); return out; }; return confirmFeatures; } return PalmTracingPanel(); }')],
+    ['(review 455 delta R2) a webpack alias in next.config.js points outside the universe', edit(realSources, 'apps/web/next.config.js', "const { applyPalmistryExclusion } = require('./palmistry-build-exclusion');", "const { applyPalmistryExclusion } = require('./palmistry-build-exclusion');\nconst s03wrap = (c) => { c.resolve.alias.s03x = require('path').resolve(__dirname, '../../test/support'); return c; };")],
+    ['(review 455 delta R2) a file: dependency in the app manifest', edit(realSources, 'apps/web/package.json', '"dependencies": {', '"dependencies": {\n    "s03x": "file:../../test/support",')],
+    ['(review 455 delta R2) an imports map in the app manifest', edit(realSources, 'apps/web/package.json', '"dependencies": {', '"imports": { "#s03/*": "./../../test/support/*" },\n  "dependencies": {')],
     ['an app module side-effect-imports a test file', add(realSources, 'apps/web/lib/s03probe.ts', "import '../../../test/palmScan03Reading.test';")],
     // computed paths
     ['a computed import() of V1R in an app module', add(realSources, 'apps/web/lib/s03-ctl.ts', "const base = '../../../packages/palm-reading-engine/';\nexport const load = () => import(base + 'v1r/src/reading.mjs');")],
@@ -1117,7 +1168,7 @@ const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e:
     check('S03-N2. the call-site rule alone rejects a closure inside confirmFeatures (every verdict line is the consumer rule)', v.length > 0 && v.every((x) => /^consumer: .*V1R alias is called other than/.test(x)));
     if (!v.every((x) => /^consumer: /.test(x))) console.log('  S03-N2 verdict:', v.slice(0, 4));
   }
-  for (const [name, tree] of controls) check(`S03-N. negative control: ${name} -> rejected by the authoritative verdict (consumer rule, B2b, B2e, B2f, B2g, B2i or a reference target)`, s03Reason(tree));
+  for (const [name, tree] of controls) check(`S03-N. negative control: ${name} -> rejected by the authoritative verdict (consumer rule, B2b, B2e, B2f, B2g, B2i, B2j or a reference target)`, s03Reason(tree));
   // positives: the real consumer, unrelated text and an unrelated direct call are accepted
   check('S03-P. positive: the real tree is accepted: zero E1 app consumers, exactly one bound V1R app consumer, its alias only called', appImportViolations(realSources).length === 0 && authoritativeVerdict(realSources).length === 0 && !read(APP_CONSUMER).includes('palm-reading-engine/e1'));
   check('S03-P. positive: unrelated reading text and unrelated imports elsewhere are accepted', !s03Reason(add(realSources, 'apps/web/lib/s03-ok.ts', 'import { x } from "./other";\nexport const t = "reading the engine room";')));
