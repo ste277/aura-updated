@@ -112,7 +112,7 @@ async function run() {
     const hits = findInState(c, isV1RReading);
     const records = findInState(c, (v) => !!v && typeof v === 'object' && isV1RReading((v as any).reading));
     const rec = (() => { let r: any = null; findInState(c, (v) => { if (!!v && typeof v === 'object' && isV1RReading((v as any).reading)) { r = v; return true; } return false; }); return r; })();
-    check(label, hits.length >= 1 && records.length >= 1 && hits.every((x) => /\.reading$|^state\.reading$/.test(x.path) || /reading/.test(x.path)) && !!rec && JSON.stringify(Object.keys(rec).sort()) === JSON.stringify(['at', 'featureSet', 'key', 'reading']) && Object.isFrozen(rec) && Object.isFrozen(rec.reading), { hits, keys: rec && Object.keys(rec) });
+    check(label, hits.length >= 1 && records.length >= 1 && hits.every((x) => /\.reading$/.test(x.path)) && !!rec && JSON.stringify(Object.keys(rec).sort()) === JSON.stringify(['at', 'featureSet', 'key', 'reading']) && Object.isFrozen(rec) && Object.isFrozen(rec.reading), { hits, keys: rec && Object.keys(rec) });
   };
   await choose(c);
   none('M1. after the photo check: no component state holds raw landmarks');

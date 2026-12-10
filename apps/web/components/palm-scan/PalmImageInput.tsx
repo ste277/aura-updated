@@ -535,6 +535,8 @@ type ConfirmedFeatures = { readonly key: string; readonly featureSet: unknown; r
  */
 export const PALM_READING_UI_VERSION = 'palm-scan-03-reading-ui@0.1.0';
 export const READING_DEV_NOTE = 'Development preview. The reading text is unreviewed research content from the traditions and is not published.';
+/** Publication mode: nothing is shown, so the note must not describe research text (review 455 P3). */
+export const READING_PUBLICATION_NOTE = 'Development preview of the published reading. Only approved content would appear here.';
 export const READING_NOT_APPROVED_TITLE = 'Content not yet approved';
 export const READING_NOT_APPROVED_TEXT = 'The reading content for the scanner has not been approved for publication yet, so no interpretation is shown. Your confirmed features are below.';
 export const RESEARCH_PREVIEW_OPTION_TEXT = 'Development only: show the unapproved research preview of the reading';
@@ -597,7 +599,7 @@ export function PalmReadingView({ reading }: { reading: V1RReading }) {
     <section data-testid="palm-reading" data-version={PALM_READING_UI_VERSION} data-mode={reading.mode} aria-label="Your palm reading" style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
       <div data-testid="palm-reading-frame" style={{ borderLeft: `3px solid ${colors.caution}`, paddingLeft: spacing.sm }}>
         <p style={{ ...typography.bodyStrong, margin: 0 }}>{reading.frame}</p>
-        <p style={{ ...typography.caption, margin: `${spacing.xs}px 0 0` }} data-testid="palm-reading-dev-note" data-content-status={reading.contentStatus} data-publication-approved={String(reading.publicationApproved)}>{READING_DEV_NOTE}</p>
+        <p style={{ ...typography.caption, margin: `${spacing.xs}px 0 0` }} data-testid="palm-reading-dev-note" data-content-status={reading.contentStatus} data-publication-approved={String(reading.publicationApproved)}>{reading.mode === 'research-preview' ? READING_DEV_NOTE : READING_PUBLICATION_NOTE}</p>
       </div>
       {blocked
         ? (

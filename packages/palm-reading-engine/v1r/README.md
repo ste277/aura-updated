@@ -1,6 +1,6 @@
 # V1R reading engine (AURA-PALM-V1R-I1)
 
-**Development-only. Synthetic inputs only. Nothing is approved.** Since AURA-PALM-SCAN-03 there is exactly one app consumer: the dev-gated scanner (`apps/web/components/palm-scan/PalmImageInput.tsx`), bound by the privacy gate (EX-APP, B2f) and swapped for a stub in every production build. It uses publication mode by default and research preview only when the user ticks the explicit development option.
+**Development-only. Nothing is approved.** Tests use synthetic inputs only; in a development build the scanner passes the user's own confirmed traces, processed on the device and never stored. Since AURA-PALM-SCAN-03 there is exactly one app consumer: the dev-gated scanner (`apps/web/components/palm-scan/PalmImageInput.tsx`), bound by the privacy gate (EX-APP, B2f) and swapped for a stub in every production build. It uses publication mode by default and research preview only when the user ticks the explicit development option.
 
 V1R composes a traditional-palmistry reading from one confirmed scanner input (the I1 `PalmFeatureSetInput` shape). It is a separate engine identity beside E1 (`aura.palm.v1r-reading@0.1.0-dev`).
 

@@ -346,11 +346,14 @@ function appImportViolations(files: Src[]): string[] {
   if (rest.length) return [`${APP_CONSUMER}: ${JSON.stringify(rest.map((o) => `${o.role}@${o.depth}:${o.nodeKind}:${o.spec}`))}`];
   return aliasMisuse(scanOf(app), b);
 }
-/** SCAN-03: the bound import's local alias may only be CALLED directly in the consumer. Any other use (re-export,
- *  assignment, passing it on, a shorthand property, a type query) would hand the V1R entry to a second consumer that no
- *  import scan sees, so it is refused. Checked on the parsed source: every identifier spelled like the alias must be
- *  the import's own binding (inside the bound node) or the callee of a call expression. */
+/** SCAN-03: the bound import's local alias may only be CALLED, exactly ONCE, directly inside the consumer's
+ *  `confirmFeatures` handler (where the reading is made at confirmation). Any other use (re-export, assignment, passing
+ *  it on, a shorthand property, a type query, a second call such as an exported wrapper -- review 455 P2-2) would hand
+ *  the V1R entry to a second consumer that no import scan sees, so it is refused. Checked on the parsed source: every
+ *  identifier spelled like the alias must be the import's own binding (inside the bound node) or the callee of that one
+ *  call expression. */
 const V1R_APP_ALIAS = 'readV1R';
+const V1R_APP_CALLER = 'confirmFeatures';
 function aliasMisuse(scan: ReturnType<typeof scanOf>, b: Binding): string[] {
   const sf = scan.sf;
   if (!sf) return [`${scan.file}: not parsed`];
@@ -361,13 +364,18 @@ function aliasMisuse(scan: ReturnType<typeof scanOf>, b: Binding): string[] {
       const p = n.parent;
       const inImport = n.getStart(sf) >= b.nodeStart && n.end <= b.nodeEnd && ts.isImportSpecifier(p) && p.name === n;
       const called = ts.isCallExpression(p) && p.expression === n;
-      if (called) calls++;
+      if (called) {
+        calls++;
+        let fnName = '';
+        for (let a: any = p.parent; a && !fnName; a = a.parent) if ((ts.isArrowFunction(a) || ts.isFunctionExpression(a)) && ts.isVariableDeclaration(a.parent) && ts.isIdentifier(a.parent.name)) fnName = a.parent.name.text; else if (ts.isFunctionDeclaration(a) && a.name) fnName = a.name.text;
+        if (fnName !== V1R_APP_CALLER) out.push(`${scan.file}: the V1R alias is called outside ${V1R_APP_CALLER} (in ${fnName || 'module scope'})`);
+      }
       if (!inImport && !called) out.push(`${scan.file}: the V1R alias is used other than as a direct call (${ts.SyntaxKind[p.kind]} at ${n.getStart(sf)})`);
     }
     ts.forEachChild(n, visit);
   };
   visit(sf);
-  if (calls === 0) out.push(`${scan.file}: the V1R alias is imported but never called`);
+  if (calls !== 1) out.push(`${scan.file}: the V1R alias must be called exactly once (found ${calls})`);
   return out;
 }
 check('B2b-app. (SCAN-03) the designated app module names NO E1 module, and names V1R in exactly one occurrence: the approved executable import, bound to its ImportDeclaration node (no other import or import text, any depth, any spelling)', appImportViolations(realSources).length === 0);
@@ -699,6 +707,22 @@ function dynamicLoadViolations(files: Src[]): string[] {
   return out;
 }
 const REFERENCE_TARGETS = [T_G6, T_E1, T_MANIFEST, T_V1R];
+/** B2i (SCAN-03, review 455 P2-1): the scanner universe is apps/ and packages/. A module there that loads code from
+ *  OUTSIDE that universe (test/, the repository root, an absolute path) could re-export V1R or E1 through a file no
+ *  closure follows, creating a second consumer. So every module reference in apps/ and packages/ -- executable or as
+ *  decoded import text -- must stay inside apps/ or packages/ (bare package names are unaffected). */
+function outsideUniverseLoads(files: Src[]): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    if (!inAppsOrPackages(f.rel)) continue;
+    for (const o of scanOf(f).occurrences) {
+      const abs = o.spec.startsWith('/') || /^[A-Za-z]:[\\/]/.test(o.spec) || o.spec.startsWith('file:');
+      const n = o.spec.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(f.rel), o.spec)) : null;
+      if (abs || (n !== null && !/^(apps|packages)\//.test(n))) out.push(`${f.rel}: ${o.role}@${o.depth}:${o.spec}`);
+    }
+  }
+  return out;
+}
 /** Every manifest in the repository (outside node_modules, .next, .git) -- the manifest checks of both package guards scan the whole repository. */
 function repoManifests(): Src[] {
   return collect(ROOT, (n) => MANIFEST_NAME.test(n));
@@ -734,6 +758,7 @@ function authoritativeVerdict(prod: Src[], tests: Src[] = testSources, manifests
     ...v1rIsolationViolations(prod).map((x) => `B2f: ${x}`),
     ...dynamicLoadViolations(prod).map((x) => `B2g: ${x}`),
     ...v1rTreePinViolations(prod).map((x) => `B2h: ${x}`),
+    ...outsideUniverseLoads(prod).map((x) => `B2i: ${x}`),
   ];
 }
 const realVerdict = [...[...new Set(scopeProblems)].map((x) => `scope: ${x}`), ...authoritativeVerdict(realSources)]; // a link seen by two scopes is one problem
@@ -900,7 +925,8 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   check('V1R-0b. each V1R bridge statement binds to exactly one parsed ImportDeclaration node in the bridge (raw bytes once, at that node)', !!bridgeFile && EX_V1R.every((ex) => bindException(scanOf(bridgeFile), ex).ok));
   check('B2e. no module in apps/ or packages/ outside E1 reaches into the E1 package except the bound exception nodes (EX-APP, EX-G6, EX-V1R-1..3)', e1BoundaryViolations(realSources).length === 0);
   if (e1BoundaryViolations(realSources).length) console.log('  B2e:', e1BoundaryViolations(realSources).slice(0, 8));
-  check('B2f. (SCAN-03) no module in apps/ or packages/ outside V1R reaches into V1R, except exactly one bound app consumer (EX-APP) and its two bound guard assertions (EX-G6, EX-E1G2)', v1rIsolationViolations(realSources).length === 0);
+  check('B2i. (SCAN-03) no module in apps/ or packages/ loads code from outside apps/ and packages/ (test/, the repository root, absolute paths)', outsideUniverseLoads(realSources).length === 0);
+check('B2f. (SCAN-03) no module in apps/ or packages/ outside V1R reaches into V1R, except exactly one bound app consumer (EX-APP) and its two bound guard assertions (EX-G6, EX-E1G2)', v1rIsolationViolations(realSources).length === 0);
   check(`B2g. no computed module loading in apps/ or packages/ outside E1, except the ${Object.values(LEGACY_COMPUTED_LOADS).flat().length} bound legacy development-tooling sites; the V1R source has no dynamic loading and imports only V1R and the bound bridge statements`, dynamicLoadViolations(realSources).length === 0);
   if (dynamicLoadViolations(realSources).length) console.log('  B2g:', dynamicLoadViolations(realSources).slice(0, 8));
   check(`B2h. the V1R engine source and library are byte-identical to their ${Object.keys(V1R_SOURCE_PINS).length} reviewed pins (exact file set; any change needs review and a re-pin)`, v1rPinViolations().length === 0 && v1rTreePinViolations(realSources).length === 0);
@@ -985,7 +1011,7 @@ const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e:
   const IMP = V1R_APP_IMPORT;
   const SPEC = '../../../../packages/palm-reading-engine/v1r/src/reading.mjs';
   const CALL = 'const out = readV1R(m.toFeatureSetInput(';
-  const s03Reason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^consumer: |^B2: |^reaches E1: |^consumers: |^B2e: |^B2f: |^B2g: |V1R target|E1 G2 target|G6 target/.test(x) && !/parse-error|parse error|incomplete/.test(x));
+  const s03Reason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^consumer: |^B2: |^reaches E1: |^consumers: |^B2e: |^B2f: |^B2g: |^B2i: |V1R target|E1 G2 target|G6 target/.test(x) && !/parse-error|parse error|incomplete/.test(x));
   const controls: Array<[string, Src[]]> = [
     // second consumers
     ['a second app module (PalmistryView) imports the V1R entry', add(realSources, 'apps/web/components/PalmistryView.tsx', IMP.replace('../../../../', '../../../'))],
@@ -996,10 +1022,17 @@ const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e:
     ['the consumer re-exports its V1R alias to other modules', add(realSources, APP_CONSUMER, 'export { readV1R };')],
     ['the consumer hands its V1R alias on as a value', add(realSources, APP_CONSUMER, 'export const reader = readV1R;')],
     ['the consumer puts its V1R alias in an object (shorthand)', add(realSources, APP_CONSUMER, 'export const api = { readV1R };')],
+    ['(review 455 P2-2) the consumer exports a wrapper that calls its V1R alias a second time', add(realSources, APP_CONSUMER, 'export const readPalmReading = (input: unknown, options: unknown) => readV1R(input, options);')],
+    ['the consumer moves its one call out of confirmFeatures (module-scope helper)', add(edit(realSources, APP_CONSUMER, CALL, 'const out = callV1R(m.toFeatureSetInput('), APP_CONSUMER, 'const callV1R = (i: unknown, o: unknown) => readV1R(i, o);')],
     ['the consumer also imports a second V1R module', add(realSources, APP_CONSUMER, "import { runPipeline } from '../../../../packages/palm-reading-engine/v1r/src/pipeline.mjs';")],
     ['the consumer also imports an E1 helper directly', add(realSources, APP_CONSUMER, "import { frameFromInput } from '../../../../packages/palm-reading-engine/e1/src/construction.mjs';")],
     ['the consumer also reaches the V1R bridge (into E1)', add(realSources, APP_CONSUMER, "import { headSlope } from '../../../../packages/palm-reading-engine/v1r/src/e1-bridge.mjs';")],
     ['the approved statement moved from the consumer to PalmistryView', add(edit(realSources, APP_CONSUMER, IMP, ''), 'apps/web/components/PalmistryView.tsx', IMP.replace('../../../../', '../../../'))],
+    // (review 455 P2-1) a second consumer through a re-export outside the scanner universe
+    ['an app module imports a V1R re-export kept in test/support', add(realSources, 'apps/web/lib/s03probe.ts', "import { readPalm } from '../../../test/support/s03probeR.mjs';\nexport const s03probe = readPalm;")],
+    ['an app module imports a V1R re-export kept at the repository root', add(realSources, 'apps/web/lib/s03probe.ts', "export { readPalm } from '../../../s03probeR.mjs';")],
+    ['a package module requires a file outside the universe by absolute path', add(realSources, 'packages/palmistry/src/s03probe.js', "module.exports = require('/tmp/s03probeR.cjs');")],
+    ['an app module side-effect-imports a test file', add(realSources, 'apps/web/lib/s03probe.ts', "import '../../../test/palmScan03Reading.test';")],
     // computed paths
     ['a computed import() of V1R in an app module', add(realSources, 'apps/web/lib/s03-ctl.ts', "const base = '../../../packages/palm-reading-engine/';\nexport const load = () => import(base + 'v1r/src/reading.mjs');")],
     ['a computed import() of V1R in the consumer', add(realSources, APP_CONSUMER, "const v1rBase = '../../../../packages/palm-reading-engine/';\nexport const loadAgain = () => import(v1rBase + 'v1r/src/pipeline.mjs');")],
@@ -1024,10 +1057,10 @@ const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e:
     ['another package test file uses the approved assertion text', add(realSources, 'packages/palm-reading-engine/prototype/test/s03-ctl.test.mjs', `const x = { ${G6_GUARD_ASSERTION} };`)],
     ['the G6 assertion turned into a real import', add(realSources, G6_GUARD_TEST, "import { generateV1RReading as g } from '../../v1r/src/reading.mjs';")],
   ];
-  for (const [name, tree] of controls) check(`S03-N. negative control: ${name} -> rejected by the authoritative verdict (consumer rule, B2b, B2e, B2f, B2g or a reference target)`, s03Reason(tree));
+  for (const [name, tree] of controls) check(`S03-N. negative control: ${name} -> rejected by the authoritative verdict (consumer rule, B2b, B2e, B2f, B2g, B2i or a reference target)`, s03Reason(tree));
   // positives: the real consumer, unrelated text and an unrelated direct call are accepted
   check('S03-P. positive: the real tree is accepted: zero E1 app consumers, exactly one bound V1R app consumer, its alias only called', appImportViolations(realSources).length === 0 && authoritativeVerdict(realSources).length === 0 && !read(APP_CONSUMER).includes('palm-reading-engine/e1'));
-  check('S03-P. positive: a second direct call of the alias in the consumer, and unrelated reading text elsewhere, are accepted', !s03Reason(add(add(realSources, APP_CONSUMER, 'export const again = (x: unknown) => readV1R(x, { mode: "publication" });'), 'apps/web/lib/s03-ok.ts', 'export const t = "reading the engine room";')));
+  check('S03-P. positive: unrelated reading text and unrelated imports elsewhere are accepted', !s03Reason(add(realSources, 'apps/web/lib/s03-ok.ts', 'import { x } from "./other";\nexport const t = "reading the engine room";')));
   check('S03-F. every SCAN-03 control was built from the real files (each still holds its approved text exactly once)', fixtureProblems.length === 0 && read(APP_CONSUMER).split(CALL).length === 2);
   if (fixtureProblems.length) console.log('  fixtures:', [...new Set(fixtureProblems)]);
 }

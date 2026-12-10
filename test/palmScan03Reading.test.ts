@@ -39,6 +39,14 @@ async function run() {
     && /reading = deepFreeze\(JSON\.parse\(JSON\.stringify\(out\)\)\) as V1RReading;/.test(ui)
     && /setConfirmed\(Object\.freeze\(\{ key: reviewKey, featureSet: deepFreeze\(JSON\.parse\(JSON\.stringify\(r\.featureSet\)\)\), reading, at: Date\.now\(\) \}\)\);/.test(ui)
     && (ui.match(/\breadV1R\(/g) ?? []).length === 1 && !/palm-reading-engine\/e1|generateConfirmedScannerReading/.test(ui));
+  {
+    // review 455 P3: retention outside React state -- the consumer keeps no module-scope mutable state at all
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const ts = require('typescript');
+    const sf = ts.createSourceFile('PalmImageInput.tsx', ui, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const mutable = sf.statements.filter((st: any) => ts.isVariableStatement(st) && !(st.declarationList.flags & ts.NodeFlags.Const)).map((st: any) => st.getText(sf).slice(0, 80));
+    check('S1b. the consumer declares no module-scope let/var (no reading, input or alias can be parked outside React state)', mutable.length === 0, mutable);
+  }
   check('S2. the confirmed record type holds only key, featureSet, reading (V1R output or null) and at', /type ConfirmedFeatures = \{ readonly key: string; readonly featureSet: unknown; readonly reading: V1RReading \| null; readonly at: number \};/.test(ui));
   check('S3. the reading view renders only V1R text fields for interpretations (observation, tradition text, reflection, sources, frame, not-assessed wording)',
     /\{it\.observation\}/.test(ui) && /\{it\.tradition\.text\}/.test(ui) && /\{it\.reflection\}/.test(ui) && /\{reading\.frame\}/.test(ui) && /\{n\.wording\}/.test(ui) && /\{s\.author\}, <em>\{s\.title\}<\/em>, \{s\.locator\}/.test(ui));
