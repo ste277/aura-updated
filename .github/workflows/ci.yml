@@ -1996,6 +1996,19 @@ jobs:
           AURA_MCP_OAUTH_DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci_mcp_oauth
           AUTH_SECRET: ci-fix02-synthetic-session-secret-0123456789
         run: npx ts-node test/mcpStg03Fix02Db.test.ts
+      # AURA-MCP-STG-04 Phase A (V4/V5, O-1, O-5), reduced "ci" profile: the
+      # staging-shaped server and /api/mcp handler under the agreed normal load
+      # (availability >= 99.5 %, MCP P95 <= 2 s / P99 <= 5 s, zero 5xx, no
+      # duplicate issuance, no cross-account leakage, bounded DB connections)
+      # through a 2 ms latency proxy; intentional overload (429 + Retry-After,
+      # classified fail-closed 503 shedding, recovery); cold-pool limiter
+      # deadline; serverless freeze around the code-activation COMMIT; audit-key
+      # rotation with synthetic keys. Same two databases; test-only.
+      - name: Run MCP STG-04 Phase A load / rotation / reliability DB test
+        env:
+          AURA_MCP_OAUTH_DATABASE_URL: postgresql://aura_ci:aura_ci@localhost:5432/aura_ci_mcp_oauth
+          AUTH_SECRET: ci-stg04-synthetic-session-secret-0123456789
+        run: npx ts-node test/mcpStg04PhaseADb.test.ts
       # AURA-AUTH-SESSION-01-I2-R3 (39253): natural session expiry at the
       # finalization boundary (incl. a row-lock wait), GET /api/mcp/connections
       # 503 on a listing outage (real route), and the consent body read inside
