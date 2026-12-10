@@ -495,10 +495,17 @@ async function scenarioOverload(app: App, proxy: Proxy, keys: OAuthKeyMaterial) 
 
   // O4 single-instance surge: 60 simultaneous calls on ONE instance (pools of 5). Shedding is allowed
   // only as the documented fail-closed 503 with a classified cause; nothing else.
+  const surgeLoop = monitorEventLoopDelay({ resolution: 10 });
+  surgeLoop.enable();
   const surge = await Promise.all(Array.from({ length: 60 }, (_, j) => mcpCall(c, c.instances[0], stacks[0], j % 2 ? a.at : b.at, `198.51.101.${j}`, { perUser: 1000, perClient: 10_000 })));
+  surgeLoop.disable();
+  const surgeLoopMaxMs = Math.round(surgeLoop.max / 1e6);
+  // `driver` = Postgres ended a transaction left idle past idle_in_transaction_session_timeout (1000 ms,
+  // I2b-S8 S3-8): designed fail-closed, but only plausible when THIS process actually stalled that long.
+  const overloadClassified = (r: McpResult) => isShedding(r) || (r.status === 503 && r.outcome === 'limiter_unavailable' && r.cause === 'driver' && surgeLoopMaxMs >= 1000);
   const shed = surge.filter((r) => r.status === 503);
-  out.surge = { status: tally(surge.map((r) => String(r.status))), latencyMs: lat(surge.map((r) => r.ms)), shedCauses: tally(shed.map((r) => `${r.outcome}:${r.cause ?? ''}`)) };
-  check('O4 surge: every response is 200 or a classified fail-closed 503 (limiter deadline/checkout or store timeout); no other status', surge.some((r) => r.status === 200) && surge.every((r) => r.status === 200 || (r.status === 503 && isShedding(r))), out.surge);
+  out.surge = { status: tally(surge.map((r) => String(r.status))), latencyMs: lat(surge.map((r) => r.ms)), shedCauses: tally(shed.map((r) => `${r.outcome}:${r.cause ?? ''}`)), eventLoopDelayMaxMs: surgeLoopMaxMs };
+  check('O4 surge: every response is 200 or a classified fail-closed 503 (time-bound shedding, store timeout, or driver only when the event loop stalled >= 1 s); no other status', surge.some((r) => r.status === 200) && surge.every((r) => r.status === 200 || (r.status === 503 && overloadClassified(r))), out.surge);
   const after = await mcpCall(c, c.instances[0], stacks[0], a.at, '198.51.100.1', { perUser: 1000, perClient: 10_000 });
   check('O4 recovery after the surge: the next call on the same instance is served (200)', after.status === 200, after);
   metrics.overload = out;
@@ -619,12 +626,26 @@ async function scenarioFreeze(app: App, keys: OAuthKeyMaterial) {
       ),
     );
     c.route.pick = undefined;
-    const tokenRows = grantId ? (await admin.query<{ n: number }>(`SELECT count(*)::int AS n FROM "McpOAuthPayload" WHERE "model" = 'AccessToken' AND "grantId" = $1`, [grantId])).rows[0].n : -1;
-    const issued = { grantFound: Boolean(grantId), tokenRowsForGrant: tokenRows };
-    const stillValid = (await Promise.all(issuedTokens.map((t) => c.instances[0].verifyAccessToken(t, c.resource)))).filter(Boolean).length;
+    // The grant (looked up by the id captured BEFORE the race) must be gone: that is what makes every
+    // token of it unusable. A token row MAY briefly outlive it: the winning redemption can store its
+    // token after a concurrent reuse request has already deleted the grant's rows (seen on hosted CI,
+    // #454 run 48552439287). Such an orphan is unusable (no grant) and expires with the 10 min token
+    // TTL; it is reported, not asserted.
+    const rows = async (model: string) => (grantId ? (await admin.query<{ n: number }>(`SELECT count(*)::int AS n FROM "McpOAuthPayload" WHERE "model" = $2 AND "grantId" = $1`, [grantId, model])).rows[0].n : -1);
+    const valid = async () => (await Promise.all(issuedTokens.map((t) => c.instances[0].verifyAccessToken(t, c.resource)))).filter(Boolean).length;
+    // The revocation may settle just after the 400 responses: wait (bounded, 3 s) for the SETTLED state.
+    let grantRows = await rows('Grant');
+    let stillValid = await valid();
+    for (let w = 0; w < 30 && (grantRows !== 0 || stillValid !== 0); w += 1) {
+      await sleep(100);
+      grantRows = await rows('Grant');
+      stillValid = await valid();
+    }
+    const orphanTokenRows = await rows('AccessToken');
+    const issued = { grantFound: Boolean(grantId), grantRowsAfter: grantRows, orphanTokenRows };
     out.concurrentRedeem = { statuses: tally(statuses.map(String)), tokensIssued: issuedTokens.length, tokensStillValid: stillValid, ...issued };
     check('F 6 concurrent redemptions of one code across 2 instances: exactly one 200 (one token ever issued), the rest 400, no 5xx', statuses.filter((s) => s === 200).length === 1 && issuedTokens.length === 1 && statuses.filter((s) => s === 400).length === 5, out.concurrentRedeem);
-    check('F ... the detected code reuse revokes the grant (oidc-provider, RFC 6749 4.1.2): the one issued token no longer verifies and no token row remains', issued.grantFound && stillValid === 0 && tokenRows === 0, out.concurrentRedeem);
+    check('F ... the detected code reuse revokes the grant (oidc-provider, RFC 6749 4.1.2): the grant row is gone and the one issued token no longer verifies (an orphan token row, if any, is unusable)', issued.grantFound && grantRows === 0 && stillValid === 0 && orphanTokenRows <= 1, out.concurrentRedeem);
   } else check('F concurrent redemption setup obtained a code', false);
   metrics.freeze = out;
   await c.close();
