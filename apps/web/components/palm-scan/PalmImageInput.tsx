@@ -25,7 +25,9 @@ import {
   type TracingUnassessedReason as LineUnassessedReason,
 } from '../../lib/palm-analysis';
 import { PALM_UPLOAD_ACCEPT } from '../../lib/palm-analysis/validate';
-import { generateConfirmedScannerReading } from '../../../../packages/palm-reading-engine/e1/src/reading';
+// The V1R engine is untyped ESM; the Next build (allowJs) types it, the root jsdom test config cannot (TS7016 only).
+// @ts-ignore
+import { generateV1RReading as readV1R } from '../../../../packages/palm-reading-engine/v1r/src/reading.mjs';
 import { colors, radius, spacing, typography } from '../theme';
 import { SectionHeader, StatusBadge, SurfaceCard } from '../ui';
 
@@ -519,91 +521,120 @@ export const REVIEW_PRIMARY_LINES: readonly PalmLineId[] = ['heart', 'head', 'li
 type ReviewHand = 'left' | 'right';
 type ReviewDominant = 'left' | 'right' | 'unknown';
 type FeatureSetResult = ReturnType<TracingModel['buildFeatureSet']>;
-/** D6-I1: the confirmed record keeps I1's feature set and E1's validated reading output only (no landmarks, no photo, no E1 input). */
-type ConfirmedFeatures = { readonly key: string; readonly featureSet: unknown; readonly reading: E1Reading | null; readonly at: number };
+/** D6-I1 / SCAN-03: the confirmed record keeps I1's feature set and V1R's validated reading output only (no landmarks, no photo, no V1R input). */
+type ConfirmedFeatures = { readonly key: string; readonly featureSet: unknown; readonly reading: V1RReading | null; readonly at: number };
 
-// ================================================================ AURA-PALM-D6-I1 personalised reading (development only)
+// ================================================================ AURA-PALM-SCAN-03 V1R reading (development only)
 /**
- * The reading is E1's own validated output (its confirmed-scanner entry point, generateConfirmedScannerReading), made
- * once, locally, at confirmation from the confirmed tracing input, which is then dropped. Everything a reading item
- * says is E1 text; this file adds only headings, labels and "not assessed" states, never an interpretation.
+ * The reading is V1R's own validated output (its one public entry point, imported once above as readV1R), made once, locally, at
+ * confirmation from the confirmed tracing input, which is then dropped. Everything a reading item says is V1R text
+ * (catalogue records, frame, not-assessed wording); this file adds only headings, labels and empty states, never an
+ * interpretation. Publication mode is the default: the approval register is empty, so it shows "Content not yet
+ * approved" and never falls back to research content or to E1. Research preview needs a development build AND the
+ * explicit option below, chosen by the user before confirming.
  */
-export const PALM_READING_UI_VERSION = 'palm-d6-reading-ui@0.1.0';
+export const PALM_READING_UI_VERSION = 'palm-scan-03-reading-ui@0.1.0';
 export const READING_DEV_NOTE = 'Development preview. The reading text is unreviewed research content from the traditions and is not published.';
-type E1Item = { recordId: string; section: string; traditionTag: string; confidence: { tier: string }; text: { observation: string; reading: string; reflection: string; applicationNote?: string } };
-type E1Reading = {
-  synthetic: boolean; contentStatus: string; publicationApproved: boolean; tierCeiling: string; frame: string; emptyResult: string | null;
-  sections: ReadonlyArray<{ category: string; items: readonly E1Item[] }>; moreFromYourReading: readonly E1Item[];
-  domains: ReadonlyArray<{ domain: string; status: string }>; notAssessed: ReadonlyArray<{ feature: string; code: string; wording: string }>;
+export const READING_NOT_APPROVED_TITLE = 'Content not yet approved';
+export const READING_NOT_APPROVED_TEXT = 'The reading content for the scanner has not been approved for publication yet, so no interpretation is shown. Your confirmed features are below.';
+export const RESEARCH_PREVIEW_OPTION_TEXT = 'Development only: show the unapproved research preview of the reading';
+/** True only in a development build; the V1R engine checks the same condition again itself. */
+const isDevelopmentBuild = (): boolean => process.env.NODE_ENV === 'development';
+type V1RSource = { author: string; title: string; locator: string };
+type V1RItem = {
+  recordId: string; section: string; observation: string; tradition: { label: string; text: string; editorial: boolean }; reflection: string;
+  sources: readonly V1RSource[]; attribution: string | null; contentStatus: string; conditionsOpen: readonly string[];
+  provenance: { feature: string; featureLabel: string; category: string; featureProvenance: string; observationSource: string };
 };
-// <reading-topics> D6-I1: the five topic HEADINGS and the E1 section categories / domains each one shows. Headings only:
-// no interpretation text may be written here (the privacy gate F7 accepts exactly this block and nothing else).
-export const READING_TOPICS = Object.freeze([
-  Object.freeze({ id: 'personality', label: 'Personality', categories: Object.freeze(['personality']), domain: 'personality' }),
-  Object.freeze({ id: 'strengths', label: 'Personal strengths', categories: Object.freeze(['strengths', 'growth']), domain: null }),
-  Object.freeze({ id: 'relationships', label: 'Relationships', categories: Object.freeze(['emotional-relational']), domain: 'relationships' }),
-  Object.freeze({ id: 'career', label: 'Career and work', categories: Object.freeze(['career-working-style']), domain: 'career' }),
-  Object.freeze({ id: 'life-direction', label: 'Life direction', categories: Object.freeze(['life-direction']), domain: 'life-direction' }),
+type V1RReading = {
+  mode: 'research-preview' | 'publication'; contentStatus: string; publicationApproved: boolean; tierCeiling: string; frame: string; emptyResult: string | null;
+  sections: ReadonlyArray<{ id: string; title: string; items: readonly V1RItem[] }>;
+  notAssessed: ReadonlyArray<{ feature: string; label: string; code: string; wording: string }>;
+};
+// <reading-sections> SCAN-03: the three V1R section HEADINGS (as in the V1R catalogue) and the two areas this version
+// does not cover. Headings only: no interpretation text may be written here (the privacy gate F7 accepts exactly this
+// block and nothing else).
+export const READING_SECTIONS = Object.freeze([
+  Object.freeze({ id: 'how-you-think-and-work', label: 'How you think and work' }),
+  Object.freeze({ id: 'how-you-care', label: 'How you care' }),
+  Object.freeze({ id: 'what-you-bring', label: 'What you bring' }),
 ]);
-// </reading-topics>
-const TOPIC_NOT_ASSESSED = 'Not assessed: there are not enough confirmed features for this topic.';
-const TOPIC_NO_CONTENT = 'Not assessed: this version has no reading for this topic.';
-const featureLabel = (f: string): string => {
-  const [kind, id] = f.split('.');
-  if (kind === 'lines' && id in LINE_COPY) return LINE_COPY[id as PalmLineId].title.replace(' (optional)', '');
-  if (kind === 'measurements') return MEASUREMENT_LABELS[id] ?? id;
-  if (kind === 'marks') return `Palm mark (${id})`;
-  if (f === 'proposed.origin.gap') return 'Where the head and life lines begin';
-  return f;
-};
+export const NOT_COVERED_AREAS = Object.freeze([
+  Object.freeze({ id: 'career', label: 'Career and work' }),
+  Object.freeze({ id: 'life-direction', label: 'Life direction' }),
+]);
+// </reading-sections>
+const SECTION_EMPTY = 'Nothing in this section for this scan. See the lists below for why.';
+const NOT_COVERED_TEXT = 'Not covered in this version.';
+/** A feature that was read, but whose form has no interpretation in this version (V1R code no-supported-content). */
+const UNAVAILABLE_CODE = 'no-supported-content';
 
-function ReadingItem({ it }: { it: E1Item }) {
+function ReadingItem({ it }: { it: V1RItem }) {
   return (
-    <li data-testid="palm-reading-item" data-record={it.recordId} data-tier={it.confidence.tier} style={{ border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.md, padding: spacing.sm, listStyle: 'none' }}>
-      <p style={{ ...typography.caption, margin: 0 }}>{it.traditionTag} · tentative</p>
-      <p style={{ ...typography.body, margin: `${spacing.xs}px 0 0` }}><strong>What you traced or we measured: </strong>{it.text.observation}</p>
-      <p style={{ ...typography.body, margin: `${spacing.xs}px 0 0` }}><strong>What the tradition says: </strong>{it.text.reading}</p>
-      {it.text.applicationNote && <p style={{ ...typography.caption, margin: `${spacing.xs}px 0 0` }}>{it.text.applicationNote}</p>}
-      <p style={{ ...typography.body, margin: `${spacing.xs}px 0 0`, fontStyle: 'italic' }}><strong>To reflect on: </strong>{it.text.reflection}</p>
+    <li data-testid="palm-reading-item" data-record={it.recordId} data-content-status={it.contentStatus} data-feature={it.provenance.feature} data-conditions={it.conditionsOpen.join(',')} style={{ border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.md, padding: spacing.sm, listStyle: 'none' }}>
+      <p style={{ ...typography.caption, margin: 0 }} data-testid="palm-reading-item-tradition">{it.tradition.label} · tentative</p>
+      <p style={{ ...typography.body, margin: `${spacing.xs}px 0 0` }}><strong>{it.provenance.observationSource === 'your-photo' ? 'What we measured: ' : 'What you traced: '}</strong>{it.observation}</p>
+      <p style={{ ...typography.body, margin: `${spacing.xs}px 0 0` }}><strong>What the tradition says: </strong>{it.tradition.text}</p>
+      <p style={{ ...typography.body, margin: `${spacing.xs}px 0 0`, fontStyle: 'italic' }} data-testid="palm-reading-item-reflection"><strong>To reflect on: </strong>{it.reflection}</p>
+      <details style={{ marginTop: spacing.xs }} data-testid="palm-reading-item-sources">
+        <summary style={typography.caption}>Where this comes from</summary>
+        <ul style={{ margin: `${spacing.xs}px 0 0`, paddingLeft: spacing.lg }}>
+          {it.sources.map((s) => <li key={`${s.author}|${s.locator}`} style={typography.caption}>{s.author}, <em>{s.title}</em>, {s.locator}</li>)}
+        </ul>
+        {it.attribution && <p style={{ ...typography.caption, margin: `${spacing.xs}px 0 0` }}>{it.attribution}</p>}
+      </details>
+      {it.conditionsOpen.length > 0 && <p style={{ ...typography.caption, margin: `${spacing.xs}px 0 0` }} data-testid="palm-reading-item-conditions">Still under editorial review ({it.conditionsOpen.join(', ')}).</p>}
     </li>
   );
 }
 
-/** The personalised reading: E1's frame first, then the five topics, then what was not assessed. */
-export function PalmReadingView({ reading }: { reading: E1Reading }) {
-  const items = [...reading.sections.flatMap((x) => x.items.map((it) => ({ ...it, section: x.category }))), ...reading.moreFromYourReading];
-  const topicCats = new Set(READING_TOPICS.flatMap((t) => t.categories as readonly string[]));
-  const other = items.filter((it) => !topicCats.has(it.section));
+/** The V1R reading: the frame first, then the three sections (or "Content not yet approved"), then what was not read. */
+export function PalmReadingView({ reading }: { reading: V1RReading }) {
+  const blocked = reading.mode === 'publication' && !reading.publicationApproved;
+  const unavailable = reading.notAssessed.filter((n) => n.code === UNAVAILABLE_CODE);
+  const notAssessed = reading.notAssessed.filter((n) => n.code !== UNAVAILABLE_CODE);
   return (
-    <section data-testid="palm-reading" data-version={PALM_READING_UI_VERSION} aria-label="Your palm reading" style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
+    <section data-testid="palm-reading" data-version={PALM_READING_UI_VERSION} data-mode={reading.mode} aria-label="Your palm reading" style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
       <div data-testid="palm-reading-frame" style={{ borderLeft: `3px solid ${colors.caution}`, paddingLeft: spacing.sm }}>
         <p style={{ ...typography.bodyStrong, margin: 0 }}>{reading.frame}</p>
         <p style={{ ...typography.caption, margin: `${spacing.xs}px 0 0` }} data-testid="palm-reading-dev-note" data-content-status={reading.contentStatus} data-publication-approved={String(reading.publicationApproved)}>{READING_DEV_NOTE}</p>
       </div>
-      {reading.emptyResult !== null && <p data-testid="palm-reading-empty" data-e1-code={reading.emptyResult} style={{ ...typography.body, margin: 0 }}>No reading in this version matches the confirmed features. See what was not assessed below.</p>}
-      {READING_TOPICS.map((t) => {
-        const own = items.filter((it) => (t.categories as readonly string[]).includes(it.section));
-        const dom = t.domain ? reading.domains.find((d) => d.domain === t.domain) : undefined;
-        const state = own.length ? 'shown' : dom?.status === 'no-supported-content' ? 'no-content' : 'not-assessed';
-        return (
-          <section key={t.id} data-testid={`palm-reading-topic-${t.id}`} data-state={state} aria-labelledby={`palm-reading-h-${t.id}`}>
-            <h4 id={`palm-reading-h-${t.id}`} style={{ ...typography.bodyStrong, margin: `0 0 ${spacing.xs}px` }}>{t.label}</h4>
-            {own.length
-              ? <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>{own.map((it) => <ReadingItem key={it.recordId} it={it} />)}</ul>
-              : <p style={{ ...typography.caption, margin: 0 }} data-testid="palm-reading-topic-empty">{state === 'no-content' ? TOPIC_NO_CONTENT : TOPIC_NOT_ASSESSED}</p>}
+      {blocked
+        ? (
+          <section data-testid="palm-reading-not-approved" data-v1r-code={reading.emptyResult ?? ''} aria-labelledby="palm-reading-h-not-approved">
+            <h4 id="palm-reading-h-not-approved" style={{ ...typography.bodyStrong, margin: `0 0 ${spacing.xs}px` }}>{READING_NOT_APPROVED_TITLE}</h4>
+            <p style={{ ...typography.body, margin: 0 }}>{READING_NOT_APPROVED_TEXT}</p>
           </section>
-        );
-      })}
-      {other.length > 0 && (
-        <section data-testid="palm-reading-topic-other" data-state="shown">
-          <h4 style={{ ...typography.bodyStrong, margin: `0 0 ${spacing.xs}px` }}>Other notes from the traditions</h4>
-          <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>{other.map((it) => <ReadingItem key={it.recordId} it={it} />)}</ul>
+        )
+        : READING_SECTIONS.map((s) => {
+          const own = reading.sections.find((x) => x.id === s.id)?.items ?? [];
+          return (
+            <section key={s.id} data-testid={`palm-reading-section-${s.id}`} data-state={own.length ? 'shown' : 'empty'} aria-labelledby={`palm-reading-h-${s.id}`}>
+              <h4 id={`palm-reading-h-${s.id}`} style={{ ...typography.bodyStrong, margin: `0 0 ${spacing.xs}px` }}>{s.label}</h4>
+              {own.length
+                ? <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>{own.map((it) => <ReadingItem key={it.recordId} it={it} />)}</ul>
+                : <p style={{ ...typography.caption, margin: 0 }} data-testid="palm-reading-section-empty">{SECTION_EMPTY}</p>}
+            </section>
+          );
+        })}
+      {unavailable.length > 0 && (
+        <section data-testid="palm-reading-unavailable-list">
+          <h4 style={{ ...typography.bodyStrong, margin: `0 0 ${spacing.xs}px` }}>Read, but no interpretation in this version</h4>
+          <ul style={{ margin: 0, paddingLeft: spacing.lg }}>
+            {unavailable.map((n) => <li key={n.feature} data-feature={n.feature} data-v1r-code={n.code} style={typography.caption}><strong>{n.label}:</strong> {n.wording}</li>)}
+          </ul>
         </section>
       )}
       <section data-testid="palm-reading-not-assessed">
         <h4 style={{ ...typography.bodyStrong, margin: `0 0 ${spacing.xs}px` }}>Not assessed</h4>
+        {notAssessed.length
+          ? <ul style={{ margin: 0, paddingLeft: spacing.lg }}>{notAssessed.map((n) => <li key={n.feature} data-feature={n.feature} data-v1r-code={n.code} style={typography.caption}><strong>{n.label}:</strong> {n.wording}</li>)}</ul>
+          : <p style={{ ...typography.caption, margin: 0 }} data-testid="palm-reading-not-assessed-none">Every feature this version reads was assessed.</p>}
+      </section>
+      <section data-testid="palm-reading-not-covered">
+        <h4 style={{ ...typography.bodyStrong, margin: `0 0 ${spacing.xs}px` }}>Not covered</h4>
         <ul style={{ margin: 0, paddingLeft: spacing.lg }}>
-          {reading.notAssessed.map((n) => <li key={n.feature} data-feature={n.feature} data-e1-code={n.code} style={typography.caption}><strong>{featureLabel(n.feature)}:</strong> {n.wording}</li>)}
+          {NOT_COVERED_AREAS.map((a) => <li key={a.id} data-area={a.id} style={typography.caption}><strong>{a.label}:</strong> {NOT_COVERED_TEXT}</li>)}
         </ul>
       </section>
     </section>
@@ -794,6 +825,8 @@ export function PalmTracingPanel({ context, imageSource, onClose, onRestart }: P
   const [dominant, setDominant] = useState<ReviewDominant | null>(null);
   const [acknowledged, setAcknowledged] = useState<string | null>(null); // the review key the acknowledgement was given for
   const [confirmed, setConfirmed] = useState<ConfirmedFeatures | null>(null);
+  // SCAN-03: the explicit research-preview choice (development builds only; never defaulted). Part of the review key.
+  const [researchPreview, setResearchPreview] = useState(false);
 
   /** Invalidate any pending gesture (see the gesture contract): an explicit decision always wins over a held pointer. */
   const invalidateGesture = useCallback(() => {
@@ -809,7 +842,7 @@ export function PalmTracingPanel({ context, imageSource, onClose, onRestart }: P
     invalidateGesture();
     setStep(0);
     setMessage('');
-    setMode('trace'); setHand(null); setDominant(null); setAcknowledged(null); setConfirmed(null);
+    setMode('trace'); setHand(null); setDominant(null); setAcknowledged(null); setConfirmed(null); setResearchPreview(false);
     const v = readViews(model);
     setViews(v);
     try { setGuides(model ? model.guides() : null); } catch { setGuides(null); }
@@ -1029,7 +1062,7 @@ export function PalmTracingPanel({ context, imageSource, onClose, onRestart }: P
 
   // ---------------------------------------------------------------- P4-I3 review and confirmation
   const signature = useMemo(() => (views ? lineSignature(views) : ''), [views]);
-  const reviewKey = `${context.generation}|${signature}|${hand ?? '-'}|${dominant ?? '-'}`;
+  const reviewKey = `${context.generation}|${signature}|${hand ?? '-'}|${dominant ?? '-'}|${researchPreview ? 'research-preview' : 'publication'}`;
   const reviewResult = useMemo<FeatureSetResult | null>(() => {
     if (mode !== 'review' || !hand || !dominant || !model || cleared) return null;
     try { return model.buildFeatureSet({ hand, dominantHand: dominant }); } catch { return null; } // a revoked context is cleared by the watch
@@ -1061,17 +1094,19 @@ export function PalmTracingPanel({ context, imageSource, onClose, onRestart }: P
     let r: FeatureSetResult;
     try { r = m.buildFeatureSet({ hand, dominantHand: dominant }); } catch (e) { if (isCleared(e)) { markCleared(); return; } throw e; }
     if (!r.ok) { setMessage('The features could not be put together. Nothing was confirmed.'); return; }
-    // D6-I1: the reading is made HERE, once, locally, from the confirmed tracing input, which is not kept (it holds the
-    // landmarks). Only E1's validated output is kept with I1's feature set; any later change withdraws both.
-    let reading: E1Reading | null = null;
+    // SCAN-03: the reading is made HERE, once, locally, from the confirmed tracing input, which is not kept (it holds the
+    // landmarks). Only V1R's validated output is kept with I1's feature set; any later change withdraws both.
+    // Publication mode unless the user explicitly chose the research preview in a development build.
+    const options = researchPreview && isDevelopmentBuild() ? { mode: 'research-preview', researchPreview: true } : { mode: 'publication' };
+    let reading: V1RReading | null = null;
     try {
-      const out = generateConfirmedScannerReading(m.toFeatureSetInput({ hand, dominantHand: dominant }), { confirmedScanner: true });
-      reading = deepFreeze(JSON.parse(JSON.stringify(out))) as E1Reading;
+      const out = readV1R(m.toFeatureSetInput({ hand, dominantHand: dominant }), options);
+      reading = deepFreeze(JSON.parse(JSON.stringify(out))) as V1RReading;
     } catch (e) {
       if (isCleared(e)) { markCleared(); return; }
-      reading = null; // E1 refused: the features stay confirmed, and the result says no reading could be made
+      reading = null; // V1R refused: the features stay confirmed, and the result says no reading could be made
     }
-    // keep only I1's feature set and E1's output (no landmarks, no photo, no E1 input), frozen; in memory only
+    // keep only I1's feature set and V1R's output (no landmarks, no photo, no V1R input), frozen; in memory only
     setConfirmed(Object.freeze({ key: reviewKey, featureSet: deepFreeze(JSON.parse(JSON.stringify(r.featureSet))), reading, at: Date.now() }));
     setMessage(reading ? 'Features confirmed for this photo. Your reading is ready.' : 'Features confirmed for this photo. A reading could not be prepared.');
   };
@@ -1216,6 +1251,13 @@ export function PalmTracingPanel({ context, imageSource, onClose, onRestart }: P
           <label style={radioLabel} data-testid="palm-review-ack-label">
             <input type="checkbox" checked={acknowledged === reviewKey} onChange={(e) => setAcknowledged(e.target.checked ? reviewKey : null)} data-testid="palm-review-ack" style={{ width: 20, height: 20 }} />
             I have seen the uncertain or unavailable items. They will stay marked that way.
+          </label>
+        )}
+
+        {isDevelopmentBuild() && (
+          <label style={radioLabel} data-testid="palm-review-research-preview-label">
+            <input type="checkbox" checked={researchPreview} onChange={(e) => setResearchPreview(e.target.checked)} data-testid="palm-review-research-preview" style={{ width: 20, height: 20 }} />
+            {RESEARCH_PREVIEW_OPTION_TEXT}
           </label>
         )}
 

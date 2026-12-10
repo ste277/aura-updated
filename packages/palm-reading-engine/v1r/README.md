@@ -1,6 +1,6 @@
 # V1R reading engine (AURA-PALM-V1R-I1)
 
-**Development-only. Synthetic inputs only. No app consumer. Nothing is approved.**
+**Development-only. Synthetic inputs only. Nothing is approved.** Since AURA-PALM-SCAN-03 there is exactly one app consumer: the dev-gated scanner (`apps/web/components/palm-scan/PalmImageInput.tsx`), bound by the privacy gate (EX-APP, B2f) and swapped for a stub in every production build. It uses publication mode by default and research preview only when the user ticks the explicit development option.
 
 V1R composes a traditional-palmistry reading from one confirmed scanner input (the I1 `PalmFeatureSetInput` shape). It is a separate engine identity beside E1 (`aura.palm.v1r-reading@0.1.0-dev`).
 
@@ -15,8 +15,9 @@ V1R composes a traditional-palmistry reading from one confirmed scanner input (t
 
 ## Library (byte-pinned by SHA-256 in `src/packaged.mjs`)
 
-- **`library/research-catalogue.json`:** the 9 public-domain Western V1-R records (50380).
-  - User-facing wording is copied verbatim.
+- **`library/research-catalogue.json`:** the 9 public-domain Western V1-R records (50380), catalogue `v1r-research-catalogue@0.2.0`.
+  - User-facing wording is copied verbatim, except three reflection questions revised by owner decision (SCAN-03: FINGER-LONG, FINGER-SHORT, HEART-BETWEEN).
+  - SCAN-03 (owner decision): FINGER-LONG/-SHORT are under "What you bring".
   - `IN-PITR` is deferred (CC BY-SA).
   - `HEART-SATURN` carries the conditions W-2 and C-9.
 - **`library/approval-register.json`:** content and parameter approvals. Ships **empty**.
