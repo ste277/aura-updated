@@ -1,7 +1,7 @@
 /**
  * AURA-MCP-CI-STAGING-BUILD (from MCP-STG-03-FIX-02, F-4): checks a BUILT apps/web server bundle.
  *
- *   ts-node --transpile-only test/mcpStagingBuildCheck.ts <mode> <apps/web/.next/server>
+ *   ts-node test/mcpStagingBuildCheck.ts <mode> <apps/web/.next/server>
  *
  * Modes:
  *   staging     -- a staging-remote build (AURA_MCP_REMOTE_BUILD = 'staging-remote'). The authorization
@@ -78,7 +78,9 @@ function loadCompiledServerFactory(): { factory: (o: unknown) => any; chunk: str
     if (!modId) continue;
     const mod = req(modId);
     const fns = Object.values(mod).filter((v): v is (o: unknown) => any => typeof v === 'function');
-    const factory = fns.find((fn) => fn.name === 'createAuraOAuthServer') ?? fns.find((fn) => String(fn).includes(AS_MARKER) || String(fn).includes(GUARD_MARKER));
+    // Minified builds mangle export names: fall back to the export whose own source carries the server-only marker
+    // (never the guard text -- a separately exported guard would "refuse" without any server being built).
+    const factory = fns.find((fn) => fn.name === 'createAuraOAuthServer') ?? fns.find((fn) => String(fn).includes(AS_MARKER));
     if (factory) return { factory, chunk: f };
   }
   throw new Error('the authorization server module was not found in the /api/mcp route graph');
@@ -104,7 +106,9 @@ async function stagingOrNegative(): Promise<void> {
   try {
     const conn = await connect(c, USER_A, { clientId: CLIENT_NR });
     const at = String(conn.token?.json.access_token ?? '');
-    check('node_modules copy issued a session-bound access token (no refresh token)', conn.token?.status === 200 && at.length > 0 && conn.token?.json.refresh_token === undefined, { status: conn.token?.status });
+    check('node_modules copy issued an access token without a refresh token', conn.token?.status === 200 && at.length > 0 && conn.token?.json.refresh_token === undefined, { status: conn.token?.status });
+    const stored = (await new store.factory('AccessToken').find(at)) as Record<string, unknown> | undefined;
+    check('the issued token is session-bound (expiresWithSession + sessionUid), so verification runs the Session lookup', stored?.expiresWithSession === true && typeof stored?.sessionUid === 'string' && (stored.sessionUid as string).length > 0, { expiresWithSession: stored?.expiresWithSession, hasSessionUid: typeof stored?.sessionUid === 'string' });
     const own = await c.instances[0].verifyAccessTokenDetailed(at, c.resource);
     check('control: the issuing copy accepts its own token', own.ok, own.ok ? undefined : own.reason);
 
@@ -131,7 +135,8 @@ async function stagingOrNegative(): Promise<void> {
     } else {
       // Negative control: the minified build must be caught by this check.
       check('negative control: the minified bundle has anonymous oidc-provider model classes', anonymous > 0, { anonymous });
-      const detected = !server ? refusal.includes(GUARD_MARKER) : !(await server.verifyAccessTokenDetailed(at, c.resource)).ok;
+      // The guard must refuse naming the altered models (proves the real factory ran and found renamed classes).
+      const detected = !server ? refusal.includes(GUARD_MARKER) && /AccessToken.*Session/.test(refusal) : !(await server.verifyAccessTokenDetailed(at, c.resource)).ok;
       check('negative control: the defect is detected (the compiled server refuses to start or refuses the token)', detected, refusal || 'server started');
     }
   } finally {
