@@ -184,6 +184,8 @@ interface Stack {
   limiter: PostgresRateLimiter;
   hashBucket: BucketHasher;
   audit: McpAuditSink;
+  /** SQLSTATEs of server-initiated terminations seen on limiter connections (e.g. 25P03 idle-in-transaction timeout). */
+  terminations: string[];
   options: Partial<AuraOAuthServerOptions>;
 }
 const pools: Pool[] = [];
@@ -193,10 +195,41 @@ function boundedPool(url: string, role: string): Pool {
   pools.push(p);
   return p;
 }
+/**
+ * Observation only: a pool facade that records the SQLSTATE of any 'error' event a checked-out connection
+ * receives (the limiter's own handling is untouched). 25P03 = Postgres ended a transaction left idle past
+ * idle_in_transaction_session_timeout.
+ */
+function observedPool(pool: Pool, terminations: string[], stallAfterBeginMs = 0) {
+  return {
+    query: pool.query.bind(pool),
+    connect: async () => {
+      const client = await pool.connect();
+      if (!(client as unknown as { __stg04?: boolean }).__stg04) {
+        (client as unknown as { __stg04?: boolean }).__stg04 = true;
+        client.on('error', (e: Error & { code?: string }) => { if (e.code) terminations.push(e.code); });
+        // A termination can also arrive as the rejection of the next query (pg hands a server FATAL to
+        // the active query); record its SQLSTATE too, then pass the rejection through unchanged.
+        const q = client.query.bind(client) as (...a: unknown[]) => Promise<unknown>;
+        (client as unknown as { query: (...a: unknown[]) => Promise<unknown> }).query = (...a: unknown[]) => {
+          const r = q(...a).catch((e: Error & { code?: string }) => {
+            if (e?.code) terminations.push(e.code);
+            throw e;
+          });
+          // Control only: block this process right after BEGIN is acknowledged (a serverless stall mid-decision).
+          return stallAfterBeginMs > 0 && typeof a[0] === 'string' && a[0].startsWith('BEGIN') ? r.then((v) => (freeze(stallAfterBeginMs), v)) : r;
+        };
+      }
+      return client;
+    },
+  } as unknown as Parameters<typeof createPostgresRateLimiter>[0]['pool'];
+}
+
 function makeStack(app: App, url: string, keys: OAuthKeyMaterial, opts: { windowMs?: number; perAddress?: number; global?: number } = {}): Stack {
   const storePool = boundedPool(url, 'store');
   const limiterPool = boundedPool(url, 'limiter');
-  const limiter = createPostgresRateLimiter({ pool: limiterPool, windowMs: opts.windowMs ?? 60_000 });
+  const terminations: string[] = [];
+  const limiter = createPostgresRateLimiter({ pool: observedPool(limiterPool, terminations), windowMs: opts.windowMs ?? 60_000 });
   const hashBucket = createBucketHasher(deriveBucketKey(keys.auditKey));
   const audit = createRedactingAuditSink({ write: (l) => auditLines.push(l), knownTools: ['find_best_time'], userRefKey: keys.auditKey });
   return {
@@ -206,6 +239,7 @@ function makeStack(app: App, url: string, keys: OAuthKeyMaterial, opts: { window
     limiter,
     hashBucket,
     audit,
+    terminations,
     options: {
       keys,
       clients: [
@@ -290,6 +324,7 @@ interface McpResult {
   cause?: string;
   verifiedUser?: string;
   limitedBy?: string;
+  reason?: string;
 }
 /** One /api/mcp tools/call through the real handler on `stack`/`server`, with per-request audit capture. */
 async function mcpCall(c: Cluster, server: AuraOAuthServer, stack: Stack, at: string | null, ip: string, rateLimits: { perUser: number; perClient: number } = DEFAULT_RATE_LIMITS, preAuthLimits: PreAuthLimits = DEFAULT_PREAUTH_LIMITS, limiter?: PostgresRateLimiter): Promise<McpResult> {
@@ -322,7 +357,7 @@ async function mcpCall(c: Cluster, server: AuraOAuthServer, stack: Stack, at: st
   const t0 = performance.now();
   const res = await handleRemoteMcpRequest(new Request(c.resource, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find_best_time', arguments: FIND_ARGS } }) }), deps);
   await res.text();
-  return { status: res.status, ms: performance.now() - t0, retryAfter: res.headers.get('retry-after'), outcome: event.outcome as string | undefined, cause: event.cause as string | undefined, limitedBy: event.limitedBy as string | undefined, verifiedUser };
+  return { status: res.status, ms: performance.now() - t0, retryAfter: res.headers.get('retry-after'), outcome: event.outcome as string | undefined, cause: event.cause as string | undefined, limitedBy: event.limitedBy as string | undefined, reason: event.reason as string | undefined, verifiedUser };
 }
 
 // ---------------------------------------------------------------- stats
@@ -495,17 +530,24 @@ async function scenarioOverload(app: App, proxy: Proxy, keys: OAuthKeyMaterial) 
 
   // O4 single-instance surge: 60 simultaneous calls on ONE instance (pools of 5). Shedding is allowed
   // only as the documented fail-closed 503 with a classified cause; nothing else.
+  const termBefore = stacks[0].terminations.filter((c) => c === '25P03').length;
   const surgeLoop = monitorEventLoopDelay({ resolution: 10 });
   surgeLoop.enable();
   const surge = await Promise.all(Array.from({ length: 60 }, (_, j) => mcpCall(c, c.instances[0], stacks[0], j % 2 ? a.at : b.at, `198.51.101.${j}`, { perUser: 1000, perClient: 10_000 })));
   surgeLoop.disable();
   const surgeLoopMaxMs = Math.round(surgeLoop.max / 1e6);
-  // `driver` = Postgres ended a transaction left idle past idle_in_transaction_session_timeout (1000 ms,
-  // I2b-S8 S3-8): designed fail-closed, but only plausible when THIS process actually stalled that long.
-  const overloadClassified = (r: McpResult) => isShedding(r) || (r.status === 503 && r.outcome === 'limiter_unavailable' && r.cause === 'driver' && surgeLoopMaxMs >= 1000);
+  // `driver` = the limiter lost its connection. It is counted as documented fail-closed ONLY with the
+  // expected database signature -- Postgres ended a transaction left idle past
+  // idle_in_transaction_session_timeout (SQLSTATE 25P03, I2b-S8 S3-8), observed on this instance's limiter
+  // connections, at least once per such 503 -- AND a measured stall of this process >= 1 s. Otherwise it is
+  // unexplained. (O4 is intentional overload only; normal-load availability counts every 503 as unavailable.)
+  const idleTerminations = stacks[0].terminations.filter((c) => c === '25P03').length - termBefore;
+  const driver503 = surge.filter((r) => r.status === 503 && r.outcome === 'limiter_unavailable' && r.cause === 'driver').length;
+  const driverExplained = driver503 === 0 || (surgeLoopMaxMs >= 1000 && idleTerminations >= driver503);
+  const overloadClassified = (r: McpResult) => isShedding(r) || (r.status === 503 && r.outcome === 'limiter_unavailable' && r.cause === 'driver' && driverExplained);
   const shed = surge.filter((r) => r.status === 503);
-  out.surge = { status: tally(surge.map((r) => String(r.status))), latencyMs: lat(surge.map((r) => r.ms)), shedCauses: tally(shed.map((r) => `${r.outcome}:${r.cause ?? ''}`)), eventLoopDelayMaxMs: surgeLoopMaxMs };
-  check('O4 surge: every response is 200 or a classified fail-closed 503 (time-bound shedding, store timeout, or driver only when the event loop stalled >= 1 s); no other status', surge.some((r) => r.status === 200) && surge.every((r) => r.status === 200 || (r.status === 503 && overloadClassified(r))), out.surge);
+  out.surge = { status: tally(surge.map((r) => String(r.status))), latencyMs: lat(surge.map((r) => r.ms)), shedCauses: tally(shed.map((r) => `${r.outcome}:${r.cause ?? ''}`)), eventLoopDelayMaxMs: surgeLoopMaxMs, driver503, idleTerminations25P03: idleTerminations };
+  check('O4 surge: every response is 200 or a classified fail-closed 503 (time-bound shedding, store timeout, or driver only with the 25P03 idle-termination signature AND a measured >= 1 s stall); no other status', surge.some((r) => r.status === 200) && surge.every((r) => r.status === 200 || (r.status === 503 && overloadClassified(r))), out.surge);
   const after = await mcpCall(c, c.instances[0], stacks[0], a.at, '198.51.100.1', { perUser: 1000, perClient: 10_000 });
   check('O4 recovery after the surge: the next call on the same instance is served (200)', after.status === 200, after);
   metrics.overload = out;
@@ -533,6 +575,17 @@ async function scenarioColdStart(keys: OAuthKeyMaterial) {
   check('C O-1: a cold pool whose first connect takes <= 900 ms still decides within the 1250 ms deadline (allowed)', by(0).first === 'allowed' && by(400).first === 'allowed' && by(900).first === 'allowed', rows);
   check('C O-1 reproduced: a first connect of 1400 ms exceeds the decision deadline and fails CLOSED (503 cause deadline), never admits', String(by(1400).first).startsWith('unavailable:'), by(1400));
   check('C O-1 recovery: in every case the next decision on the now-warm pool is allowed', rows.every((r) => r.second === 'allowed'), rows);
+
+  // Signature control for the O4 `driver` classification: a decision whose transaction is left idle past
+  // a SHORT idle_in_transaction_session_timeout (process stalled mid-decision) must surface as cause
+  // `driver` AND be observed as SQLSTATE 25P03 -- so the O4 gate can only accept a driver 503 it can attribute.
+  const term: string[] = [];
+  const ctlPool = boundedPool(OAUTH, 'sigctl');
+  const ctl = createPostgresRateLimiter({ pool: observedPool(ctlPool, term, 600), windowMs: 60_000, lockTimeoutMs: 1000, idleInTransactionTimeoutMs: 100 });
+  const sig = await ctl.check([{ key: `stg04-sig:${run}`, limit: 100 }]);
+  await sleep(100);
+  metrics.driverSignatureControl = { decision: sig.allowed ? 'allowed' : `${sig.limitedBy}:${sig.cause}`, sqlstates: term };
+  check('C signature control: a mid-decision stall past the idle-in-transaction timeout fails CLOSED with cause driver and is observed as SQLSTATE 25P03', !sig.allowed && sig.cause === 'driver' && term.includes('25P03'), metrics.driverSignatureControl);
 }
 
 /** Blocks this process's event loop (a serverless freeze stand-in). */
@@ -643,9 +696,23 @@ async function scenarioFreeze(app: App, keys: OAuthKeyMaterial) {
     }
     const orphanTokenRows = await rows('AccessToken');
     const issued = { grantFound: Boolean(grantId), grantRowsAfter: grantRows, orphanTokenRows };
-    out.concurrentRedeem = { statuses: tally(statuses.map(String)), tokensIssued: issuedTokens.length, tokensStillValid: stillValid, ...issued };
+    // The residual token through the ACTUAL MCP authorization path (/api/mcp handler, real verifier).
+    const viaMcp = issuedTokens.length === 1 ? await mcpCall(c, c.instances[1], stacks[1], issuedTokens[0], '192.0.2.8') : undefined;
+    out.concurrentRedeem = { statuses: tally(statuses.map(String)), tokensIssued: issuedTokens.length, tokensStillValid: stillValid, ...issued, residualViaMcp: viaMcp ? { status: viaMcp.status, outcome: viaMcp.outcome, reason: viaMcp.reason } : null };
     check('F 6 concurrent redemptions of one code across 2 instances: exactly one 200 (one token ever issued), the rest 400, no 5xx', statuses.filter((s) => s === 200).length === 1 && issuedTokens.length === 1 && statuses.filter((s) => s === 400).length === 5, out.concurrentRedeem);
     check('F ... the detected code reuse revokes the grant (oidc-provider, RFC 6749 4.1.2): the grant row is gone and the one issued token no longer verifies (an orphan token row, if any, is unusable)', issued.grantFound && grantRows === 0 && stillValid === 0 && orphanTokenRows <= 1, out.concurrentRedeem);
+    const expectedReason = orphanTokenRows >= 1 ? 'grant_missing' : 'token_not_found';
+    check(`F ... the residual token cannot authenticate through /api/mcp: 401 invalid_token, audited ${expectedReason} (token row ${orphanTokenRows >= 1 ? 'present, grant gone' : 'gone'}); no tool runs`, viaMcp?.status === 401 && viaMcp.outcome === 'invalid_token' && viaMcp.reason === expectedReason && viaMcp.verifiedUser === undefined, out.concurrentRedeem);
+    // Deterministic reproduction of the residual state the race can leave (token row present, grant row
+    // gone), on a normally issued token in this disposable database: it must not authenticate either.
+    const resid = await connect(c, app, user, '192.0.2.9');
+    const residGrant = resid.ok ? (await admin.query<{ grantId: string }>(`SELECT "grantId" FROM "McpOAuthPayload" WHERE "model" = 'AccessToken' AND "id" = $1`, [storageKey(resid.at)])).rows[0]?.grantId : undefined;
+    const before = resid.ok ? await mcpCall(c, c.instances[0], stacks[0], resid.at, '192.0.2.9') : undefined;
+    if (residGrant) await admin.query(`DELETE FROM "McpOAuthPayload" WHERE "model" = 'Grant' AND "grantId" = $1`, [residGrant]);
+    const tokenRowKept = residGrant ? (await admin.query<{ n: number }>(`SELECT count(*)::int AS n FROM "McpOAuthPayload" WHERE "model" = 'AccessToken' AND "grantId" = $1`, [residGrant])).rows[0].n : 0;
+    const after = residGrant ? await mcpCall(c, c.instances[1], stacks[1], resid.at, '192.0.2.9') : undefined;
+    out.residualReproduction = { before: before?.status, tokenRowKept, after: after ? { status: after.status, outcome: after.outcome, reason: after.reason } : null };
+    check('F residual-state reproduction: a token whose grant row is gone (token row kept) gets 401 invalid_token, audited grant_missing, on another instance; it worked (200) before', before?.status === 200 && tokenRowKept === 1 && after?.status === 401 && after.outcome === 'invalid_token' && after.reason === 'grant_missing' && after.verifiedUser === undefined, out.residualReproduction);
   } else check('F concurrent redemption setup obtained a code', false);
   metrics.freeze = out;
   await c.close();
