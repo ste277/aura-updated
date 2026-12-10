@@ -1711,6 +1711,57 @@ jobs:
       - name: Verify disabled OAuth routes return 404 in the standalone server
         working-directory: apps/web
         run: node scripts/check-standalone-oauth.js
+      # AURA-MCP-STG-03 (F-4) -- staging-build regression protection. Every step above checks the
+      # Production-like build; these run AFTER them and rebuild .next as the staging-remote variant
+      # (mcpRemoteBuild.js marker: pinned aura-staging project id + explicit opt-in -- public ids, no
+      # secrets; same synthetic placeholders as the Production build; nothing is deployed or contacted).
+      # F-4: server minification made oidc-provider's model classes anonymous in the /api/mcp bundle, so it
+      # refused every token the Pages /oauth route issued. Production exclusion stays covered by
+      # check-standalone-oauth.js above.
+      - name: Build the staging-remote variant (synthetic placeholders, not deployed)
+        working-directory: apps/web
+        env:
+          DATABASE_URL: postgresql://user:pass@localhost:5432/placeholder
+          AUTH_SECRET: ci-placeholder-secret-not-for-production
+          AURA_MCP_AUTH_MODE: staging-remote
+          VERCEL_PROJECT_ID: prj_0wR8cnuX0dphdd3ExRGOT0AqcuEa
+          VERCEL_ENV: production
+        run: npm run build
+      # The bundle gates scripts/vercel-build.sh runs on every staging deploy (E1 + V1R sentinels; Palmistry
+      # content + image-input exclusion). Unminified staging output keeps source comments (the 2026-12-09
+      # staging redeploy of 1dbbe19f failed on a Palmistry sentinel in a comment).
+      - name: "Staging-remote build: verify the E1/V1R and Palmistry/image-input bundle exclusions"
+        working-directory: apps/web
+        run: |
+          node scripts/check-palm-e1-bundle.js
+          node scripts/check-palmistry-bundle.js
+      # The authorization server compiled into /api/mcp must start (model-name guard), keep every oidc-provider
+      # model class name, and accept a session-bound token issued by the node_modules copy (as /oauth issues
+      # them) through one shared in-memory store. Synthetic keys/users/clients, loopback only.
+      - name: "Staging-remote build: compiled /api/mcp keeps oidc-provider class names and accepts /oauth-issued tokens"
+        run: npx ts-node test/mcpStagingBuildCheck.ts staging apps/web/.next/server
+      # Negative control: the same staging-remote build with server minification forced back on (the F-4
+      # configuration, via a throwaway wrapper config that is restored afterwards) must be DETECTED.
+      - name: "Staging-remote build negative control: the F-4 minified configuration is detected"
+        working-directory: apps/web
+        env:
+          DATABASE_URL: postgresql://user:pass@localhost:5432/placeholder
+          AUTH_SECRET: ci-placeholder-secret-not-for-production
+          AURA_MCP_AUTH_MODE: staging-remote
+          VERCEL_PROJECT_ID: prj_0wR8cnuX0dphdd3ExRGOT0AqcuEa
+          VERCEL_ENV: production
+        run: |
+          mv next.config.js next.config.staging-original.js
+          trap 'mv next.config.staging-original.js next.config.js' EXIT
+          printf '%s\n' "const c = require('./next.config.staging-original.js');" \
+            "module.exports = { ...c, experimental: { ...c.experimental, serverMinification: true } };" > next.config.js
+          npm run build
+          (cd ../.. && npx ts-node test/mcpStagingBuildCheck.ts negative apps/web/.next/server)
+          if (cd ../.. && npx ts-node test/mcpStagingBuildCheck.ts staging apps/web/.next/server); then
+            echo "::error::the staging check PASSED on the F-4 minified build -- it would not catch the regression"
+            exit 1
+          fi
+          echo "negative control OK: the staging check fails on the F-4 minified build"
   mcp-server:
     # AURA-MCP-01-M1 -- local stdio MCP server (apps/mcp). Runs its protocol,
     # validation, Timing Search parity and isolation suites. Deliberately no
