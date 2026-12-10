@@ -354,6 +354,7 @@ function appImportViolations(files: Src[]): string[] {
  *  call expression. */
 const V1R_APP_ALIAS = 'readV1R';
 const V1R_APP_CALLER = 'confirmFeatures';
+const V1R_APP_OWNER = 'PalmTracingPanel';
 function aliasMisuse(scan: ReturnType<typeof scanOf>, b: Binding): string[] {
   const sf = scan.sf;
   if (!sf) return [`${scan.file}: not parsed`];
@@ -366,9 +367,18 @@ function aliasMisuse(scan: ReturnType<typeof scanOf>, b: Binding): string[] {
       const called = ts.isCallExpression(p) && p.expression === n;
       if (called) {
         calls++;
-        let fnName = '';
-        for (let a: any = p.parent; a && !fnName; a = a.parent) if ((ts.isArrowFunction(a) || ts.isFunctionExpression(a)) && ts.isVariableDeclaration(a.parent) && ts.isIdentifier(a.parent.name)) fnName = a.parent.name.text; else if (ts.isFunctionDeclaration(a) && a.name) fnName = a.name.text;
-        if (fnName !== V1R_APP_CALLER) out.push(`${scan.file}: the V1R alias is called outside ${V1R_APP_CALLER} (in ${fnName || 'module scope'})`);
+        // review 455 delta P2-a: bound to the exact site -- `const out = readV1R(...)` whose NEAREST enclosing function
+        // is the `confirmFeatures` arrow, itself declared directly in the PalmTracingPanel component (a closure,
+        // callback or second function of the same name inside or beside it does not qualify)
+        const isFn = (a: any) => ts.isArrowFunction(a) || ts.isFunctionExpression(a) || ts.isFunctionDeclaration(a) || ts.isMethodDeclaration(a) || ts.isGetAccessor(a) || ts.isSetAccessor(a) || ts.isConstructorDeclaration(a);
+        const nearestFn = (from: any) => { for (let a: any = from.parent; a; a = a.parent) if (isFn(a)) return a; return null; };
+        const decl = p.parent;
+        const fn = nearestFn(p);
+        const site = fn && ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name) && fn.parent.name.text === V1R_APP_CALLER ? fn : null;
+        const owner = site ? nearestFn(site.parent) : null;
+        const okSite = ts.isVariableDeclaration(decl) && decl.initializer === p && ts.isIdentifier(decl.name) && decl.name.text === 'out' && (decl.parent.flags & ts.NodeFlags.Const) !== 0
+          && !!site && !!owner && ts.isFunctionDeclaration(owner) && owner.name?.text === V1R_APP_OWNER;
+        if (!okSite) out.push(`${scan.file}: the V1R alias is called other than as \`const out = ${V1R_APP_ALIAS}(...)\` directly in ${V1R_APP_OWNER}'s ${V1R_APP_CALLER}`);
       }
       if (!inImport && !called) out.push(`${scan.file}: the V1R alias is used other than as a direct call (${ts.SyntaxKind[p.kind]} at ${n.getStart(sf)})`);
     }
@@ -376,6 +386,10 @@ function aliasMisuse(scan: ReturnType<typeof scanOf>, b: Binding): string[] {
   };
   visit(sf);
   if (calls !== 1) out.push(`${scan.file}: the V1R alias must be called exactly once (found ${calls})`);
+  let callers = 0;
+  const countDecl = (n: any) => { if ((ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n) || ts.isPropertyAssignment(n) || ts.isMethodDeclaration(n)) && n.name && ts.isIdentifier(n.name) && n.name.text === V1R_APP_CALLER) callers++; ts.forEachChild(n, countDecl); };
+  countDecl(sf);
+  if (callers !== 1) out.push(`${scan.file}: exactly one declaration may be named ${V1R_APP_CALLER} (found ${callers})`);
   return out;
 }
 check('B2b-app. (SCAN-03) the designated app module names NO E1 module, and names V1R in exactly one occurrence: the approved executable import, bound to its ImportDeclaration node (no other import or import text, any depth, any spelling)', appImportViolations(realSources).length === 0);
@@ -711,14 +725,49 @@ const REFERENCE_TARGETS = [T_G6, T_E1, T_MANIFEST, T_V1R];
  *  OUTSIDE that universe (test/, the repository root, an absolute path) could re-export V1R or E1 through a file no
  *  closure follows, creating a second consumer. So every module reference in apps/ and packages/ -- executable or as
  *  decoded import text -- must stay inside apps/ or packages/ (bare package names are unaffected). */
+//  Review 455 delta P2-b: bare specifiers are resolved through every tsconfig `paths` map that applies to the file (the
+//  tsconfig's directory is an ancestor), and every `paths` target must itself stay inside its tsconfig's own directory.
+const inUniverse = (n: string) => /^(apps|packages)\//.test(n);
+function tsconfigPaths(files: Src[]): Array<{ rel: string; dir: string; base: string; map: Record<string, string[]>; problem: string | null }> {
+  const out: Array<{ rel: string; dir: string; base: string; map: Record<string, string[]>; problem: string | null }> = [];
+  for (const f of files) {
+    if (!inAppsOrPackages(f.rel) || !/(^|\/)tsconfig[\w.-]*\.json$/.test(f.rel)) continue;
+    const dir = path.posix.dirname(f.rel);
+    const parsed = ts.parseConfigFileTextToJson(f.rel, f.text);
+    const co = parsed.config?.compilerOptions ?? {};
+    const base = path.posix.normalize(path.posix.join(dir, typeof co.baseUrl === 'string' ? co.baseUrl : '.'));
+    const map = co.paths && typeof co.paths === 'object' ? co.paths as Record<string, string[]> : {};
+    out.push({ rel: f.rel, dir, base, map, problem: parsed.error ? 'unparseable tsconfig' : null });
+  }
+  return out;
+}
 function outsideUniverseLoads(files: Src[]): string[] {
   const out: string[] = [];
+  const configs = tsconfigPaths(files);
+  for (const c of configs) {
+    if (c.problem) out.push(`${c.rel}: ${c.problem}`);
+    if (!c.base.startsWith(`${c.dir}/`) && c.base !== c.dir) out.push(`${c.rel}: baseUrl leaves its project (${c.base})`);
+    for (const [pat, targets] of Object.entries(c.map)) for (const t of Array.isArray(targets) ? targets : [String(targets)]) {
+      const n = path.posix.normalize(path.posix.join(c.base, String(t).replace('*', 'x')));
+      if (!(n === c.dir || n.startsWith(`${c.dir}/`))) out.push(`${c.rel}: paths ${pat} -> ${t} leaves its project`);
+    }
+  }
   for (const f of files) {
     if (!inAppsOrPackages(f.rel)) continue;
+    const applicable = configs.filter((c) => f.rel.startsWith(`${c.dir}/`));
     for (const o of scanOf(f).occurrences) {
-      const abs = o.spec.startsWith('/') || /^[A-Za-z]:[\\/]/.test(o.spec) || o.spec.startsWith('file:');
-      const n = o.spec.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(f.rel), o.spec)) : null;
-      if (abs || (n !== null && !/^(apps|packages)\//.test(n))) out.push(`${f.rel}: ${o.role}@${o.depth}:${o.spec}`);
+      const sp = o.spec;
+      const abs = sp.startsWith('/') || /^[A-Za-z]:[\\/]/.test(sp) || /^file:/i.test(sp);
+      const resolved: string[] = [];
+      if (sp.startsWith('.')) resolved.push(path.posix.normalize(path.posix.join(path.posix.dirname(f.rel), sp)));
+      else for (const c of applicable) for (const [pat, targets] of Object.entries(c.map)) {
+        const star = pat.indexOf('*');
+        const hit = star < 0 ? sp === pat : sp.startsWith(pat.slice(0, star)) && sp.endsWith(pat.slice(star + 1));
+        if (!hit) continue;
+        const rest = star < 0 ? '' : sp.slice(star, sp.length - (pat.length - star - 1));
+        for (const t of Array.isArray(targets) ? targets : [String(targets)]) resolved.push(path.posix.normalize(path.posix.join(c.base, String(t).replace('*', rest))));
+      }
+      if (abs || resolved.some((n) => !inUniverse(n))) out.push(`${f.rel}: ${o.role}@${o.depth}:${sp}`);
     }
   }
   return out;
@@ -1024,6 +1073,9 @@ const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e:
     ['the consumer puts its V1R alias in an object (shorthand)', add(realSources, APP_CONSUMER, 'export const api = { readV1R };')],
     ['(review 455 P2-2) the consumer exports a wrapper that calls its V1R alias a second time', add(realSources, APP_CONSUMER, 'export const readPalmReading = (input: unknown, options: unknown) => readV1R(input, options);')],
     ['the consumer moves its one call out of confirmFeatures (module-scope helper)', add(edit(realSources, APP_CONSUMER, CALL, 'const out = callV1R(m.toFeatureSetInput('), APP_CONSUMER, 'const callV1R = (i: unknown, o: unknown) => readV1R(i, o);')],
+    ['(review 455 delta) a closure published from inside confirmFeatures carries the one call', edit(realSources, APP_CONSUMER, 'const out = readV1R(m.toFeatureSetInput({ hand, dominantHand: dominant }), options);', 'const s03Read = (mm: any, hh: any, dd: any, oo: any) => { const out = readV1R(mm.toFeatureSetInput({ hand: hh, dominantHand: dd }), oo); return out; };\n      const out = s03Read(m, hand, dominant, options);')],
+    ['(review 455 delta, consumer rule only) the same closure is the ONLY rejection reason', edit(realSources, APP_CONSUMER, 'const out = readV1R(m.toFeatureSetInput({ hand, dominantHand: dominant }), options);', 'const s03Read = (mm: any, hh: any, dd: any, oo: any) => { const out = readV1R(mm.toFeatureSetInput({ hand: hh, dominantHand: dd }), oo); return out; };\n      const out = s03Read(m, hand, dominant, options);')],
+    ['(review 455 delta) a second module-level function named confirmFeatures holds the call', add(edit(realSources, APP_CONSUMER, 'const out = readV1R(m.toFeatureSetInput({ hand, dominantHand: dominant }), options);', 'const out = s03Entry(m.toFeatureSetInput({ hand, dominantHand: dominant }), options);'), APP_CONSUMER, 'export function confirmFeatures(i: unknown, o: unknown) { const out = readV1R(i, o); return out; }\nexport const s03Entry = confirmFeatures;')],
     ['the consumer also imports a second V1R module', add(realSources, APP_CONSUMER, "import { runPipeline } from '../../../../packages/palm-reading-engine/v1r/src/pipeline.mjs';")],
     ['the consumer also imports an E1 helper directly', add(realSources, APP_CONSUMER, "import { frameFromInput } from '../../../../packages/palm-reading-engine/e1/src/construction.mjs';")],
     ['the consumer also reaches the V1R bridge (into E1)', add(realSources, APP_CONSUMER, "import { headSlope } from '../../../../packages/palm-reading-engine/v1r/src/e1-bridge.mjs';")],
@@ -1032,6 +1084,8 @@ const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e:
     ['an app module imports a V1R re-export kept in test/support', add(realSources, 'apps/web/lib/s03probe.ts', "import { readPalm } from '../../../test/support/s03probeR.mjs';\nexport const s03probe = readPalm;")],
     ['an app module imports a V1R re-export kept at the repository root', add(realSources, 'apps/web/lib/s03probe.ts', "export { readPalm } from '../../../s03probeR.mjs';")],
     ['a package module requires a file outside the universe by absolute path', add(realSources, 'packages/palmistry/src/s03probe.js', "module.exports = require('/tmp/s03probeR.cjs');")],
+    ['(review 455 delta) an app module leaves the universe through the existing @/ alias', add(realSources, 'apps/web/lib/s03probe.ts', "import { readPalm } from '@/../../test/support/s03probeR.mjs';\nexport const s03probe = readPalm;")],
+    ['(review 455 delta) a new tsconfig paths entry pointing outside its project', edit(realSources, 'apps/web/tsconfig.json', '"@/*": [', '"@t/*": [\n        "../../test/*"\n      ],\n      "@/*": [')],
     ['an app module side-effect-imports a test file', add(realSources, 'apps/web/lib/s03probe.ts', "import '../../../test/palmScan03Reading.test';")],
     // computed paths
     ['a computed import() of V1R in an app module', add(realSources, 'apps/web/lib/s03-ctl.ts', "const base = '../../../packages/palm-reading-engine/';\nexport const load = () => import(base + 'v1r/src/reading.mjs');")],
@@ -1057,6 +1111,12 @@ const v1rReason = (tree: Src[]) => authoritativeVerdict(tree).some((x) => /^B2e:
     ['another package test file uses the approved assertion text', add(realSources, 'packages/palm-reading-engine/prototype/test/s03-ctl.test.mjs', `const x = { ${G6_GUARD_ASSERTION} };`)],
     ['the G6 assertion turned into a real import', add(realSources, G6_GUARD_TEST, "import { generateV1RReading as g } from '../../v1r/src/reading.mjs';")],
   ];
+  {
+    const only = controls.find(([n]) => n.startsWith('(review 455 delta, consumer rule only)'))![1];
+    const v = authoritativeVerdict(only);
+    check('S03-N2. the call-site rule alone rejects a closure inside confirmFeatures (every verdict line is the consumer rule)', v.length > 0 && v.every((x) => /^consumer: .*V1R alias is called other than/.test(x)));
+    if (!v.every((x) => /^consumer: /.test(x))) console.log('  S03-N2 verdict:', v.slice(0, 4));
+  }
   for (const [name, tree] of controls) check(`S03-N. negative control: ${name} -> rejected by the authoritative verdict (consumer rule, B2b, B2e, B2f, B2g, B2i or a reference target)`, s03Reason(tree));
   // positives: the real consumer, unrelated text and an unrelated direct call are accepted
   check('S03-P. positive: the real tree is accepted: zero E1 app consumers, exactly one bound V1R app consumer, its alias only called', appImportViolations(realSources).length === 0 && authoritativeVerdict(realSources).length === 0 && !read(APP_CONSUMER).includes('palm-reading-engine/e1'));
