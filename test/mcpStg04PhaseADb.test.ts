@@ -39,6 +39,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
+import { monitorEventLoopDelay } from 'perf_hooks';
 import { Pool } from 'pg';
 import { NextRequest } from '../apps/web/node_modules/next/server';
 import { createAuraOAuthServer, type AuraOAuthServer, type AuraOAuthServerOptions } from '../packages/mcp-tools/src/auth/authorizationServer';
@@ -55,7 +56,7 @@ import { Browser, b64, check, sharedKeys, startCluster, summary, type Cluster } 
 const AURA = process.env.DATABASE_URL ?? '';
 const OAUTH = process.env.AURA_MCP_OAUTH_DATABASE_URL ?? '';
 for (const u of [AURA, OAUTH]) {
-  if (!u || !['127.0.0.1', 'localhost', '::1'].includes(new URL(u).hostname)) {
+  if (!u || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(u).hostname)) {
     console.error('Refusing: DATABASE_URL and AURA_MCP_OAUTH_DATABASE_URL must be disposable loopback databases.');
     process.exit(2);
   }
@@ -76,6 +77,8 @@ const PROFILE = FULL
   ? { users: 30, rates: [3, 6], seconds: 60, connectEveryMs: 3000 }
   : { users: 12, rates: [3], seconds: 20, connectEveryMs: 4000 };
 const CLIENT = 'stg04-static-client';
+/** Overload scenarios use their own client, so per-client rows never carry counts over from normal load. */
+const CLIENT_O = 'stg04-overload-client';
 const REDIRECT = 'http://127.0.0.1:8976/callback';
 const NOW = new Date('2026-11-21T03:30:00.000Z');
 const FIND_ARGS = { taskTitle: 'stg04 synthetic task', durationMinutes: 30, location: { latitude: 13.0827, longitude: 80.2707 }, timezone: 'Asia/Kolkata', horizon: 'TOMORROW', referenceTime: '2026-11-21T09:00:00+05:30' };
@@ -93,6 +96,8 @@ const net = require('net');
 const [, host, port, rtt, connectDelay] = process.argv;
 const half = Number(rtt) / 2;
 let wakeAt;
+// Each chunk is delayed in order (a per-direction queue), so pipelined bursts accumulate delay:
+// conservative -- it can only overstate latency.
 function pipe(from, to) {
   let chain = Promise.resolve();
   from.on('data', (d) => { chain = chain.then(() => new Promise((r) => setTimeout(() => { if (!to.destroyed) to.write(d); r(); }, half))); });
@@ -203,7 +208,10 @@ function makeStack(app: App, url: string, keys: OAuthKeyMaterial, opts: { window
     audit,
     options: {
       keys,
-      clients: [{ client_id: CLIENT, redirect_uris: [REDIRECT], label: 'STG-04 static client' }],
+      clients: [
+        { client_id: CLIENT, redirect_uris: [REDIRECT], label: 'STG-04 static client' },
+        { client_id: CLIENT_O, redirect_uris: [REDIRECT], label: 'STG-04 overload client' },
+      ],
       resolveSessionUser: app.resolveSessionUser,
       consentFinalization: app.hooks,
       signInUrl: (returnTo: string) => `/connect/sign-in?returnTo=${encodeURIComponent(returnTo)}`,
@@ -237,14 +245,15 @@ interface Conn {
   tokenMs: number;
   tokenStatus: number;
   exactlyOnce?: boolean;
+  duplicate?: boolean;
 }
-async function connect(c: Cluster, app: App, user: { cookie: string; userId: string }, ip: string): Promise<Conn> {
+async function connect(c: Cluster, app: App, user: { cookie: string; userId: string }, ip: string, clientId = CLIENT): Promise<Conn> {
   const t0 = performance.now();
   const browser = new AddrBrowser(c.origin, ip);
   browser.jar.set(app.NAME, user.cookie);
   const verifier = b64(randomBytes(32));
   secrets.push(verifier);
-  const q = new URLSearchParams({ client_id: CLIENT, redirect_uri: REDIRECT, response_type: 'code', scope: MCP_SCOPE, resource: c.resource, code_challenge: b64(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state: 's' });
+  const q = new URLSearchParams({ client_id: clientId, redirect_uri: REDIRECT, response_type: 'code', scope: MCP_SCOPE, resource: c.resource, code_challenge: b64(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state: 's' });
   let res = await browser.fetch(`/oauth/authorize?${q}`);
   let code: string | undefined;
   for (let i = 0; i < 14 && !code; i += 1) {
@@ -263,14 +272,14 @@ async function connect(c: Cluster, app: App, user: { cookie: string; userId: str
   if (!code) return { ok: false, at: '', userId: user.userId, flowMs: performance.now() - t0, tokenMs: 0, tokenStatus: res.status };
   secrets.push(code);
   const t1 = performance.now();
-  const t = await fetch(`${c.origin}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-real-ip': ip }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: CLIENT, code_verifier: verifier, resource: c.resource }) });
+  const t = await fetch(`${c.origin}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-real-ip': ip }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier, resource: c.resource }) });
   const json = (await t.json().catch(() => ({}))) as Record<string, unknown>;
   const tokenMs = performance.now() - t1;
   const flowMs = performance.now() - t0;
   if (typeof json.access_token === 'string') secrets.push(json.access_token);
   // Exactly-once evidence, read at once (codes expire after 60 s and opportunistic cleanup removes them).
   const issued = await tokenRowsFor([code]);
-  return { ok: t.status === 200 && typeof json.access_token === 'string', at: String(json.access_token ?? ''), userId: user.userId, code, flowMs, tokenMs, tokenStatus: t.status, exactlyOnce: issued.codesConsumed === 1 && issued.tokens === 1 };
+  return { ok: t.status === 200 && typeof json.access_token === 'string', at: String(json.access_token ?? ''), userId: user.userId, code, flowMs, tokenMs, tokenStatus: t.status, exactlyOnce: issued.codesConsumed === 1 && issued.tokens === 1, duplicate: issued.codesConsumed > 1 || issued.tokens > 1 };
 }
 
 interface McpResult {
@@ -280,6 +289,7 @@ interface McpResult {
   outcome?: string;
   cause?: string;
   verifiedUser?: string;
+  limitedBy?: string;
 }
 /** One /api/mcp tools/call through the real handler on `stack`/`server`, with per-request audit capture. */
 async function mcpCall(c: Cluster, server: AuraOAuthServer, stack: Stack, at: string | null, ip: string, rateLimits: { perUser: number; perClient: number } = DEFAULT_RATE_LIMITS, preAuthLimits: PreAuthLimits = DEFAULT_PREAUTH_LIMITS, limiter?: PostgresRateLimiter): Promise<McpResult> {
@@ -312,7 +322,7 @@ async function mcpCall(c: Cluster, server: AuraOAuthServer, stack: Stack, at: st
   const t0 = performance.now();
   const res = await handleRemoteMcpRequest(new Request(c.resource, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find_best_time', arguments: FIND_ARGS } }) }), deps);
   await res.text();
-  return { status: res.status, ms: performance.now() - t0, retryAfter: res.headers.get('retry-after'), outcome: event.outcome as string | undefined, cause: event.cause as string | undefined, verifiedUser };
+  return { status: res.status, ms: performance.now() - t0, retryAfter: res.headers.get('retry-after'), outcome: event.outcome as string | undefined, cause: event.cause as string | undefined, limitedBy: event.limitedBy as string | undefined, verifiedUser };
 }
 
 // ---------------------------------------------------------------- stats
@@ -362,17 +372,20 @@ async function scenarioNormal(app: App, proxy: Proxy, keys: OAuthKeyMaterial) {
     }
   })();
   for (const rate of PROFILE.rates) {
-    const mcp: McpResult[] = [];
+    const mcp: (McpResult & { expectedUser: string })[] = [];
     const extraConns: Conn[] = [];
     const inflight: Promise<void>[] = [];
     const t0 = performance.now();
     let k = 0;
     let nextConnect = t0 + PROFILE.connectEveryMs;
+    // Host-stall attribution: event-loop delay of THIS process during the phase (reported, not asserted).
+    const loop = monitorEventLoopDelay({ resolution: 10 });
+    loop.enable();
     while (performance.now() - t0 < PROFILE.seconds * 1000) {
       // Open-loop arrivals (exponential gaps), each from a random connected user on a random instance.
       const u = Math.floor(Math.random() * conns.length);
       const i = Math.floor(Math.random() * 3);
-      inflight.push(mcpCall(c, c.instances[i], stacks[i], conns[u].at, ipOf(u)).then((r) => void mcp.push(r)));
+      inflight.push(mcpCall(c, c.instances[i], stacks[i], conns[u].at, ipOf(u)).then((r) => void mcp.push({ ...r, expectedUser: conns[u].userId })));
       if (performance.now() >= nextConnect) {
         nextConnect += PROFILE.connectEveryMs;
         const v = (k += 1) % users.length;
@@ -384,10 +397,12 @@ async function scenarioNormal(app: App, proxy: Proxy, keys: OAuthKeyMaterial) {
       await sleep(-Math.log(1 - Math.random()) * (1000 / rate));
     }
     await Promise.all(inflight);
+    loop.disable();
+    const eventLoopDelayMs = { p99: Math.round(loop.percentile(99) / 1e6), max: Math.round(loop.max / 1e6) };
     const ok = mcp.filter((r) => r.status === 200).length;
     const s5 = mcp.filter((r) => r.status >= 500);
     const allConns = [...conns, ...extraConns];
-    const issued = { codesConsumedOnce: allConns.filter((x) => x.exactlyOnce).length, connects: allConns.length };
+    const issued = { codesConsumedOnce: allConns.filter((x) => x.exactlyOnce).length, duplicates: allConns.filter((x) => x.duplicate).length, failed: allConns.filter((x) => !x.ok).length, connects: allConns.length };
     const tag = `${rate}rps`;
     results[tag] = {
       mcpRequests: mcp.length,
@@ -399,15 +414,18 @@ async function scenarioNormal(app: App, proxy: Proxy, keys: OAuthKeyMaterial) {
       oauthConnects: allConns.length,
       oauthFailures: allConns.filter((x) => !x.ok).length,
       connectsRedeemedExactlyOnce: issued.codesConsumedOnce,
+      duplicateIssuance: issued.duplicates,
       fiveXx: s5.map((r) => `${r.status}:${r.outcome}:${r.cause ?? ''}`),
+      eventLoopDelayMs,
     };
     const r = results[tag] as Record<string, any>;
-    check(`N ${tag}: availability >= 99.5% (${(r.availability * 100).toFixed(2)}% of ${mcp.length})`, r.availability >= 0.995, r.mcpStatus);
-    check(`N ${tag}: MCP P95 <= 2 s and P99 <= 5 s (${r.mcpLatencyMs.p95} / ${r.mcpLatencyMs.p99} ms)`, r.mcpLatencyMs.p95 <= 2000 && r.mcpLatencyMs.p99 <= 5000, r.mcpLatencyMs);
-    check(`N ${tag}: zero 5xx and zero 429 under normal load`, s5.length === 0 && !mcp.some((x) => x.status === 429), r.fiveXx);
-    check(`N ${tag}: every connect succeeded; each code redeemed exactly once and produced exactly one token (no duplicate issuance)`, r.oauthFailures === 0 && issued.codesConsumedOnce === allConns.length, issued);
-    const mismatched = mcp.filter((x) => x.status === 200).length - mcp.filter((x) => x.status === 200 && x.verifiedUser !== undefined).length;
-    check(`N ${tag}: every admitted call resolved to a verified user`, mismatched === 0);
+    check(`N ${tag}: availability >= 99.5% (${(r.availability * 100).toFixed(2)}% of ${mcp.length})`, r.availability >= 0.995, { status: r.mcpStatus, eventLoopDelayMs });
+    check(`N ${tag}: MCP P95 <= 2 s and P99 <= 5 s, in-process handler incl. limiter/store round trips (${r.mcpLatencyMs.p95} / ${r.mcpLatencyMs.p99} ms)`, r.mcpLatencyMs.p95 <= 2000 && r.mcpLatencyMs.p99 <= 5000, r.mcpLatencyMs);
+    check(`N ${tag}: zero 5xx and zero 429 under normal load`, s5.length === 0 && !mcp.some((x) => x.status === 429), { fiveXx: r.fiveXx, eventLoopDelayMs });
+    check(`N ${tag}: zero duplicate issuance (no code consumed twice, never more than one token per code)`, issued.duplicates === 0, issued);
+    check(`N ${tag}: every connect succeeded and its code was redeemed exactly once`, issued.failed === 0 && issued.codesConsumedOnce === allConns.length, { ...issued, eventLoopDelayMs });
+    const mismatched = mcp.filter((x) => x.status === 200 && x.verifiedUser !== x.expectedUser).length;
+    check(`N ${tag}: every admitted call, under concurrent load through the handler, was served as the user who owns its token`, mismatched === 0, mismatched);
   }
   // Cross-account: every token resolves to exactly the user who connected it, on every instance.
   let leaks = 0;
@@ -415,8 +433,9 @@ async function scenarioNormal(app: App, proxy: Proxy, keys: OAuthKeyMaterial) {
   sampler = false;
   await sampling;
   check(`N zero cross-account leakage (${owner.size} tokens x 3 instances)`, leaks === 0, leaks);
-  const budget = 3 * 2 * MCP_PG_POOL_BOUNDS.max;
-  check(`N no connection exhaustion: peak MCP-pool connections ${peak.mcp} <= ${budget} (3 instances x 2 pools x ${MCP_PG_POOL_BOUNDS.max})`, peak.mcp <= budget, peak);
+  const maxConn = Number((await admin.query<{ max_connections: string }>('SHOW max_connections')).rows[0].max_connections);
+  const checkoutFailures = Object.values(results).flatMap((v) => (v as Record<string, any>)?.fiveXx ?? []).filter((x: string) => /checkout/.test(x)).length;
+  check(`N no connection exhaustion: no pool-checkout failure under normal load; peak backends ${peak.total} (MCP pools ${peak.mcp}) < max_connections ${maxConn}`, checkoutFailures === 0 && peak.total < maxConn, { peak, maxConn });
   results.peakDbConnections = peak;
   results.connectionBudget = { perInstance: 2 * MCP_PG_POOL_BOUNDS.max + 5, note: '2 MCP pools x 5 + session pool 5 (SESSION_POOL_BOUNDS); Prisma pool not counted' };
   metrics.normal = results;
@@ -444,8 +463,8 @@ async function scenarioOverload(app: App, proxy: Proxy, keys: OAuthKeyMaterial) 
   const stacks = [0, 1, 2].map(() => makeStack(app, proxy.url(OAUTH), keys, { windowMs: WINDOW }));
   const c = await cluster(3, stacks);
   const [u1, u2] = await Promise.all([app.signIn(`stg04-o1-${run}@example.test`), app.signIn(`stg04-o2-${run}@example.test`)]);
-  const a = await connect(c, app, u1, '198.51.100.1');
-  const b = await connect(c, app, u2, '198.51.100.2');
+  const a = await connect(c, app, u1, '198.51.100.1', CLIENT_O);
+  const b = await connect(c, app, u2, '198.51.100.2', CLIENT_O);
   const out: Record<string, unknown> = {};
   const limits = { perUser: 20, perClient: 200 };
 
@@ -457,7 +476,7 @@ async function scenarioOverload(app: App, proxy: Proxy, keys: OAuthKeyMaterial) 
   const shedB = burst.filter((r) => r.status === 503);
   const admitted = burst.filter((r) => r.status === 200).length;
   out.userBurst = { status: tally(burst.map((r) => String(r.status))), retryAfter: [...new Set(r429.map((r) => r.retryAfter))], shedCauses: tally(shedB.map((r) => `${r.outcome}:${r.cause ?? ''}`)), otherUser: other.status };
-  check('O1 per-user burst: never more than the limit admitted, the rest 429 with Retry-After >= 1; any 503 is classified time-bound shedding', admitted <= limits.perUser && admitted + shedB.length >= limits.perUser && r429.length + admitted + shedB.length === 40 && r429.every((r) => Number(r.retryAfter) >= 1) && shedB.every(isShedding), out.userBurst);
+  check('O1 per-user burst: never more than the limit admitted, the rest 429 (limited by the per-user rule) with Retry-After >= 1; any 503 is classified time-bound shedding', admitted <= limits.perUser && admitted + shedB.length >= limits.perUser && r429.length + admitted + shedB.length === 40 && r429.every((r) => Number(r.retryAfter) >= 1 && r.limitedBy === 'user') && shedB.every(isShedding), out.userBurst);
   check('O1 another user is unaffected during the burst (200)', other.status === 200, other.status);
 
   // O2 pre-auth address flood (no token): per-address limit 30.
@@ -479,7 +498,7 @@ async function scenarioOverload(app: App, proxy: Proxy, keys: OAuthKeyMaterial) 
   const surge = await Promise.all(Array.from({ length: 60 }, (_, j) => mcpCall(c, c.instances[0], stacks[0], j % 2 ? a.at : b.at, `198.51.101.${j}`, { perUser: 1000, perClient: 10_000 })));
   const shed = surge.filter((r) => r.status === 503);
   out.surge = { status: tally(surge.map((r) => String(r.status))), latencyMs: lat(surge.map((r) => r.ms)), shedCauses: tally(shed.map((r) => `${r.outcome}:${r.cause ?? ''}`)) };
-  check('O4 surge: every response is 200 or a classified fail-closed 503 (limiter deadline/checkout or store timeout); no other status', surge.every((r) => r.status === 200 || (r.status === 503 && isShedding(r))), out.surge);
+  check('O4 surge: every response is 200 or a classified fail-closed 503 (limiter deadline/checkout or store timeout); no other status', surge.some((r) => r.status === 200) && surge.every((r) => r.status === 200 || (r.status === 503 && isShedding(r))), out.surge);
   const after = await mcpCall(c, c.instances[0], stacks[0], a.at, '198.51.100.1', { perUser: 1000, perClient: 10_000 });
   check('O4 recovery after the surge: the next call on the same instance is served (200)', after.status === 200, after);
   metrics.overload = out;
@@ -583,6 +602,7 @@ async function scenarioFreeze(app: App, keys: OAuthKeyMaterial) {
   if (fresh) {
     secrets.push(fresh.code);
     await sleep(200);
+    const grantId = (await admin.query<{ grantId: string }>(`SELECT "grantId" FROM "McpOAuthPayload" WHERE "model" = 'AuthorizationCode' AND "id" = $1`, [storageKey(fresh.code)])).rows[0]?.grantId;
     let pick = 0;
     const issuedTokens: string[] = [];
     c.route.pick = () => pick++ % 2;
@@ -599,11 +619,12 @@ async function scenarioFreeze(app: App, keys: OAuthKeyMaterial) {
       ),
     );
     c.route.pick = undefined;
-    const issued = await tokenRowsFor([fresh.code]);
+    const tokenRows = grantId ? (await admin.query<{ n: number }>(`SELECT count(*)::int AS n FROM "McpOAuthPayload" WHERE "model" = 'AccessToken' AND "grantId" = $1`, [grantId])).rows[0].n : -1;
+    const issued = { grantFound: Boolean(grantId), tokenRowsForGrant: tokenRows };
     const stillValid = (await Promise.all(issuedTokens.map((t) => c.instances[0].verifyAccessToken(t, c.resource)))).filter(Boolean).length;
     out.concurrentRedeem = { statuses: tally(statuses.map(String)), tokensIssued: issuedTokens.length, tokensStillValid: stillValid, ...issued };
     check('F 6 concurrent redemptions of one code across 2 instances: exactly one 200 (one token ever issued), the rest 400, no 5xx', statuses.filter((s) => s === 200).length === 1 && issuedTokens.length === 1 && statuses.filter((s) => s === 400).length === 5, out.concurrentRedeem);
-    check('F ... the detected code reuse revokes the grant (oidc-provider, RFC 6749 4.1.2): the one issued token no longer verifies and no token row remains', stillValid === 0 && issued.tokens === 0, out.concurrentRedeem);
+    check('F ... the detected code reuse revokes the grant (oidc-provider, RFC 6749 4.1.2): the one issued token no longer verifies and no token row remains', issued.grantFound && stillValid === 0 && tokenRows === 0, out.concurrentRedeem);
   } else check('F concurrent redemption setup obtained a code', false);
   metrics.freeze = out;
   await c.close();
@@ -629,14 +650,16 @@ async function scenarioRotation(app: App, proxy: Proxy, base: OAuthKeyMaterial) 
   const refs = (from: number) => auditLines.slice(from).map((l) => JSON.parse(l).aura_mcp_audit).filter((x) => x.userRef).map((x) => x.userRef as string);
   let m = auditLines.length;
   const onOld = await mcpCall(c, c.instances[0], oldS, conn.at, IP, DEFAULT_RATE_LIMITS, pre);
+  await mcpCall(c, c.instances[0], oldS, conn.at, IP, DEFAULT_RATE_LIMITS, pre);
   const refA = refs(m);
   // 2. Cutover: the same token on NEW (cookie/sealing keys retained).
   m = auditLines.length;
   const onNew = await mcpCall(c, c.instances[1], newS, conn.at, IP, DEFAULT_RATE_LIMITS, pre);
+  await mcpCall(c, c.instances[1], newS, conn.at, IP, DEFAULT_RATE_LIMITS, pre);
   const refB = refs(m);
   out.tokenAcrossCutover = { old: onOld.status, new: onNew.status };
   check('R token issued before the cutover is accepted by the new deployment (cookie/sealing keys retained; RSA key unchanged)', onOld.status === 200 && onNew.status === 200, out.tokenAcrossCutover);
-  check('R audit pseudonym changes at the cutover (userRef A != B), stable within each key, never the raw user id', refA.length > 0 && refB.length > 0 && refA[0] !== refB[0] && !refA.includes(user.userId) && !refB.includes(user.userId), { a: refA.length, b: refB.length });
+  check('R audit pseudonym changes at the cutover (userRef A != B), stable within each key, never the raw user id', refA.length >= 2 && refB.length >= 2 && new Set(refA).size === 1 && new Set(refB).size === 1 && refA[0] !== refB[0] && !refA.includes(user.userId) && !refB.includes(user.userId), { a: refA.length, b: refB.length });
 
   // 3. Limiter rows: per-address buckets differ by key; global shard and unresolved buckets are shared.
   const addrA = oldS.hashBucket(`v4:${IP}`);
@@ -651,7 +674,7 @@ async function scenarioRotation(app: App, proxy: Proxy, base: OAuthKeyMaterial) 
   const admittedOld = flood.filter((r, j) => j % 2 === 0 && r.status === 401).length;
   const admittedNew = flood.filter((r, j) => j % 2 === 1 && r.status === 401).length;
   out.overlap = { admittedOld, admittedNew, perAddress: lim.perAddress };
-  check('R overlap: each deployment admits at most perAddress for the address, so the combined allowance is bounded by 2x perAddress', admittedOld <= lim.perAddress && admittedNew <= lim.perAddress && admittedOld + admittedNew <= 2 * lim.perAddress && !flood.some((r) => r.status >= 500), out.overlap);
+  check('R overlap: each deployment admits at most perAddress for the address; together more than perAddress (the overlap is real) but at most 2x perAddress', admittedOld <= lim.perAddress && admittedNew <= lim.perAddress && admittedOld + admittedNew > lim.perAddress && admittedOld + admittedNew <= 2 * lim.perAddress && !flood.some((r) => r.status >= 500), out.overlap);
   // Global ceiling is ONE shared row for both keys (globalShards 1, same g/n): combined admissions across many addresses <= global.
   const many: McpResult[] = [];
   for (let i = 0; i < 60; i += 10) many.push(...(await Promise.all(Array.from({ length: 10 }, (_, k) => mcpCall(c, c.instances[(i + k) % 2], (i + k) % 2 ? newS : oldS, null, `192.0.3.${i + k}`, DEFAULT_RATE_LIMITS, pre)))));
@@ -660,10 +683,12 @@ async function scenarioRotation(app: App, proxy: Proxy, base: OAuthKeyMaterial) 
   check('R the global ceiling persists across the rotation: one shared row, total admissions over both deployments <= global', globalRow.rows.length === 1 && Number(globalRow.rows[0].count) <= lim.global && !many.some((r) => r.status >= 500), out.global);
 
   // 5. Rollback to A: the old address bucket (already consumed) is still in force; tokens still valid.
-  const back = await mcpCall(c, c.instances[0], oldS, null, '192.0.2.99', DEFAULT_RATE_LIMITS, pre);
+  // A fresh global row (different ceiling => different key), the SAME hashed address key: only A's address bucket can refuse.
+  const back = await mcpCall(c, c.instances[0], oldS, null, '192.0.2.99', DEFAULT_RATE_LIMITS, { perAddress: lim.perAddress, global: 6000, globalShards: 1 });
+  const addrRowA = (await admin.query<{ count: number }>(`SELECT count FROM "McpRateLimitWindow" WHERE key = $1`, [`preauth-mcp:addr:${oldS.hashBucket('v4:192.0.2.99')}`])).rows[0]?.count;
   const backTok = await mcpCall(c, c.instances[0], oldS, conn.at, '192.0.2.46', DEFAULT_RATE_LIMITS, { perAddress: 120, global: 6000 });
-  out.rollback = { floodedAddressOnOld: back.status, tokenOnOld: backTok.status };
-  check('R rollback: reverting to key A resumes A\'s per-address state (still throttled 429) and tokens remain valid (200)', back.status === 429 && backTok.status === 200, out.rollback);
+  out.rollback = { floodedAddressOnOld: back.status, addressRowUnderA: addrRowA, tokenOnOld: backTok.status };
+  check('R rollback: reverting to key A resumes A\'s per-address state (still throttled 429) and tokens remain valid (200)', back.status === 429 && Number(addrRowA) === lim.perAddress && backTok.status === 200, out.rollback);
 
   // 6. Retirement: key A's deployment is gone (its pools closed); the new deployment alone serves the
   // pre-rotation token and completes a fresh connection -- nothing in the OAuth store depends on the audit key.
