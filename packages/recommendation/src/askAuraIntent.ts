@@ -1002,11 +1002,21 @@ const AFFIRMATIVE_RE = /^(yes|yeah|yep|sure|ok|okay|please|go ahead)\b/;
 // AURA-ASK-FIX-02 (F2) -- replies to "which activity?" that are not an
 // activity: acknowledgements, refusals, greetings, requests to choose, and
 // questions (review B1). A person reference is not an activity either.
-// Acknowledgements etc. match the WHOLE reply ("stop smoking", "fine
-// dining" are activities); do/is/can/... are question words only before a
-// pronoun ("do laundry" is an activity, "do you know" is not).
-const NON_ACTIVITY_REPLY_RE =
-  /^(?:yes|yeah|yep|no|nope|nah|ok|okay|sure|fine|thanks|thank you|no thanks|ok then|okay then|idk|i don'?t know|dunno|not sure|whatever|anything|something|nothing|none|hello|hi|hey|help|help me|stop|cancel|start over|never mind|nevermind|surprise me|you choose|you pick|your choice|any|any activity|anything really|the usual|usual|same|same as before|later|maybe|how are you|good morning|good night)$|^(?:what|why|when|how|who|where|which)\b|^(?:is|are|am|do|does|did|can|could|should|would|will)\s+(?:i|you|we|it|this|that|there|they)\b|\b(?:what|how) about\b|^with\b/;
+// Two lists (review B7/N6): words that never start an activity reject the
+// reply by PREFIX ("yes please", "no idea", "something fun"); words that can
+// start one ("stop smoking", "fine dining", "help mom move", "any errands",
+// "later shift") reject only as the WHOLE reply. do/is/can/... are question
+// words only before a pronoun ("do laundry" is an activity).
+const NON_ACTIVITY_REPLY_RE = new RegExp(
+  [
+    "^(?:yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|thanks|thank you|idk|dunno|i don'?t know|don'?t know|doesn'?t matter|not|never|none|nothing|anything|something|whatever|hello|hi|hey|never mind|nevermind|surprise me|you choose|you pick|you decide|your choice|your call|up to you|let me think|the usual|same|maybe|please|go ahead|tell me|show me|i need|help me|start over|cancel|good morning|good night|how are you)\\b",
+    '^(?:fine|stop|help|any|later|usual|hmm+|um+|uh+|lol|good|great|cool|nice|anytime|whenever|other|any (?:activity|time|thing|one|of them|idea)|fine thanks|fine thank you|stop it|later then)$',
+    '^(?:what|why|when|how|who|where|which)\\b',
+    '^(?:is|are|am|do|does|did|can|could|should|would|will)\\s+(?:i|you|we|it|this|that|there|they)\\b',
+    '\\b(?:what|how) about\\b',
+    '^with\\b',
+  ].join('|')
+);
 // Words parseScope can read as a "person" that are not one (review N4).
 const NOT_A_PERSON_NAME = new Set(['a', 'an', 'the', 'my', 'our', 'your', 'his', 'her', 'their', 'friends', 'family', 'team', 'the team', 'colleagues', 'kids', 'client', 'clients', 'a client', 'someone', 'somebody', 'everyone']);
 

@@ -67,7 +67,10 @@ async function main() {
   ];
   // review B1: replies that do not name an activity never become a title (all six openers).
   const openers: Array<[string, ParsedAskAuraRequest]> = [['Is now a good time?', checkNow], ['Is 6 PM today a good time?', checkAt], ['find a time tomorrow', findTomorrow], ['find a time today for 90 minutes', findLong], ['Find a time', parse('Find a time')], ['Check a time', parse('Check a time')]];
-  const nonActivities = ['whatever', 'idk', 'not sure', 'nope', 'no thanks', 'ok then', 'hello', 'help me', 'How are you', 'What time is it?', 'you choose', 'surprise me', 'any activity', 'the usual', 'stop', 'start over', 'What about tomorrow?', 'What about Friday?', 'What about taxes?', 'Mom', 'My wife', 'with Priya', 'yes', 'Other times'];
+  const nonActivities = ['whatever', 'idk', 'not sure', 'nope', 'no thanks', 'ok then', 'hello', 'help me', 'How are you', 'What time is it?', 'you choose', 'surprise me', 'any activity', 'the usual', 'stop', 'start over', 'What about tomorrow?', 'What about Friday?', 'What about taxes?', 'Mom', 'My wife', 'with Priya', 'yes', 'Other times',
+    // review B7 / N6: everyday phrasings around the same words
+    'yes please', 'sure thing', 'ok sounds good', 'thanks a lot', 'no idea', 'no preference', 'hello there', 'hi aura', 'none of these', 'nothing really', 'something fun', 'something else', 'anything is fine', 'whatever you think', 'nah thanks', 'fine thanks', 'same as yesterday', 'any time', 'maybe later', 'help me plan',
+    'you decide', 'up to you', 'your call', 'let me think', 'not now', 'not today', 'not yet', 'never', 'dont know', "doesn't matter", 'please', 'go ahead', 'tell me', 'show me', 'i need help', 'hmm', 'um', 'lol', 'good', 'great', 'cool', 'anytime'];
   for (const [name, opener] of openers) {
     const titled = nonActivities.map((r) => [r, parse(r, opener)] as const).filter(([, p]) => Boolean(p.taskTitle) && !opener.taskTitle);
     check(`B1 after "${name}": no non-activity reply becomes a title (${nonActivities.length} replies)`, titled.length === 0, titled.map(([r, p]) => [r, p.taskTitle]));
@@ -88,7 +91,7 @@ async function main() {
     check(`${label}`, ok(p), p);
   }
   // review N3/N4: genuine short activities are accepted; parseScope's non-person words are never carried as a person
-  for (const [reply, title] of [['do laundry', 'Laundry'], ['stop smoking', 'Stop smoking'], ['fine dining', 'Fine dining'], ['help mom move', 'Help mom move'], ['prepare slides for the board meeting', 'Prepare slides for the board meeting']] as const) {
+  for (const [reply, title] of [['do laundry', 'Laundry'], ['stop smoking', 'Stop smoking'], ['fine dining', 'Fine dining'], ['help mom move', 'Help mom move'], ['any errands', 'Any errands'], ['later shift', 'Shift'], ['prepare slides for the board meeting', 'Prepare slides for the board meeting'], ['taxes', 'Taxes'], ['haircut', 'Haircut'], ['walk the dog', 'Walk the dog']] as const) {
     const p = parse(reply, checkNow);
     check(`N3 "${reply}" is a genuine activity answer ("${title}")`, p.taskTitle === title && !p.awaiting, p);
   }
