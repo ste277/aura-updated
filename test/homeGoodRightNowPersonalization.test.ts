@@ -187,7 +187,8 @@ check(
   buildActivityDiscoveryDescription('deep work', {
     label: 'BEST',
     reasons: [{ code: 'TITHI_SUPPORTIVE', factor: 'TITHI', polarity: 'SUPPORT', value: 'Shukla Panchami' }],
-  }) === 'Best fit for deep work right now. Conditions are supportive for this.'
+  // AURA-ASK-FIX-02 (F3): the sentence follows the BEST label (STRONG).
+  }) === 'Best fit for deep work right now. Conditions are strongly supportive for this.'
 );
 check(
   'A mix of SUPPORT and CAUTION reasons never surfaces the raw Panchang term or a numeric score',
