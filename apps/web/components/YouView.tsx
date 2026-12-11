@@ -14,6 +14,7 @@ import type { NotificationPrefs } from '../lib/windowNotifications';
 import * as theme from './theme';
 import { colors, spacing, typography, radius } from './theme';
 import { PageHeader, SectionHeader, SurfaceCard, DestructiveButton } from './ui';
+import { AssistantSignOutNotice } from './AssistantSignOutNotice';
 import { downloadBound, downloadResultMessage } from '../lib/boundDownload';
 import { isMyPeoplePresentationEnabled } from '../lib/myPeopleGate';
 
@@ -370,6 +371,10 @@ export function YouView({
 
       </fieldset>
       </div>
+
+      {/* AURA-MCP-REL-01-I1 (O-7): only a build that can serve MCP (the same inlined literal as
+       * /api/mcp/connections; false in Production) and only while the session is verified. */}
+      {(process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote') && !sessionLocked && <AssistantSignOutNotice />}
 
       {signOutError && (
         <div role="alert" style={{ color: colors.textPrimary, fontSize: 13, marginBottom: spacing.sm, textAlign: 'center' }}>
