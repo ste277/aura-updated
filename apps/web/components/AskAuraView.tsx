@@ -229,9 +229,24 @@ export function AskAuraView({
   // message sat at the bottom of the viewport, pushing the composer below
   // the fold (behind the fixed navigation dock) on mobile. Only the
   // transcript's own scroll position moves now.
+  //
+  // AURA-ASK-FIX-02 (F1) -- on phones and short landscape screens the
+  // transcript is NOT a second scroll area (tokens.css): the page is the one
+  // scroll, the composer stays sticky above the dock, and the newest entry
+  // is brought into view above it (an answer from its top, so it reads from
+  // the start; the user's own message or "thinking" from its end). Wider
+  // screens keep the bounded transcript that scrolls itself.
   useEffect(() => {
     const el = transcriptRef.current;
-    if (el && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (askUsesSinglePageScroll()) {
+      if (messages.length === 0 && !loading) return;
+      const latest = el.lastElementChild as HTMLElement | null;
+      const answerShown = !loading && messages[messages.length - 1]?.sender === 'aura';
+      latest?.scrollIntoView?.({ block: answerShown ? 'start' : 'end' });
+      return;
+    }
+    if (el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
   }, [messages, loading]);
 
   /**
@@ -677,6 +692,14 @@ export function AskAuraView({
       </div>
     </div>
   );
+}
+
+/** AURA-ASK-FIX-02 (F1) -- must match the media query in tokens.css that
+ * turns the bounded transcript into part of the page. */
+export const ASK_SINGLE_PAGE_SCROLL_QUERY = '(max-width: 767px), (max-height: 500px)';
+
+function askUsesSinglePageScroll(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(ASK_SINGLE_PAGE_SCROLL_QUERY).matches;
 }
 
 /** AURA-ASK-FIX-01 -- how far the on-screen keyboard covers the layout

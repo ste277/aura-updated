@@ -72,7 +72,10 @@ export type AskTimePreference = 'ANY' | 'MORNING' | 'AFTERNOON' | 'EVENING' | 'N
 
 /** What a PANCHANG_QUERY is actually asking for -- "only answer the
  * requested detail" (brief section 11), never a full Panchang dump. */
-export type AskPanchangField = 'FULL' | 'RAHU_KALAM' | 'YAMA' | 'GULIKA' | 'ABHIJIT' | 'BRAHMA' | 'NAKSHATRA' | 'TITHI' | 'YOGA' | 'KARANA' | 'VARA';
+// AURA-ASK-FIX-02 (F2) -- SUPPORTIVE_WINDOWS ("What's my best window
+// today?") and CAUTION_WINDOWS ("Should I avoid anything right now?")
+// answer from the same day's windows as the single-window fields.
+export type AskPanchangField = 'FULL' | 'RAHU_KALAM' | 'YAMA' | 'GULIKA' | 'ABHIJIT' | 'BRAHMA' | 'NAKSHATRA' | 'TITHI' | 'YOGA' | 'KARANA' | 'VARA' | 'SUPPORTIVE_WINDOWS' | 'CAUTION_WINDOWS';
 
 export type AskFollowUpKind = 'WHY' | 'OTHER_TIMES' | 'PLAN_IT' | 'REPEAT_WITH_CHANGES';
 
@@ -175,7 +178,35 @@ export const ASK_AURA_TRY_GENERAL = 'Try General instead';
 function resolveActivity(text: string): { activityId?: string; taskTitle?: string } {
   const activity = findActivityIntent(text);
   if (activity) return { activityId: activity.id };
-  return { taskTitle: text.trim() || undefined };
+  return { taskTitle: extractTaskTitle(text) };
+}
+
+// AURA-ASK-FIX-02 (F2) -- an uncataloged request keeps its OWN activity
+// phrase as the task title ("When should I do my taxes tomorrow?" ->
+// "Taxes"), never the whole sentence, and a request that names no
+// activity at all ("Find a time today", "Is now a good time?") yields no
+// title, so the caller asks which activity instead of searching for, and
+// later saving, the sentence itself. Only the question/verb scaffolding,
+// timing words and leading articles are removed; nothing is guessed.
+const TASK_TITLE_LEAD_RE =
+  /^(?:(?:hey|hi|ok|okay|so|aura)[,!]?\s+)*(?:(?:when|what time) (?:should|can|could) i|can i|should i|could i|may i|is it (?:ok|okay|good|fine|wise|a good idea) to|is (?:now|this|it|today|tomorrow|tonight) (?:a |the )?(?:good|great|right|best|ok|okay|fine)(?: time| moment)?(?: to| for)?|(?:please )?(?:find|check|suggest|pick)(?: me)? (?:a|the|the best|a good|a better) (?:time|slot|window)(?: to| for)?|(?:when(?:'s| is)|what(?:'s| is)) (?:a |the )?(?:good|great|best|right) time(?: to| for)?|(?:the )?(?:best|good|right) time (?:to|for)|time (?:to|for))(?=\s|$)\s*/;
+const TASK_TITLE_TIMING_RE = new RegExp(
+  '\\b(?:right now|now|today|tonight|tomorrow|later|soon|this (?:morning|afternoon|evening|weekend|week|month)|next (?:week|weekend|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:on |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in the (?:morning|afternoon|evening)|(?:morning|afternoon|evening)|(?:at |by |around |after |before )?\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)\\b|at \\d{1,2}(?::\\d{2})?|for (?:an? |\\d+\\s*)(?:min(?:ute)?s?|hours?|hrs?))\\b',
+  'g'
+);
+const TASK_TITLE_NON_ACTIVITY = new Set(['', 'it', 'this', 'that', 'anything', 'something', 'stuff', 'things', 'a thing', 'time', 'a time', 'good time', 'a good time', 'window', 'my window', 'best window', 'my best window', 'next window', 'do', 'go', 'start', 'begin']);
+
+export function extractTaskTitle(text: string): string | undefined {
+  let t = text.trim().toLowerCase().replace(/[?!.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+  t = t.replace(TASK_TITLE_LEAD_RE, '');
+  t = t.replace(TASK_TITLE_TIMING_RE, ' ').replace(/\s+/g, ' ').trim();
+  t = t.replace(/^(?:to|for)\s+/, '');
+  t = t.replace(/^(?:do|start|begin|have|get|go for)\s+/, '');
+  t = t.replace(/^(?:a|an|the|my|some)\s+/, '');
+  t = t.replace(/\s+(?:to|for|at|on|by|in)$/, '').trim();
+  if (TASK_TITLE_NON_ACTIVITY.has(t) || /\bavoid\b/.test(t)) return undefined;
+  if (t.length > 48 || t.split(' ').length > 6) return undefined;
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
 // ============================================================
@@ -691,6 +722,9 @@ const COMPARE_VERB_RE = /\bwhich is better\b|\bcompare\b.*\btimes?\b|\b(this|tha
 // GOOD_RIGHT_NOW_RE (step 4) so "What should I do today?" -- which would
 // otherwise also match GOOD_RIGHT_NOW_RE's own overly permissive first
 // alternative -- resolves to the more specific TODAY_GUIDANCE instead.
+// AURA-ASK-FIX-02 (F2) -- see step 3.6.
+const AVOID_QUESTION_RE = /\bavoid\b/;
+const WINDOW_QUESTION_RE = /\bwhat(?:'s| is) (?:my|the|today's|today'?s) (?:best|next good|good|next) (?:window|time)\b|\bwhen(?:'s| is) (?:my |the )?next (?:good )?window\b|\b(?:should|do) i (?:need to )?avoid (?:anything|something)\b|\bwhat should i avoid\b|\banything (?:i should|to) avoid\b/;
 const TODAY_GUIDANCE_RE = /\b(what should i (focus on|prioritize|do)|what'?s best for me|what are my best activities)\b.*\btoday\b/;
 // "auspicious" allows up to ~3 intervening words before date/time/day (Ask
 // Aura Marriage Muhurtham Routing V1) so a named activity between the two
@@ -1244,7 +1278,9 @@ function parseFreshAskAuraRequest(rawText: string, context: AskAuraParseContext)
     return {
       intent: 'PANCHANG_QUERY',
       confidence: 'HIGH',
-      panchangField: matchPanchangField(text) ?? 'FULL',
+      // AURA-ASK-FIX-02 (F2) -- "When is my next good window?" names no
+      // specific window: answer with the supportive windows (step 3.6).
+      panchangField: matchPanchangField(text) ?? (WINDOW_QUESTION_RE.test(text) && !findActivityIntent(text) ? (AVOID_QUESTION_RE.test(text) ? 'CAUTION_WINDOWS' : 'SUPPORTIVE_WINDOWS') : 'FULL'),
       horizonPhrase: horizonPhrase ?? 'TODAY',
       customDate,
     };
@@ -1271,6 +1307,15 @@ function parseFreshAskAuraRequest(rawText: string, context: AskAuraParseContext)
   // comment on the AskAuraIntent union.
   if (TODAY_GUIDANCE_RE.test(text)) {
     return { intent: 'TODAY_GUIDANCE', confidence: 'HIGH' };
+  }
+
+  // 3.6. AURA-ASK-FIX-02 (F2) -- window questions that name no activity
+  // ("What's my best window today?", "Should I avoid anything right
+  // now?") are answered with the day's Panchang windows (the same answer
+  // "When is my next good window?" already gets), never treated as a task
+  // called "avoid anything" or left UNKNOWN.
+  if (WINDOW_QUESTION_RE.test(text) && !findActivityIntent(text)) {
+    return { intent: 'PANCHANG_QUERY', confidence: 'HIGH', panchangField: AVOID_QUESTION_RE.test(text) ? 'CAUTION_WINDOWS' : 'SUPPORTIVE_WINDOWS', horizonPhrase: horizonPhrase === 'TOMORROW' ? 'TOMORROW' : 'TODAY' };
   }
 
   // 4. Good Right Now -- no activity mentioned, asking what to do now.
@@ -1345,6 +1390,11 @@ function parseFreshAskAuraRequest(rawText: string, context: AskAuraParseContext)
           locationQuery,
         };
       }
+      // AURA-ASK-FIX-02 (F2) -- "Is 6 PM today a good time?" names no
+      // activity: ask which one, keeping the exact instant to check.
+      if (CHECK_VERB_RE.test(text)) {
+        return { intent: 'TIMING_CHECK', confidence: 'HIGH', awaiting: 'ACTIVITY', durationMinutes, horizonPhrase, customDate, exactTime: clockResult.exactTime, timePreference, scope: scope ?? 'GENERAL', personNameQuery, locationQuery };
+      }
     } else if (clockResult.status === 'INVALID') {
       // A malformed explicit time ("13 PM", "10:60 AM") must never be
       // treated the same as no time supplied at all -- it must not
@@ -1364,7 +1414,9 @@ function parseFreshAskAuraRequest(rawText: string, context: AskAuraParseContext)
   if (FIND_VERB_RE.test(text) || ((horizonPhrase || timePreference) && (personNameQuery || scope))) {
     const resolved = resolveActivity(text);
     if (!resolved.activityId && !resolved.taskTitle) {
-      return { intent: 'UNKNOWN', confidence: 'LOW' };
+      // AURA-ASK-FIX-02 (F2) -- "Find a time today" names no activity: ask
+      // which one (keeping the stated day/preference) instead of searching.
+      return { intent: 'TIMING_FIND', confidence: 'HIGH', awaiting: 'ACTIVITY', durationMinutes, horizonPhrase: horizonPhrase ?? 'TODAY', customDate, timePreference, scope: scope ?? 'GENERAL', personNameQuery, locationQuery };
     }
     // Ask Aura V1 (#109) -- a genuinely future horizon routes to
     // FORWARD_PLAN instead, UNLESS this is a SHARED (with-a-person)
@@ -1417,7 +1469,12 @@ function parseFreshAskAuraRequest(rawText: string, context: AskAuraParseContext)
   if (CHECK_VERB_RE.test(text)) {
     const resolved = resolveActivity(text);
     if (!resolved.activityId && !resolved.taskTitle) {
-      return { intent: 'UNKNOWN', confidence: 'LOW' };
+      // AURA-ASK-FIX-02 (F2) -- "Is now a good time?" names no activity:
+      // ask which one to check rather than checking the sentence itself.
+      if (!horizonPhrase || horizonPhrase === 'NOW') {
+        return { intent: 'TIMING_CHECK', confidence: 'HIGH', awaiting: 'ACTIVITY', durationMinutes, horizonPhrase: horizonPhrase ?? 'NOW', customDate, timePreference, scope: scope ?? 'GENERAL', personNameQuery, locationQuery };
+      }
+      return { intent: 'TIMING_FIND', confidence: 'HIGH', awaiting: 'ACTIVITY', durationMinutes, horizonPhrase, customDate, timePreference, scope: scope ?? 'GENERAL', personNameQuery, locationQuery };
     }
     if (!horizonPhrase || horizonPhrase === 'NOW') {
       return {

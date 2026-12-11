@@ -190,6 +190,14 @@ export interface TimingSearchRequest {
 
 export type TimingCandidateLabel = 'EXCELLENT' | 'VERY_GOOD' | 'GOOD' | 'USABLE' | 'CAUTION';
 
+/** AURA-ASK-FIX-02 (F3) -- the candidate's own label as the plain-language
+ * summary's verdict (muhurtaPlainLanguage.ts PlainReasonContext). */
+export function timingLabelStrength(label: TimingCandidateLabel): 'STRONG' | 'MODERATE' | 'WEAK' {
+  if (label === 'EXCELLENT' || label === 'VERY_GOOD') return 'STRONG';
+  if (label === 'CAUTION') return 'WEAK';
+  return 'MODERATE';
+}
+
 export interface TimingConflict {
   type: 'FRICTION_WINDOW_BLOCKED' | 'DURATION_EXCEEDS_DAY';
   message: string;

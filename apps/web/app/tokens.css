@@ -117,3 +117,20 @@ textarea {
   max-height: max(200px, min(460px, calc(100vh - 320px - env(safe-area-inset-bottom, 0px))));
   max-height: max(200px, min(460px, calc(100dvh - 320px - env(safe-area-inset-bottom, 0px))));
 }
+
+/* AURA-ASK-FIX-02 (F1) -- phones and short landscape screens: one scroll,
+ * the page's. The transcript is no longer a nested scroller (which needed a
+ * second scroll gesture, and in landscape left only ~200px of transcript
+ * under the header); the sticky composer stays above the dock, and new
+ * entries are scrolled into view clear of it (scroll-margin). Must match
+ * ASK_SINGLE_PAGE_SCROLL_QUERY in AskAuraView.tsx. */
+@media (max-width: 767px), (max-height: 500px) {
+  .as-ask-transcript {
+    max-height: none;
+    overflow-y: visible !important;
+  }
+  .as-ask-transcript > * {
+    scroll-margin-top: 12px;
+    scroll-margin-bottom: calc(76px + 76px + env(safe-area-inset-bottom, 0px));
+  }
+}

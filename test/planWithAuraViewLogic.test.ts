@@ -16,6 +16,7 @@ import {
 import { runTimingSearch } from '../packages/recommendation/src/timingSearch';
 import type { TimingCandidate } from '../packages/recommendation/src/timingSearch';
 import { summarizeReasonsPlainly } from '../packages/muhurta/src/muhurtaPlainLanguage';
+import { timingLabelStrength } from '../packages/recommendation/src/timingSearch';
 
 let allPassed = true;
 function check(label: string, condition: boolean) {
@@ -92,7 +93,7 @@ check('planPayloadFromCandidate rescales the 0-10 score back to the existing /10
 // saved Plan's `recommendation` -- a default assistant surface, Plan
 // cards/details) is now plain language via the shared summarizeReasonsPlainly()
 // helper, never formatMuhurtaReason's raw per-reason Panchang prose.
-check('planPayloadFromCandidate\'s details match the shared plain-language projection of the candidate\'s reasons', planPayload.details === summarizeReasonsPlainly(sampleCandidateA.reasons));
+check('planPayloadFromCandidate\'s details match the shared plain-language projection of the candidate\'s reasons', planPayload.details === summarizeReasonsPlainly(sampleCandidateA.reasons, { strength: timingLabelStrength(sampleCandidateA.label) }));
 // DR4-E3 made UpcomingPlan.details optional (a persisted plan may have no
 // saved recommendation text); planPayloadFromCandidate itself is unchanged
 // and still always produces a real string here, same as googleCalendarUrl

@@ -24,10 +24,11 @@ import {
   parseFollowUpChange,
 } from '../../../packages/recommendation/src/askAuraIntent';
 import { DailyAssistantContext, localDateForContext, profileFromActivity, resolveHorizonDayOffsets } from '../../../packages/recommendation/src/dailyAssistant';
-import { labelForRawScore, nearbyCheckInstants, runTimingSearch, TimingCandidate, TimingSearchRequest, TimingSearchResponse, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
+import { labelForRawScore, nearbyCheckInstants, runTimingSearch, timingLabelStrength, TimingCandidate, TimingSearchRequest, TimingSearchResponse, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
 import { evaluateEverydaySharedCandidate, findEverydaySharedTiming } from '../../../packages/recommendation/src/everydayTimingFit';
 import { getActionCards, getActivityDiscoveryCards } from '../../../packages/recommendation/src/actionCards';
 import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
+import { isInauspiciousCommencementWindow } from '../../../packages/panchang/src/windows';
 import { isSuitableOpportunity } from './constrainedTimingSearch';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { handleMuhurthamSearchBody, handleSharedMuhurthamSearchBody } from './muhurthamSearchRequest';
@@ -385,8 +386,11 @@ function formatClock(iso: string, timezone: string): string {
   return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: timezone });
 }
 
-function candidateCard(candidate: TimingCandidate, timezone: string) {
-  const plainReason = summarizeReasonsPlainly(candidate.reasons);
+// AURA-ASK-FIX-02 (F3) -- `strongerOptionShown`: this card sits beside a
+// stronger one (a FIND alternative, a CHECK with a better nearby time), the
+// only case in which the summary may say "not the strongest".
+function candidateCard(candidate: TimingCandidate, timezone: string, strongerOptionShown = false) {
+  const plainReason = summarizeReasonsPlainly(candidate.reasons, { strength: timingLabelStrength(candidate.label), strongerOptionShown });
   return {
     start: candidate.start,
     end: candidate.end,
@@ -405,6 +409,25 @@ function candidateCard(candidate: TimingCandidate, timezone: string) {
       ? { overlapNote: `Overlaps ${formatCautionOverlapList(candidate.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}` }
       : {}),
   };
+}
+
+/**
+ * AURA-ASK-FIX-02 (F2) -- a CHECK answers "is THIS time good?", so "Plan
+ * this" saves exactly the checked time. It is offered only when that time
+ * is not a CAUTION (the answer was "I'd hold off"); a better nearby time is
+ * a separate, explicitly labelled action ("Plan 7:30 AM instead"), never
+ * silently substituted for the time the user asked about.
+ */
+function checkPlanActions(
+  requested: TimingCandidate,
+  betterNearby: TimingCandidate | undefined,
+  timezone: string,
+  payloadFor: (candidate: TimingCandidate) => AskAuraAction['planPayload']
+): AskAuraAction[] {
+  const actions: AskAuraAction[] = [];
+  if (requested.label !== 'CAUTION') actions.push({ type: 'PLAN_THIS', label: 'Plan this', planPayload: payloadFor(requested) });
+  if (betterNearby) actions.push({ type: 'PLAN_THIS', label: `Plan ${formatClock(betterNearby.start, timezone)} instead`, planPayload: payloadFor(betterNearby) });
+  return actions;
 }
 
 /**
@@ -443,7 +466,7 @@ function planPayloadFromCandidate(
     // B) -- this becomes the saved Plan's persisted `recommendation` text
     // (Plan cards/details), so it must be plain language, never a raw
     // single Panchang reason.
-    recommendation: summarizeReasonsPlainly(candidate.reasons),
+    recommendation: summarizeReasonsPlainly(candidate.reasons, { strength: timingLabelStrength(candidate.label) }),
     activityId: activityId ?? null,
     ...(eventLocation ? { eventLocation: { cityName: eventLocation.cityName, timezone: eventLocation.timezone } } : {}),
   };
@@ -911,12 +934,12 @@ async function handleTimingCheck(parsed: ParsedAskAuraRequest, deps: AskAuraOrch
       {
         type: 'TIMING_RESULT',
         activityTitle,
-        requested: candidateCard(requested, deps.context.timezone),
+        requested: candidateCard(requested, deps.context.timezone, Boolean(result.betterNearby)),
         betterNearby: result.betterNearby ? candidateCard(result.betterNearby, deps.context.timezone) : undefined,
       },
     ],
     actions: [
-      { type: 'PLAN_THIS', label: 'Plan this', planPayload: planPayloadFromCandidate(result.betterNearby ?? requested, activityTitle, activity?.icon, undefined, activity?.id) },
+      ...checkPlanActions(requested, result.betterNearby, deps.context.timezone, (c) => planPayloadFromCandidate(c, activityTitle, activity?.icon, undefined, activity?.id)),
       { type: 'OPEN_PLAN', label: 'Plan better time', activityId: parsed.activityId },
     ],
     context: { ...parsed, activityId: activity?.id ?? parsed.activityId, taskTitle: activity ? undefined : parsed.taskTitle },
@@ -1055,12 +1078,12 @@ async function handleEverydaySharedTimingCheck(
         activityTitle,
         scope: 'SHARED',
         personName: person.name,
-        requested: candidateCard(requestedCard, deps.context.timezone),
+        requested: candidateCard(requestedCard, deps.context.timezone, Boolean(betterNearbyCard)),
         betterNearby: betterNearbyCard ? candidateCard(betterNearbyCard, deps.context.timezone) : undefined,
       },
     ],
     actions: [
-      { type: 'PLAN_THIS', label: 'Plan this', planPayload: planPayloadFromCandidate(betterNearbyCard ?? requestedCard, activityTitle, activity.icon, undefined, activity.id) },
+      ...checkPlanActions(requestedCard, betterNearbyCard, deps.context.timezone, (c) => planPayloadFromCandidate(c, activityTitle, activity.icon, undefined, activity.id)),
       { type: 'OPEN_PLAN', label: 'Plan better time', activityId: activity.id },
     ],
     context: { ...parsed, activityId: activity.id, taskTitle: undefined },
@@ -1268,7 +1291,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
           activityTitle,
           scope: 'SHARED',
           personName: person.name,
-          results: outcome.candidates.slice(0, 3).map((c) => ({ ...candidateCard(c.generalCandidate, deps.context.timezone), sharedScore: c.sharedScore, rating: c.rating })),
+          results: outcome.candidates.slice(0, 3).map((c, i) => ({ ...candidateCard(c.generalCandidate, deps.context.timezone, i > 0), sharedScore: c.sharedScore, rating: c.rating })),
         },
       ],
       actions: best
@@ -1315,7 +1338,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
     intent: 'TIMING_FIND',
     message,
     cards: best
-      ? [{ type: 'TIMING_RESULT', activityTitle, best: candidateCard(best, deps.context.timezone), others: result.candidates.filter((c) => c !== best).map((c) => candidateCard(c, deps.context.timezone)) }]
+      ? [{ type: 'TIMING_RESULT', activityTitle, best: candidateCard(best, deps.context.timezone), others: result.candidates.filter((c) => c !== best).map((c) => candidateCard(c, deps.context.timezone, true)) }]
       : [],
     actions: best ? [{ type: 'PLAN_THIS', label: 'Plan this', planPayload: planPayloadFromCandidate(best, activityTitle, activity?.icon, undefined, activity?.id) }] : [],
     context: { ...parsed, activityId: activity?.id ?? parsed.activityId, taskTitle: activity ? undefined : parsed.taskTitle },
@@ -1615,6 +1638,15 @@ function handlePanchangQuery(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestr
     };
   }
 
+  if (field === 'SUPPORTIVE_WINDOWS' || field === 'CAUTION_WINDOWS') {
+    return {
+      intent: 'PANCHANG_QUERY',
+      message: describeDayWindows(field, day.windows, dateRange.start === formatLocalDate(localDateForContext(deps.context)) ? deps.context.now : undefined, deps.context.timezone),
+      actions: [{ type: 'OPEN_PANCHANG', label: 'Open Panchang Calendar' }],
+      context: parsed,
+    };
+  }
+
   // A specific window (Rahu Kalam / Yama / Gulika / Abhijit / Brahma).
   const window = day.windows.find((w) => w.type === field);
   if (!window) {
@@ -1625,6 +1657,47 @@ function handlePanchangQuery(parsed: ParsedAskAuraRequest, deps: AskAuraOrchestr
     message: `${window.label}: ${formatClock(window.start, deps.context.timezone)} – ${formatClock(window.end, deps.context.timezone)}.`,
     context: parsed,
   };
+}
+
+/**
+ * AURA-ASK-FIX-02 (F2) -- "What's my best window today?" / "Should I avoid
+ * anything right now?" answered from the day's own Panchang windows: the
+ * supportive ones (Brahma, Abhijit) with any caution they overlap, in the
+ * shared overlap wording; or the caution windows for starting something
+ * new (Rahu Kalam, Yama Gandam, Gulika Kalam), saying whether one is active
+ * now. `now` is set only for today, so past windows are left out. General
+ * Panchang guidance, not a personal recommendation.
+ */
+function describeDayWindows(field: 'SUPPORTIVE_WINDOWS' | 'CAUTION_WINDOWS', windows: ReadonlyArray<{ type: string; label: string; start: string; end: string }>, now: Date | undefined, timezone: string): string {
+  const span = (w: { start: string; end: string }) => `${formatClock(w.start, timezone)} – ${formatClock(w.end, timezone)}`;
+  const ms = (iso: string) => Date.parse(iso);
+  const cautions = windows.filter((w) => isInauspiciousCommencementWindow(w.type as never));
+  const nowMs = now?.getTime();
+  const upcoming = <T extends { end: string }>(list: T[]) => (nowMs === undefined ? list : list.filter((w) => ms(w.end) > nowMs));
+  const byStart = <T extends { start: string }>(list: T[]) => [...list].sort((a, b) => ms(a.start) - ms(b.start));
+  const dayWord = now ? 'today' : 'that day';
+
+  if (field === 'CAUTION_WINDOWS') {
+    const active = nowMs === undefined ? undefined : cautions.find((w) => ms(w.start) <= nowMs && nowMs < ms(w.end));
+    const later = byStart(upcoming(cautions)).filter((w) => w !== active);
+    const parts: string[] = [];
+    if (active) parts.push(`Right now it's ${active.label} until ${formatClock(active.end, timezone)} -- hold off on starting anything important until then.`);
+    else if (now) parts.push('No caution window is active right now.');
+    if (later.length > 0) parts.push(`${active || now ? 'Later' : 'Caution windows'} ${dayWord}: ${later.map((w) => `${w.label} ${span(w)}`).join(', ')}.`);
+    else parts.push(`No ${active ? 'other ' : ''}caution windows are left ${dayWord}.`);
+    return parts.join(' ');
+  }
+
+  const supportive = byStart(upcoming(windows.filter((w) => w.type === 'BRAHMA' || w.type === 'ABHIJIT')));
+  if (supportive.length === 0) return `The supportive Panchang windows (Brahma Muhurtham and Abhijit Muhurtham) have passed ${dayWord}. For a specific activity, ask “When should I … today?”`;
+  const describe = (w: { start: string; end: string; label: string }) => {
+    const overlaps = cautions
+      .map((c) => ({ c, minutes: (Math.min(ms(w.end), ms(c.end)) - Math.max(ms(w.start), ms(c.start))) / 60000 }))
+      .filter((o) => o.minutes > 0)
+      .map((o) => ({ label: o.c.label, minutes: o.minutes, coverage: (ms(o.c.start) <= ms(w.start) && ms(o.c.end) >= ms(w.end) ? 'FULL' : 'PARTIAL') as 'FULL' | 'PARTIAL' }));
+    return `${w.label} ${span(w)}${overlaps.length > 0 ? `, overlapping ${formatCautionOverlapList(overlaps)}` : ''}`;
+  };
+  return `Supportive Panchang windows ${dayWord}: ${supportive.map(describe).join('; ')}. This is general Panchang guidance -- for a specific activity, ask “When should I … today?”`;
 }
 
 // ---- PANCHANG_EXPLAIN (brief section 12) -----------------------------
