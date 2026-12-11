@@ -1038,7 +1038,7 @@ for (const t of ['Should I meditate at 10 AM tomorrow?', 'Is 10 AM tomorrow good
   // still handle "no real activityId, only taskTitle" for FORWARD_PLAN by
   // returning a CLARIFICATION (Forward Planner requires a resolved
   // activityId) -- never passing raw free text into #108's own engine.
-  check('Uncataloged free-text activity + "should I" + date -> FORWARD_PLAN (never UNKNOWN), taskTitle preserved', r.intent === 'FORWARD_PLAN' && r.activityId === undefined && r.taskTitle === 'should i do unicycle rehearsal tomorrow?' && r.horizonPhrase === 'TOMORROW');
+  check('Uncataloged free-text activity + "should I" + date -> FORWARD_PLAN (never UNKNOWN), its own activity phrase kept as the title (AURA-ASK-FIX-02 F2: never the whole sentence)', r.intent === 'FORWARD_PLAN' && r.activityId === undefined && r.taskTitle === 'Unicycle rehearsal' && r.horizonPhrase === 'TOMORROW');
 }
 
 // --- PERSONAL date-only: existing scope machinery, now reached via the

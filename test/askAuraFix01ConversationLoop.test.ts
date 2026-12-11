@@ -194,9 +194,11 @@ async function main() {
   // ============================================================
   {
     const ask = await turn('Find a time');
-    const miss1 = await turn('banana phone', ctx(ask));
+    // AURA-ASK-FIX-02 (F2): an uncataloged activity ("banana phone") is now a valid answer with its own
+    // title, as for catalog activities; a miss is a reply that names no activity at all.
+    const miss1 = await turn('anything', ctx(ask));
     check('5. a first miss re-asks the same question (not the generic fallback)', ctx(miss1).awaiting === 'ACTIVITY' && /didn't catch that/.test(miss1.message) && options(miss1).length > 0);
-    const miss2 = await turn('banana phone', ctx(miss1));
+    const miss2 = await turn('anything', ctx(miss1));
     check('5. a second miss ends the workflow with the recoverable fallback', miss2.intent === 'UNKNOWN' && options(miss2).length === 3);
     const restart = await turn(ASK_AURA_STARTERS.CHECK, ctx(miss2));
     check('5. a starter after the fallback starts a fresh workflow', restart.intent === 'TIMING_CHECK' && ctx(restart).awaiting === 'ACTIVITY');
