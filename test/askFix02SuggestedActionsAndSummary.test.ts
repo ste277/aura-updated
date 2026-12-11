@@ -45,6 +45,8 @@ async function main() {
     ['find a time for my 1:1 with boss', '1:1 with boss'],
     ['When should I avoid traffic?', 'Avoid traffic'],
     ['yes', undefined],
+    ['When should I do the evening', undefined],
+    ['find a time for sunday school', 'Sunday school'],
   ];
   for (const [q, want] of titles) check(`F2 title of "${q}" is ${want === undefined ? 'none (ask which activity)' : `"${want}"`}`, extractTaskTitle(q) === want, extractTaskTitle(q));
 
@@ -66,6 +68,8 @@ async function main() {
     ['What is the best time to plant tomatoes', (p) => p.intent === 'TIMING_FIND' && p.taskTitle === 'Plant tomatoes', 'B1 FIND for "Plant tomatoes"'],
     ['what is the best time for my mom', (p) => p.intent !== 'PANCHANG_QUERY', 'B1 not a window answer'],
     ["What's the best window for pottery today?", (p) => p.intent !== 'PANCHANG_QUERY', 'B1 not a window answer'],
+    ["What's the best time today to plant tomatoes", (p) => p.intent !== 'PANCHANG_QUERY', 'B1 (re-check N10) a day word before "to X" is still a FIND'],
+    ["What's the best time tomorrow?", (p) => p.intent === 'PANCHANG_QUERY' && p.panchangField === 'SUPPORTIVE_WINDOWS', 'B1 a bare "best time tomorrow" is the windows answer'],
     // review N1/N2
     ['Is 6 PM today a good time?', (p) => p.intent === 'TIMING_CHECK' && p.awaiting === 'ACTIVITY' && Boolean(p.exactTime) && !p.taskTitle, 'N1 asks which activity, keeps 6 PM'],
     ['which is better for my taxes, 9 AM or 6 PM today?', (p) => p.intent === 'TIMING_COMPARE' && p.confidence === 'HIGH' && p.taskTitle === 'Taxes', 'N2 still a COMPARE for "Taxes"'],

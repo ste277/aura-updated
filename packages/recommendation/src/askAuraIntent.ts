@@ -197,7 +197,7 @@ const TASK_TITLE_TIMING_TOKEN =
   '(?:right now|now|today|tonight|tomorrow|later|soon|this (?:morning|afternoon|evening|weekend|week|month)|next (?:week|weekend|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:on |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in the (?:morning|afternoon|evening)|morning|afternoon|evening|(?:at |by |around |after |before )?\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)|at \\d{1,2}(?::\\d{2})?|for (?:an? |\\d+\\s*)(?:min(?:ute)?s?|hours?|hrs?)|or|and)';
 const TASK_TITLE_TRAILING_TIMING_RE = new RegExp(`(?:^|\\s+)${TASK_TITLE_TIMING_TOKEN}$`);
 // A bare morning/afternoon/evening at the START is part of the activity ("evening prayers").
-const TASK_TITLE_LEADING_TIMING_RE = new RegExp(`^(?!(?:morning|afternoon|evening)\\b)${TASK_TITLE_TIMING_TOKEN}(?:\\s+|$)`);
+const TASK_TITLE_LEADING_TIMING_RE = new RegExp(`^(?!(?:morning|afternoon|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b)${TASK_TITLE_TIMING_TOKEN}(?:\\s+|$)`);
 const TASK_TITLE_NON_ACTIVITY = new Set([
   '', 'it', 'this', 'that', 'anything', 'something', 'stuff', 'things', 'a thing', 'time', 'a time', 'good time', 'a good time',
   'window', 'my window', 'best window', 'my best window', 'next window', 'do', 'go', 'start', 'begin',
@@ -222,7 +222,7 @@ export function extractTaskTitle(text: string): string | undefined {
   }
   t = t.replace(/^(?:to|for)\s+/, '');
   t = t.replace(/^(?:do|start|begin|have|get|go for)\s+/, '');
-  t = t.replace(/^(?:a|an|the|my|some)\s+/, '');
+  t = t.replace(/^(?:a|an|the|my|some)(?:\s+|$)/, '');
   t = t.replace(/\s+(?:to|for|at|on|by|in)$/, '').trim();
   if (TASK_TITLE_NON_ACTIVITY.has(t) || /^avoid (?:anything|something)\b/.test(t)) return undefined;
   if (t.length > 48 || t.split(' ').length > 6) return undefined;
@@ -746,7 +746,7 @@ const COMPARE_VERB_RE = /\bwhich is better\b|\bcompare\b.*\btimes?\b|\b(this|tha
 const AVOID_QUESTION_RE = /\bavoid\b/;
 // "...(window|time)" must not continue with "to/for <something>": "What is
 // the best time to plant tomatoes" is a FIND for that activity (review B1).
-const WINDOW_QUESTION_RE = /\bwhat(?:'s| is) (?:my|the|today's|today'?s) (?:best|next good|good|next) (?:window|time)\b(?!\s+(?:to|for)\b)|\bwhen(?:'s| is) (?:my |the )?next (?:good )?window\b|\b(?:should|do) i (?:need to )?avoid (?:anything|something)\b|\bwhat should i avoid\b|\banything (?:i should|to) avoid\b/;
+const WINDOW_QUESTION_RE = /\bwhat(?:'s| is) (?:my|the|today's|today'?s) (?:best|next good|good|next) (?:window|time)\b(?!(?:\s+(?:today|tomorrow|tonight|now))?\s+(?:to|for)\b)|\bwhen(?:'s| is) (?:my |the )?next (?:good )?window\b|\b(?:should|do) i (?:need to )?avoid (?:anything|something)\b|\bwhat should i avoid\b|\banything (?:i should|to) avoid\b/;
 const TODAY_GUIDANCE_RE = /\b(what should i (focus on|prioritize|do)|what'?s best for me|what are my best activities)\b.*\btoday\b/;
 // "auspicious" allows up to ~3 intervening words before date/time/day (Ask
 // Aura Marriage Muhurtham Routing V1) so a named activity between the two
