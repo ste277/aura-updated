@@ -79,17 +79,26 @@ const dbIdentity = require('../scripts/check-db-identity') as {
  *       Production host pin, and the runtime and OAuth-store URLs are that
  *       same database;
  *   P7. Production-only keys: every signing key's RFC 7638 thumbprint and a
- *       one-way commitment to every cookie key, the pairwise salt and the
- *       audit key are in the reviewed activation pins.
+ *       one-way, role-bound commitment to every cookie key, the pairwise salt,
+ *       the audit key and AUTH_SECRET are in the reviewed activation pins, and
+ *       NONE of them matches the reviewed staging lists (staging thumbprints,
+ *       and commitments to every staging secret under every role);
+ *   P8. who may connect and how: a digest of the client registry, the CIMD
+ *       allowlist, the client-address source, the refresh-token setting and
+ *       the per-address limit equals the reviewed pin, so an environment
+ *       edit alone cannot add a client or turn on refresh tokens.
  * The pins (PRODUCTION_ACTIVATION_PINS) are EMPTY: until a separately
  * authorized, reviewed activation change fills them, production_remote can
  * never be granted, whatever the environment says.
  *
- * Emergency disable (Production): promote the previous, ordinary
- * (MCP-off) Production deployment -- instant, no build -- and then remove
- * AURA_MCP_AUTH_MODE from the Production environment so that every later
- * build is ordinary again. An ordinary build contains no authorization-server
- * code: /api/mcp refuses every token (401), every OAuth and /connect route
+ * Emergency disable (Production): PROMOTE the recorded MCP-off standby
+ * deployment (the last ordinary Production deployment before activation,
+ * named in the activation record and built from a schema-compatible commit)
+ * -- instant, no build. Removing AURA_MCP_AUTH_MODE on Vercel does NOT
+ * affect the running deployment (environment values are bound when a
+ * deployment is created); remove it afterwards so that every later build is
+ * ordinary again. An ordinary build contains no authorization-server code:
+ * /api/mcp refuses every token (401), every OAuth and /connect route
  * answers 404. Effect on existing data, which stays in the database
  * untouched:
  *   - access tokens stop working at once (nothing can verify them) and
@@ -100,8 +109,11 @@ const dbIdentity = require('../scripts/check-db-identity') as {
  *     must first purge the OAuth store (McpOAuthPayload);
  *   - provider browser sessions expire within 1 hour; assistants see 401 and
  *     cannot reconnect (404) until MCP is enabled again;
- *   - users cannot open Connected assistants (404) while disabled, and the
- *     daily MCP cleanup does not run in an ordinary build.
+ *   - users cannot open Connected assistants (404) while disabled; the
+ *     daily OAuth-store / limiter / audit cleanup does not run in an
+ *     ordinary build (consent-finalization cleanup still does);
+ *   - after a KEY compromise, re-enabling also needs new Production keys
+ *     and therefore a new reviewed pin change (the pins are in code).
  */
 
 /** Aura Production (team aura-56a1). Same pin as scripts/check-db-identity.js. */
@@ -118,22 +130,43 @@ export const PRODUCTION_REMOTE_OPT_IN = 'production-remote';
 /** PROD-OPTIN: the canonical Production origin (the Production project's production domain). */
 export const PRODUCTION_REMOTE_ORIGIN = 'https://aura-updated.vercel.app';
 
-/** PROD-OPTIN P6/P7: reviewed activation pins. Values are public by construction (a host digest, public-key thumbprints, HMAC commitments). */
+/**
+ * PROD-OPTIN P6-P8: reviewed activation pins, produced by scripts/mcp-production-pins.js. Values are public by
+ * construction (a host digest, public-key thumbprints, HMAC commitments, a configuration digest). Publishing the
+ * Production database host digest reverses the earlier "not committed" choice in check-db-identity.js; the
+ * activation change must record the owner's acceptance of that.
+ */
 export interface ProductionActivationPins {
-  /** SHA-256 hex of the normalized Production database host (scripts/check-db-identity.js --hash-host). */
+  /** SHA-256 hex of the normalized Production database host. */
   readonly dbHostSha256: readonly string[];
   /** RFC 7638 JWK thumbprints (base64url SHA-256) of the Production signing keys. */
   readonly signingKeyThumbprints: readonly string[];
-  /** productionKeyCommitment(role, secret) of every Production cookie key, the pairwise salt and the audit key. */
+  /** productionKeyCommitment(role, secret) of every Production cookie key, the pairwise salt, the audit key and AUTH_SECRET. */
   readonly secretCommitments: readonly string[];
+  /** productionConfigDigest(env) of the Production client / refresh / address / limit configuration. */
+  readonly configDigest: readonly string[];
+  /** FORBIDDEN: thumbprints of the staging signing keys. */
+  readonly stagingThumbprints: readonly string[];
+  /** FORBIDDEN: commitments to every staging secret (cookie keys, salt, audit key, AUTH_SECRET) under EVERY role. */
+  readonly stagingCommitments: readonly string[];
 }
-/** EMPTY: Production MCP cannot be granted until a separately authorized, reviewed activation change pins its database and keys. */
+/** EMPTY: Production MCP cannot be granted until a separately authorized, reviewed activation change pins it. */
 export const PRODUCTION_ACTIVATION_PINS: ProductionActivationPins = Object.freeze({
   dbHostSha256: Object.freeze([] as string[]),
   signingKeyThumbprints: Object.freeze([] as string[]),
   secretCommitments: Object.freeze([] as string[]),
+  configDigest: Object.freeze([] as string[]),
+  stagingThumbprints: Object.freeze([] as string[]),
+  stagingCommitments: Object.freeze([] as string[]),
 });
-export type ProductionSecretRole = 'cookie' | 'pairwise' | 'audit';
+export type ProductionSecretRole = 'cookie' | 'pairwise' | 'audit' | 'session';
+export const PRODUCTION_SECRET_ROLES: readonly ProductionSecretRole[] = Object.freeze(['cookie', 'pairwise', 'audit', 'session'] as ProductionSecretRole[]);
+/** P8: the environment values that decide who may connect and how. */
+export const PRODUCTION_CONFIG_KEYS: readonly string[] = Object.freeze(['AURA_MCP_OAUTH_CLIENTS', 'AURA_MCP_OAUTH_CIMD_CLIENTS', 'AURA_MCP_CLIENT_ADDRESS_SOURCE', 'AURA_MCP_OAUTH_REFRESH_DAYS', 'AURA_MCP_PREAUTH_PER_ADDRESS']);
+/** SHA-256 hex over the exact values (absent = null) of PRODUCTION_CONFIG_KEYS; scripts/mcp-production-pins.js computes the same. */
+export function productionConfigDigest(env: Env): string {
+  return createHash('sha256').update(JSON.stringify(PRODUCTION_CONFIG_KEYS.map((k) => [k, env[k] ?? null]))).digest('hex');
+}
 /** One-way, role-bound commitment to a Production secret (reveals nothing about it; scripts/mcp-production-pins.js computes the same). */
 export function productionKeyCommitment(role: ProductionSecretRole, secret: string): string {
   return createHmac('sha256', secret).update(`aura-mcp-production-key-commitment-v1:${role}`).digest('hex');
@@ -260,8 +293,8 @@ export function resolveProductionRemote(env: Env, config: RemoteMcpConfig | null
   if (issuer.protocol !== 'https:' || issuer.origin !== PRODUCTION_REMOTE_ORIGIN || issuer.pathname !== '/' || resource.origin !== PRODUCTION_REMOTE_ORIGIN) return reject('production_remote_origin_mismatch');
   // P5
   if (!assessRemoteMcpReadiness(env).ready) return reject('production_remote_not_ready');
-  // Activation pins: empty means not activated (checked before any key or database work).
-  if (pins.dbHostSha256.length === 0 || pins.signingKeyThumbprints.length === 0 || pins.secretCommitments.length === 0) return reject('production_remote_not_activated');
+  // Activation pins: any list empty means not activated (checked before any key or database work).
+  if ([pins.dbHostSha256, pins.signingKeyThumbprints, pins.secretCommitments, pins.configDigest, pins.stagingThumbprints, pins.stagingCommitments].some((l) => l.length === 0)) return reject('production_remote_not_activated');
   // P6
   let identity: { ok: boolean; code: string };
   try {
@@ -286,11 +319,32 @@ export function resolveProductionRemote(env: Env, config: RemoteMcpConfig | null
   } catch {
     return reject('production_remote_not_ready');
   }
-  const secrets: Array<[ProductionSecretRole, string]> = [...keys.cookieKeys.map((k): [ProductionSecretRole, string] => ['cookie', k]), ['pairwise', keys.pairwiseSalt], ['audit', keys.auditKey]];
-  if (secrets.some(([, v]) => v === env.AUTH_SECRET)) return reject('production_remote_secret_reused');
-  if (!keys.jwks.keys.every((k) => pins.signingKeyThumbprints.includes(jwkThumbprint(k)))) return reject('production_remote_keys_not_pinned');
-  if (!secrets.every(([role, v]) => pins.secretCommitments.includes(productionKeyCommitment(role, v)))) return reject('production_remote_keys_not_pinned');
+  const mcpSecrets: Array<[ProductionSecretRole, string]> = [...keys.cookieKeys.map((k): [ProductionSecretRole, string] => ['cookie', k]), ['pairwise', keys.pairwiseSalt], ['audit', keys.auditKey]];
+  if (mcpSecrets.some(([, v]) => v === env.AUTH_SECRET)) return reject('production_remote_secret_reused');
+  const secrets: Array<[ProductionSecretRole, string]> = [...mcpSecrets, ['session', env.AUTH_SECRET as string]];
+  const thumbprints = keys.jwks.keys.map(jwkThumbprint);
+  const commitments = secrets.map(([role, v]) => productionKeyCommitment(role, v));
+  // Separate from staging: no signing key and no secret (under any role) may be a staging one.
+  if (thumbprints.some((t) => pins.stagingThumbprints.includes(t)) || commitments.some((c) => pins.stagingCommitments.includes(c))) return reject('production_remote_secret_reused');
+  if (!thumbprints.every((t) => pins.signingKeyThumbprints.includes(t)) || !commitments.every((c) => pins.secretCommitments.includes(c))) return reject('production_remote_keys_not_pinned');
+  // P8
+  if (!pins.configDigest.includes(productionConfigDigest(env))) return reject('production_remote_config_not_pinned');
   return { mode: 'production_remote' };
+}
+
+/**
+ * Review N5: the Production decision validates keys (RSA checks, sign/verify probes) and is reached several times
+ * per request, before pre-auth throttling. Environment values are fixed for a deployment, so the result is cached
+ * per process, keyed by a digest (never the values) of every input the gate reads.
+ */
+let productionMemo: { key: string; result: McpAuthMode } | null = null;
+function memoizedProductionRemote(env: Env, config: RemoteMcpConfig | null): McpAuthMode {
+  const inputs = Object.keys(env).filter((k) => k.startsWith('AURA_') || k.startsWith('VERCEL') || k === 'NODE_ENV' || k === 'AUTH_SECRET' || k === 'DATABASE_URL').sort().map((k) => [k, env[k]]);
+  const key = createHash('sha256').update(JSON.stringify([inputs, config])).digest('hex');
+  if (productionMemo?.key === key) return productionMemo.result;
+  const result = resolveProductionRemote(env, config);
+  productionMemo = { key, result };
+  return result;
 }
 
 /**
@@ -303,7 +357,7 @@ export function resolveProductionRemote(env: Env, config: RemoteMcpConfig | null
 export function resolveRuntimeMcpAuthMode(config: RemoteMcpConfig | null): McpAuthMode {
   if (process.env.NODE_ENV === 'production') {
     if (process.env.AURA_MCP_REMOTE_BUILD === STAGING_REMOTE_OPT_IN) return resolveStagingRemote(process.env, config);
-    if (process.env.AURA_MCP_REMOTE_BUILD === PRODUCTION_REMOTE_OPT_IN) return resolveProductionRemote(process.env, config);
+    if (process.env.AURA_MCP_REMOTE_BUILD === PRODUCTION_REMOTE_OPT_IN) return memoizedProductionRemote(process.env, config);
     return { mode: 'reject_all', reason: 'production_build' };
   }
   return resolveMcpAuthMode(process.env, config);

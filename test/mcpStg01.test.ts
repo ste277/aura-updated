@@ -192,7 +192,7 @@ function buildTests(): void {
     check(`B5 ${rel}: AS import only inside the literal build guard`, src.includes(guard) && src.indexOf(guard) < src.indexOf("await import(") && !/^import[^\n]*mcpLocalOAuth/m.test(src));
   }
   for (const rel of ['apps/web/app/connect/apps/page.tsx', 'apps/web/app/connect/sign-in/page.tsx']) {
-    check(`B6 ${rel}: 404 in production builds that are not staging-remote builds`, read(rel).includes("if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote' && process.env.AURA_MCP_REMOTE_BUILD !== 'production-remote') notFound();"));
+    check(`B6 ${rel}: 404 in production builds that are not remote (staging- or production-remote) builds`, read(rel).includes("if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote' && process.env.AURA_MCP_REMOTE_BUILD !== 'production-remote') notFound();"));
   }
 }
 

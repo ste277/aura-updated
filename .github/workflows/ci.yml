@@ -1801,6 +1801,16 @@ jobs:
         run: npm run build
       - name: "Production-remote build: compiled /api/mcp keeps oidc-provider class names and accepts /oauth-issued tokens"
         run: npx ts-node test/mcpStagingBuildCheck.ts staging apps/web/.next/server
+      # Unminified like the staging variant, so every unrelated Production feature exclusion is re-checked on it.
+      - name: "Production-remote build: every unrelated feature exclusion still holds"
+        working-directory: apps/web
+        run: |
+          node scripts/check-palmistry-bundle.js
+          node scripts/check-palm-engine-bundle.js
+          node scripts/check-numerology-bundle.js
+          node ../../packages/wisdom-engine/scripts/check-wisdom-bundle.js .
+          node scripts/check-style-bundle.js
+          node scripts/check-palm-e1-bundle.js
   mcp-server:
     # AURA-MCP-01-M1 -- local stdio MCP server (apps/mcp). Runs its protocol,
     # validation, Timing Search parity and isolation suites. Deliberately no

@@ -6,7 +6,8 @@
  *      production target WITH the explicit opt-in becomes a production-remote build
  *   G  runtime gate resolveProductionRemote: positive control with synthetic pins, then every
  *      missing / invalid / inconsistent configuration is refused (project, opt-in, target, session
- *      secret, origin, readiness, database identity, Production-only keys)
+ *      secret, origin, readiness, database identity, Production-only keys distinct from staging,
+ *      pinned client / refresh / limit configuration)
  *   D  default: the reviewed pins are EMPTY, so no environment can enable Production MCP
  *   R  runtime wrapper (resolveRuntimeMcpAuthMode) and staging behaviour unchanged
  *   S  scripts/mcp-production-pins.js computes exactly the gate's pins and prints no secret
@@ -23,6 +24,7 @@ import {
   PRODUCTION_ACTIVATION_PINS,
   PRODUCTION_PROJECT_ID,
   PRODUCTION_REMOTE_ORIGIN,
+  productionConfigDigest,
   productionKeyCommitment,
   resolveMcpAuthMode,
   resolveProductionRemote,
@@ -38,7 +40,10 @@ const buildFlag = require('../apps/web/mcpRemoteBuild') as { mcpRemoteBuildFlag(
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const dbGuard = require('../apps/web/scripts/check-db-identity') as { evaluate(env: Record<string, string | undefined>, o?: { stagingDbHostSha256?: string[] }): { ok: boolean; code: string } };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const pinTool = require('../apps/web/scripts/mcp-production-pins') as { pins(env: Record<string, string | undefined>): ProductionActivationPins };
+const pinTool = require('../apps/web/scripts/mcp-production-pins') as {
+  pins(env: Record<string, string | undefined>): Pick<ProductionActivationPins, 'dbHostSha256' | 'signingKeyThumbprints' | 'secretCommitments' | 'configDigest'>;
+  stagingLists(env: Record<string, string | undefined>): Pick<ProductionActivationPins, 'stagingThumbprints' | 'stagingCommitments'>;
+};
 
 let failed = 0;
 let count = 0;
@@ -86,10 +91,19 @@ function prodEnv(over: Env = {}): Env {
     ...over,
   };
 }
+/** Synthetic STAGING values (different keys and secrets), for the forbidden lists. */
+const stagingKeys = ephemeralOAuthKeys();
+const STG = {
+  AURA_MCP_OAUTH_JWKS: JSON.stringify(stagingKeys.jwks),
+  AURA_MCP_OAUTH_COOKIE_KEYS: tagged('synthetic-staging-cookie-key-0123456789abcdefgh'),
+  AURA_MCP_OAUTH_PAIRWISE_SALT: tagged('synthetic-staging-pairwise-salt-0123456789abcd'),
+  AURA_MCP_AUDIT_KEY: tagged('synthetic-staging-audit-key-0123456789abcdefgh'),
+  AUTH_SECRET: 'synthetic-staging-session-secret-0123456789abcdef',
+};
 const cfg = (env: Env) => (env.AURA_MCP_REMOTE_ENABLED === '1' && env.AURA_MCP_RESOURCE_URL && env.AURA_MCP_AUTHORIZATION_SERVER ? { resourceUrl: env.AURA_MCP_RESOURCE_URL, authorizationServer: env.AURA_MCP_AUTHORIZATION_SERVER } : null);
 const reason = (m: McpAuthMode) => (m.mode === 'reject_all' ? m.reason : m.mode);
 /** Synthetic activation pins computed (by the operator tool) from the synthetic Production environment. */
-const PINS: ProductionActivationPins = pinTool.pins(prodEnv());
+const PINS: ProductionActivationPins = { ...pinTool.pins(prodEnv()), ...pinTool.stagingLists(STG) };
 const gate = (env: Env, pins: ProductionActivationPins = PINS) => resolveProductionRemote(env, cfg(env), { evaluateDbIdentity: testDbIdentity, pins });
 
 function buildTests() {
@@ -173,17 +187,41 @@ function gateTests() {
   const foreignJwks = JSON.stringify({ keys: [{ ...otherJwk, kid: 'staging-key-1', alg: 'RS256', use: 'sig' }] });
   check('G9 signing key not a pinned Production key (e.g. the staging key) -> refused', reason(gate(prodEnv({ AURA_MCP_OAUTH_JWKS: foreignJwks }))) === 'production_remote_keys_not_pinned', reason(gate(prodEnv({ AURA_MCP_OAUTH_JWKS: foreignJwks }))));
   check('G9b an extra unpinned signing key alongside the pinned one -> refused', reason(gate(prodEnv({ AURA_MCP_OAUTH_JWKS: JSON.stringify({ keys: [...keys.jwks.keys, { ...otherJwk, kid: 'extra-key-2', alg: 'RS256', use: 'sig' }] }) }))) === 'production_remote_keys_not_pinned');
-  check('G9c audit key not committed (e.g. reused from staging) -> refused', reason(gate(prodEnv({ AURA_MCP_AUDIT_KEY: tagged('synthetic-staging-audit-key-0123456789abcdefgh') }))) === 'production_remote_keys_not_pinned');
+  check('G9c audit key not committed -> refused', reason(gate(prodEnv({ AURA_MCP_AUDIT_KEY: tagged('synthetic-uncommitted-audit-key-0123456789abcd') }))) === 'production_remote_keys_not_pinned');
   check('G9d pairwise salt / cookie key not committed -> refused', reason(gate(prodEnv({ AURA_MCP_OAUTH_PAIRWISE_SALT: tagged('synthetic-other-pairwise-salt-0123456789abcd') }))) === 'production_remote_keys_not_pinned' && reason(gate(prodEnv({ AURA_MCP_OAUTH_COOKIE_KEYS: tagged('synthetic-other-cookie-key-0123456789abcdefg') }))) === 'production_remote_keys_not_pinned');
   check('G9e an unpinned RETAINED cookie key -> refused', reason(gate(prodEnv({ AURA_MCP_OAUTH_COOKIE_KEYS: `${prodEnv().AURA_MCP_OAUTH_COOKIE_KEYS},${tagged('synthetic-retained-cookie-key-0123456789abcd')}` }))) === 'production_remote_keys_not_pinned');
   check('G9f commitments are role-bound: the audit key committed only as a cookie key -> refused', reason(gate(prodEnv(), { ...PINS, secretCommitments: PINS.secretCommitments.map((c) => (c === productionKeyCommitment('audit', audit) ? productionKeyCommitment('cookie', audit) : c)) })) === 'production_remote_keys_not_pinned');
+  // Separate from staging (review SF-1): even when an operator PINNED the staging values, they are refused.
+  const pinnedToo = (env: Env): ProductionActivationPins => ({ ...PINS, ...pinTool.pins(env) });
+  const withStaging = (o: Env) => { const e = prodEnv(o); return reason(gate(e, pinnedToo(e))); };
+  check('G11 the staging signing key, even pinned, -> refused (secret_reused)', withStaging({ AURA_MCP_OAUTH_JWKS: STG.AURA_MCP_OAUTH_JWKS }) === 'production_remote_secret_reused');
+  check('G11b the staging audit key / cookie key / pairwise salt, even pinned, -> refused', withStaging({ AURA_MCP_AUDIT_KEY: STG.AURA_MCP_AUDIT_KEY }) === 'production_remote_secret_reused' && withStaging({ AURA_MCP_OAUTH_COOKIE_KEYS: STG.AURA_MCP_OAUTH_COOKIE_KEYS }) === 'production_remote_secret_reused' && withStaging({ AURA_MCP_OAUTH_PAIRWISE_SALT: STG.AURA_MCP_OAUTH_PAIRWISE_SALT }) === 'production_remote_secret_reused');
+  check('G11c a staging secret moved to another role (staging audit key as Production pairwise salt) -> refused', withStaging({ AURA_MCP_OAUTH_PAIRWISE_SALT: STG.AURA_MCP_AUDIT_KEY }) === 'production_remote_secret_reused');
+  check('G11d the staging AUTH_SECRET, even pinned, -> refused', withStaging({ AUTH_SECRET: STG.AUTH_SECRET }) === 'production_remote_secret_reused');
+  check('G11e an unpinned AUTH_SECRET (session role) -> refused', reason(gate(prodEnv({ AUTH_SECRET: 'another-production-session-secret-0123456789ab' }))) === 'production_remote_keys_not_pinned');
+  // Who may connect and how (review SF-2)
+  const configEdits: Env[] = [
+    { AURA_MCP_OAUTH_CIMD_CLIENTS: JSON.stringify([{ client_id: 'https://assistant.aura-test.example/oauth/client.json', label: 'Synthetic Assistant' }, { client_id: 'https://other.aura-test.example/c.json', label: 'Other' }]) },
+    { AURA_MCP_OAUTH_REFRESH_DAYS: '90' },
+    { AURA_MCP_PREAUTH_PER_ADDRESS: '6000' },
+    { AURA_MCP_CLIENT_ADDRESS_SOURCE: 'header:x-real-ip' },
+    { AURA_MCP_OAUTH_CLIENTS: JSON.stringify([{ client_id: 'static-1', label: 'Static', redirect_uris: ['https://static.aura-test.example/cb'] }]) },
+  ];
+  check('G12 an environment-only change to clients, refresh tokens, address source or limit -> refused (config not pinned)', configEdits.every((o) => reason(gate(prodEnv(o))) === 'production_remote_config_not_pinned'), configEdits.map((o) => reason(gate(prodEnv(o)))));
+  check('G12b the config digest covers exactly the pinned keys (unrelated values do not change it)', productionConfigDigest(prodEnv()) === productionConfigDigest(prodEnv({ AURA_UNRELATED_SETTING: 'x' })) && productionConfigDigest(prodEnv()) !== productionConfigDigest(prodEnv({ AURA_MCP_OAUTH_REFRESH_DAYS: '1' })));
+  // Review N8: database URL edge cases
+  check('G13 store URL on the same host but another port -> refused', reason(gate(prodEnv({ AURA_MCP_OAUTH_DATABASE_URL: `postgresql://aura_prod:synthetic-pw@${PROD_DB_HOST}:6543/aura_prod?sslmode=require` }))) === 'production_remote_store_not_production_db');
+  check('G13b empty AURA_DATABASE_URL falls back to DATABASE_URL -> allowed', gate(prodEnv({ AURA_DATABASE_URL: '' })).mode === 'production_remote', reason(gate(prodEnv({ AURA_DATABASE_URL: '' }))));
+  check('G13c whitespace-only OAuth store URL -> refused (fail closed)', gate(prodEnv({ AURA_MCP_OAUTH_DATABASE_URL: '   ' })).mode === 'reject_all');
   // Partially filled pins
-  check('G10 any pin list empty -> not activated', [{ ...PINS, dbHostSha256: [] }, { ...PINS, signingKeyThumbprints: [] }, { ...PINS, secretCommitments: [] }].every((p) => reason(gate(prodEnv(), p)) === 'production_remote_not_activated'));
+  const lists: Array<keyof ProductionActivationPins> = ['dbHostSha256', 'signingKeyThumbprints', 'secretCommitments', 'configDigest', 'stagingThumbprints', 'stagingCommitments'];
+  check('G10 any pin list empty (including the staging lists) -> not activated', lists.every((k) => reason(gate(prodEnv(), { ...PINS, [k]: [] })) === 'production_remote_not_activated'));
 }
 
 function defaultTests() {
-  check('D1 the reviewed activation pins are EMPTY (disabled by default)', PRODUCTION_ACTIVATION_PINS.dbHostSha256.length === 0 && PRODUCTION_ACTIVATION_PINS.signingKeyThumbprints.length === 0 && PRODUCTION_ACTIVATION_PINS.secretCommitments.length === 0);
-  check('D2 the pins are frozen (cannot be filled at runtime)', Object.isFrozen(PRODUCTION_ACTIVATION_PINS) && Object.isFrozen(PRODUCTION_ACTIVATION_PINS.dbHostSha256) && Object.isFrozen(PRODUCTION_ACTIVATION_PINS.secretCommitments));
+  const all = Object.values(PRODUCTION_ACTIVATION_PINS) as string[][];
+  check('D1 the reviewed activation pins are EMPTY (disabled by default)', all.length === 6 && all.every((l) => l.length === 0));
+  check('D2 the pins are frozen (cannot be filled at runtime)', Object.isFrozen(PRODUCTION_ACTIVATION_PINS) && all.every((l) => Object.isFrozen(l)));
   const real = resolveProductionRemote(prodEnv(), cfg(prodEnv()), { evaluateDbIdentity: testDbIdentity });
   check('D3 a COMPLETE, correct Production environment is still refused with the reviewed (empty) pins', reason(real) === 'production_remote_not_activated', reason(real));
 }
@@ -200,6 +238,11 @@ function runtimeTests() {
     check('R1 ordinary Production build (no marker) + every runtime opt-in -> production_build', reason(resolveRuntimeMcpAuthMode(cfg(prodEnv()))) === 'production_build');
     process.env.AURA_MCP_REMOTE_BUILD = 'production-remote';
     check('R2 production-remote build + complete env -> refused: not activated (reviewed pins empty)', reason(resolveRuntimeMcpAuthMode(cfg(prodEnv()))) === 'production_remote_not_activated', reason(resolveRuntimeMcpAuthMode(cfg(prodEnv()))));
+    const again = reason(resolveRuntimeMcpAuthMode(cfg(prodEnv())));
+    process.env.AURA_MCP_AUTH_MODE = 'staging-remote';
+    const changed = reason(resolveRuntimeMcpAuthMode(cfg(prodEnv())));
+    process.env.AURA_MCP_AUTH_MODE = 'production-remote';
+    check('R2b the cached Production decision is stable and follows any input change (no stale grant)', again === 'production_remote_not_activated' && changed === 'production_remote_opt_in_missing', { again, changed });
     process.env.AURA_MCP_REMOTE_BUILD = 'staging-remote';
     check('R3 staging-remote marker with the Production project -> production_project (staging path never serves Production)', reason(resolveRuntimeMcpAuthMode(cfg(prodEnv()))) === 'production_project');
     reset(prodEnv({ NODE_ENV: 'development' }));
@@ -218,12 +261,17 @@ function scriptTests() {
   const ts = {
     dbHostSha256: [sha(PROD_DB_HOST)],
     signingKeyThumbprints: keys.jwks.keys.map(jwkThumbprint),
-    secretCommitments: [productionKeyCommitment('cookie', env.AURA_MCP_OAUTH_COOKIE_KEYS as string), productionKeyCommitment('pairwise', env.AURA_MCP_OAUTH_PAIRWISE_SALT as string), productionKeyCommitment('audit', env.AURA_MCP_AUDIT_KEY as string)],
+    secretCommitments: [productionKeyCommitment('cookie', env.AURA_MCP_OAUTH_COOKIE_KEYS as string), productionKeyCommitment('pairwise', env.AURA_MCP_OAUTH_PAIRWISE_SALT as string), productionKeyCommitment('audit', env.AURA_MCP_AUDIT_KEY as string), productionKeyCommitment('session', env.AUTH_SECRET as string)],
+    configDigest: [productionConfigDigest(env)],
   };
-  check('S1 the operator tool computes exactly the gate pins (host digest, thumbprints, role-bound commitments)', JSON.stringify(PINS) === JSON.stringify(ts), { PINS, ts });
-  const out = execFileSync(process.execPath, [path.join(ROOT, 'apps/web/scripts/mcp-production-pins.js')], { env: { PATH: process.env.PATH, ...env } as NodeJS.ProcessEnv, encoding: 'utf8' });
-  const secrets = [env.AURA_MCP_OAUTH_COOKIE_KEYS, env.AURA_MCP_OAUTH_PAIRWISE_SALT, env.AURA_MCP_AUDIT_KEY, 'synthetic-pw', PROD_DB_HOST, ...keys.jwks.keys.map((k) => String(k.d))] as string[];
-  check('S2 the tool prints the pins and no secret, password, host or private key material', JSON.stringify(JSON.parse(out)) === JSON.stringify(ts) && secrets.every((s) => !out.includes(s)));
+  const stagingSecrets = [STG.AURA_MCP_OAUTH_COOKIE_KEYS, STG.AURA_MCP_OAUTH_PAIRWISE_SALT, STG.AURA_MCP_AUDIT_KEY, STG.AUTH_SECRET];
+  const tsStaging = { stagingThumbprints: stagingKeys.jwks.keys.map(jwkThumbprint), stagingCommitments: stagingSecrets.flatMap((v) => (['cookie', 'pairwise', 'audit', 'session'] as const).map((r) => productionKeyCommitment(r, v))) };
+  check('S1 the operator tool computes exactly the gate pins (host digest, thumbprints, role-bound commitments, config digest) and staging lists', JSON.stringify(pinTool.pins(env)) === JSON.stringify(ts) && JSON.stringify(pinTool.stagingLists(STG)) === JSON.stringify(tsStaging), { ts });
+  const run = (args: string[], e: Env) => execFileSync(process.execPath, [path.join(ROOT, 'apps/web/scripts/mcp-production-pins.js'), ...args], { env: { PATH: process.env.PATH, ...e } as NodeJS.ProcessEnv, encoding: 'utf8' });
+  const out = run([], env);
+  const outStaging = run(['--staging'], { ...env, ...STG });
+  const secrets = [env.AURA_MCP_OAUTH_COOKIE_KEYS, env.AURA_MCP_OAUTH_PAIRWISE_SALT, env.AURA_MCP_AUDIT_KEY, env.AUTH_SECRET, ...stagingSecrets, 'synthetic-pw', PROD_DB_HOST, ...keys.jwks.keys.map((k) => String(k.d)), ...stagingKeys.jwks.keys.map((k) => String(k.d))] as string[];
+  check('S2 the tool prints only pins (both modes): no secret, password, host or private key material', JSON.stringify(JSON.parse(out)) === JSON.stringify(ts) && JSON.stringify(JSON.parse(outStaging)) === JSON.stringify(tsStaging) && secrets.every((x) => !out.includes(x) && !outStaging.includes(x)));
   check('S3 RFC 7638 thumbprint matches the specification example', jwkThumbprint({ kty: 'RSA', e: 'AQAB', n: '0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw' }) === 'NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs');
 }
 

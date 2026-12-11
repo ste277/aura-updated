@@ -12,9 +12,10 @@ import { isMcpAuthEnabled, resolveRuntimeMcpAuthMode } from '../../../lib/mcpAut
  *   /.well-known/openid-configuration
  *   /oauth/*                                 (authorize, token, revoke, jwks, interaction)
  *
- * Answers 404 for every request unless resolveRuntimeMcpAuthMode() returns "local"
- * or (STG-01) "staging_remote" (lib/mcpAuthGate.ts): never on Production,
- * Preview or any production build that is not a remote (staging- or production-remote) build. The
+ * Answers 404 for every request unless resolveRuntimeMcpAuthMode() returns "local",
+ * (STG-01) "staging_remote" or (PROD-OPTIN, disabled by default) "production_remote"
+ * (lib/mcpAuthGate.ts): never on Preview, ordinary Production, or any production
+ * build that is not a remote (staging- or production-remote) build. The
  * authorization server module is only loaded after that check.
  */
 export const config = { api: { bodyParser: false, externalResolver: true } };
