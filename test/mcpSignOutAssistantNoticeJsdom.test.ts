@@ -10,8 +10,12 @@
  *   - at most ONE request per session generation: no polling, no retry; a
  *     revisit of the You screen in the same session reuses the answer, a new
  *     session generation (another sign-in) asks again;
+ *   - asked again when the page becomes visible again (an assistant may have
+ *     been connected in another tab or app) and after a failed answer, never
+ *     on a timer;
  *   - Sign out is never delayed or blocked by it (pending request) and the
- *     sign-out callback is the existing one, unchanged;
+ *     sign-out callback is the existing one, unchanged; once shown, the note
+ *     stays visible while the sign-out locks the session;
  *   - session locked: no request, no message;
  *   - a Production build (NODE_ENV=production without the staging-remote
  *     build flag): no request, no message.
@@ -106,6 +110,41 @@ async function main() {
     check('one request per session generation: a revisit reuses it (notice shown both times); a new generation asks again and shows nothing for an account without connections', shown1 && shown2 && callsSameSession === 1 && connectionCalls === 2 && !notice(h3.container), { callsSameSession, connectionCalls });
     await h3.unmount();
   }
+  // ---- re-asked on return to the page; failures are not kept; visible through sign-out ------------------------------
+  {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    const op = createSessionOperation();
+    const inOp = (extra: Record<string, unknown> = {}) => React.createElement(SessionOperationProvider, { operation: op }, React.createElement(YouView, props(extra)));
+    mode = { kind: 'reply', status: 200, body: { connections: [] } };
+    connectionCalls = 0;
+    const h = await mount(inOp());
+    await settle();
+    const before = !!notice(h.container);
+    mode = { kind: 'reply', status: 200, body: { connections: [{ clientId: 'c1', label: 'Claude', connectedAt: 1 }] } }; // connected in another tab
+    await act(async () => { document.dispatchEvent(new (window as any).Event('visibilitychange')); });
+    await settle();
+    const after = !!notice(h.container);
+    await settle();
+    check('returning to the page asks once more and shows the note for a connection made elsewhere (no timer: no further request)', !before && after && connectionCalls === 2, { before, after, connectionCalls });
+    await h.rerender(inOp({ sessionLocked: true })); // Sign out in progress: the session is locked
+    await settle();
+    check('once shown, the note stays visible while sign-out locks the session, with no new request', !!notice(h.container) && connectionCalls === 2, connectionCalls);
+    await h.unmount();
+
+    const op2 = createSessionOperation();
+    const inOp2 = () => React.createElement(SessionOperationProvider, { operation: op2 }, React.createElement(YouView, props()));
+    mode = { kind: 'reply', status: 503, body: { error: 'temporarily_unavailable' } };
+    connectionCalls = 0;
+    const f1 = await mount(inOp2());
+    await settle();
+    const failedShown = !!notice(f1.container);
+    await f1.unmount();
+    mode = { kind: 'reply', status: 200, body: { connections: [{ clientId: 'c1', label: 'Claude', connectedAt: 1 }] } };
+    const f2 = await mount(inOp2());
+    await settle();
+    check('a failed answer (503) is not kept: the next visit in the same session asks again', !failedShown && !!notice(f2.container) && connectionCalls === 2, connectionCalls);
+    await f2.unmount();
+  }
   // ---- nothing to show ---------------------------------------------------------------------------------------------
   const none: Array<[string, Mode]> = [
     ['no connections (200, empty list)', { kind: 'reply', status: 200, body: { connections: [] } }],
@@ -152,7 +191,7 @@ async function main() {
   }
   // ---- the helper on its own ----------------------------------------------------------------------------------------
   const reply = (status: number, body: unknown) => (async () => ({ ok: status >= 200 && status < 300, status, json: async () => body })) as unknown as typeof fetch;
-  check('hasAssistantConnections: true only for 2xx with a non-empty list', (await hasAssistantConnections(reply(200, { connections: [{}] }))) === true && (await hasAssistantConnections(reply(200, {}))) === false && (await hasAssistantConnections(reply(500, { connections: [{}] }))) === false && (await hasAssistantConnections((async () => { throw new Error('x'); }) as unknown as typeof fetch)) === false);
+  check('hasAssistantConnections: true for a listed connection, false for none or 404 (MCP off), null (no answer) for errors and malformed bodies', (await hasAssistantConnections(reply(200, { connections: [{}] }))) === true && (await hasAssistantConnections(reply(200, { connections: [] }))) === false && (await hasAssistantConnections(reply(404, {}))) === false && (await hasAssistantConnections(reply(200, {}))) === null && (await hasAssistantConnections(reply(500, { connections: [{}] }))) === null && (await hasAssistantConnections((async () => { throw new Error('x'); }) as unknown as typeof fetch)) === null);
 
   console.log(allPassed ? 'All MCP-REL-01-I1 sign-out assistant notice checks passed.' : 'MCP-REL-01-I1 sign-out assistant notice checks FAILED.');
   process.exit(allPassed ? 0 : 1);

@@ -18,11 +18,12 @@
  *   - a full queue (events or address tags) or a failed write DROPS them and
  *     counts them; one log line per failure class names the count, never an
  *     event;
- *   - every enqueue registers a promise with the platform `waitUntil` while
- *     the request is still open, and that promise settles only after a flush
- *     that STARTED after the enqueue (not one already in flight), so a
- *     serverless freeze after the response does not strand the event
- *     (platformWaitUntil.ts; REL-01-I1 acceptance check 1).
+ *   - EVERY enqueue registers the current pending write with the platform
+ *     `waitUntil` while its own request is still open (also when a write is
+ *     already scheduled), and that pending write settles only once the queue
+ *     and the tag set are empty (bounded rounds), so a serverless freeze
+ *     after the response does not strand the event (platformWaitUntil.ts;
+ *     REL-01-I1 acceptance check 1, independent review SF-1).
  *   The redacted log line (1-hour runtime logs) is still written for every
  *   event, so a dropped durable row is not a silent loss.
  *
@@ -37,6 +38,8 @@ export const AUDIT_RETENTION_DAYS = 30;
 export const AUDIT_MAX_QUEUE = 1000;
 export const AUDIT_BATCH = 100;
 export const AUDIT_WRITE_DEADLINE_MS = 2000;
+/** Bounded drain rounds per pending write (each round empties the queue; more only while requests keep adding). */
+const MAX_DRAIN_ROUNDS = 20;
 
 const TABLE = '"McpAuditEvent"';
 const BUCKETS = '"McpAddressBucketDay"';
@@ -71,7 +74,7 @@ export function createMcpAuditStore(pool: BoundedPool, options: { log?: (line: s
   /** Overflow drops only (failed writes are counted in `stats` too): the log cadence is first + every 100th. */
   const overflow = { events: 0, tags: 0 };
   let flushing: Promise<void> | null = null;
-  let scheduled = false;
+  let pending: Promise<void> | null = null;
 
   const query = (text: string, params: unknown[]) =>
     outsideRequestBudget(() => boundedStatement(pool, text, params, { deadlineMs: AUDIT_WRITE_DEADLINE_MS, statementTimeoutMs: 1500, lockTimeoutMs: 500 }));
@@ -128,29 +131,35 @@ export function createMcpAuditStore(pool: BoundedPool, options: { log?: (line: s
     if (flushing) return flushing;
     flushing = drain().finally(() => {
       flushing = null;
-      if (queue.length > 0 || buckets.size > 0) schedule();
+      if (queue.length > 0 || buckets.size > 0) keepAlive(schedule());
     });
     return flushing;
   }
 
-  function schedule(): void {
-    if (scheduled) return;
-    scheduled = true;
-    const p = new Promise<void>((resolve) => {
-      setImmediate(() => {
-        scheduled = false;
-        // A flush already in flight may have taken its batch before this
-        // enqueue: when anything is still waiting after it, run one more.
-        flush()
-          .then(() => (queue.length > 0 || buckets.size > 0 ? flush() : undefined))
-          .then(resolve, resolve);
-      });
-    });
+  function keepAlive(p: Promise<void>): void {
     try {
       waitUntil(p);
     } catch {
       // No platform hook: the flush still runs in-process.
     }
+  }
+
+  /** The one pending write: starts on the next tick, settles when nothing is waiting (never rejects). */
+  function schedule(): Promise<void> {
+    if (pending) return pending;
+    const p: Promise<void> = new Promise<void>((resolve) => setImmediate(resolve))
+      .then(async () => {
+        // A flush already in flight may have taken its batch before a later enqueue: keep going until empty.
+        for (let round = 0; round < MAX_DRAIN_ROUNDS && (queue.length > 0 || buckets.size > 0); round += 1) await flush();
+      })
+      .catch(() => undefined)
+      .then(() => {
+        if (pending === p) pending = null;
+        // Only after the round bound under sustained traffic: hand over to a new pending write.
+        if (queue.length > 0 || buckets.size > 0) keepAlive(schedule());
+      });
+    pending = p;
+    return p;
   }
 
   return {
@@ -173,7 +182,8 @@ export function createMcpAuditStore(pool: BoundedPool, options: { log?: (line: s
             if (overflow.tags % 100 === 1) log(`[aura-mcp-audit-store] tag set full; ${stats.tagsDropped} tag(s) dropped in total`);
           }
         }
-        schedule();
+        // Registered from THIS request's context every time, even when a write is already pending.
+        keepAlive(schedule());
       } catch {
         // Never affects the request.
       }

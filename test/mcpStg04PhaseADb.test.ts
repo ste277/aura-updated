@@ -1122,10 +1122,10 @@ async function scenarioRel01(app: App, keys: OAuthKeyMaterial) {
     if (n < 5000) break;
   }
   const left = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAuditEvent" WHERE "clientId" = $1`, [`rel01-${run}`])).rows[0].n;
-  await admin.query(`INSERT INTO "McpAddressBucketDay" ("day","clientId","addressTag") VALUES (current_date - 31, $1, 'abcdef01')`, [`rel01-${run}`]);
-  const oldBucketsBefore = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAddressBucketDay" WHERE "clientId" = $1 AND "day" < current_date - 30`, [`rel01-${run}`])).rows[0].n;
+  await admin.query(`INSERT INTO "McpAddressBucketDay" ("day","clientId","addressTag") VALUES ((now() AT TIME ZONE 'UTC')::date - 31, $1, 'abcdef01')`, [`rel01-${run}`]);
+  const oldBucketsBefore = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAddressBucketDay" WHERE "clientId" = $1 AND "day" < (now() AT TIME ZONE 'UTC')::date - 30`, [`rel01-${run}`])).rows[0].n;
   const retainedB = await as.cleanupExpired(5000);
-  const oldBucketsAfter = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAddressBucketDay" WHERE "clientId" = $1 AND "day" < current_date - 30`, [`rel01-${run}`])).rows[0].n;
+  const oldBucketsAfter = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAddressBucketDay" WHERE "clientId" = $1 AND "day" < (now() AT TIME ZONE 'UTC')::date - 30`, [`rel01-${run}`])).rows[0].n;
   check('L D7 retention: events and bucket-day rows older than 30 days are deleted, newer ones kept; a repeat deletes nothing', aged === 20 && retained >= 20 && left === 31 && oldBucketsBefore === 1 && retainedB >= 1 && oldBucketsAfter === 0 && (await as.cleanupExpired(5000)) === 0, { aged, retained, left, oldBucketsBefore, oldBucketsAfter });
   // Storage growth estimate (bytes per stored event, table + indexes).
   const g0 = (await admin.query<{ b: string }>(`SELECT pg_total_relation_size('"McpAuditEvent"')::text b`)).rows[0].b;
@@ -1174,7 +1174,7 @@ async function scenarioRel01(app: App, keys: OAuthKeyMaterial) {
     const stored = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAuditEvent" WHERE "clientId" = $1`, [wuClient])).rows[0].n;
     const tagRows = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [wuClient])).rows[0].n;
     out.auditLifecycle = { inFlight, registered, stored, tagRows, stats: wu.stats() };
-    check('L D7 lifecycle: each request registers its audit write with waitUntil while open; once those promises settle every event and address tag is stored, including ones enqueued during an in-flight flush (no flush() call)', inFlight && registered === 2 && stored === 153 && tagRows === 3 && wu.stats().dropped === 0 && wu.stats().tagsDropped === 0, out.auditLifecycle);
+    check('L D7 lifecycle: every enqueue registers the pending write with waitUntil from its own request (review SF-1); once those promises settle every event and address tag is stored, including ones enqueued during an in-flight flush (no flush() call)', inFlight && registered === 153 && stored === 153 && tagRows === 3 && wu.stats().dropped === 0 && wu.stats().tagsDropped === 0, out.auditLifecycle);
     await admin.query(`DELETE FROM "McpAuditEvent" WHERE "clientId" = $1`, [wuClient]);
     await admin.query(`DELETE FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [wuClient]);
   }
@@ -1197,7 +1197,7 @@ async function scenarioRel01(app: App, keys: OAuthKeyMaterial) {
   {
     const schedClient = `rel01-sched-${run}`;
     await admin.query(`INSERT INTO "McpAuditEvent" ("ts","event","outcome","clientId") VALUES (now() - interval '31 days', 'mcp.request', 'ok', $1), (now(), 'mcp.request', 'ok', $1)`, [schedClient]);
-    await admin.query(`INSERT INTO "McpAddressBucketDay" ("day","clientId","addressTag") VALUES (current_date - 31, $1, 'abcdef02'), (current_date, $1, 'abcdef03')`, [schedClient]);
+    await admin.query(`INSERT INTO "McpAddressBucketDay" ("day","clientId","addressTag") VALUES ((now() AT TIME ZONE 'UTC')::date - 31, $1, 'abcdef02'), ((now() AT TIME ZONE 'UTC')::date, $1, 'abcdef03')`, [schedClient]);
     await admin.query(`INSERT INTO "McpRateLimitWindow" ("key","windowStart","count","expiresAt") VALUES ($1, now() - interval '2 hours', 1, now() - interval '1 hour')`, [`rel01-sched-old-${run}`]);
     const saved = { mode: process.env.AURA_MCP_AUTH_MODE, store: process.env.AURA_MCP_OAUTH_STORE, en: process.env.AURA_MCP_REMOTE_ENABLED, res: process.env.AURA_MCP_RESOURCE_URL, as: process.env.AURA_MCP_AUTHORIZATION_SERVER, node: process.env.NODE_ENV };
     Object.assign(process.env, { AURA_MCP_AUTH_MODE: 'local-dev', AURA_MCP_OAUTH_STORE: 'postgres', AURA_MCP_REMOTE_ENABLED: '1', AURA_MCP_RESOURCE_URL: 'http://127.0.0.1:9/api/mcp', AURA_MCP_AUTHORIZATION_SERVER: 'http://127.0.0.1:9' });
