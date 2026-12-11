@@ -21,8 +21,8 @@
  *   visible through the sign-out itself (the session is locked meanwhile).
  * - Independent of sign-out: it never delays, blocks or changes it.
  */
-import React, { useEffect, useState } from 'react';
-import { useSessionOperation, type SessionOperation } from '../lib/sessionOperation';
+import React, { useEffect } from 'react';
+import { useSessionOperation, useSessionState, type SessionOperation } from '../lib/sessionOperation';
 import { colors, radius, spacing } from './theme';
 
 export const ASSISTANT_SIGN_OUT_TITLE = 'Your assistants stay connected';
@@ -63,7 +63,8 @@ function answerFor(op: SessionOperation): Promise<boolean | null> {
 
 export function AssistantSignOutNotice({ active }: { active: boolean }) {
   const sessionOp = useSessionOperation();
-  const [show, setShow] = useState(false);
+  // Session-bound state (AUTH-SESSION-01 G6): an answer never lands in another session.
+  const [show, setShow] = useSessionState(false);
 
   useEffect(() => {
     if (!active) return undefined;
