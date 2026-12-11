@@ -365,6 +365,20 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/homeIntent1AskAuraHandoffComponent.test.ts
       - name: Run AURA-ASK-FIX-01 Ask Aura component test (jsdom)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/askAuraFix01ComponentJsdom.test.ts
+      # AURA-ASK-FIX-02 -- F2 (request titles are the activity phrase, never the sentence; a request
+      # naming no activity asks which one; window questions answer from the day's windows; CHECK's
+      # Plan this saves the checked time) and F3 (the plain-language summary never contradicts the
+      # label). Real parser, orchestrator and Timing Search; no database.
+      - name: Run AURA-ASK-FIX-02 suggested actions and summary test
+        run: npx ts-node test/askFix02SuggestedActionsAndSummary.test.ts
+      # AURA-ASK-FIX-02 (F2 correction) -- an answer to "which activity?" completes the pending request
+      # (date, time, duration, intent kept; explicit new details override), catalog and free text alike.
+      - name: Run AURA-ASK-FIX-02 clarification context test
+        run: npx ts-node test/askFix02ClarificationContext.test.ts
+      # AURA-ASK-FIX-02 (F1) -- phones / short landscape: one page scroll, newest entry in view above
+      # the sticky composer; wider screens keep the bounded transcript.
+      - name: Run AURA-ASK-FIX-02 composer and scroll test (jsdom)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/askFix02ComposerScrollJsdom.test.ts
       # UX-P1-A -- Ask Aura conversation store: results bound to the conversation generation, "New conversation"
       # never cancels a sent write, failure classification (retry only for questions), basis line. No database.
       - name: Run UX-P1-A Ask Aura conversation store test

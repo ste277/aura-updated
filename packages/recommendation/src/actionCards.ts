@@ -8,7 +8,7 @@
 import type { SolarWindowType } from '../../panchang/src/windows';
 import { FULL_ACTIVITY_CATALOG, normalizeWindowType } from './personalizedTasks';
 import type { ActivityCategory } from './personalizedTasks';
-import { evaluateActivityFit, labelText, AuraFitEvaluation, PersonalMuhurtaContext } from './auraFitEngine';
+import { evaluateActivityFit, fitLabelStrength, labelText, AuraFitEvaluation, PersonalMuhurtaContext } from './auraFitEngine';
 import { summarizeReasonsPlainly } from '../../muhurta/src/muhurtaPlainLanguage';
 
 export interface ActionCard {
@@ -268,7 +268,7 @@ export function getActionCards(window: string): ActionCard[] {
  */
 export function buildActivityDiscoveryDescription(activityTitle: string, fit: Pick<AuraFitEvaluation, 'label' | 'reasons'>): string {
   const opening = `${labelText(fit.label)} for ${activityTitle.toLowerCase()} right now.`;
-  const plainReason = summarizeReasonsPlainly(fit.reasons);
+  const plainReason = summarizeReasonsPlainly(fit.reasons, { strength: fitLabelStrength(fit.label) });
   return plainReason ? `${opening} ${plainReason}` : opening;
 }
 
