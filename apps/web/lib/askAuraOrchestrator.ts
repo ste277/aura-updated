@@ -387,8 +387,13 @@ function formatClock(iso: string, timezone: string): string {
 }
 
 // AURA-ASK-FIX-02 (F3) -- `strongerOptionShown`: this card sits beside a
-// stronger one (a FIND alternative, a CHECK with a better nearby time), the
-// only case in which the summary may say "not the strongest".
+// stronger one (a shown candidate with a higher displayed score, a CHECK
+// with a better nearby time), the only case in which the summary may say
+// "not the strongest". Judged by the displayed score, not list position:
+// the FIND order can differ from it (O-4, investigation only).
+function shownStrongerThan(candidate: TimingCandidate, shown: readonly TimingCandidate[]): boolean {
+  return shown.some((other) => other !== candidate && other.label !== 'CAUTION' && other.score > candidate.score);
+}
 function candidateCard(candidate: TimingCandidate, timezone: string, strongerOptionShown = false) {
   const plainReason = summarizeReasonsPlainly(candidate.reasons, { strength: timingLabelStrength(candidate.label), strongerOptionShown });
   return {
@@ -1291,7 +1296,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
           activityTitle,
           scope: 'SHARED',
           personName: person.name,
-          results: outcome.candidates.slice(0, 3).map((c, i) => ({ ...candidateCard(c.generalCandidate, deps.context.timezone, i > 0), sharedScore: c.sharedScore, rating: c.rating })),
+          results: outcome.candidates.slice(0, 3).map((c) => ({ ...candidateCard(c.generalCandidate, deps.context.timezone, shownStrongerThan(c.generalCandidate, outcome.candidates.slice(0, 3).map((o) => o.generalCandidate))), sharedScore: c.sharedScore, rating: c.rating })),
         },
       ],
       actions: best
@@ -1338,7 +1343,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
     intent: 'TIMING_FIND',
     message,
     cards: best
-      ? [{ type: 'TIMING_RESULT', activityTitle, best: candidateCard(best, deps.context.timezone), others: result.candidates.filter((c) => c !== best).map((c) => candidateCard(c, deps.context.timezone, true)) }]
+      ? [{ type: 'TIMING_RESULT', activityTitle, best: candidateCard(best, deps.context.timezone), others: result.candidates.filter((c) => c !== best).map((c) => candidateCard(c, deps.context.timezone, shownStrongerThan(c, result.candidates))) }]
       : [],
     actions: best ? [{ type: 'PLAN_THIS', label: 'Plan this', planPayload: planPayloadFromCandidate(best, activityTitle, activity?.icon, undefined, activity?.id) }] : [],
     context: { ...parsed, activityId: activity?.id ?? parsed.activityId, taskTitle: activity ? undefined : parsed.taskTitle },

@@ -130,6 +130,29 @@ async function main() {
     } else check('F3 FIND returned a top pick to check', false, r.message);
   }
 
+  // F3 across many FIND answers: "not the strongest" only when a higher displayed score is shown beside it
+  // (the FIND order can differ from the displayed score -- O-4, investigation only, ranking unchanged).
+  {
+    let cards = 0; let comparative = 0; const bad: unknown[] = [];
+    for (let d = 0; d < 20; d++) {
+      for (const q of ['When is the best time for deep work?', 'When should I work out today?', 'When is the best time for meditation?']) {
+        const now = new Date(Date.UTC(2026, 11, 1 + d, 0, 30));
+        const r = await orchestrateAskAura(parse(q, now), depsAt(now));
+        const card = r.cards?.[0] as any;
+        if (!card?.best) continue;
+        const shown = [card.best, ...(card.others ?? [])];
+        for (const c of shown) {
+          cards++;
+          if (/strongest/.test(c.reasons?.[0] ?? '')) {
+            comparative++;
+            if (!shown.some((o: any) => o !== c && o.label !== 'CAUTION' && o.score > c.score)) bad.push({ d, q, c: [c.startLabel, c.score, c.label, c.reasons?.[0]], shown: shown.map((o: any) => [o.startLabel, o.score, o.label]) });
+          }
+        }
+      }
+    }
+    check(`F3 FIND sweep: "not the strongest" only beside a higher displayed score (${cards} cards, ${comparative} comparative)`, bad.length === 0 && cards > 0, bad.slice(0, 3));
+  }
+
   // ---- F3: the shared summary itself ---------------------------------------------------------
   const R = (polarities: Array<'SUPPORT' | 'CAUTION' | 'BLOCK' | 'NEUTRAL'>) => polarities.map((polarity, i) => ({ factor: `f${i}`, polarity } as unknown as MuhurtaReason));
   const mixedMostlySupport = R(['SUPPORT', 'SUPPORT', 'CAUTION']);
