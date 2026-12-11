@@ -19,6 +19,7 @@
  */
 
 import type { SolarWindowType } from '../../panchang/src/windows';
+import { describeCautionOverlaps, type CautionOverlapCoverage } from '../../panchang/src/windowOverlap';
 import type { MuhurtaReason } from '../../muhurta/src/activityOntology';
 import type { ActionPhase } from '../../muhurta/src/actionPhase';
 import { SolarNoEventError } from '../../astronomy/src/errors';
@@ -194,6 +195,18 @@ export interface TimingConflict {
   message: string;
 }
 
+/** AURA-HOME-FIX-02 (D3) -- one caution overlap of a timing candidate, as
+ * absolute instants (ISO) so every surface renders it in the user's zone. */
+export interface TimingCautionOverlap {
+  windowType: SolarWindowType;
+  label: string;
+  overlapStart: string;
+  overlapEnd: string;
+  overlapMinutes: number;
+  /** FULL: the whole candidate lies inside the caution window. */
+  coverage: CautionOverlapCoverage;
+}
+
 export interface TimingCandidate {
   start: string;
   end: string;
@@ -219,6 +232,13 @@ export interface TimingCandidate {
   reasons: MuhurtaReason[];
 
   conflicts?: TimingConflict[];
+
+  /** AURA-HOME-FIX-02 (D3) -- every commencement-caution window (Rahu
+   * Kalam, Yamaganda, Gulika) this candidate's own [start, end) shares time
+   * with, from the shared describeCautionOverlaps() helper. Purely
+   * descriptive: it never changes `score`/`label`/`conflicts`, which keep
+   * their existing engine semantics. Empty when nothing overlaps. */
+  cautionOverlaps?: TimingCautionOverlap[];
 
   metadata: {
     windowType: SolarWindowType;
@@ -407,6 +427,21 @@ export function evaluateTimingCandidate(params: {
 
   const end = new Date(start.getTime() + durationMinutes * 60000);
   const localDay = localDateForContext(dayContext);
+  // AURA-HOME-FIX-02 (D3) -- descriptive overlap facts on the SAME minute
+  // axis and the SAME day's windows the score above was computed from
+  // (clamped to the remainder of the day, exactly like the score).
+  const cautionOverlaps: TimingCautionOverlap[] = describeCautionOverlaps(
+    startMinute,
+    Math.min(endMinute, 1440),
+    windows.map((w) => ({ type: w.type, label: w.label, start: w.startMinutes, end: w.endMinutes }))
+  ).map((o) => ({
+    windowType: o.type,
+    label: o.label,
+    overlapStart: localInstantForMinute(dayContext, o.overlapStart).toISOString(),
+    overlapEnd: localInstantForMinute(dayContext, o.overlapEnd).toISOString(),
+    overlapMinutes: o.overlapLength,
+    coverage: o.coverage,
+  }));
 
   return {
     start: start.toISOString(),
@@ -417,6 +452,7 @@ export function evaluateTimingCandidate(params: {
     auraFitScore: auraFit?.score,
     reasons: auraFit?.reasons ?? muhurta.reasons,
     conflicts: conflicts.length > 0 ? conflicts : undefined,
+    cautionOverlaps,
     metadata: {
       windowType: primaryCandidate.type,
       windowLabel: formatWindowLabel(primaryCandidate.type),

@@ -5,7 +5,9 @@ import { resolveTzOffsetMinutes, getMinuteOfDayInTimezone } from './timezone';
 import { buildPersonalMuhurtaContextForUser } from './natalContext';
 import { natalContextForSavedPerson } from './savedPersonNatalContext';
 import { DailyAssistantContext } from '../../../packages/recommendation/src/dailyAssistant';
-import { runTimingSearch } from '../../../packages/recommendation/src/timingSearch';
+import type { TimingSearchRequest, TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
+import { runConstrainedTimingSearch, memoizeConstraintLoader } from './constrainedTimingSearch';
+import { loadFindATimeConstraintInputs } from './findATimeConstraints';
 import { findEverydaySharedTiming } from '../../../packages/recommendation/src/everydayTimingFit';
 import { getActivityDefinition } from '../../../packages/recommendation/src/activityDefinitions';
 import {
@@ -199,6 +201,12 @@ function pickDiverseFittingCandidates<T extends { start: string; end: string }>(
   return kept;
 }
 
+export interface IntentionalDaySuggestionDeps {
+  listSavedPeople: typeof listSavedPeople;
+  listDayBuilderDismissals: typeof listDayBuilderDismissals;
+  constrainedTimingSearch: (request: TimingSearchRequest) => Promise<TimingSearchResponse>;
+}
+
 export async function buildIntentionalDaySuggestions(input: {
   user: User;
   agenda: DailyAgenda;
@@ -216,8 +224,20 @@ export async function buildIntentionalDaySuggestions(input: {
    * by the CALLER -- this function never fetches behavior itself, see
    * module doc comment. */
   behavioralDurationByActivityId?: Readonly<Record<string, number>>;
+  /** AURA-HOME-FIX-02 (H2) -- injectable reads/evaluation (tests only);
+   * production uses the real DB reads and the shared constrained search. */
+  deps?: Partial<IntentionalDaySuggestionDeps>;
 }): Promise<IntentionalDaySuggestion[]> {
   const { user, agenda, minuteOfDay, now, preferredDurationByActivityId, behavioralDurationByActivityId } = input;
+  const constraintDeps = { loadConstraintInputs: memoizeConstraintLoader(loadFindATimeConstraintInputs) };
+  const deps: IntentionalDaySuggestionDeps = {
+    listSavedPeople,
+    listDayBuilderDismissals,
+    // A recommendation Aura volunteers: work hours are REQUIRED, not merely preferred.
+    // One availability/plans read per build, shared by every intention's search.
+    constrainedTimingSearch: (request) => runConstrainedTimingSearch(user, request, now, constraintDeps, { workHours: 'REQUIRE' }),
+    ...input.deps,
+  };
 
   // Brief section 13 -- zero is a valid, successful result. Skip every
   // downstream read/search entirely rather than computing anything
@@ -230,8 +250,8 @@ export async function buildIntentionalDaySuggestions(input: {
   if (intentionCandidates.length === 0 || !dayProfile) return [];
 
   const [savedPeople, dismissals] = await Promise.all([
-    listSavedPeople(user.id),
-    listDayBuilderDismissals(user.id, agenda.localDate),
+    deps.listSavedPeople(user.id),
+    deps.listDayBuilderDismissals(user.id, agenda.localDate),
   ]);
   // "Not today" (brief: dismiss support) -- a per-(activityId, personId)
   // identity, NOT a groupId mute, and bounded to TODAY's localDate only
@@ -315,7 +335,14 @@ export async function buildIntentionalDaySuggestions(input: {
     // "Not today" against the no-person identity (brief: also covers a
     // non-people-oriented candidate, whose identity is always no-person).
     if (!resolved && !dismissedKeys.has(dismissalKey(activityId, ''))) {
-      const result = runTimingSearch({
+      // AURA-HOME-FIX-02 (H2) -- the SAME constrained evaluation Find a
+      // Time, Ask Aura and Daily Guidance use (lib/constrainedTimingSearch):
+      // saved availability and existing plans as hard constraints, work
+      // hours as the shared soft preference, every overlapping caution
+      // applied by the engine. Previously the bare engine, so Best For You,
+      // Right Now and the timeline could suggest a time inside a saved
+      // unavailable period that Find a Time would never offer.
+      const result = await deps.constrainedTimingSearch({
         mode: 'FIND',
         activityId,
         durationMinutes,

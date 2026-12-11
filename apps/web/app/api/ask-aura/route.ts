@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { runConstrainedTimingSearch } from '../../../lib/constrainedTimingSearch';
+import type { TimingSearchRequest } from '../../../../../packages/recommendation/src/timingSearch';
 import { getUserById } from '../../../lib/db';
 import { SESSION_UNAVAILABLE, sessionUnavailableResponse, getSessionWithUserFromRequest } from '../../../lib/session';
 import { parseJsonObject } from '../../../lib/request';
@@ -139,7 +141,9 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  const response = await orchestrateAskAura(parsed, { userId: session.userId, user, context, activeWindow, eventLocation });
+  // AURA-HOME-FIX-02 -- owner FIND through the same constrained evaluation as Find a Time.
+  const constrainedTimingSearch = (request: TimingSearchRequest) => runConstrainedTimingSearch(user, request, context.now);
+  const response = await orchestrateAskAura(parsed, { userId: session.userId, user, context, activeWindow, eventLocation, constrainedTimingSearch });
   // AURA-ASK-FIX-01 -- an unrecognised turn keeps the previous request as context.
   return NextResponse.json(retainContextOnUnknown(response, previous));
 }

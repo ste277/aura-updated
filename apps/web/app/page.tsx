@@ -981,6 +981,24 @@ function HomeApp() {
       setGuidance({ status: 'error' });
     }
   }, []);
+  // AURA-HOME-FIX-02 (H2) -- the automatic re-evaluation Home asks for when a
+  // Right Now opportunity's evaluated start has passed. Unlike loadGuidance,
+  // a failed refresh keeps guidance that is already showing (it is still the
+  // day's valid guidance) instead of replacing it with the error state.
+  const refreshStaleGuidance = useCallback(async () => {
+    const keepReadyOnFailure = () => setGuidance((prev) => (prev.status === 'loading' || prev.status === 'error' ? { status: 'error' } : prev));
+    try {
+      const res = await authFetch('/api/daily-assistant/guidance');
+      if (res.ok) {
+        setGuidance(await res.json());
+      } else {
+        keepReadyOnFailure();
+      }
+    } catch (err) {
+      console.error('Failed to refresh daily guidance:', err);
+      keepReadyOnFailure();
+    }
+  }, []);
 
   // New Aura Home V1 -- resets to 'loading' on EVERY user?.id change
   // (including a transition to no user at all) BEFORE fetching, so a
@@ -1492,27 +1510,17 @@ function HomeApp() {
     return computeDailyEnergyInsight(windows, activeType, currentMinuteOfDay);
   }, [windows, activeType, currentMinuteOfDay]);
 
-  // Safe Next Shift fallback computation
+  // AURA-HOME-FIX-02 -- the next timing change exactly as computed
+  // (computeDailyEnergyInsight), or an explicit empty state. The former
+  // "safe" fallback invented times and a score ("In 1h 20m", "04:30 AM",
+  // 7.8, "In 45m", "11:40 AM") whenever the computed values were missing.
   const safeNextShift = useMemo(() => {
-    if (!energyInsight?.nextShift) {
-      return {
-        windowName: 'Next Shift',
-        startsIn: 'In 1h 20m',
-        startTime: '04:30 AM',
-        score: 7.8,
-        themeText: 'Balanced and stable energy. Good for consistent, incremental execution.',
-      };
-    }
-
     const { windowName, startsIn, startTime, score, themeText } = energyInsight.nextShift;
-
-    const validStartsIn = startsIn && !startsIn.includes('NaN') ? startsIn : 'In 45m';
-    const validStartTime = startTime && !startTime.includes('NaN') ? startTime : '11:40 AM';
-
+    const valid = (value: string | null) => (value && !value.includes('NaN') ? value : null);
     return {
-      windowName: windowName ? String(windowName).replace('_', ' ') : 'Next Shift',
-      startsIn: validStartsIn,
-      startTime: validStartTime,
+      windowName: windowName ? String(windowName).replace('_', ' ') : 'Next Window',
+      startsIn: valid(startsIn),
+      startTime: valid(startTime),
       score,
       themeText,
     };
@@ -2398,6 +2406,7 @@ function HomeApp() {
             timezone={userTz}
             currentMinuteOfDay={currentMinuteOfDay}
             onMyDayChanged={handleMyDayOrGuidanceChanged}
+            onGuidanceStale={refreshStaleGuidance}
             onPlanCompleted={handleHomePlanCompleted}
             guidance={guidance}
             goalRhythmSuggestions={goalRhythmSuggestions}

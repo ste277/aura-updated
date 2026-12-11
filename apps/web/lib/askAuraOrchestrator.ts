@@ -24,9 +24,11 @@ import {
   parseFollowUpChange,
 } from '../../../packages/recommendation/src/askAuraIntent';
 import { DailyAssistantContext, localDateForContext, profileFromActivity, resolveHorizonDayOffsets } from '../../../packages/recommendation/src/dailyAssistant';
-import { labelForRawScore, nearbyCheckInstants, runTimingSearch, TimingCandidate, TimingSearchRequest, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
+import { labelForRawScore, nearbyCheckInstants, runTimingSearch, TimingCandidate, TimingSearchRequest, TimingSearchResponse, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
 import { evaluateEverydaySharedCandidate, findEverydaySharedTiming } from '../../../packages/recommendation/src/everydayTimingFit';
 import { getActionCards, getActivityDiscoveryCards } from '../../../packages/recommendation/src/actionCards';
+import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
+import { isSuitableOpportunity } from './constrainedTimingSearch';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { handleMuhurthamSearchBody, handleSharedMuhurthamSearchBody } from './muhurthamSearchRequest';
 import { evaluateMuhurthamCandidateAt, isSupportedMuhurthamActivity, MuhurthamCandidateCheckOutcome, MuhurthamDateCandidate, MuhurthamSearchResult } from '../../../packages/recommendation/src/muhurthamFinder';
@@ -173,6 +175,13 @@ export interface AskAuraOrchestratorDeps {
    * handlers below; every everyday handler ignores this field entirely
    * (brief section 2: V1 Event Location is ceremonial-only). */
   eventLocation?: CityOption;
+  /** AURA-HOME-FIX-02 -- the owner's everyday FIND through the SAME
+   * constrained evaluation Find a Time uses (saved availability + existing
+   * plans as hard constraints, work hours as a soft preference:
+   * lib/constrainedTimingSearch.ts). route.ts always supplies it, so Ask
+   * Aura and Find a Time agree for equivalent inputs. Optional only so the
+   * DB-free orchestrator tests keep calling the bare engine. */
+  constrainedTimingSearch?: (request: TimingSearchRequest) => Promise<TimingSearchResponse>;
 }
 
 /**
@@ -337,8 +346,8 @@ const PANCHANG_GLOSSARY: Record<string, string> = {
   'rahu kalam': 'A daily caution period ruled by Rahu. Traditionally better for routine, low-stakes tasks than important new starts.',
   'yamagandam': 'A daily caution period ruled by Yama. Like Rahu Kalam, better for routine work than major decisions.',
   'yama gandam': 'A daily caution period ruled by Yama. Like Rahu Kalam, better for routine work than major decisions.',
-  'gulika kalam': 'A steady, workable daily period -- neither especially auspicious nor a caution window.',
-  'gulika': 'A steady, workable daily period -- neither especially auspicious nor a caution window.',
+  'gulika kalam': 'A steady daily period that is fine for routine and repetitive work, but treated as a caution for important new beginnings (like Rahu Kalam and Yama Gandam).',
+  'gulika': 'A steady daily period that is fine for routine and repetitive work, but treated as a caution for important new beginnings (like Rahu Kalam and Yama Gandam).',
   'abhijit muhurta': "The day's peak window, centered on solar noon -- traditionally the most favorable time for important work.",
   'abhijit': "The day's peak window, centered on solar noon -- traditionally the most favorable time for important work.",
   'brahma muhurta': 'The quiet period before sunrise -- traditionally favored for reflection, meditation, and a fresh start.',
@@ -390,6 +399,11 @@ function candidateCard(candidate: TimingCandidate, timezone: string) {
     // B) -- plain-language only, never formatMuhurtaReason's raw Panchang
     // prose. At most one line; a caller renders reasons[0] only.
     reasons: plainReason ? [plainReason] : [],
+    // AURA-HOME-FIX-02 (D3) -- every overlapping caution window, in the
+    // shared wording every surface uses (absent when nothing overlaps).
+    ...(candidate.cautionOverlaps && candidate.cautionOverlaps.length > 0
+      ? { overlapNote: `Overlaps ${formatCautionOverlapList(candidate.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}` }
+      : {}),
   };
 }
 
@@ -1275,8 +1289,13 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
     context: deps.context,
     limit: 3,
   };
-  const result = runTimingSearch(request);
-  const best = result.candidates[0];
+  const result = deps.constrainedTimingSearch ? await deps.constrainedTimingSearch(request) : runTimingSearch(request);
+  // AURA-HOME-FIX-02 (D2) -- the first GENUINELY suitable candidate (the
+  // same isSuitableOpportunity check Home's Daily Guidance uses), never a
+  // CAUTION-labelled time merely because it ranked first. When nothing in
+  // the range is suitable, Ask Aura says so instead of choosing one.
+  const best = result.candidates.find(isSuitableOpportunity);
+  const onlyUnsuitable = !best && result.candidates.length > 0;
 
   // PA-3C-C1C-01: `result.unavailable` means a legitimate solar no-event
   // condition prevented evaluating ANY day in the requested range -- this
@@ -1288,13 +1307,15 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
     ? `Timing recommendations are unavailable for this date and location because the required solar timing could not be determined${activityTitle !== 'this' ? ` for ${activityTitle}` : ''}.`
     : best
       ? `I'd choose ${formatClock(best.start, deps.context.timezone)}.`
-      : "I couldn't find a strong time in that range.";
+      : onlyUnsuitable
+        ? `I couldn't find a genuinely suitable time${activityTitle !== 'this' ? ` for ${activityTitle.toLowerCase()}` : ''} in that range -- none of the options is a good fit.`
+        : "I couldn't find a strong time in that range.";
 
   return {
     intent: 'TIMING_FIND',
     message,
     cards: best
-      ? [{ type: 'TIMING_RESULT', activityTitle, best: candidateCard(best, deps.context.timezone), others: result.candidates.slice(1).map((c) => candidateCard(c, deps.context.timezone)) }]
+      ? [{ type: 'TIMING_RESULT', activityTitle, best: candidateCard(best, deps.context.timezone), others: result.candidates.filter((c) => c !== best).map((c) => candidateCard(c, deps.context.timezone)) }]
       : [],
     actions: best ? [{ type: 'PLAN_THIS', label: 'Plan this', planPayload: planPayloadFromCandidate(best, activityTitle, activity?.icon, undefined, activity?.id) }] : [],
     context: { ...parsed, activityId: activity?.id ?? parsed.activityId, taskTitle: activity ? undefined : parsed.taskTitle },

@@ -766,7 +766,7 @@ function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQ
   }
 
   if (card.type === 'TIMING_RESULT') {
-    const requested = card.requested as { startLabel: string; endLabel: string; score: number; label: string; windowLabel: string; reasons: string[] } | undefined;
+    const requested = card.requested as { startLabel: string; endLabel: string; score: number; label: string; windowLabel: string; reasons: string[]; overlapNote?: string } | undefined;
     const best = card.best as typeof requested;
     const betterNearby = card.betterNearby as typeof requested;
     const results = card.results as Array<{ startLabel: string; endLabel: string; sharedScore?: number; rating?: string }> | undefined;
@@ -783,6 +783,8 @@ function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQ
           </div>
         )}
         {primary?.reasons?.[0] && <div style={{ marginTop: 4, fontSize: 11, color: colors.textFaint }}>{primary.reasons[0]}</div>}
+        {/* AURA-HOME-FIX-02 (D3) -- the same overlap wording as Find a Time and Home. */}
+        {primary?.overlapNote && <div data-ask-aura-overlap style={{ marginTop: 4, fontSize: 11, color: colors.caution }}>⚠ {primary.overlapNote}</div>}
         {betterNearby && (
           <div style={{ marginTop: 6, fontSize: 11, color: colors.textFaint }}>
             Better nearby: {betterNearby.startLabel}

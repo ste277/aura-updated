@@ -17,6 +17,7 @@ import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
 import { PageHeader, SegmentedControl, SecondaryButton, EmptyState, TextButton } from './ui';
 import type { TimingCandidate, TimingCandidateLabel, TimingSearchDateRange, TimingSearchMode, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
+import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
 import type { TimingSearchResponseWithDailyRhythm } from '../lib/timingSearchDailyRhythm';
 import type { MuhurtaReason } from '../../../packages/muhurta/src/activityOntology';
 import { formatMuhurtaReason } from '../../../packages/muhurta/src/muhurtaReasonFormat';
@@ -3122,7 +3123,7 @@ function PlanGlyph({ type, color }: { type: PlanIcon; color: string }) {
  * reasons inline; "Why this time?" progressively discloses the full
  * structured breakdown grouped by factor.
  */
-function TimingResultCard({
+export function TimingResultCard({
   kicker,
   candidate,
   activityTitle,
@@ -3226,6 +3227,13 @@ function TimingResultCard({
       {candidate.conflicts && candidate.conflicts.length > 0 && (
         <div style={{ marginTop: 10, color: '#fb7185', fontSize: 12, lineHeight: 1.4 }}>
           {candidate.conflicts.map((conflict, index) => <div key={index}>⚠ {conflict.message}</div>)}
+        </div>
+      )}
+      {/* AURA-HOME-FIX-02 (D3) -- every caution window this time overlaps
+       * (shared helper wording), whether or not it affected the label. */}
+      {candidate.cautionOverlaps && candidate.cautionOverlaps.length > 0 && (
+        <div data-timing-caution-overlap style={{ marginTop: 6, color: '#facc15', fontSize: 12, lineHeight: 1.4 }}>
+          ⚠ Overlaps {formatCautionOverlapList(candidate.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}
         </div>
       )}
 

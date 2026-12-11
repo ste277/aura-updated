@@ -2,6 +2,11 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { getActionCards, getActivityDiscoveryCards, ActionCard } from '../../../packages/recommendation/src/actionCards';
+import { describeCautionOverlaps, formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
+import { isInauspiciousCommencementWindow } from '../../../packages/panchang/src/windows';
+import { CANONICAL_WINDOW_LABEL, toSolarWindowType } from '../lib/cautionOverlapText';
+
+export { toSolarWindowType };
 import { LoggedEntryItem } from './CalendarViewSection';
 import { triggerHaptic } from '../lib/haptics';
 import { StatusBadge } from './ui';
@@ -847,15 +852,30 @@ export function TimelineView({
           // a not-yet-server-confirmed offline-queued one.
           const windowPendingCount = windowLogs.filter((log) => log.syncStatus === 'pending').length;
           const windowConfirmedCount = windowLogs.length - windowPendingCount;
-          const overlappingWindow = sortedWindows.find((other) => {
-            if (other === win || !(/ABHIJIT|GULIKA/i.test(win.name) && /ABHIJIT|GULIKA/i.test(other.name))) return false;
-            const overlapStart = Math.max(sMin, other.startMinute ?? 0);
-            const overlapEnd = Math.min(eMin, other.endMinute ?? 0);
-            return overlapEnd > overlapStart;
-          });
-          const overlapMinutes = overlappingWindow
-            ? Math.max(0, Math.min(eMin, overlappingWindow.endMinute ?? 0) - Math.max(sMin, overlappingWindow.startMinute ?? 0))
-            : 0;
+          // AURA-HOME-FIX-02 (D3) -- every overlap, via the shared
+          // describeCautionOverlaps helper (previously only the FIRST
+          // ABHIJIT<->GULIKA pair, so Rahu Kalam/Yamaganda overlaps were
+          // never shown here while Daily Guidance named them). A favourable
+          // row lists the cautions it overlaps; a caution row lists the
+          // favourable windows it overlaps; each with partial/full coverage.
+          const rowType = toSolarWindowType(win.name);
+          const rowIsCaution = rowType !== null && isInauspiciousCommencementWindow(rowType);
+          const rowOverlaps = rowType === null || rowType === 'NEUTRAL'
+            ? []
+            : describeCautionOverlaps(
+                sMin,
+                eMin,
+                sortedWindows
+                  .filter((other) => other !== win)
+                  .map((other) => {
+                    const type = toSolarWindowType(other.name) ?? 'NEUTRAL';
+                    // Canonical window names (windows.ts labels), the same names
+                    // Daily Guidance, Find a Time and Ask Aura use for overlaps.
+                    return { type, label: CANONICAL_WINDOW_LABEL[type] ?? getWindowMeta(other.name).title.split(' (')[0], start: other.startMinute ?? 0, end: other.endMinute ?? 0 };
+                  }),
+                rowIsCaution ? (type) => type === 'ABHIJIT' || type === 'BRAHMA' : undefined
+              );
+          const rowOverlapText = formatCautionOverlapList(rowOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapLength })));
 
           return (
             <div
@@ -909,9 +929,9 @@ export function TimelineView({
                 )}
               </div>
 
-              {overlapMinutes > 0 && (
-                <div style={{ paddingLeft: 22, color: '#c4b5fd', fontSize: 10, fontWeight: 700 }}>
-                  {overlapMinutes} min overlap with {getWindowMeta(overlappingWindow?.name || '').title.split(' (')[0]}
+              {rowOverlapText && (
+                <div data-timeline-overlap style={{ paddingLeft: 22, color: '#c4b5fd', fontSize: 10, fontWeight: 700 }}>
+                  Overlaps {rowOverlapText}
                 </div>
               )}
 

@@ -156,7 +156,7 @@ check('page.tsx feeds onboarding from computeOnboardingRecommendation over the r
 
 // Panchang/energy behaviour unchanged by the shared-formatter extraction.
 const insight = computeDailyEnergyInsight(sat, 'NEUTRAL', T801);
-check('unchanged: computeDailyEnergyInsight nextShift startTime/startsIn format', /^\d{1,2}:\d{2} (AM|PM)$/.test(insight.nextShift.startTime) && /^In (\d+h )?\d+m$/.test(insight.nextShift.startsIn));
+check('unchanged: computeDailyEnergyInsight nextShift startTime/startsIn format', /^\d{1,2}:\d{2} (AM|PM)$/.test(insight.nextShift.startTime ?? '') && /^In (\d+h )?\d+m$/.test(insight.nextShift.startsIn ?? ''));
 
 if (!allPassed) { console.log('\nSOME CHECKS FAILED'); process.exit(1); }
 console.log('\nAll onboarding recommendation checks passed.');

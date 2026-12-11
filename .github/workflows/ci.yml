@@ -412,6 +412,20 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/homeFix01BrahmaScore.test.ts
       - name: Run HOME-FIX-01 mounted Home Brahma (jsdom) test
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/homeFix01HomeBrahmaJsdom.test.ts
+      # AURA-HOME-FIX-02 -- Daily Guidance recommendation consistency: the
+      # evaluated, personalised green light (constrained Timing Search shared
+      # with Find a Time and Ask Aura), every caution overlap with partial/
+      # full coverage on every surface, truthful fallbacks (no hard-coded
+      # next-shift times/scores), Plan this carrying the evaluated activity
+      # and time. DB-free (injected loaders); real engine throughout.
+      - name: Run HOME-FIX-02 guidance consistency test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/homeFix02GuidanceConsistency.test.ts
+      - name: Run HOME-FIX-02 overlap surfaces test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node test/homeFix02OverlapSurfaces.test.ts
+      - name: Run HOME-FIX-02 mounted Home guidance (jsdom) test
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/homeFix02HomeGuidanceJsdom.test.ts
       # AURA-MCP-REL-01-I1 (O-7) -- the mounted You screen's sign-out area: the
       # "assistants stay connected" note only with an active connection, one
       # request, never delays Sign out, nothing in a Production build.
@@ -2441,6 +2455,13 @@ jobs:
       # end-to-end, including the display/commit-consistency guarantee.
       - name: Run Daily Guidance orchestrator DB test
         run: npx ts-node test/dailyGuidanceOrchestratorDb.test.ts
+      # AURA-HOME-FIX-02 (H2) -- personalised Best For You / Right Now /
+      # timeline opportunities through the shared constrained engine, with
+      # real work hours, availability and plans: work vs outside work, a plan
+      # blocking the current window, duration vs remaining availability, no
+      # suitable time, overlapping cautions, Find a Time consistency.
+      - name: Run HOME-FIX-02 H2 Best For You DB test
+        run: npx ts-node test/homeFix02BestForYouH2Db.test.ts
       # AURA-MP-1 -- My People data and API foundation on a real Postgres
       # with migration 0056 applied: partial PATCH preserves chart details,
       # special days, account isolation on every route (incl. the composite

@@ -130,7 +130,9 @@ const routeSrc = fs.readFileSync('apps/web/app/api/daily-assistant/briefing/rout
 check('C1. route imports buildDailyBriefingResult (not the raw throwing buildDailyBriefing)', /import \{ buildDailyBriefingResult \} from/.test(routeSrc));
 check('C2. route no longer imports the raw buildDailyBriefing', !/import \{ buildDailyBriefing \} from/.test(routeSrc));
 check('C3. route wraps the whole handler in a try/catch (genuinely unexpected errors still reach a real 500)', /export async function GET\(req: NextRequest\) \{\s*\n\s*try \{/.test(routeSrc));
-check('C4. OK responses carry status:\'OK\' plus the real briefing and personalContext', /status: 'OK', briefing: result\.briefing, personalContext/.test(routeSrc));
+// AURA-HOME-FIX-02: the OK body now carries the real briefing with the
+// evaluated greenLight attached (lib/dailyGreenLight.ts).
+check('C4. OK responses carry status:\'OK\' plus the real briefing (with its evaluated greenLight) and personalContext', /status: 'OK', briefing: \{ \.\.\.result\.briefing, greenLight \}, personalContext/.test(routeSrc));
 check('C5. UNAVAILABLE is returned at the default (200) status, matching the daily-briefing/today precedent\'s own "expected, not an error" reasoning', /if \(result\.status === 'UNAVAILABLE'\) \{\s*\n\s*return NextResponse\.json\(\s*\n\s*\{ status: 'UNAVAILABLE', reason: result\.reason, solarCondition: result\.solarCondition \},\s*\n\s*\{ headers: NO_STORE_HEADERS \}/.test(routeSrc));
 check('C6. CALCULATION_UNAVAILABLE is returned at HTTP 503', /status: 'CALCULATION_UNAVAILABLE', reason: result\.reason \},\s*\n\s*\{ status: 503, headers: NO_STORE_HEADERS \}/.test(routeSrc));
 check('C7. the outer catch returns a genuine SERVER_ERROR at 500, never disguised as UNAVAILABLE', /status: 'SERVER_ERROR', error:[\s\S]{0,80}\{ status: 500, headers: NO_STORE_HEADERS \}/.test(routeSrc));
