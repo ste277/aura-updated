@@ -1009,8 +1009,8 @@ const AFFIRMATIVE_RE = /^(yes|yeah|yep|sure|ok|okay|please|go ahead)\b/;
 // words only before a pronoun ("do laundry" is an activity).
 const NON_ACTIVITY_REPLY_RE = new RegExp(
   [
-    "^(?:yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|thanks|thank you|idk|dunno|i don'?t know|don'?t know|doesn'?t matter|not|never|none|nothing|anything|something|whatever|hello|hi|hey|never mind|nevermind|surprise me|you choose|you pick|you decide|your choice|your call|up to you|let me think|the usual|same|maybe|please|go ahead|tell me|show me|i need|help me|start over|cancel|good morning|good night|how are you)\\b",
-    '^(?:fine|stop|help|any|later|usual|hmm+|um+|uh+|lol|good|great|cool|nice|anytime|whenever|other|any (?:activity|time|thing|one|of them|idea)|fine thanks|fine thank you|stop it|later then)$',
+    "^(?:yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|thanks|thank you|idk|dunno|i don'?t know|don'?t know|doesn'?t matter|not|never|none|nothing|anything|something|whatever|hello|hi|hey|never mind|nevermind|surprise me|you choose|you pick|you decide|your choice|your call|up to you|let me think|the usual|same|maybe|please|go ahead|tell me|show me|i need|help me|start over|cancel|good morning|good night|good evening|good afternoon|how are you)(?=\\s|$)",
+    "^(?:fine|stop|help|any|later|usual|hmm+|um+|uh+|lol|good|great|cool|nice|anytime|whenever|other|any (?:activity|time|thing|one|of them|idea)|fine thanks|fine thank you|stop it|later then|sounds good|got it|alright|all right|perfect|awesome|all good|that works|k+|thx|ty|np|great thanks|perfect thanks|wait|hold on|one sec|forget it|skip|next|back|again|repeat|huh|done|finished|exit|quit|menu|options|show options|list|others|other one|you tell me|(?:i )?don'?t care|beats me|i guess|guess so|let'?s go)$",
     '^(?:what|why|when|how|who|where|which)\\b',
     '^(?:is|are|am|do|does|did|can|could|should|would|will)\\s+(?:i|you|we|it|this|that|there|they)\\b',
     '\\b(?:what|how) about\\b',
