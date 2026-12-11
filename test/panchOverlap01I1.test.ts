@@ -183,7 +183,9 @@ const mumbai = { latitude: 19.076, longitude: 72.8777, timezone: 'Asia/Kolkata',
   check('C3. [THE FIX] commencementCaution.activeNow is TRUE -- Home now knows a caution window overlaps right now', briefing.commencementCaution.activeNow === true);
   check('C4. commencementCaution.cautionWindows names RAHU_KALAM specifically', briefing.commencementCaution.cautionWindows.some((cw) => cw.windowType === 'RAHU_KALAM'));
   check('C5. commencementCaution.overlapsPeakWindow is also true (the static whole-window fact)', briefing.commencementCaution.overlapsPeakWindow === true);
-  check('C6. greenLight is UNCHANGED -- still names the favorable activity, never silently suppressed as data', typeof briefing.greenLight.title === 'string' && briefing.greenLight.title.length > 0);
+  // AURA-HOME-FIX-02: the package no longer invents a green light; the
+  // briefing route attaches the evaluated one (lib/dailyGreenLight.ts).
+  check('C6. buildDailyBriefing() leaves greenLight null (evaluated later, never a fixed activity) (FIX-02)', briefing.greenLight === null);
 }
 {
   // Thursday 2026-11-19 -- clean control day, no overlap anywhere in Abhijit's span.
@@ -264,11 +266,18 @@ async function runDomSection() {
       return {
         dateLabel: 'Friday, Nov 20, 2026',
         briefingState: 'ACTIVE',
-        peakWindow: { name: 'Abhijit Muhurtham', startTime: '11:43 AM', endTime: '12:35 PM', endTimestamp: '2026-11-20T07:05:00.000Z' },
+        // AURA-HOME-FIX-02: a future endTimestamp so the client-side expiry
+        // guard (HOME-RHYTHM-01-I1-F2) does not hide the line on the real
+        // clock (G1/G5 had silently rotted once 2026-11-20 passed).
+        peakWindow: { name: 'Abhijit Muhurtham', startTime: '11:43 AM', endTime: '12:35 PM', endTimestamp: '2099-11-20T07:05:00.000Z' },
         nextWindow: null,
         otherFavorableWindows: [],
-        nextAction: 'Do your highest-value heavy lifting or a hard training session now.',
-        greenLight: { title: 'Heavy lifting or a hard training session', description: 'Peak solar window', windowType: 'ABHIJIT' },
+        nextAction: 'Abhijit Muhurtham is active now.',
+        // AURA-HOME-FIX-02: the evaluated suggestion shape (an activity AND a time).
+        greenLight: {
+          status: 'SUGGESTED', activityId: 'deep-work', title: 'Deep Work', source: 'RECOMMENDED', durationMinutes: 30,
+          opportunity: { start: '2099-11-20T13:30:00.000Z', end: '2099-11-20T14:00:00.000Z', label: 'GOOD', score: 7.2, windowType: 'NEUTRAL', windowLabel: 'Neutral Flow', cautionOverlaps: [] },
+        },
         commencementCaution: { activeNow: false, activeCautionWindows: [], overlapsPeakWindow: false, cautionWindows: [] },
         notificationText: '',
         widgetText: '',
@@ -295,6 +304,7 @@ async function runDomSection() {
         // this-purpose activeNow/activeCautionWindows fields say).
         liveCommencementCaution: { activeNow: false, activeCautionWindows: [] },
         onPlanClick: () => {},
+        onTimingSearch: async () => ({ mode: 'CHECK', candidates: [] }),
         ...overrides,
       };
     }
@@ -302,7 +312,9 @@ async function runDomSection() {
     const noCautionHarness = await mount(React.createElement(HomeDashboard, baseProps({ dailyBriefing: baseDailyBriefing() })));
     const noCautionText = noCautionHarness.container.textContent || '';
     await noCautionHarness.unmount();
-    check('G1. [REAL DOM] No caution overlap: unqualified "favorable for..." copy still renders unchanged', noCautionText.includes('favorable for'));
+    // AURA-HOME-FIX-02: the peak is stated as a fact and the suggestion as an
+    // evaluated activity + time; "favorable for <activity>" is gone.
+    check('G1. [REAL DOM] No caution overlap: peak stated as a fact, suggestion as evaluated activity + time (FIX-02)', noCautionText.includes('Active now: Abhijit Muhurtham (11:43 AM–12:35 PM).') && noCautionText.includes('Suggested for you: Deep Work') && !noCautionText.includes('favorable for'));
     check('G2. [REAL DOM] No caution overlap: "Use Caution"/caution-qualified wording does NOT render', !noCautionText.includes('also applies') && !noCautionText.includes('also active right now'));
 
     const cautionDailyBriefing = baseDailyBriefing({
@@ -323,7 +335,7 @@ async function runDomSection() {
     check('G3b. [REAL DOM, F1-C FIX] Caution overlap active now: the hero headline no longer shows the unqualified favorable headline (no contradiction above the fold)', !cautionText.includes('Strong time for important work'));
     check('G4. [REAL DOM] Caution overlap active now: the rendered copy names the real caution window (Rahu Kalam)', cautionText.includes('Rahu Kalam'));
     check('G5. [REAL DOM] Caution overlap active now: the CTA ("Plan this") is still present -- PD-02, not removed, only qualified', cautionText.includes('Plan this'));
-    check('G6. [REAL DOM] Caution overlap active now: Next Action text no longer says an unqualified "...now." claim for the peak activity', !cautionText.includes('Do your highest-value heavy lifting or a hard training session now.'));
+    check('G6. [REAL DOM] Caution overlap active now: Next Action text no longer says an unqualified "...now." claim for the peak activity', !cautionText.includes('Next: Abhijit Muhurtham is active now.'));
 
     // G7-G9 -- PANCH-OVERLAP-01-I1-F1, the confirmed Defect 1 regression
     // test: activeCautionWindows (dynamic -- what's genuinely active RIGHT

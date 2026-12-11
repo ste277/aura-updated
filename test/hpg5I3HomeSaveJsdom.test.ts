@@ -202,7 +202,10 @@ async function homeTimeline() {
   await h.unmount();
 
   // ---- 8. Right Now SPOTLIGHT: an opportunity active NOW is the spotlight item ----
-  const curStart = new Date(now.getTime() - 5 * 60000).toISOString();
+  // AURA-HOME-FIX-02 (H2): Home stops offering an Opportunity as Right Now once its
+  // evaluated start is more than RIGHT_NOW_OPPORTUNITY_GRACE_MINUTES (5) in the past;
+  // start it 2 minutes ago so it is active and inside the grace.
+  const curStart = new Date(now.getTime() - 2 * 60000).toISOString();
   const curEnd = new Date(now.getTime() + 40 * 60000).toISOString();
   const h2 = await mount(React.createElement(HomeDashboard, props(guidanceFor(curStart, curEnd))));
   const root2 = h2.container;

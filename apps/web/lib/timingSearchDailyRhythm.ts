@@ -241,16 +241,38 @@ function runFindWithWorkHoursPreference(request: TimingSearchRequest, timezone: 
   return { ...full, candidates: merged };
 }
 
-/** Kept for callers/tests that post-filter an existing candidate list. */
-export function applyDailyRhythmToFindCandidates(candidates: readonly TimingCandidate[], activityId: string | undefined, timezone: string, prefs: DailyRhythmPreferencesInput): TimingCandidate[] {
+/**
+ * AURA-HOME-FIX-02 (H2) -- the REQUIRE form of the SAME work-hours rule, for
+ * recommendations Aura volunteers (Home's Best For You / Right Now / timeline
+ * and Daily Guidance): only candidates the rule PREFERS are kept, with no
+ * fallback to the other side of the work-hours boundary. Reuses this file's
+ * own per-candidate classification (classifyCandidate) -- never a second
+ * work-hours implementation. Unconfigured rhythm, non-workdays and activities
+ * the rule has nothing to say about are untouched. User-initiated searches
+ * (Find a Time, Ask Aura) keep the PREFER behaviour, with its notes.
+ */
+/** AURA-HOME-FIX-02 (H2) -- whether the work-hours rule has anything to say
+ * for this activity (rhythm configured and the activity is PERSONAL/WORK). */
+export function isWorkHoursRuleApplicable(activityId: string | undefined, prefs: DailyRhythmPreferencesInput): boolean {
+  return preferenceBehavior(activityId, prefs) !== null;
+}
+
+export function keepWorkHoursPreferredOnly(candidates: readonly TimingCandidate[], activityId: string | undefined, timezone: string, prefs: DailyRhythmPreferencesInput): TimingCandidate[] {
   const behavior = preferenceBehavior(activityId, prefs);
   if (behavior === null) return [...candidates];
   const preferredFit = behavior === 'PERSONAL' ? 'PREFERRED_OUTSIDE_WORK' : 'WORK_INSIDE_WORK';
-  const notSteered = (candidate: TimingCandidate) => {
+  return candidates.filter((candidate) => {
     const fit = classifyCandidate(candidate, activityId, timezone, prefs);
-    return fit === null || fit === preferredFit; // non-workday candidates count as preferred
-  };
-  const preferred = candidates.filter(notSteered);
+    return fit === null || fit === preferredFit;
+  });
+}
+
+/** Kept for callers/tests that post-filter an existing candidate list. */
+export function applyDailyRhythmToFindCandidates(candidates: readonly TimingCandidate[], activityId: string | undefined, timezone: string, prefs: DailyRhythmPreferencesInput): TimingCandidate[] {
+  // AURA-HOME-FIX-02: PREFER = the REQUIRE filter (keepWorkHoursPreferredOnly,
+  // the one implementation; non-workday candidates count as preferred) with
+  // a fallback to the full list.
+  const preferred = keepWorkHoursPreferredOnly(candidates, activityId, timezone, prefs);
   return preferred.length > 0 ? preferred : [...candidates];
 }
 

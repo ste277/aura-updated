@@ -351,7 +351,11 @@ async function main() {
     const general = parseTurn(ASK_AURA_TRY_GENERAL, catalogQuestion);
     check('11. F1: Try General re-runs the catalog request without the person', general.intent === sharedCatalog.intent && general.activityId === 'dinner-date' && general.scope === 'GENERAL' && !general.personNameQuery && !general.taskTitle);
     const generalRun = await orchestrateAskAura(general, deps);
-    check('11. F1: ...and any Plan it offers is titled with the catalog activity', planTitles(generalRun).length > 0 && planTitles(generalRun).every((t) => t === 'Dinner Date'));
+    // AURA-HOME-FIX-02 (D2): on this fixture day every dinner-date slot is
+    // CAUTION, so Ask Aura now says no suitable time exists instead of
+    // offering one. The F1 intent is unchanged: the catalog activity (not the
+    // person-scoped request) is what it answers about and plans.
+    check('11. F1: ...and any Plan it offers is titled with the catalog activity', planTitles(generalRun).every((t) => t === 'Dinner Date') && (planTitles(generalRun).length > 0 || /dinner date/i.test(generalRun.message)));
     const generalFree = parseTurn(ASK_AURA_TRY_GENERAL, freeQuestion);
     check('11. F1: for a free-text request it asks for the activity instead of searching the sentence', generalFree.awaiting === 'ACTIVITY' && !generalFree.taskTitle && !generalFree.personNameQuery && generalFree.scope === 'GENERAL' && generalFree.horizonPhrase === 'TODAY');
     const generalFreeRun = await orchestrateAskAura(generalFree, deps);

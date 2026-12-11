@@ -12,8 +12,10 @@ export interface DailyEnergyInsight {
   cautionItems: string[];
   nextShift: {
     windowName: string;
-    startsIn: string;
-    startTime: string;
+    /** AURA-HOME-FIX-02 -- null when there is no upcoming window to name
+     * (no windows were computed); never a placeholder like "Soon"/"--:--". */
+    startsIn: string | null;
+    startTime: string | null;
     /** The upcoming window's OWN score/theme -- deliberately separate from
      * this insight's top-level `score`/`themeText`, which describe the
      * CURRENT window (activeType). "Next Best Moment" cards must use these,
@@ -70,13 +72,14 @@ export function energyProfileForWindowType(type: SolarWindowType): WindowEnergyP
       // `default`, which returned NEUTRAL's profile; #311 turned `default`
       // into the null "unrecognized" branch, so every Brahma window then
       // rendered on Home as "Timing Unavailable". This restores the exact
-      // pre-#311 values (Option A, owner-accepted 2026-12-09) -- no new
-      // scoring model.
+      // pre-#311 score (Option A, owner-accepted 2026-12-09) -- no new
+      // scoring model. AURA-HOME-FIX-02: the wording is Brahma's own
+      // (previously NEUTRAL's generic copy); the 7.8 score is unchanged.
       return {
         score: 7.8,
-        themeText: 'Balanced and stable energy. Good for consistent, incremental execution.',
-        bestForToday: ['Learning', 'Exercise', 'Planning'],
-        cautionItems: ['Overcommitting'],
+        themeText: 'Quiet pre-dawn clarity. Suited to meditation, reflection, study and calm planning.',
+        bestForToday: ['Meditation', 'Study', 'Planning'],
+        cautionItems: ['Intense exertion', 'Rushed decisions'],
       };
     case 'ABHIJIT':
       return {
@@ -174,26 +177,16 @@ export function computeDailyEnergyInsight(
     upcomingWindow = sortedWindows[0];
   }
 
-  // PA-3C-C1B-01: the pre-existing hardcoded "no upcoming window found"
-  // default must not fabricate a NEUTRAL-style score when the CURRENT
-  // classification is itself UNAVAILABLE (windows is always [] in that
-  // case, so upcomingWindow is never found below). Every other activeType
-  // (including NEUTRAL) keeps this exact default unchanged.
-  let nextShift = activeType === 'UNAVAILABLE'
-    ? {
-        windowName: 'Next Window',
-        startsIn: 'Soon',
-        startTime: '--:--',
-        score: null as number | null,
-        themeText: 'Solar timing is unavailable for your location today.',
-      }
-    : {
-        windowName: 'Next Window',
-        startsIn: 'Soon',
-        startTime: '--:--',
-        score: 7.8 as number | null,
-        themeText: 'Balanced and stable energy. Good for consistent, incremental execution.',
-      };
+  // AURA-HOME-FIX-02 -- no upcoming window (no windows were computed at
+  // all): an explicit empty state for EVERY activeType. Previously a
+  // non-UNAVAILABLE type got "Soon"/"--:--" and NEUTRAL's fabricated 7.8.
+  let nextShift: DailyEnergyInsight['nextShift'] = {
+    windowName: 'Next Window',
+    startsIn: null,
+    startTime: null,
+    score: null,
+    themeText: activeType === 'UNAVAILABLE' ? 'Solar timing is unavailable for your location today.' : 'No upcoming timing window is available.',
+  };
 
   if (upcomingWindow) {
     const sMin = upcomingWindow.startMinuteParsed;
@@ -251,7 +244,7 @@ export function formatWindowName(type: SolarWindowType | string): string {
   if (cleanType.includes('VIJAYA')) return 'Victorious Window (Vijaya)';
   if (cleanType.includes('BRAHMA')) return 'Deep Focus (Brahma)';
   if (cleanType.includes('RAHU')) return 'Friction Period (Rahu Kalam)';
-  if (cleanType.includes('YAMA')) return 'Caution Window (Yamaganda)';
+  if (cleanType.includes('YAMA')) return 'Caution Window (Yama Gandam)';
   if (cleanType.includes('GULIKA')) return 'Steady Foundation (Gulika)';
   return 'Neutral Flow';
 }

@@ -70,6 +70,7 @@ function baseProps(overrides: Record<string, unknown>) {
     currentMinuteOfDay: 600,
     dailyBriefingStatus: 'available' as const,
     onPlanClick: () => {},
+    onTimingSearch: async () => ({ mode: 'CHECK', candidates: [] }),
     ...overrides,
   };
 }
@@ -86,7 +87,12 @@ function briefing(overrides: Partial<DailyBriefing>): DailyBriefing {
     nextWindow: null,
     otherFavorableWindows: [],
     nextAction: 'Do your highest-value heavy lifting now.',
-    greenLight: { title: 'Heavy lifting', description: 'Peak solar window', windowType: 'ABHIJIT' },
+    // AURA-HOME-FIX-02: the evaluated suggestion (activity + its own time),
+    // starting 3 minutes before the peak's expiry.
+    greenLight: {
+      status: 'SUGGESTED', activityId: 'deep-work', title: 'Deep Work', source: 'RECOMMENDED', durationMinutes: 30,
+      opportunity: { start: new Date(Date.UTC(2026, 10, 9, 6, 43, 0)).toISOString(), end: new Date(Date.UTC(2026, 10, 9, 7, 13, 0)).toISOString(), label: 'GOOD', score: 7.2, windowType: 'ABHIJIT', windowLabel: 'Abhijit Muhurta', cautionOverlaps: [] },
+    },
     notificationText: '',
     widgetText: '',
     activeWindow: 'ABHIJIT',
@@ -108,7 +114,9 @@ async function main() {
     const harness = await mount(React.createElement(HomeDashboard, baseProps({ dailyBriefing: briefing({}) })));
     const text = harness.container.textContent || '';
     check('1a. [REAL DOM] Before expiry: the "Next:" nextAction text is genuinely present in the rendered DOM', text.includes('Do your highest-value heavy lifting now.'));
-    check('1b. [REAL DOM] Before expiry: the Green Light "favorable for" text is genuinely present', text.includes('favorable for'));
+    // AURA-HOME-FIX-02: the peak is stated as a fact ("Active now: ...") and
+    // the suggestion as an evaluated activity + time (no "favorable for").
+    check('1b. [REAL DOM] Before expiry: the peak-window line and the evaluated suggestion are genuinely present', text.includes('Active now: Abhijit Muhurtham') && text.includes('Suggested for you: Deep Work'));
     check('1c. [REAL DOM] Before expiry: the real "Plan this" CTA button is genuinely present', Array.from(harness.container.querySelectorAll('button')).some((b) => (b.textContent || '').includes('Plan this')));
     await harness.unmount();
     (Date as any).now = realNow;
@@ -126,7 +134,7 @@ async function main() {
     const harness = await mount(React.createElement(HomeDashboard, baseProps({ dailyBriefing: briefing({}) })));
     const text = harness.container.textContent || '';
     check('2a. [REAL DOM, THE F3 FIX] Past expiry with a stale ACTIVE body: the "Next:" nextAction text is GENUINELY ABSENT from the rendered DOM (this is the confirmed F2 defect -- this text used to survive)', !text.includes('Do your highest-value heavy lifting now.'));
-    check('2b. [REAL DOM] Past expiry: the Green Light "favorable for" text is genuinely absent', !text.includes('favorable for'));
+    check('2b. [REAL DOM] Past expiry: the peak-window line and the (already started) suggestion are genuinely absent', !text.includes('Active now: Abhijit Muhurtham') && !text.includes('Suggested for you'));
     check('2c. [REAL DOM] Past expiry: no "Plan this" CTA exists in the rendered DOM', !Array.from(harness.container.querySelectorAll('button')).some((b) => (b.textContent || '').includes('Plan this')));
     await harness.unmount();
     (Date as any).now = realNow;
@@ -199,6 +207,28 @@ async function main() {
     })));
     const text = harness.container.textContent || '';
     check('6. [REAL DOM] General COMPLETED/no-nextWindow fallback text is preserved, not suppressed', text.includes("Today's key windows are complete."));
+    await harness.unmount();
+    (Date as any).now = realNow;
+  }
+
+  // ============================================================
+  // 7. AURA-HOME-FIX-02 -- the evaluated suggestion has its OWN validity:
+  // offered only while its start is still ahead, even while the peak itself
+  // is still active, so "Plan this" can never save a time already started.
+  // ============================================================
+  {
+    const SUGGESTION_START_MS = Date.UTC(2026, 10, 9, 6, 43, 0);
+    const realNow = Date.now;
+    (Date as any).now = () => SUGGESTION_START_MS - 60_000; // 1 min before the suggested start
+    let harness = await mount(React.createElement(HomeDashboard, baseProps({ dailyBriefing: briefing({}) })));
+    let text = harness.container.textContent || '';
+    check('7a. [REAL DOM] Before the suggested start: suggestion + "Plan this" offered', text.includes('Suggested for you: Deep Work') && Array.from(harness.container.querySelectorAll('button')).some((b) => (b.textContent || '').includes('Plan this')));
+    await harness.unmount();
+    (Date as any).now = () => SUGGESTION_START_MS + 60_000; // suggested start has passed; peak still active
+    harness = await mount(React.createElement(HomeDashboard, baseProps({ dailyBriefing: briefing({}) })));
+    text = harness.container.textContent || '';
+    check('7b. [REAL DOM] After the suggested start (peak still active): the suggestion and its "Plan this" are gone', !text.includes('Suggested for you') && !Array.from(harness.container.querySelectorAll('button')).some((b) => (b.textContent || '').includes('Plan this')));
+    check('7c. [REAL DOM] ...while the peak-window fact itself is still shown', text.includes('Active now: Abhijit Muhurtham'));
     await harness.unmount();
     (Date as any).now = realNow;
   }
