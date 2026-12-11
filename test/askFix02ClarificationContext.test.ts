@@ -60,11 +60,46 @@ async function main() {
     // ---- generic / non-activity replies are never titles ------------------------------------------
     ['a generic reply is a miss, never a title', checkNow, 'anything', (p) => p.awaiting === 'ACTIVITY' && p.slotMiss === true && !p.taskTitle && !p.activityId],
     ['"ok" is a miss, never a title', findTomorrow, 'ok', (p) => p.awaiting === 'ACTIVITY' && !p.taskTitle && p.horizonPhrase === 'TOMORROW'],
-    ['a follow-up ("Why?") is never a title', checkNow, 'Why?', (p) => p.taskTitle !== 'Why' && !p.activityId],
+    ['a follow-up ("Why?") is never a title', checkNow, 'Why?', (p) => !p.taskTitle && !p.activityId],
     ['a timing-only reply is not an activity (keeps waiting)', findTomorrow, 'in the morning', (p) => p.awaiting === 'ACTIVITY' && !p.taskTitle],
     // ---- a different complete question is answered directly ---------------------------------------
     ["a different question is answered directly", checkNow, "What's today's panchang?", (p) => p.intent === 'PANCHANG_QUERY' && !p.awaiting],
   ];
+  // review B1: replies that do not name an activity never become a title (all six openers).
+  const openers: Array<[string, ParsedAskAuraRequest]> = [['Is now a good time?', checkNow], ['Is 6 PM today a good time?', checkAt], ['find a time tomorrow', findTomorrow], ['find a time today for 90 minutes', findLong], ['Find a time', parse('Find a time')], ['Check a time', parse('Check a time')]];
+  const nonActivities = ['whatever', 'idk', 'not sure', 'nope', 'no thanks', 'ok then', 'hello', 'help me', 'How are you', 'What time is it?', 'you choose', 'surprise me', 'any activity', 'the usual', 'stop', 'start over', 'What about tomorrow?', 'What about Friday?', 'What about taxes?', 'Mom', 'My wife', 'with Priya', 'yes', 'Other times'];
+  for (const [name, opener] of openers) {
+    const titled = nonActivities.map((r) => [r, parse(r, opener)] as const).filter(([, p]) => Boolean(p.taskTitle) && !opener.taskTitle);
+    check(`B1 after "${name}": no non-activity reply becomes a title (${nonActivities.length} replies)`, titled.length === 0, titled.map(([r, p]) => [r, p.taskTitle]));
+  }
+  for (const [label, opener, reply, ok] of [
+    // review B2: a person in the reply is carried, not dropped
+    ['B2 a catalog answer with a person keeps the person (SHARED) and the 6 PM instant', checkAt, 'meditation with Priya', (p: ParsedAskAuraRequest) => p.activityId === 'meditation' && p.scope === 'SHARED' && p.personNameQuery === 'priya' && p.exactTime === '18:00'],
+    ['B2 a full sentence with a person and its own time keeps the person', checkNow, 'Can I meditate with Priya tomorrow at 9 AM?', (p: ParsedAskAuraRequest) => p.activityId === 'meditation' && p.scope === 'SHARED' && p.personNameQuery === 'priya'],
+    ['B2 a free-text sentence with a person: title without the person, person carried', checkNow, 'Can I do pottery with Rohini?', (p: ParsedAskAuraRequest) => p.taskTitle === 'Pottery' && p.scope === 'SHARED' && p.personNameQuery === 'rohini'],
+    // review B4: a comparison is answered as a comparison
+    ['B4 a comparison is its own question', checkAt, 'Which is better for workout, 6 PM or 7 PM?', (p: ParsedAskAuraRequest) => p.intent === 'TIMING_COMPARE' && p.activityId === 'workout'],
+    // review N1: an explicit check of a clock time on a pending FIND checks that time
+    ['N1 an explicit timed check on a pending FIND checks that time', findTomorrow, 'Can I work out at 7 PM tomorrow?', (p: ParsedAskAuraRequest) => p.intent === 'TIMING_CHECK' && p.activityId === 'workout' && p.exactTime === '19:00' && p.horizonPhrase === 'TOMORROW'],
+    // review N2: an explicit find on a pending CHECK keeps the pending day when it names none
+    ['N2 a find question on a pending CHECK tomorrow keeps tomorrow', parse('Is 6 PM tomorrow a good time?'), 'When should I meditate?', (p: ParsedAskAuraRequest) => (p.intent === 'FORWARD_PLAN' || p.intent === 'TIMING_FIND') && p.activityId === 'meditation' && p.horizonPhrase === 'TOMORROW' && !p.exactTime],
+  ] as Array<[string, ParsedAskAuraRequest, string, (p: ParsedAskAuraRequest) => boolean]>) {
+    const p = parse(reply, opener);
+    check(`${label}`, ok(p), p);
+  }
+  // review B3: "Try General instead" on a shared free-text request never titles the GENERAL search with the person.
+  {
+    const shared = parse('Can I do pottery with Rohini at 6 PM today?');
+    const general = parse('Try General instead', { ...shared, awaiting: 'PERSON' } as ParsedAskAuraRequest);
+    check('B3 setup: "Try General instead" asks for the activity, keeping 6 PM today', general.awaiting === 'ACTIVITY' && general.scope === 'GENERAL' && general.exactTime === '18:00', general);
+    const short = parse('pottery', general);
+    check('B3 "pottery" completes the GENERAL check at 6 PM, titled "Pottery"', short.intent === 'TIMING_CHECK' && short.taskTitle === 'Pottery' && short.scope === 'GENERAL' && short.exactTime === '18:00', short);
+    for (const r of ['with Rohini', 'pottery with Rohini']) {
+      const p = parse(r, general);
+      check(`B3 "${r}" never gives a GENERAL search titled with the person`, !(p.scope !== 'SHARED' && /rohini/i.test(p.taskTitle ?? '')), p);
+    }
+  }
+
   for (const [label, opener, reply, ok] of cases) {
     const p = parse(reply, opener);
     check(`"${reply}" after "${opener.intent}${opener.exactTime ? ' ' + opener.exactTime : ''} ${opener.horizonPhrase ?? ''}": ${label}`, ok(p), p);

@@ -999,6 +999,36 @@ const AFFIRMATIVE_RE = /^(yes|yeah|yep|sure|ok|okay|please|go ahead)\b/;
  * pending workflow (the user changed their mind or asked in full). A
  * timing intent only counts when it resolved a real catalog activity --
  * never a free-text title made of the reply's date/time words. */
+// AURA-ASK-FIX-02 (F2) -- replies to "which activity?" that are not an
+// activity: acknowledgements, refusals, greetings, requests to choose, and
+// questions (review B1). A person reference is not an activity either.
+const NON_ACTIVITY_REPLY_RE =
+  /^(?:yes|yeah|yep|no|nope|nah|ok|okay|sure|fine|thanks|thank you|no thanks|ok then|okay then|idk|i don'?t know|dunno|not sure|whatever|anything|something|nothing|none|hello|hi|hey|help|help me|stop|cancel|start over|never mind|nevermind|surprise me|you choose|you pick|your choice|any|any activity|the usual|usual|same|same as before|later|maybe)\b|^(?:what|why|when|how|who|where|which|is|are|am|do|does|did|can|could|should|would|will)\b|\b(?:what|how) about\b|\bwith\b/;
+const PERSON_ONLY_REPLY_RE = /^(?:my )?(?:mom|mum|mother|dad|father|parents|wife|husband|partner|spouse|son|daughter|kids|children|brother|sister|friend|friends|boss|family|grandma|grandpa)$/;
+
+/** The free-text activity a reply to "which activity?" names, or undefined.
+ * A full request the parser itself read as one ("Can I do my taxes?") gives
+ * its own extracted title; otherwise only a short phrase that is not a
+ * question, an acknowledgement, a choice handed back, or a person counts
+ * ("taxes", "pottery"). */
+function freeTextActivityAnswer(text: string, fresh: ParsedAskAuraRequest, personNameQuery: string | undefined): string | undefined {
+  // "pottery with Rohini": the person is carried separately, never part of the title.
+  const withoutPerson = personNameQuery ? text.replace(/\s+with\s+.*$/, '') : text;
+  if (fresh.confidence === 'HIGH' && fresh.taskTitle && !fresh.awaiting && (fresh.intent === 'TIMING_FIND' || fresh.intent === 'TIMING_CHECK' || fresh.intent === 'FORWARD_PLAN')) {
+    return extractTaskTitle(withoutPerson);
+  }
+  const reply = normalizeShortReply(withoutPerson);
+  if (/\?/.test(text) || detectFollowUp(reply) || reply.split(/\s+/).length > 4) return undefined;
+  if (NON_ACTIVITY_REPLY_RE.test(reply) || PERSON_ONLY_REPLY_RE.test(reply)) return undefined;
+  return extractTaskTitle(reply);
+}
+
+/** Whether a reply names its own day (relative or calendar). */
+function replyStatesDay(text: string, context: AskAuraParseContext): boolean {
+  if (parseHorizonPhrase(text).horizonPhrase) return true;
+  return parseNaturalCalendarDate(text, context.now, context.timezone).status === 'VALID';
+}
+
 function isCompleteFreshRequest(fresh: ParsedAskAuraRequest): boolean {
   if (fresh.confidence !== 'HIGH' || fresh.intent === 'UNKNOWN' || fresh.intent === 'PLAN_OPEN') return false;
   if (ACTIVITY_INTENTS.has(fresh.intent)) return Boolean(fresh.activityId);
@@ -1034,9 +1064,23 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
     // directly, and an explicit find question on a pending CHECK ("When
     // should I do my taxes tomorrow?") starts that find, as before.
     if (isCompleteFreshRequest(fresh) && !ACTIVITY_INTENTS.has(fresh.intent)) return fresh;
-    const explicitFindOnCheck =
-      previous.intent === 'TIMING_CHECK' && (fresh.intent === 'TIMING_FIND' || fresh.intent === 'FORWARD_PLAN') && FIND_VERB_RE.test(text) && Boolean(fresh.activityId || fresh.taskTitle) && !fresh.awaiting;
-    if (explicitFindOnCheck) return { ...fresh, durationMinutes: fresh.durationMinutes ?? previous.durationMinutes };
+    const freshNamesActivity = fresh.confidence === 'HIGH' && Boolean(fresh.activityId || fresh.taskTitle) && !fresh.awaiting;
+    // A comparison is a different question (review B4).
+    if (fresh.intent === 'TIMING_COMPARE' && freshNamesActivity) return fresh;
+    // An explicit find question on a pending CHECK starts that find, keeping
+    // the pending day when the reply names none (review N2) and the duration.
+    if (previous.intent === 'TIMING_CHECK' && (fresh.intent === 'TIMING_FIND' || fresh.intent === 'FORWARD_PLAN') && FIND_VERB_RE.test(text) && freshNamesActivity) {
+      const keepDay = !replyStatesDay(text, context) && previous.horizonPhrase && previous.horizonPhrase !== 'NOW';
+      const horizonPhrase = keepDay ? previous.horizonPhrase : fresh.horizonPhrase;
+      const customDate = keepDay ? previous.customDate : fresh.customDate;
+      const intent: AskAuraIntent = !fresh.personNameQuery && fresh.scope !== 'SHARED' && isFutureHorizonForPlanning(horizonPhrase, customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
+      return { ...fresh, intent, horizonPhrase, customDate, exactTime: undefined, durationMinutes: fresh.durationMinutes ?? previous.durationMinutes };
+    }
+    // ...and an explicit check of a stated clock time on a pending FIND
+    // checks that time (review N1: explicit details override).
+    if (previous.intent !== 'TIMING_CHECK' && fresh.intent === 'TIMING_CHECK' && fresh.exactTime && freshNamesActivity) {
+      return { ...fresh, durationMinutes: fresh.durationMinutes ?? previous.durationMinutes };
+    }
   } else if (isCompleteFreshRequest(fresh) && !freshFindReplacesCheck) {
     return fresh;
   }
@@ -1081,8 +1125,11 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
   // activity?" with its own phrase as the title ("taxes", "Can I do my
   // taxes?" -> "Taxes"); a generic or non-activity reply ("anything",
   // "ok", "Why?") has no title and stays a miss.
-  const freeTextActivity =
-    previous.awaiting === 'ACTIVITY' && !activity && !detectFollowUp(normalizeShortReply(text)) ? extractTaskTitle(text) : undefined;
+  // A person stated in the reply ("... with Priya") is explicit new
+  // information too (review B2): it is carried, never silently dropped.
+  const replyScope = previous.awaiting === 'ACTIVITY' ? parseScope(text) : {};
+  const freshPerson = replyScope.scope === 'SHARED' && replyScope.personNameQuery ? replyScope.personNameQuery : undefined;
+  const freeTextActivity = previous.awaiting === 'ACTIVITY' && !activity ? freeTextActivityAnswer(text, fresh, freshPerson) : undefined;
 
   // AURA-ASK-FIX-01 review -- a location stated in a slot reply ("tomorrow
   // 9 AM in Chennai") is carried, so the orchestrator's event-location gate
@@ -1110,7 +1157,8 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
     timePreference: timePreference ?? base.timePreference,
     durationMinutes: durationMinutes ?? base.durationMinutes,
     locationQuery: locationQuery ?? base.locationQuery,
-    scope: base.scope ?? 'GENERAL',
+    scope: freshPerson ? 'SHARED' : base.scope ?? 'GENERAL',
+    ...(freshPerson ? { personNameQuery: freshPerson } : {}),
   };
 
   // Progress means the awaited detail itself was supplied: an activity for
