@@ -95,7 +95,8 @@ const SCENARIOS = [
 // build that is not a staging-remote build (the server bundle is scanned for literals that
 // only those modules contain). The oidc-provider LIBRARY itself is not checked here: it is
 // reachable through lib/mcpConsentFinalization -> oauthStore (pre-existing, #407).
-const AS_SENTINELS = ['aura-mcp-consent-csrf-v1', 'aura-oauth-cimd/1', 'staging_remote_db_unverified', 'staging_remote_origin_mismatch'];
+// REL-01: the durable audit writer and the address-tag key derivation (mcpLocalOAuth, which the daily MCP store cleanup imports) must stay out of the Production bundle too.
+const AS_SENTINELS = ['aura-mcp-consent-csrf-v1', 'aura-oauth-cimd/1', 'staging_remote_db_unverified', 'staging_remote_origin_mismatch', 'aura-mcp-address-tag-key-v1', '[aura-mcp-audit-store]'];
 function scanServerBundle(dir) {
   const hits = [];
   const walk = (d) => {

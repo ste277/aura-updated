@@ -215,7 +215,7 @@ check('6i. responses and export are allow-listed (no spread, no ownerUserId)', !
 
 // 7. migration guards
 const migs = fs.readdirSync(path.join(root, 'apps/web/prisma/migrations')).filter((d) => /^\d{4}_/.test(d)).sort();
-check('7a. the only new migration is 0060_planned_moments', migs[migs.length - 1] === '0060_planned_moments' && JSON.stringify(migs.filter((d) => d >= '0059')) === '["0059_people_groups","0060_planned_moments"]');
+check('7a. the only new migration is 0060_planned_moments (re-baselined by AURA-MCP-REL-01-I1 for its additive 0061_mcp_audit_event)', JSON.stringify(migs.filter((d) => d >= '0059')) === '["0059_people_groups","0060_planned_moments","0061_mcp_audit_event"]');
 const sql = read('apps/web/prisma/migrations/0060_planned_moments/migration.sql').replace(/--.*$/gm, '');
 check('7b. 0060 is additive (3 CREATE TABLE, no ALTER / DROP / UPDATE / DELETE / INSERT of anything)', (sql.match(/CREATE TABLE/g) ?? []).length === 3 && !/\bALTER\s+TABLE\b|\bDROP\b|\bUPDATE\s+"|\bDELETE\s+FROM\b|\bINSERT\s+INTO\b|\bTRUNCATE\b/i.test(sql));
 check('7c. person / group links are composite and NO ACTION; moment and owner links CASCADE',
@@ -225,7 +225,7 @@ check('7d. partial uniques deduplicate a person / group within a Moment', /UNIQU
 for (const rel of ['test/availabilityPreferencesPref01.test.ts', 'test/insightsAlignmentSafeguards.test.ts', 'test/myRhythmPreferencesUi.test.ts']) {
   const src = read(rel);
   const lists = [...src.matchAll(/!\[([^\]]*)\]\.includes\(d\)/g)].map((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
-  check(`7e. ${rel} allow-list gains exactly 0060_planned_moments`, lists.length === 1 && lists[0].filter((n) => n >= '0060').join(',') === '0060_planned_moments');
+  check(`7e. ${rel} allow-list gains exactly 0060_planned_moments (and REL-01-I1's 0061_mcp_audit_event)`, lists.length === 1 && lists[0].filter((n) => n >= '0060').join(',') === '0060_planned_moments,0061_mcp_audit_event');
 }
 const pkg = JSON.parse(read('apps/web/package.json'));
 check('7f. no new dependency (same apps/web dependency names as MG-2)', JSON.stringify(Object.keys(pkg.dependencies).sort()) === JSON.stringify(['@capacitor/android', '@capacitor/app', '@capacitor/cli', '@capacitor/core', '@capacitor/geolocation', '@capacitor/haptics', '@capacitor/ios', '@capacitor/local-notifications', '@mediapipe/tasks-vision', '@prisma/client', 'astronomy-engine', 'next', 'pg', 'react', 'react-dom', 'web-push']));

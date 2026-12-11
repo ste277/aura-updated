@@ -1306,6 +1306,40 @@ model McpRateLimitWindow {
   @@index([expiresAt])
 }
 
+// AURA-MCP-REL-01 (migration 0061, D7) -- durable, privacy-preserving MCP
+// audit events: the sanitized audit event only (pseudonymous userRef, bounded
+// codes; no address tag). CHECK constraints live in the migration.
+// Written through raw SQL (apps/web/lib/mcpAuditStore.ts); 30-day retention.
+model McpAuditEvent {
+  id         BigInt   @id @default(autoincrement())
+  ts         DateTime @db.Timestamptz(3)
+  event      String
+  outcome    String
+  status     Int?
+  clientId   String?
+  userRef    String?
+  rpcMethod  String?
+  tool       String?
+  errorCode  String?
+  limitedBy  String?
+  cause      String?
+  reason     String?
+  latencyMs  Int?
+
+  @@index([ts])
+  @@index([event, outcome, ts])
+}
+
+// AURA-MCP-REL-01 (migration 0061, D6) -- per-client daily address-bucket
+// aggregate: (day, client, 8-hex daily-rotating tag) only; no user, no time.
+model McpAddressBucketDay {
+  day        DateTime @db.Date
+  clientId   String
+  addressTag String
+
+  @@id([day, clientId, addressTag])
+}
+
 // AURA-REM-01 -- when the reminder scheduler last reached the dispatch
 // endpoint, per channel. Used only to decide whether background delivery is
 // actually running before the UI says device notifications are working.

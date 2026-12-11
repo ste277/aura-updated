@@ -223,15 +223,33 @@ export function createPostgresAdapterStore(options: PostgresAdapterOptions): OAu
   const ACTIVATE_SQL = `UPDATE ${TABLE} SET "payload" = "payload" - '${PENDING_FIELD}'
          WHERE "model" = $1 AND "id" = $2 AND "payload" ? '${PENDING_FIELD}' AND "consumedAt" IS NULL AND ("expiresAt" IS NULL OR "expiresAt" > now())`;
 
-  async function cleanupExpired(): Promise<number> {
+  async function cleanupExpired(batch: number = cleanupBatch): Promise<number> {
+    const n = Number.isInteger(batch) && batch >= 1 && batch <= 10_000 ? batch : cleanupBatch;
     const r = await db.query(
       `DELETE FROM ${TABLE} WHERE ctid IN (SELECT ctid FROM ${TABLE} WHERE "expiresAt" IS NOT NULL AND "expiresAt" < now() LIMIT $1)`,
-      [cleanupBatch],
+      [n],
     );
     return r.rowCount ?? 0;
   }
 
-  const backgroundCleanup = singleFlight(cleanupExpired);
+  /** REL-01 (O-6): tokens/codes whose grant row is gone (e.g. the code-reuse race of #458), older than minAgeSeconds. */
+  async function cleanupOrphanedTokens(batch: number = cleanupBatch, minAgeSeconds = 120): Promise<number> {
+    const n = Number.isInteger(batch) && batch >= 1 && batch <= 10_000 ? batch : cleanupBatch;
+    const age = Number.isInteger(minAgeSeconds) && minAgeSeconds >= 60 && minAgeSeconds <= 86_400 ? minAgeSeconds : 120;
+    const r = await db.query(
+      `DELETE FROM ${TABLE} WHERE ctid IN (
+         SELECT t.ctid FROM ${TABLE} t
+          WHERE t."model" IN ('AccessToken', 'RefreshToken', 'AuthorizationCode')
+            AND t."grantId" IS NOT NULL
+            AND t."createdAt" < now() - make_interval(secs => $2::int)
+            AND NOT EXISTS (SELECT 1 FROM ${TABLE} g WHERE g."model" = 'Grant' AND g."grantId" = t."grantId")
+          LIMIT $1)`,
+      [n, age],
+    );
+    return r.rowCount ?? 0;
+  }
+
+  const backgroundCleanup = singleFlight(() => cleanupExpired());
 
   async function revokeGrant(grantId: string): Promise<void> {
     await db.query(`DELETE FROM ${TABLE} WHERE "grantId" = $1`, [grantId]);
@@ -365,6 +383,19 @@ export function createPostgresAdapterStore(options: PostgresAdapterOptions): OAu
       return new Set(r.rows.filter((row) => row.model === 'Grant').map((row) => row.grantId)).size;
     },
     cleanupExpired,
+    cleanupOrphanedTokens,
+    async confirmIssuedActivation(model: string, id: string): Promise<'active' | 'consumed' | 'pending' | 'absent'> {
+      const r = await db.query<{ pending: boolean; consumed: boolean; live: boolean }>(
+        `SELECT ("payload" ? '${PENDING_FIELD}') AS pending, ("consumedAt" IS NOT NULL) AS consumed, ("expiresAt" IS NULL OR "expiresAt" > now()) AS live
+           FROM ${TABLE} WHERE "model" = $1 AND "id" = $2`,
+        [model, storageKey(id)],
+      );
+      const row = r.rows[0];
+      if (!row) return 'absent';
+      if (row.consumed) return 'consumed';
+      if (row.pending) return 'pending';
+      return row.live ? 'active' : 'absent';
+    },
     async beginIssuedActivation(model: string, id: string): Promise<IssuedActivation | null> {
       if (!PENDING_ON_WRITE.has(model)) return null;
       const params = [model, storageKey(id)];

@@ -4,7 +4,11 @@ import { createAuraOAuthServer, type AuraOAuthServer } from '../../../packages/m
 import { ephemeralOAuthKeys, loadOAuthKeysFromEnv, type OAuthKeyMaterial } from '../../../packages/mcp-tools/src/auth/keys';
 import type { OAuthStore } from '../../../packages/mcp-tools/src/auth/oauthStore';
 import { createPostgresAdapterStore } from '../../../packages/mcp-tools/src/auth/postgresAdapter';
-import { createRedactingAuditSink, type McpAuditSink } from '../../../packages/mcp-tools/src/security/audit';
+import { auditAddressTag, createRedactingAuditSink, type McpAuditSink } from '../../../packages/mcp-tools/src/security/audit';
+import { DEFAULT_PREAUTH_LIMITS } from '../../../packages/mcp-tools/src/http/remoteMcpHandler';
+import type { PreAuthLimits } from '../../../packages/mcp-tools/src/security/preAuthRules';
+import { createMcpAuditStore, type McpAuditStore } from './mcpAuditStore';
+import { platformWaitUntil } from './platformWaitUntil';
 import {
   fetchAddressRequest,
   parseClientAddressSource,
@@ -12,9 +16,10 @@ import {
   type AddressUnresolvedReason,
   type ClientAddressSource,
 } from '../../../packages/mcp-tools/src/security/clientAddress';
-import { MCP_PG_POOL_BOUNDS, requestBudgetRemainingMs, StoreUnavailableError } from '../../../packages/mcp-tools/src/security/deadline';
+import { COLD_CONNECT_DEADLINE_MS, MCP_PG_POOL_BOUNDS, requestBudgetRemainingMs, StoreUnavailableError } from '../../../packages/mcp-tools/src/security/deadline';
+import { connectWithAllowance, isPoolCold, trackPoolWarmth } from './poolWarmth';
 import { SessionVerificationUnavailableError } from './sessionErrors';
-import { randomBytes } from 'crypto';
+import { createHmac, randomBytes } from 'crypto';
 import { createPostgresRateLimiter } from '../../../packages/mcp-tools/src/security/postgresRateLimit';
 import { createBucketHasher, deriveBucketKey, type BucketHasher } from '../../../packages/mcp-tools/src/security/preAuthRules';
 import { createFixedWindowRateLimiter, type McpRateLimiter } from '../../../packages/mcp-tools/src/security/rateLimit';
@@ -88,6 +93,45 @@ export interface LocalState {
   addressSource: ClientAddressSource;
   /** I2b-S8 (S3-6): keyed hash for limiter address buckets, shared by the AS and /api/mcp. */
   hashBucket: BucketHasher;
+  /** REL-01 (D6): the pre-auth limits used by BOTH the AS and /api/mcp (per-address configurable). */
+  preAuthLimits: PreAuthLimits;
+  /** REL-01 (D6): daily-rotating address tag for authenticated /api/mcp requests (durable aggregate only). */
+  addressTag: (addressRuleKey: string) => string;
+  /** REL-01 (D7): durable audit store (Postgres store modes only). */
+  auditStore?: McpAuditStore;
+  /** REL-01 (O-6): bounded cleanup of expired limiter windows (Postgres store modes only). */
+  limiterCleanup?: (batch?: number) => Promise<number>;
+}
+
+/**
+ * REL-01 (D6): AURA_MCP_PREAUTH_PER_ADDRESS -- the pre-authentication
+ * per-address limit (requests per minute per address bucket) for this
+ * deployment. Unset: the default 120. Set: an integer from 1 to the global
+ * ceiling (6000), otherwise MCP refuses to start (fail closed). The global
+ * ceiling, its 16 shards and the per-user / per-client limits are unchanged.
+ */
+export function preAuthLimitsFromEnv(env: Record<string, string | undefined>): PreAuthLimits {
+  const raw = env.AURA_MCP_PREAUTH_PER_ADDRESS;
+  if (raw === undefined || raw.trim() === '') return { ...DEFAULT_PREAUTH_LIMITS };
+  const value = raw.trim();
+  const n = /^[0-9]{1,5}$/.test(value) ? Number(value) : NaN;
+  if (!(Number.isInteger(n) && n >= 1 && n <= DEFAULT_PREAUTH_LIMITS.global)) {
+    throw new Error(`AURA_MCP_PREAUTH_PER_ADDRESS must be an integer 1-${DEFAULT_PREAUTH_LIMITS.global}`);
+  }
+  return { perAddress: n, global: DEFAULT_PREAUTH_LIMITS.global };
+}
+
+/** REL-01 (D6): the address-tag function, keyed by a key derived from the audit key (or per process when ephemeral). */
+function addressTagger(auditKey: string | undefined): (addressRuleKey: string) => string {
+  const key = auditKey ? createHmac('sha256', auditKey).update('aura-mcp-address-tag-key-v1').digest() : randomBytes(32);
+  return (addressRuleKey) => auditAddressTag(key, addressRuleKey);
+}
+
+/** REL-01 (D7): a small dedicated pool for durable audit writes (never competes with the store pool). */
+function auditStoreFor(connectionString: string): McpAuditStore {
+  const pool = new Pool({ connectionString, ...MCP_PG_POOL_BOUNDS, max: 2, application_name: 'aura-mcp-oauth-audit' });
+  pool.on('error', (err) => console.error(`[aura-mcp-oauth] audit pool client error (${err instanceof Error ? err.name : 'Error'})`));
+  return createMcpAuditStore(pool);
 }
 
 /**
@@ -109,6 +153,8 @@ export function preAuthAddressSources(env: Record<string, string | undefined>): 
 /** I2b-S2: a pool with the shared bounds (security/deadline.ts MCP_PG_POOL_BOUNDS). */
 function boundedPool(connectionString: string, role: 'store' | 'limiter'): Pool {
   const pool = new Pool({ connectionString, ...MCP_PG_POOL_BOUNDS, application_name: `aura-mcp-oauth-${role}` });
+  // REL-01 (O-1): the limiter pool gets the first-connection allowance (cold detection + per-checkout driver timeout).
+  if (role === 'limiter') trackPoolWarmth(pool, { baseConnectMs: MCP_PG_POOL_BOUNDS.connectionTimeoutMillis, coldConnectMs: COLD_CONNECT_DEADLINE_MS });
   // An idle client that errors (server restart, destroyed connection) must
   // not crash the process; log the class only.
   pool.on('error', (err) => console.error(`[aura-mcp-oauth] ${role} pool client error (${err instanceof Error ? err.name : 'Error'})`));
@@ -136,7 +182,9 @@ export async function sessionUserFromCookie(cookieHeader: string | null | undefi
  */
 /** The caller deadline (session clock) = what remains of this request's OAuth budget, capped by `capMs`. */
 function budgetDeadlineAt(capMs: number): number {
-  return SYSTEM_SESSION_CLOCK.now() + Math.min(capMs, requestBudgetRemainingMs());
+  // REL-01 (O-1): a cold session pool may use the first-connection allowance (still within the request budget).
+  const cap = isPoolCold(getSessionPool()) ? Math.max(capMs, COLD_CONNECT_DEADLINE_MS) : capMs;
+  return SYSTEM_SESSION_CLOCK.now() + Math.min(cap, requestBudgetRemainingMs());
 }
 
 /** Session-store outage -> the OAuth server's 503 (never "signed out" / "not authorized"). */
@@ -206,24 +254,31 @@ export function getLocalMcpAuth(config: RemoteMcpConfig): LocalState {
   // Configured keys: every instance derives the same bucket key. Ephemeral
   // (local, one process): a per-process key is enough.
   const hashBucket = createBucketHasher(keys.source === 'configured' ? deriveBucketKey(keys.auditKey) : randomBytes(32));
-  const audit = createRedactingAuditSink({ knownTools: ['find_best_time'], userRefKey: keys.source === 'configured' ? keys.auditKey : undefined });
+  const preAuthLimits = preAuthLimitsFromEnv(env);
+  const addressTag = addressTagger(keys.source === 'configured' ? keys.auditKey : undefined);
 
   let adapterStore: OAuthStore | undefined;
   let rateLimiter: McpRateLimiter;
   let preAuthLimiter: McpRateLimiter;
+  let auditStore: McpAuditStore | undefined;
+  let limiterCleanup: LocalState['limiterCleanup'];
   if (storeKind === 'postgres') {
     const connectionString = localOAuthDatabaseUrl(env);
     const storePool = boundedPool(connectionString, 'store');
     const limiterPool = boundedPool(connectionString, 'limiter');
     // I2b-R1: recoverable identifiers are sealed with keys derived from the cookie keys.
     adapterStore = createPostgresAdapterStore({ db: storePool, fieldKeys: keys.cookieKeys });
-    rateLimiter = createPostgresRateLimiter({ pool: limiterPool, windowMs: 60_000 });
+    const pgLimiter = createPostgresRateLimiter({ pool: limiterPool, windowMs: 60_000, isPoolCold: () => isPoolCold(limiterPool), checkout: (cold) => connectWithAllowance(limiterPool, cold) });
+    rateLimiter = pgLimiter;
     preAuthLimiter = rateLimiter;
+    limiterCleanup = (batch) => pgLimiter.cleanupExpired(batch);
+    auditStore = auditStoreFor(connectionString);
   } else {
     // Local: 1-minute windows, bounded at 10,000 windows each.
     rateLimiter = createFixedWindowRateLimiter({ windowMs: 60_000, maxKeys: 10_000 });
     preAuthLimiter = createFixedWindowRateLimiter({ windowMs: 60_000, maxKeys: 10_000 });
   }
+  const audit = createRedactingAuditSink({ knownTools: ['find_best_time'], userRefKey: keys.source === 'configured' ? keys.auditKey : undefined, persist: auditStore?.persist });
 
   const server = createAuraOAuthServer({
     issuer: config.authorizationServer,
@@ -241,9 +296,10 @@ export function getLocalMcpAuth(config: RemoteMcpConfig): LocalState {
     adapterStore,
     keys,
     refreshTokens: { enabled: true },
-    preAuth: { limiter: preAuthLimiter, addressSource: sources.authorizationServer, hashBucket },
+    preAuth: { limiter: preAuthLimiter, addressSource: sources.authorizationServer, hashBucket, perAddress: preAuthLimits.perAddress, global: preAuthLimits.global },
+    waitUntil: (p) => void platformWaitUntil(p),
   });
-  const state: LocalState = { key, server, rateLimiter, preAuthLimiter, audit, storeKind, addressSource: sources.mcp, hashBucket };
+  const state: LocalState = { key, server, rateLimiter, preAuthLimiter, audit, storeKind, addressSource: sources.mcp, hashBucket, preAuthLimits, addressTag, auditStore, limiterCleanup };
   globalRef.__auraMcpLocalOAuth = state;
   return state;
 }
@@ -281,9 +337,12 @@ export function getStagingRemoteMcpAuth(config: RemoteMcpConfig): LocalState {
   const storePool = boundedPool(connectionString, 'store');
   const limiterPool = boundedPool(connectionString, 'limiter');
   const adapterStore = createPostgresAdapterStore({ db: storePool, fieldKeys: keys.cookieKeys });
-  const rateLimiter = createPostgresRateLimiter({ pool: limiterPool, windowMs: 60_000 });
+  const rateLimiter = createPostgresRateLimiter({ pool: limiterPool, windowMs: 60_000, isPoolCold: () => isPoolCold(limiterPool), checkout: (cold) => connectWithAllowance(limiterPool, cold) });
   const hashBucket = createBucketHasher(deriveBucketKey(keys.auditKey));
-  const audit = createRedactingAuditSink({ knownTools: ['find_best_time'], userRefKey: keys.auditKey });
+  const preAuthLimits = preAuthLimitsFromEnv(env);
+  const addressTag = addressTagger(keys.auditKey);
+  const auditStore = auditStoreFor(connectionString);
+  const audit = createRedactingAuditSink({ knownTools: ['find_best_time'], userRefKey: keys.auditKey, persist: auditStore.persist });
 
   const server = createAuraOAuthServer({
     issuer: config.authorizationServer,
@@ -301,10 +360,24 @@ export function getStagingRemoteMcpAuth(config: RemoteMcpConfig): LocalState {
     adapterStore,
     keys,
     refreshTokens: refreshDays === undefined ? { enabled: false } : { enabled: true, ttlSeconds: refreshDays * 86400, absoluteLifetimeSeconds: refreshDays * 86400 },
-    preAuth: { limiter: rateLimiter, addressSource, hashBucket },
+    preAuth: { limiter: rateLimiter, addressSource, hashBucket, perAddress: preAuthLimits.perAddress, global: preAuthLimits.global },
     allowNonLoopbackPeers: true,
+    waitUntil: (p) => void platformWaitUntil(p),
   });
-  const state: LocalState = { key, server, rateLimiter, preAuthLimiter: rateLimiter, audit, storeKind: 'postgres', addressSource, hashBucket };
+  const state: LocalState = {
+    key,
+    server,
+    rateLimiter,
+    preAuthLimiter: rateLimiter,
+    audit,
+    storeKind: 'postgres',
+    addressSource,
+    hashBucket,
+    preAuthLimits,
+    addressTag,
+    auditStore,
+    limiterCleanup: (batch) => rateLimiter.cleanupExpired(batch),
+  };
   stagingRef.__auraMcpStagingOAuth = state;
   return state;
 }
@@ -324,7 +397,7 @@ export function localMcpClientAddress(state: LocalState, req: Request): { client
   return r.kind === 'resolved' ? { clientAddress: r.address } : { clientAddress: null, clientAddressProblem: r.reason };
 }
 
-/** I2b-S8 (S3-6): the /api/mcp pre-auth dependencies that must match the AS. */
-export function localMcpPreAuthDeps(state: LocalState): { preAuthBucketHasher: BucketHasher } {
-  return { preAuthBucketHasher: state.hashBucket };
+/** I2b-S8 (S3-6): the /api/mcp pre-auth dependencies that must match the AS (REL-01: limits and address tag too). */
+export function localMcpPreAuthDeps(state: LocalState): { preAuthBucketHasher: BucketHasher; preAuthLimits: PreAuthLimits; addressTag: (addressRuleKey: string) => string } {
+  return { preAuthBucketHasher: state.hashBucket, preAuthLimits: state.preAuthLimits, addressTag: state.addressTag };
 }

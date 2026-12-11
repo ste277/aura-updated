@@ -28,6 +28,12 @@
  *   C  O-1 cold start: first limiter decision on a cold pool vs connect delay.
  *   F  O-5 serverless freeze around the code-activation COMMIT.
  *   R  V5 audit-key rotation rehearsal with synthetic keys.
+ *   L  AURA-MCP-REL-01-I1: O-1 first-connection allowance (limiter and
+ *      session pool, steady-state bounds kept), O-5 waitUntil registration and
+ *      activation read-back (genuine failures still reported), O-6 orphaned /
+ *      expired row cleanup (live credentials untouched), D6 configurable
+ *      per-address limit and address tags, D7 durable audit store (privacy,
+ *      failure behaviour, bounded queue, retention, storage growth), O-7 copy.
  *
  *   STG04_PROFILE=ci (default, ~1-2 min) | full (longer measurement run)
  *   STG04_EVIDENCE_FILE=path  writes the metrics JSON there as well.
@@ -46,7 +52,13 @@ import { createAuraOAuthServer, type AuraOAuthServer, type AuraOAuthServerOption
 import { createPostgresAdapterStore, storageKey } from '../packages/mcp-tools/src/auth/postgresAdapter';
 import type { OAuthKeyMaterial } from '../packages/mcp-tools/src/auth/keys';
 import { createRedactingAuditSink, type McpAuditSink } from '../packages/mcp-tools/src/security/audit';
-import { MCP_PG_POOL_BOUNDS } from '../packages/mcp-tools/src/security/deadline';
+import { COLD_CONNECT_DEADLINE_MS, MCP_PG_POOL_BOUNDS } from '../packages/mcp-tools/src/security/deadline';
+import { auditAddressTag, sanitizeAuditEvent, type SanitizedAuditEvent } from '../packages/mcp-tools/src/security/audit';
+import { buildPreAuthRules, defaultGlobalShards } from '../packages/mcp-tools/src/security/preAuthRules';
+import { connectWithAllowance, isPoolCold, trackPoolWarmth } from '../apps/web/lib/poolWarmth';
+import { boundedSessionQuery, createSessionPool, SESSION_LOOKUP_BOUNDS } from '../apps/web/lib/authSessionDb';
+import { AUDIT_MAX_QUEUE, createMcpAuditStore } from '../apps/web/lib/mcpAuditStore';
+import type { OAuthStore } from '../packages/mcp-tools/src/auth/oauthStore';
 import { createPostgresRateLimiter, type PostgresRateLimiter } from '../packages/mcp-tools/src/security/postgresRateLimit';
 import { createBucketHasher, deriveBucketKey, type BucketHasher, type PreAuthLimits } from '../packages/mcp-tools/src/security/preAuthRules';
 import { parseClientAddressSource } from '../packages/mcp-tools/src/security/clientAddress';
@@ -614,7 +626,7 @@ async function scenarioFreeze(app: App, keys: OAuthKeyMaterial) {
     const conn = await connect(c, app, user, '192.0.2.7');
     c.route.onRequest = undefined;
     await sleep(300);
-    const codes = auditLines.slice(start).map((l) => JSON.parse(l).aura_mcp_audit).filter((a) => a.event === 'oauth.error').map((a) => a.errorCode);
+    const codes = auditLines.slice(start).map((l) => JSON.parse(l).aura_mcp_audit).filter((a) => a.event === 'oauth.error' || a.event === 'oauth.code_activation').map((a) => a.errorCode);
     // Concurrent double redemption of the same code is covered by the normal flow (connect redeemed once);
     // here: replay after the first redemption, on the other instance.
     let replay = 0;
@@ -628,7 +640,9 @@ async function scenarioFreeze(app: App, keys: OAuthKeyMaterial) {
 
   out.afterCommitSent = await flow('after-commit-sent', 2500);
   const a = out.afterCommitSent as Record<string, any>;
-  check('F O-5 reproduced: a freeze after COMMIT was sent is audited CodeActivationUnconfirmed (the commit ack is past its 1500 ms bound)', a.audits.includes('CodeActivationUnconfirmed'), a);
+  // REL-01 (O-5): the acknowledgement is still late (past its 1500 ms bound), but the read-back now CONFIRMS
+  // the activation, so it is audited as a delayed acknowledgement, not as an unconfirmed failure.
+  check('F O-5 (REL-01): a freeze after COMMIT was sent is audited CodeActivationAckDelayed (read-back confirmed), not CodeActivationUnconfirmed', a.audits.includes('CodeActivationAckDelayed') && !a.audits.includes('CodeActivationUnconfirmed'), a);
   check('F O-5: the COMMIT landed during the freeze -- the code redeems exactly once (200) and yields exactly one token', a.ok && a.tokenStatus === 200 && a.codesConsumed === 1 && a.tokens === 1, a);
   check('F O-5: a replay of the redeemed code is refused (400) and issues nothing more', a.replay === 400 && a.tokens === 1, a);
 
@@ -794,6 +808,368 @@ async function scenarioRotation(app: App, proxy: Proxy, base: OAuthKeyMaterial) 
   await c.close();
 }
 
+// ================================================================ L: AURA-MCP-REL-01-I1
+async function timedCheck<T>(fn: () => Promise<T>): Promise<{ v: T; ms: number }> {
+  const t0 = performance.now();
+  const v = await fn();
+  return { v, ms: Math.round(performance.now() - t0) };
+}
+
+async function scenarioRel01(app: App, keys: OAuthKeyMaterial) {
+  const out: Record<string, unknown> = {};
+  const hash = createBucketHasher(deriveBucketKey(keys.auditKey));
+  const rules = (tag: string, n: number) => [{ key: `rel01-cold:${run}:${tag}:${n}`, limit: 100 }, { key: hash(`rel01-${run}-${tag}`), limit: 100 }];
+
+  // ---- O-1: limiter first-connection allowance ------------------------------------------------------------
+  const cold: Record<string, unknown>[] = [];
+  for (const [tag, delay, mode] of [['tracked-1400', 1400, 'tracked'], ['tracked-2400', 2400, 'tracked'], ['steady-forced-1400', 1400, 'steady'], ['tracked-3600', 3600, 'tracked']] as const) {
+    const p = await startProxy(RTT_MS, delay);
+    const pool = boundedPool(p.url(OAUTH), `rel01-${tag}`);
+    // As in mcpLocalOAuth: the limiter pool is tracked with the per-checkout driver connect timeout.
+    if (mode === 'tracked') trackPoolWarmth(pool, { baseConnectMs: MCP_PG_POOL_BOUNDS.connectionTimeoutMillis, coldConnectMs: COLD_CONNECT_DEADLINE_MS });
+    const probe = mode === 'tracked' ? () => isPoolCold(pool) : () => false;
+    const limiter = createPostgresRateLimiter({ pool, windowMs: 60_000, isPoolCold: probe, checkout: (cold) => connectWithAllowance(pool, cold) });
+    const coldBefore = mode === 'tracked' ? isPoolCold(pool) : false;
+    const first = await timedCheck(() => limiter.check(rules(tag, 0)));
+    const coldAfter = mode === 'tracked' ? isPoolCold(pool) : false;
+    const second = await timedCheck(() => limiter.check(rules(tag, 1)));
+    cold.push({ tag, delay, coldBefore, first: first.v.allowed ? 'allowed' : `${first.v.limitedBy}:${first.v.cause}`, firstMs: first.ms, coldAfter, second: second.v.allowed ? 'allowed' : `${second.v.limitedBy}:${second.v.cause}`, secondMs: second.ms });
+    p.close();
+  }
+  out.limiterCold = cold;
+  const by = (t: string) => cold.find((r) => r.tag === t) as Record<string, any>;
+  check('L O-1 limiter: a TRACKED cold pool whose first connect takes 1400 ms (the STG-03 failure) is now allowed within the 3000 ms first-connection bound', by('tracked-1400').coldBefore === true && by('tracked-1400').first === 'allowed', by('tracked-1400'));
+  check('L O-1 limiter: 2400 ms first connect is allowed too; the pool is then WARM and the next decision is allowed fast', by('tracked-2400').first === 'allowed' && by('tracked-2400').coldAfter === false && by('tracked-2400').second === 'allowed' && by('tracked-2400').secondMs < 1250, by('tracked-2400'));
+  check('L O-1 limiter steady-state bound preserved: the SAME 1400 ms connect on a pool reported warm still fails CLOSED at ~1250 ms (503, never admits)', String(by('steady-forced-1400').first).startsWith('unavailable:') && by('steady-forced-1400').firstMs < 1600, by('steady-forced-1400'));
+  check('L O-1 limiter: beyond the first-connection bound (3600 ms connect) the decision still fails CLOSED by ~3000 ms (503 deadline or checkout; no retry, no admit)', /^unavailable:(deadline|checkout)$/.test(String(by('tracked-3600').first)) && by('tracked-3600').firstMs >= 2900 && by('tracked-3600').firstMs < 3600, by('tracked-3600'));
+  check('L O-1 bounds: COLD_CONNECT_DEADLINE_MS 3000; steady MCP pool connect bound unchanged (2000 ms, switched to 3000 only for a cold checkout and back after)', COLD_CONNECT_DEADLINE_MS === 3000 && MCP_PG_POOL_BOUNDS.connectionTimeoutMillis === 2000);
+
+  // ---- O-1: session pool first-connection allowance --------------------------------------------------------
+  const sess: Record<string, unknown> = {};
+  {
+    const p = await startProxy(RTT_MS, 1400);
+    const sp = createSessionPool(p.url(AURA));
+    const r = await timedCheck(() => boundedSessionQuery(sp, 'SELECT 1', SESSION_LOOKUP_BOUNDS).then(() => 'ok', (e: { reason?: string }) => `fail:${e?.reason}`));
+    sess.cold1400 = { result: r.v, ms: r.ms, coldAfter: isPoolCold(sp) };
+    // Steady state: a WARM pool with its only connection busy keeps the 500 ms acquisition bound.
+    const sp1 = createSessionPool(p.url(AURA), { max: 1 });
+    await boundedSessionQuery(sp1, 'SELECT 1', SESSION_LOOKUP_BOUNDS);
+    const held = await sp1.connect();
+    const busy = await timedCheck(() => boundedSessionQuery(sp1, 'SELECT 1', SESSION_LOOKUP_BOUNDS).then(() => 'ok', (e: { reason?: string }) => `fail:${e?.reason}`));
+    held.release();
+    sess.warmBusy = { result: busy.v, ms: busy.ms };
+    // Beyond the allowance: a 3600 ms wake fails closed (unavailable), bounded.
+    const p2 = await startProxy(RTT_MS, 3600);
+    const sp2 = createSessionPool(p2.url(AURA));
+    const far = await timedCheck(() => boundedSessionQuery(sp2, 'SELECT 1', SESSION_LOOKUP_BOUNDS).then(() => 'ok', (e: { reason?: string }) => `fail:${e?.reason}`));
+    sess.cold3600 = { result: far.v, ms: far.ms };
+    // Review S1: after a cold checkout the driver connect timeout is back at the steady value, so a BARE
+    // pool.connect() (e.g. withSessionShareLock) on a warm, full pool still fails at ~500 ms.
+    const p3 = await startProxy(RTT_MS, 1400);
+    const sp3 = createSessionPool(p3.url(AURA), { max: 1 });
+    await boundedSessionQuery(sp3, 'SELECT 1', SESSION_LOOKUP_BOUNDS);
+    const driverTimeoutAfterCold = (sp3 as unknown as { options: { connectionTimeoutMillis: number } }).options.connectionTimeoutMillis;
+    const held3 = await sp3.connect();
+    const bare = await timedCheck(() => sp3.connect().then((c) => (c.release(), 'ok'), () => 'timeout'));
+    held3.release();
+    sess.bareAfterCold = { driverTimeoutAfterCold, result: bare.v, ms: bare.ms };
+    // Review N4: a caller deadline caps the cold allowance; a deliberately tight own budget is never extended.
+    const p4 = await startProxy(RTT_MS, 2400);
+    const sp4 = createSessionPool(p4.url(AURA));
+    const capped = await timedCheck(() => boundedSessionQuery(sp4, 'SELECT 1', SESSION_LOOKUP_BOUNDS, { deadlineAt: performance.now() + 1000 }).then(() => 'ok', (e: { reason?: string }) => `fail:${e?.reason}`));
+    sess.callerCapped = { result: capped.v, ms: capped.ms };
+    const p5 = await startProxy(RTT_MS, 1400);
+    const sp5 = createSessionPool(p5.url(AURA));
+    const tight = await timedCheck(() => boundedSessionQuery(sp5, 'SELECT 1', { statementTimeoutMs: 1000, lockTimeoutMs: 250, deadlineMs: 200 }).then(() => 'ok', (e: { reason?: string }) => `fail:${e?.reason}`));
+    sess.tightOwnBudget = { result: tight.v, ms: tight.ms };
+    await Promise.allSettled([sp.end(), sp1.end(), sp2.end(), sp3.end(), sp4.end(), sp5.end()]);
+    for (const x of [p, p2, p3, p4, p5]) x.close();
+  }
+  out.sessionCold = sess;
+  const sc = sess as Record<string, any>;
+  check('L O-1 session pool: a cold first connect of 1400 ms now succeeds (was: 500 ms acquisition failure); the pool is warm afterwards', sc.cold1400.result === 'ok' && sc.cold1400.coldAfter === false, sc.cold1400);
+  check('L O-1 session pool steady-state bound preserved: a warm pool with no free connection fails CLOSED at the 500 ms acquisition bound', sc.warmBusy.result === 'fail:acquire' && sc.warmBusy.ms < 900, sc.warmBusy);
+  check('L O-1 session pool: beyond the allowance (3600 ms wake) the lookup fails CLOSED, bounded by ~3000 ms', String(sc.cold3600.result).startsWith('fail:') && sc.cold3600.ms < 3600, sc.cold3600);
+  check('L O-1 session pool (review S1): after a cold checkout the driver connect timeout is restored to 500 ms; a bare connect() on a warm full pool fails at ~500 ms', sc.bareAfterCold.driverTimeoutAfterCold === 500 && sc.bareAfterCold.result === 'timeout' && sc.bareAfterCold.ms < 900, sc.bareAfterCold);
+  check('L O-1 session pool (review N4): a caller deadline (1000 ms) caps the cold allowance -- fails CLOSED at ~1000 ms on a 2400 ms wake', String(sc.callerCapped.result).startsWith('fail:') && sc.callerCapped.ms >= 900 && sc.callerCapped.ms < 1400, sc.callerCapped);
+  check('L O-1 session pool (review N4): a deliberately tight own budget (200 ms, below the 500 ms acquisition bound) is never extended on a cold pool', String(sc.tightOwnBudget.result).startsWith('fail:') && sc.tightOwnBudget.ms < 600, sc.tightOwnBudget);
+
+  // ---- O-5: waitUntil registration, read-back, genuine failures ---------------------------------------------
+  const registered: { at: number; settled: boolean }[] = [];
+  let finishAt = 0;
+  const stackW = makeStack(app, OAUTH, keys);
+  stackW.options.waitUntil = (p) => {
+    const rec = { at: performance.now(), settled: false };
+    registered.push(rec);
+    p.then(() => (rec.settled = true), () => (rec.settled = true));
+  };
+  const cW = await cluster(1, [stackW]);
+  const userW = await app.signIn(`rel01-w-${run}@example.test`);
+  cW.route.onRequest = (req, res) => {
+    res.once('finish', () => {
+      if (String(res.getHeader('location') ?? '').includes('code=')) finishAt = performance.now();
+    });
+  };
+  const connW = await connect(cW, app, userW, '192.0.2.21');
+  cW.route.onRequest = undefined;
+  await sleep(100);
+  out.waitUntil = { registrations: registered.length, registeredBeforeFinish: registered[0] ? registered[0].at <= finishAt : false, settled: registered.every((r) => r.settled), connectOk: connW.ok, exactlyOnce: connW.exactlyOnce };
+  check('L O-5 waitUntil: the code-activation commit is registered with the platform hook exactly once per issued code, BEFORE the response finished, and settles', registered.length === 1 && registered[0].at <= finishAt && registered.every((r) => r.settled), out.waitUntil);
+  check('L O-5 waitUntil: issuance is unchanged -- the connect succeeds and the code redeems exactly once', connW.ok && connW.exactlyOnce === true, out.waitUntil);
+  await cW.close();
+
+  // A throwing platform hook is ignored (handle() still awaits the activation).
+  const stackT = makeStack(app, OAUTH, keys);
+  stackT.options.waitUntil = () => {
+    throw new Error('platform hook failure');
+  };
+  const cT = await cluster(1, [stackT]);
+  const connT = await connect(cT, app, userW, '192.0.2.22');
+  check('L O-5 waitUntil: a throwing platform hook never changes the outcome (connect OK, exactly once)', connT.ok && connT.exactlyOnce === true, { ok: connT.ok });
+  await cT.close();
+
+  // Genuine failure is NOT suppressed: an unknown commit whose read-back cannot be made stays CodeActivationUnconfirmed.
+  const stackG = makeStack(app, OAUTH, keys);
+  const inner = stackG.options.adapterStore as OAuthStore;
+  stackG.options.adapterStore = { ...inner, confirmIssuedActivation: async () => { throw new Error('store unreadable'); } } as OAuthStore;
+  const cG = await cluster(1, [stackG]);
+  const startG = auditLines.length;
+  cG.route.onRequest = (req, res) => {
+    res.once('finish', () => {
+      if (String(res.getHeader('location') ?? '').includes('code=')) setImmediate(() => freeze(2500));
+    });
+  };
+  const connG = await connect(cG, app, userW, '192.0.2.23');
+  cG.route.onRequest = undefined;
+  await sleep(300);
+  const gAudits = auditLines.slice(startG).map((l) => JSON.parse(l).aura_mcp_audit).filter((a) => a.event === 'oauth.error' || a.event === 'oauth.code_activation').map((a) => a.errorCode);
+  out.genuineUnconfirmed = { audits: gAudits, tokenStatus: connG.tokenStatus, exactlyOnce: connG.exactlyOnce };
+  check('L O-5 negative control: when the read-back cannot confirm, the late acknowledgement is still reported as CodeActivationUnconfirmed (no suppression); issuance stays exactly once', gAudits.includes('CodeActivationUnconfirmed') && !gAudits.includes('CodeActivationAckDelayed') && connG.exactlyOnce === true, out.genuineUnconfirmed);
+  await cG.close();
+
+  // Read-back states on the real store.
+  const store = createPostgresAdapterStore({ db: boundedPool(OAUTH, 'rel01-confirm'), fieldKeys: keys.cookieKeys });
+  const Code = new store.factory('AuthorizationCode');
+  const cid = `rel01-code-${run}-${randomBytes(6).toString('hex')}`;
+  await Code.upsert(cid, { grantId: `rel01-grant-${run}`, accountId: 'rel01-acct', clientId: CLIENT } as never, 60);
+  const sPending = await store.confirmIssuedActivation!('AuthorizationCode', cid);
+  const act = await store.beginIssuedActivation!('AuthorizationCode', cid);
+  const committed = act ? await act.commit() : 'none';
+  const sActive = await store.confirmIssuedActivation!('AuthorizationCode', cid);
+  await Code.consume(cid);
+  const sConsumed = await store.confirmIssuedActivation!('AuthorizationCode', cid);
+  const sAbsent = await store.confirmIssuedActivation!('AuthorizationCode', `rel01-none-${run}`);
+  out.readBack = { sPending, committed, sActive, sConsumed, sAbsent };
+  check('L O-5 read-back: pending -> active (after commit) -> consumed; unknown id -> absent (read-only, bounded)', sPending === 'pending' && committed === 'committed' && sActive === 'active' && sConsumed === 'consumed' && sAbsent === 'absent', out.readBack);
+
+  // ---- O-6: orphaned and expired rows, live credentials untouched ------------------------------------------
+  const stackC = makeStack(app, OAUTH, keys);
+  const cC = await cluster(1, [stackC]);
+  const userC = await app.signIn(`rel01-c-${run}@example.test`);
+  const live = await connect(cC, app, userC, '192.0.2.31');
+  const orphan = await connect(cC, app, userC, '192.0.2.32');
+  const grantOf = async (at: string) => (await admin.query<{ grantId: string }>(`SELECT "grantId" FROM "McpOAuthPayload" WHERE "model" = 'AccessToken' AND "id" = $1`, [storageKey(at)])).rows[0]?.grantId;
+  const orphanGrant = orphan.ok ? await grantOf(orphan.at) : undefined;
+  // Reproduce the #458 residual state: the grant row is gone, the token row is kept.
+  if (orphanGrant) await admin.query(`DELETE FROM "McpOAuthPayload" WHERE "model" = 'Grant' AND "grantId" = $1`, [orphanGrant]);
+  const orphanBefore = await mcpCall(cC, cC.instances[0], stackC, orphan.at, '192.0.2.32');
+  const cs = stackC.options.adapterStore as OAuthStore;
+  const orphanRowsPre = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpOAuthPayload" WHERE "grantId" = $1`, [orphanGrant])).rows[0].n;
+  // Review S2: the LIVE grant's rows are aged past the in-flight guard too, so only the grant join protects them.
+  const liveGrant = live.ok ? await grantOf(live.at) : undefined;
+  await admin.query(`UPDATE "McpOAuthPayload" SET "createdAt" = now() - interval '10 minutes' WHERE "grantId" = $1`, [liveGrant]);
+  const liveRowsPre = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpOAuthPayload" WHERE "grantId" = $1`, [liveGrant])).rows[0].n;
+  const tooYoung = await cs.cleanupOrphanedTokens!(500, 120);
+  const orphanRowsYoung = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpOAuthPayload" WHERE "grantId" = $1`, [orphanGrant])).rows[0].n;
+  // Age it (test-only, disposable DB): an orphan older than the in-flight guard.
+  await admin.query(`UPDATE "McpOAuthPayload" SET "createdAt" = now() - interval '10 minutes' WHERE "grantId" = $1`, [orphanGrant]);
+  const removed = await cs.cleanupOrphanedTokens!(500, 120);
+  const removedAgain = await cs.cleanupOrphanedTokens!(500, 120);
+  const orphanRowsAfter = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpOAuthPayload" WHERE "grantId" = $1`, [orphanGrant])).rows[0].n;
+  // Expired rows: one expired Interaction-like row is removed; live rows stay.
+  const expId = `rel01-exp-${run}`;
+  await admin.query(`INSERT INTO "McpOAuthPayload" ("model","id","payload","expiresAt") VALUES ('Interaction', $1, '{}'::jsonb, now() - interval '1 minute')`, [storageKey(expId)]);
+  let expired = 0;
+  for (let i = 0; i < 20; i += 1) {
+    const n = await cs.cleanupExpired(500);
+    expired += n;
+    if (n < 500) break;
+  }
+  const expGone = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpOAuthPayload" WHERE "id" = $1`, [storageKey(expId)])).rows[0].n === 0;
+  const liveAfter = await mcpCall(cC, cC.instances[0], stackC, live.at, '192.0.2.31');
+  const liveRowsAfter = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpOAuthPayload" WHERE "grantId" = $1`, [liveGrant])).rows[0].n;
+  const liveSessionOk = (await app.resolveSessionUser({ headers: { cookie: `${app.NAME}=${userC.cookie}` } } as never))?.userId === userC.userId;
+  out.cleanup = { orphanBefore: { status: orphanBefore.status, reason: orphanBefore.reason }, orphanRowsPre, liveRowsPre, liveRowsAfter, tooYoung, orphanRowsYoung, removed, removedAgain, orphanRowsAfter, expired, expGone, liveAfter: liveAfter.status, liveSessionOk };
+  check('L O-6 the orphaned token (grant gone) cannot authenticate: 401 grant_missing', orphanBefore.status === 401 && orphanBefore.reason === 'grant_missing', out.cleanup);
+  check('L O-6 an orphan younger than the in-flight guard (120 s) is left alone (its row count unchanged)', orphanRowsPre >= 1 && orphanRowsYoung === orphanRowsPre, out.cleanup); // (tooYoung counts aged orphans other scenarios left in this database)
+  check('L O-6 routine cleanup removes the aged orphaned token rows; a second run removes nothing (idempotent)', removed >= 1 && orphanRowsAfter === 0 && removedAgain === 0, out.cleanup);
+  check('L O-6 expired OAuth rows are removed in bounded batches', expGone, out.cleanup);
+  check('L O-6 live credentials and sessions are unaffected -- even with their rows AGED past the guard (review S2): every live grant row survives, the live token still authenticates (200) and the Aura session still resolves', liveGrant !== undefined && liveRowsPre >= 2 && liveRowsAfter === liveRowsPre && liveAfter.status === 200 && liveSessionOk, out.cleanup);
+  // Refresh-token rotation is not exercised: refresh is disabled in the staging configuration (D3) and in this stack.
+  await cC.close();
+
+  // Rate-limit windows: expired rows go, live rows stay.
+  await admin.query(`INSERT INTO "McpRateLimitWindow" ("key","windowStart","count","expiresAt") VALUES ($1, now() - interval '2 hours', 1, now() - interval '1 hour'), ($2, now(), 1, now() + interval '1 hour')`, [`rel01-old-${run}`, `rel01-new-${run}`]);
+  let rl = 0;
+  // A plain limiter on a plain pool, as in mcpLocalOAuth (the Stack limiter sits on an observation facade).
+  const cleanLimiter = createPostgresRateLimiter({ pool: boundedPool(OAUTH, 'rel01-rl'), windowMs: 60_000 });
+  for (let i = 0; i < 20; i += 1) {
+    const n = await cleanLimiter.cleanupExpired(500);
+    rl += n;
+    if (n < 500) break;
+  }
+  const rlRows = (await admin.query<{ key: string }>(`SELECT key FROM "McpRateLimitWindow" WHERE key IN ($1, $2)`, [`rel01-old-${run}`, `rel01-new-${run}`])).rows.map((r) => r.key);
+  check('L O-6 rate-limit cleanup removes expired windows only', rl >= 1 && JSON.stringify(rlRows) === JSON.stringify([`rel01-new-${run}`]), { rl, rlRows });
+
+  // ---- D6: configurable per-address limit, unchanged ceilings, address tags --------------------------------
+  const { preAuthLimitsFromEnv } = await import('../apps/web/lib/mcpLocalOAuth');
+  const parse = (v: string | undefined) => {
+    try {
+      return preAuthLimitsFromEnv({ AURA_MCP_PREAUTH_PER_ADDRESS: v }).perAddress;
+    } catch {
+      return 'refused';
+    }
+  };
+  const parsed = { unset: parse(undefined), empty: parse(''), v600: parse('600'), v0: parse('0'), v6001: parse('6001'), neg: parse('-5'), junk: parse('12a'), big: parse('99999') };
+  out.perAddressConfig = parsed;
+  check('L D6 AURA_MCP_PREAUTH_PER_ADDRESS: unset/empty = 120 (default kept); 600 accepted; 0, 6001, -5, 12a, 99999 refused (fail closed)', parsed.unset === 120 && parsed.empty === 120 && parsed.v600 === 600 && ['v0', 'v6001', 'neg', 'junk', 'big'].every((k) => (parsed as Record<string, unknown>)[k] === 'refused'), parsed);
+  check('L D6 unchanged: per-user 60/min, per-client 600/min, pre-auth global 6000/min with 16 shards', DEFAULT_RATE_LIMITS.perUser === 60 && DEFAULT_RATE_LIMITS.perClient === 600 && DEFAULT_PREAUTH_LIMITS.global === 6000 && DEFAULT_PREAUTH_LIMITS.perAddress === 120 && defaultGlobalShards(6000) === 16);
+  // 600/min candidate: one address gets exactly 600 admissions in a window, the 601st is 429-limited by its address row.
+  const lim600 = createPostgresRateLimiter({ pool: boundedPool(OAUTH, 'rel01-600'), windowMs: 60_000 });
+  const addr = `198.51.100.${(parseInt(run.slice(0, 2), 16) % 200) + 1}`;
+  const hb = createBucketHasher(randomBytes(32));
+  let admitted600 = 0;
+  let firstRefusal: string | undefined;
+  for (let i = 0; i < 601; i += 1) {
+    const d = await lim600.check(buildPreAuthRules('preauth-mcp', addr, { perAddress: 600, global: 6000 }, undefined, hb));
+    if (d.allowed) admitted600 += 1;
+    else if (!firstRefusal) firstRefusal = `${d.limitedBy}`;
+  }
+  const addrKey = buildPreAuthRules('preauth-mcp', addr, { perAddress: 600, global: 6000 }, undefined, hb).find((r) => r.key.startsWith('preauth-mcp:addr:'))!.key;
+  const addrCount = (await admin.query<{ count: number }>(`SELECT "count" FROM "McpRateLimitWindow" WHERE "key" = $1`, [addrKey])).rows[0]?.count;
+  out.perAddress600 = { admitted600, firstRefusal, addrCount };
+  check('L D6 600/min staging candidate: one address bucket admits exactly 600 per window, the 601st is refused (429 path) by its address row, which holds 600 (global 6000 / 16 shards unchanged)', admitted600 === 600 && firstRefusal === 'preauth-mcp' && addrCount === 600, out.perAddress600);
+  // Address tags: daily-rotating, 8 hex, only on authenticated requests, never in the log line.
+  const k = randomBytes(32);
+  const t1 = auditAddressTag(k, 'preauth-mcp:addr:abc', new Date('2026-12-11T01:00:00Z'));
+  const t2 = auditAddressTag(k, 'preauth-mcp:addr:abc', new Date('2026-12-11T23:00:00Z'));
+  const t3 = auditAddressTag(k, 'preauth-mcp:addr:abc', new Date('2026-12-12T01:00:00Z'));
+  const t4 = auditAddressTag(k, 'preauth-mcp:addr:def', new Date('2026-12-11T01:00:00Z'));
+  check('L D6 address tag: 8 hex digits, stable within a UTC day, different across days and buckets', /^[0-9a-f]{8}$/.test(t1) && t1 === t2 && t1 !== t3 && t1 !== t4, { t1, t3, t4 });
+
+  // ---- D7: durable audit store -----------------------------------------------------------------------------
+  await admin.query(`DELETE FROM "McpAuditEvent" WHERE "clientId" = $1`, [`rel01-${run}`]);
+  await admin.query(`DELETE FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [`rel01-${run}`]);
+  const auditPool = new Pool({ connectionString: OAUTH, ...MCP_PG_POOL_BOUNDS, max: 2 });
+  pools.push(auditPool);
+  const logs: string[] = [];
+  const as = createMcpAuditStore(auditPool, { log: (l) => logs.push(l), waitUntil: () => undefined });
+  const persisted: SanitizedAuditEvent[] = [];
+  const lines: string[] = [];
+  const sink = createRedactingAuditSink({ write: (l) => lines.push(l), knownTools: ['find_best_time'], userRefKey: keys.auditKey, persist: (e) => (persisted.push(e), as.persist(e)) });
+  const leakBait = { token: `at-${randomBytes(12).toString('hex')}`, email: `rel01-${run}@example.test`, cookie: `ck-${randomBytes(12).toString('hex')}` };
+  secrets.push(leakBait.token, leakBait.cookie);
+  for (let i = 0; i < 50; i += 1) {
+    sink({ event: 'mcp.request', outcome: 'ok', status: 200, clientId: `rel01-${run}`, userId: `user-${i % 5}`, rpcMethod: 'tools/call', tool: 'find_best_time', latencyMs: 100 + i, addressTag: auditAddressTag(k, `b${i % 3}`) });
+  }
+  // Hostile input: free text in every string field must not reach storage.
+  sink({ event: 'mcp.request', outcome: `token ${leakBait.token}`, errorCode: leakBait.email, clientId: `rel01-${run}`, userId: leakBait.email, tool: leakBait.cookie, rpcMethod: leakBait.token, reason: leakBait.email, cause: leakBait.token, limitedBy: leakBait.cookie, addressTag: leakBait.token } as never);
+  await as.flush();
+  await sleep(50);
+  await as.flush();
+  const rows = (await admin.query(`SELECT * FROM "McpAuditEvent" WHERE "clientId" = $1`, [`rel01-${run}`])).rows as Record<string, unknown>[];
+  const dump = JSON.stringify(rows);
+  const tagsInLog = lines.some((l) => l.includes('addressTag'));
+  const distinct = (await admin.query<{ n: number }>(`SELECT count(DISTINCT "addressTag")::int n FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [`rel01-${run}`])).rows[0].n;
+  const eventCols = (await admin.query<{ c: string }>(`SELECT column_name c FROM information_schema.columns WHERE table_name = 'McpAuditEvent'`)).rows.map((r) => r.c);
+  const bucketCols = (await admin.query<{ c: string }>(`SELECT column_name c FROM information_schema.columns WHERE table_name = 'McpAddressBucketDay' ORDER BY ordinal_position`)).rows.map((r) => r.c);
+  out.auditStore = { rows: rows.length, stats: as.stats(), tagsInLog, distinctTags: distinct, bucketCols };
+  check('L D7 every sanitized event is stored durably (51 rows) with the sanitizer fields only', rows.length === 51 && as.stats().written === 51 && as.stats().dropped === 0, out.auditStore);
+  check('L D7 sensitive-data exclusion: no token, email, cookie or raw user id reaches storage (free text normalised away; userRef is the keyed pseudonym)', !dump.includes(leakBait.token) && !dump.includes(leakBait.email) && !dump.includes(leakBait.cookie) && !dump.includes('user-1') && rows.every((r) => r.userRef === null || /^[0-9a-f]{16}$/.test(String(r.userRef))), { sample: rows[rows.length - 1] });
+  check('L D7/D6 the address tag is stored only in the (day, client, tag) aggregate -- never with a user or time (review S3), never in an event row, never in the log line -- and counts distinct buckets per client per day', distinct === 3 && !tagsInLog && !eventCols.includes('addressTag') && JSON.stringify(bucketCols) === '["day","clientId","addressTag"]', out.auditStore);
+  // Defence in depth: the table refuses free text even from a faulty writer.
+  const refused = await admin.query(`INSERT INTO "McpAuditEvent" ("ts","event","outcome","userRef") VALUES (now(), 'mcp.request', 'ok', $1)`, [leakBait.email]).then(() => false, () => true);
+  const refused2 = await admin.query(`INSERT INTO "McpAuditEvent" ("ts","event","outcome") VALUES (now(), 'mcp.request', $1)`, [`token ${leakBait.token}`]).then(() => false, () => true);
+  check('L D7 CHECK constraints refuse free text written directly (userRef / outcome shapes)', refused && refused2);
+  // Failure behaviour: an unreachable database never throws into the request path; events are counted as dropped.
+  const deadPool = new Pool({ connectionString: 'postgresql://synthetic@127.0.0.1:1/none', connectionTimeoutMillis: 300, max: 1 });
+  deadPool.on('error', () => undefined);
+  pools.push(deadPool);
+  const deadLogs: string[] = [];
+  const dead = createMcpAuditStore(deadPool, { log: (l) => deadLogs.push(l), waitUntil: () => undefined });
+  const deadSink = createRedactingAuditSink({ write: () => undefined, persist: dead.persist });
+  let threw = false;
+  try {
+    for (let i = 0; i < AUDIT_MAX_QUEUE + 200; i += 1) deadSink({ event: 'mcp.request', outcome: 'ok', status: 200 });
+  } catch {
+    threw = true;
+  }
+  const queuedPeak = dead.stats().queued;
+  await dead.flush();
+  await sleep(50);
+  await dead.flush();
+  const ds = dead.stats();
+  out.auditFailure = { threw, queuedPeak, ...ds, logLines: deadLogs.length, logSample: deadLogs[0] };
+  check('L D7 failure behaviour: a dead audit database never throws into the request; the queue is bounded (<= 1000) and every event is counted as dropped', !threw && queuedPeak <= AUDIT_MAX_QUEUE && ds.written === 0 && ds.dropped === AUDIT_MAX_QUEUE + 200 && ds.queued === 0, out.auditFailure);
+  check('L D7 failure log lines carry a class and counts only (no event content)', deadLogs.length > 0 && deadLogs.every((l) => /^\[aura-mcp-audit-store\] (write failed \([A-Za-z]+\); \d+ event\(s\) dropped, \d+ total|queue full; \d+ event\(s\) dropped in total)$/.test(l)), deadLogs.slice(0, 2));
+  // Retention: rows older than 30 days are removed in bounded batches; recent rows stay.
+  await admin.query(`UPDATE "McpAuditEvent" SET "ts" = now() - interval '31 days' WHERE "clientId" = $1 AND "latencyMs" < 120`, [`rel01-${run}`]);
+  const aged = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAuditEvent" WHERE "clientId" = $1 AND "ts" < now() - interval '30 days'`, [`rel01-${run}`])).rows[0].n;
+  let retained = 0;
+  for (let i = 0; i < 20; i += 1) {
+    const n = await as.cleanupExpired(5000);
+    retained += n;
+    if (n < 5000) break;
+  }
+  const left = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAuditEvent" WHERE "clientId" = $1`, [`rel01-${run}`])).rows[0].n;
+  await admin.query(`INSERT INTO "McpAddressBucketDay" ("day","clientId","addressTag") VALUES (current_date - 31, $1, 'abcdef01')`, [`rel01-${run}`]);
+  const oldBucketsBefore = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAddressBucketDay" WHERE "clientId" = $1 AND "day" < current_date - 30`, [`rel01-${run}`])).rows[0].n;
+  const retainedB = await as.cleanupExpired(5000);
+  const oldBucketsAfter = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAddressBucketDay" WHERE "clientId" = $1 AND "day" < current_date - 30`, [`rel01-${run}`])).rows[0].n;
+  check('L D7 retention: events and bucket-day rows older than 30 days are deleted, newer ones kept; a repeat deletes nothing', aged === 20 && retained >= 20 && left === 31 && oldBucketsBefore === 1 && retainedB >= 1 && oldBucketsAfter === 0 && (await as.cleanupExpired(5000)) === 0, { aged, retained, left, oldBucketsBefore, oldBucketsAfter });
+  // Storage growth estimate (bytes per stored event, table + indexes).
+  const g0 = (await admin.query<{ b: string }>(`SELECT pg_total_relation_size('"McpAuditEvent"')::text b`)).rows[0].b;
+  const w0 = as.stats().written;
+  // Fed in chunks below the queue bound (the bound itself is covered by the failure check above).
+  for (let chunk = 0; chunk < 4; chunk += 1) {
+    for (let i = 0; i < 500; i += 1) as.persist(sanitizeAuditEvent({ event: 'mcp.request', outcome: 'ok', status: 200, clientId: `rel01-${run}`, userId: `u${i % 30}`, rpcMethod: 'tools/call', tool: 'find_best_time', latencyMs: 150, addressTag: auditAddressTag(k, `b${i % 4}`) }, undefined, new Set(['find_best_time']), keys.auditKey));
+    for (let w = 0; w < 50 && as.stats().queued > 0; w += 1) {
+      await as.flush();
+      await sleep(10);
+    }
+  }
+  const g1 = (await admin.query<{ b: string }>(`SELECT pg_total_relation_size('"McpAuditEvent"')::text b`)).rows[0].b;
+  const grown = as.stats().written - w0;
+  const perEvent = Math.round((Number(g1) - Number(g0)) / Math.max(1, grown));
+  out.auditGrowth = { events: grown, bytesPerEvent: perEvent, dropped: as.stats().dropped, at10kPerDayFor30DaysMB: Math.round((perEvent * 10_000 * 30) / 1e6) };
+  check('L D7 storage growth is small and bounded by retention: all 2000 events written, < 1 KB per event (10k events/day x 30 days well under the 1 GB free storage)', grown === 2000 && perEvent > 0 && perEvent < 1024 && (perEvent * 10_000 * 30) / 1e6 < 300, out.auditGrowth);
+  await admin.query(`DELETE FROM "McpAuditEvent" WHERE "clientId" = $1`, [`rel01-${run}`]);
+  await admin.query(`DELETE FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [`rel01-${run}`]);
+
+  // ---- O-7: copy only (behaviour unchanged; covered by the session-binding tests) ---------------------------
+  const stackP = makeStack(app, OAUTH, keys);
+  const cP = await cluster(1, [stackP]);
+  const browser = new AddrBrowser(cP.origin, '192.0.2.41');
+  browser.jar.set(app.NAME, userW.cookie);
+  const verifier = b64(randomBytes(32));
+  secrets.push(verifier);
+  const q = new URLSearchParams({ client_id: CLIENT, redirect_uri: REDIRECT, response_type: 'code', scope: MCP_SCOPE, resource: cP.resource, code_challenge: b64(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state: 's' });
+  let res = await browser.fetch(`/oauth/authorize?${q}`);
+  let html = '';
+  for (let i = 0; i < 10; i += 1) {
+    const loc = res.headers.get('location');
+    if (loc && !loc.startsWith(REDIRECT)) res = await browser.fetch(loc);
+    else {
+      html = await res.text();
+      break;
+    }
+  }
+  check('L O-7 consent copy: access lasts up to 10 minutes then the assistant asks again; signing out does not disconnect; another account connecting in this browser ends it; Disconnect stops access immediately',
+    /Each access lasts up to 10 minutes/.test(html) && /Signing out of Aura does <strong>not<\/strong> disconnect it/.test(html) && /different Aura account later connects an assistant in this browser/.test(html) && /To stop access immediately, disconnect it/.test(html), html.slice(0, 200));
+  await cP.close();
+  metrics.rel01 = out;
+}
+
 async function main() {
   Object.assign(process.env, { NODE_ENV: 'development' });
   await admin.query(`TRUNCATE "McpRateLimitWindow"`);
@@ -806,6 +1182,7 @@ async function main() {
   await scenarioColdStart(keys);
   await scenarioFreeze(app, keys);
   await scenarioRotation(app, proxy, keys);
+  await scenarioRel01(app, keys);
   metrics.seconds = Math.round((Date.now() - started) / 1000);
 
   // Privacy: no token, code, cookie or verifier reaches the audit; every line is the redacted shape.

@@ -40,7 +40,7 @@ export function ConnectedAppsClient() {
     setNotice(null);
     try {
       const res = await sessionFetch('/api/mcp/connections', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: c.clientId }) });
-      setNotice(res.ok ? `${c.label} was disconnected. It can no longer use your Aura account.` : 'Disconnecting failed. Try again.');
+      setNotice(res.ok ? `${c.label} was disconnected. Its access ended immediately; to use it with Aura again, connect it again from the assistant.` : 'Disconnecting failed. Try again.');
     } catch {
       setNotice('Disconnecting failed. Check your connection and try again.');
     } finally {
@@ -52,6 +52,15 @@ export function ConnectedAppsClient() {
   return (
     <main style={{ maxWidth: 560, margin: '48px auto', padding: '0 16px', fontFamily: 'var(--as-font-body)', color: 'var(--as-text)' }}>
       <h1 style={{ fontSize: 22 }}>Connected assistants</h1>
+      {/* REL-01 (O-7): what connecting, disconnecting and signing out do (no behaviour change). */}
+      <p>
+        An assistant you connect can only find suitable times for activities (read-only). Its access lasts a short time; when it ends, the
+        assistant asks you to connect again (sign in to Aura and approve).
+      </p>
+      <p>
+        Signing out of Aura does not disconnect assistants. Disconnect them here to stop their access immediately. If a different Aura account
+        connects an assistant in the same browser, the connections made earlier in that browser end too.
+      </p>
       {notice ? <p role="status">{notice}</p> : null}
       {state.kind === 'loading' ? <p>Loading…</p> : null}
       {state.kind === 'signed_out' ? (

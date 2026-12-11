@@ -81,6 +81,8 @@ interface Faults {
   onActivationStart?: () => Promise<void>;
   /** Awaited after the activation UPDATE returned (still uncommitted), before the response is written. */
   onActivationUpdated?: () => Promise<void>;
+  /** REL-01: when set, the 'uncertain' late COMMIT waits for this (default: 300 ms). */
+  lateCommitAfter?: () => Promise<unknown>;
 }
 const isActivation = (t: string, p?: unknown[]) => /^\s*UPDATE/i.test(t) && p?.[0] === 'AuthorizationCode' && t.includes(`"payload" = "payload" - 'auraIssuePending'`); // the activation statement only (not consume's pending filter)
 
@@ -116,7 +118,9 @@ function faultPool(real: Pool, f: Faults) {
             activationTx = undefined;
             if (mode === 'uncertain') {
               // The application gives up now; the server commits 300 ms later.
-              deferred = sleep(300).then(() => c.query('COMMIT'));
+              // REL-01 (O-5): latched AFTER the server's read-back decided (its audit), so the late COMMIT can never
+              // race the read-back on a slow runner -- the read-back deterministically sees the code still pending.
+              deferred = (f.lateCommitAfter ? f.lateCommitAfter() : sleep(300)).then(() => c.query('COMMIT'));
               st.uncertainCommits.push(deferred);
               throw new Error('injected commit timeout (outcome unknown)');
             }
@@ -225,6 +229,9 @@ async function main() {
     const { pool, st } = faultPool(real, f);
     const { store, codes } = spyCodes(createPostgresAdapterStore({ db: pool as never, fieldKeys: keys.cookieKeys, cleanupEvery: 0 }));
     const audits: McpAuditEvent[] = [];
+    f.lateCommitAfter = async () => {
+      for (let i = 0; i < 100 && !audits.some((a) => /^CodeActivation(Unconfirmed|AckDelayed|NotCommitted)$/.test(String(a.errorCode))); i += 1) await sleep(50);
+    };
     const c = await startCluster(1, { keys, audit: (e) => audits.push(e) }, () => ({ adapterStore: store }));
     try {
       const out = await flow(c.origin, c.resource, ctl);
@@ -276,7 +283,9 @@ async function main() {
     // 3. activation COMMIT lands, acknowledgement lost
     {
       const { row } = await runCase('3 activation COMMIT ack lost', { activation: 'ack-lost' });
-      check('3 ack lost: only possible after hand-off now -- delivered (303), audited unconfirmed, the code is issued (active) and redeems once', /^server 30\d$/.test(row.outcome) && row.exposed && (row.audits as string[]).includes('CodeActivationUnconfirmed') && row.dbBeforeRedeem === 'active' && row.redeemWithServerKnownCode === 200 && row.tokenIssued, row);
+      // AURA-MCP-REL-01 (O-5): the lost ack is now READ BACK; the code is confirmed active, so the audit is the
+      // delayed-acknowledgement code (an unconfirmable read-back still audits Unconfirmed: case 4 and mcpStg04PhaseADb L).
+      check('3 ack lost: only possible after hand-off now -- delivered (303), audited CodeActivationAckDelayed after the read-back confirmed it, the code is issued (active) and redeems once', /^server 30\d$/.test(row.outcome) && row.exposed && (row.audits as string[]).includes('CodeActivationAckDelayed') && !(row.audits as string[]).includes('CodeActivationUnconfirmed') && row.dbBeforeRedeem === 'active' && row.redeemWithServerKnownCode === 200 && row.tokenIssued, row);
     }
 
     // 4. activation outcome uncertain: app gives up, COMMIT lands 300 ms later
