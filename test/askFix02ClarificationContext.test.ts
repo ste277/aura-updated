@@ -87,6 +87,16 @@ async function main() {
     const p = parse(reply, opener);
     check(`${label}`, ok(p), p);
   }
+  // review N3/N4: genuine short activities are accepted; parseScope's non-person words are never carried as a person
+  for (const [reply, title] of [['do laundry', 'Laundry'], ['stop smoking', 'Stop smoking'], ['fine dining', 'Fine dining'], ['help mom move', 'Help mom move'], ['prepare slides for the board meeting', 'Prepare slides for the board meeting']] as const) {
+    const p = parse(reply, checkNow);
+    check(`N3 "${reply}" is a genuine activity answer ("${title}")`, p.taskTitle === title && !p.awaiting, p);
+  }
+  for (const reply of ['dinner with friends', 'coffee with a client', 'lunch with the team']) {
+    const p = parse(reply, checkNow);
+    check(`N4 "${reply}" never carries a non-person ("friends"/"a"/"the") as the person`, !['friends', 'a', 'the', 'the team'].includes(p.personNameQuery ?? '') && !p.awaiting, p);
+  }
+
   // review B3: "Try General instead" on a shared free-text request never titles the GENERAL search with the person.
   {
     const shared = parse('Can I do pottery with Rohini at 6 PM today?');
@@ -131,6 +141,22 @@ async function main() {
     check('orchestrator: the FIND for "Pottery" keeps the 90-minute duration', best && (Date.parse(best.end) - Date.parse(best.start)) / 60000 === 90, best && [best.start, best.end]);
     const plan = (r.actions ?? []).find((a) => a.type === 'PLAN_THIS');
     check('orchestrator: the saved title is "Pottery"', !plan || plan.planPayload?.title === 'Pottery', plan?.planPayload?.title);
+  }
+  // review B5/B6: a future-day find for free text or with a person runs as a find on that day, never the
+  // catalog-only, person-less Forward Planner.
+  for (const [opener, reply, title] of [['find a time tomorrow', 'taxes', 'Taxes'], ['find a time tomorrow', 'Can I do my taxes?', 'Taxes'], ['Is 6 PM tomorrow a good time?', 'When should I do my taxes?', 'Taxes']] as const) {
+    const parsed = answer(opener, reply);
+    const r = await orchestrateAskAura(parsed, deps);
+    const card = r.cards?.[0] as any;
+    const plan = (r.actions ?? []).find((a) => a.type === 'PLAN_THIS');
+    const day = card?.best ? new Date(card.best.start).toLocaleDateString('en-CA', { timeZone: TZ }) : undefined;
+    check(`B5 "${opener}" -> "${reply}": a find for "${title}" tomorrow (not "what activity?" again)`, parsed.intent === 'TIMING_FIND' && parsed.horizonPhrase === 'TOMORROW' && card?.type === 'TIMING_RESULT' && day === '2026-12-10' && (!plan || plan.planPayload?.title === title), { intent: parsed.intent, message: r.message, day, title: plan?.planPayload?.title });
+  }
+  {
+    const parsed = answer('find a time tomorrow', 'meditation with Priya');
+    check('B6 "find a time tomorrow" -> "meditation with Priya" stays a shared find for tomorrow (never the person-less Forward Planner)', parsed.intent === 'TIMING_FIND' && parsed.scope === 'SHARED' && parsed.personNameQuery === 'priya' && parsed.horizonPhrase === 'TOMORROW', parsed);
+    const catalog = answer('find a time tomorrow', 'meditation');
+    check('B6 control: a catalog answer for tomorrow alone still uses the Forward Planner', catalog.intent === 'FORWARD_PLAN' && catalog.activityId === 'meditation', catalog);
   }
   {
     const r = await orchestrateAskAura(answer('Is now a good time?', 'anything'), deps);

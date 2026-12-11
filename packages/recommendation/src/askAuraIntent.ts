@@ -1002,8 +1002,18 @@ const AFFIRMATIVE_RE = /^(yes|yeah|yep|sure|ok|okay|please|go ahead)\b/;
 // AURA-ASK-FIX-02 (F2) -- replies to "which activity?" that are not an
 // activity: acknowledgements, refusals, greetings, requests to choose, and
 // questions (review B1). A person reference is not an activity either.
+// Acknowledgements etc. match the WHOLE reply ("stop smoking", "fine
+// dining" are activities); do/is/can/... are question words only before a
+// pronoun ("do laundry" is an activity, "do you know" is not).
 const NON_ACTIVITY_REPLY_RE =
-  /^(?:yes|yeah|yep|no|nope|nah|ok|okay|sure|fine|thanks|thank you|no thanks|ok then|okay then|idk|i don'?t know|dunno|not sure|whatever|anything|something|nothing|none|hello|hi|hey|help|help me|stop|cancel|start over|never mind|nevermind|surprise me|you choose|you pick|your choice|any|any activity|the usual|usual|same|same as before|later|maybe)\b|^(?:what|why|when|how|who|where|which|is|are|am|do|does|did|can|could|should|would|will)\b|\b(?:what|how) about\b|\bwith\b/;
+  /^(?:yes|yeah|yep|no|nope|nah|ok|okay|sure|fine|thanks|thank you|no thanks|ok then|okay then|idk|i don'?t know|dunno|not sure|whatever|anything|something|nothing|none|hello|hi|hey|help|help me|stop|cancel|start over|never mind|nevermind|surprise me|you choose|you pick|your choice|any|any activity|anything really|the usual|usual|same|same as before|later|maybe|how are you|good morning|good night)$|^(?:what|why|when|how|who|where|which)\b|^(?:is|are|am|do|does|did|can|could|should|would|will)\s+(?:i|you|we|it|this|that|there|they)\b|\b(?:what|how) about\b|^with\b/;
+// Words parseScope can read as a "person" that are not one (review N4).
+const NOT_A_PERSON_NAME = new Set(['a', 'an', 'the', 'my', 'our', 'your', 'his', 'her', 'their', 'friends', 'family', 'team', 'the team', 'colleagues', 'kids', 'client', 'clients', 'a client', 'someone', 'somebody', 'everyone']);
+
+/** The Forward Planner plans catalog activities for the user alone. */
+function forwardPlanEligible(request: ParsedAskAuraRequest): boolean {
+  return Boolean(request.activityId) && !request.personNameQuery && request.scope !== 'SHARED';
+}
 const PERSON_ONLY_REPLY_RE = /^(?:my )?(?:mom|mum|mother|dad|father|parents|wife|husband|partner|spouse|son|daughter|kids|children|brother|sister|friend|friends|boss|family|grandma|grandpa)$/;
 
 /** The free-text activity a reply to "which activity?" names, or undefined.
@@ -1018,7 +1028,7 @@ function freeTextActivityAnswer(text: string, fresh: ParsedAskAuraRequest, perso
     return extractTaskTitle(withoutPerson);
   }
   const reply = normalizeShortReply(withoutPerson);
-  if (/\?/.test(text) || detectFollowUp(reply) || reply.split(/\s+/).length > 4) return undefined;
+  if (/\?/.test(text) || detectFollowUp(reply) || reply.split(/\s+/).length > 6) return undefined;
   if (NON_ACTIVITY_REPLY_RE.test(reply) || PERSON_ONLY_REPLY_RE.test(reply)) return undefined;
   return extractTaskTitle(reply);
 }
@@ -1073,7 +1083,7 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
       const keepDay = !replyStatesDay(text, context) && previous.horizonPhrase && previous.horizonPhrase !== 'NOW';
       const horizonPhrase = keepDay ? previous.horizonPhrase : fresh.horizonPhrase;
       const customDate = keepDay ? previous.customDate : fresh.customDate;
-      const intent: AskAuraIntent = !fresh.personNameQuery && fresh.scope !== 'SHARED' && isFutureHorizonForPlanning(horizonPhrase, customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
+      const intent: AskAuraIntent = forwardPlanEligible(fresh) && isFutureHorizonForPlanning(horizonPhrase, customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
       return { ...fresh, intent, horizonPhrase, customDate, exactTime: undefined, durationMinutes: fresh.durationMinutes ?? previous.durationMinutes };
     }
     // ...and an explicit check of a stated clock time on a pending FIND
@@ -1128,7 +1138,7 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
   // A person stated in the reply ("... with Priya") is explicit new
   // information too (review B2): it is carried, never silently dropped.
   const replyScope = previous.awaiting === 'ACTIVITY' ? parseScope(text) : {};
-  const freshPerson = replyScope.scope === 'SHARED' && replyScope.personNameQuery ? replyScope.personNameQuery : undefined;
+  const freshPerson = replyScope.scope === 'SHARED' && replyScope.personNameQuery && !NOT_A_PERSON_NAME.has(replyScope.personNameQuery) ? replyScope.personNameQuery : undefined;
   const freeTextActivity = previous.awaiting === 'ACTIVITY' && !activity ? freeTextActivityAnswer(text, fresh, freshPerson) : undefined;
 
   // AURA-ASK-FIX-01 review -- a location stated in a slot reply ("tomorrow
@@ -1192,7 +1202,10 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
 
   // Find a time: the activity is the only required detail (today by default).
   const findHorizon = merged.horizonPhrase ?? 'TODAY';
-  const intent: AskAuraIntent = isFutureHorizonForPlanning(findHorizon, merged.customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
+  // The Forward Planner takes catalog activities for the user alone: a
+  // free-text or shared request for a future day is an ordinary find on
+  // that day (AURA-ASK-FIX-02 review B5/B6).
+  const intent: AskAuraIntent = forwardPlanEligible(merged) && isFutureHorizonForPlanning(findHorizon, merged.customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
   return { ...merged, intent, confidence: 'HIGH', horizonPhrase: findHorizon, exactTime: undefined };
 }
 
