@@ -375,7 +375,7 @@ export function YouView({
       {/* AURA-MCP-REL-01-I1 (O-7): only a build that can serve MCP (the same inlined literal as
        * /api/mcp/connections; false in Production). It asks only while the session is verified and
        * stays visible through the sign-out itself. */}
-      {(process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote') && <AssistantSignOutNotice active={!sessionLocked} />}
+      {(process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote' || process.env.AURA_MCP_REMOTE_BUILD === 'production-remote') && <AssistantSignOutNotice active={!sessionLocked} />}
 
       {signOutError && (
         <div role="alert" style={{ color: colors.textPrimary, fontSize: 13, marginBottom: spacing.sm, textAlign: 'center' }}>

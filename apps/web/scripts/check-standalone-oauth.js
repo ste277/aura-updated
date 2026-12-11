@@ -80,6 +80,16 @@ const stagingOptIns = (projectId) => ({
   AURA_MCP_REMOTE_BUILD: 'staging-remote', // a runtime value cannot re-enable code the build removed
   AUTH_SECRET: SYNTHETIC_SECRET,
 });
+// AURA-MCP-PROD-OPTIN: every production-remote opt-in on the Production project, applied at RUNTIME to an
+// ordinary build (the opt-in was not present at build time): nothing can be enabled.
+const PRODUCTION_ORIGIN = 'https://aura-updated.vercel.app';
+const productionOptIns = () => ({
+  ...stagingOptIns(PRODUCTION_PROJECT_ID),
+  AURA_MCP_AUTH_MODE: 'production-remote',
+  AURA_MCP_RESOURCE_URL: `${PRODUCTION_ORIGIN}/api/mcp`,
+  AURA_MCP_AUTHORIZATION_SERVER: PRODUCTION_ORIGIN,
+  AURA_MCP_REMOTE_BUILD: 'production-remote',
+});
 
 // expectMcp: status /api/mcp must return for a Bearer token and for no token.
 const SCENARIOS = [
@@ -89,6 +99,7 @@ const SCENARIOS = [
   { name: 'Preview-like (VERCEL=1, VERCEL_ENV=preview) + every local opt-in', env: (p) => ({ NODE_ENV: 'production', VERCEL: '1', VERCEL_ENV: 'preview', ...localOptIns(p) }), expectMcp: 401 },
   { name: 'STG-01: Production project + every staging-remote opt-in', env: () => stagingOptIns(PRODUCTION_PROJECT_ID), expectMcp: 401 },
   { name: 'STG-01: staging project + every staging-remote opt-in, non-staging build', env: () => stagingOptIns(STAGING_PROJECT_ID), expectMcp: 401 },
+  { name: 'PROD-OPTIN: Production project + every production-remote opt-in, ordinary build', env: () => productionOptIns(), expectMcp: 401 },
 ];
 
 // AURA-MCP-STG-01: Aura's authorization-server and staging-gate code must be absent from a
@@ -96,7 +107,7 @@ const SCENARIOS = [
 // only those modules contain). The oidc-provider LIBRARY itself is not checked here: it is
 // reachable through lib/mcpConsentFinalization -> oauthStore (pre-existing, #407).
 // REL-01: the durable audit writer and the address-tag key derivation (mcpLocalOAuth, which the daily MCP store cleanup imports) must stay out of the Production bundle too.
-const AS_SENTINELS = ['aura-mcp-consent-csrf-v1', 'aura-oauth-cimd/1', 'staging_remote_db_unverified', 'staging_remote_origin_mismatch', 'aura-mcp-address-tag-key-v1', '[aura-mcp-audit-store]'];
+const AS_SENTINELS = ['aura-mcp-consent-csrf-v1', 'aura-oauth-cimd/1', 'staging_remote_db_unverified', 'staging_remote_origin_mismatch', 'aura-mcp-address-tag-key-v1', '[aura-mcp-audit-store]', 'production_remote_not_activated', 'aura-mcp-production-key-commitment-v1'];
 // REL-01-I1 (O-7): the You-screen sign-out note for connected assistants is rendered only in a build that can
 // serve MCP; in this build its module (copy and the connections request) must be absent from the CLIENT bundle.
 const CLIENT_SENTINELS = ['Your assistants stay connected', 'Manage connected assistants'];

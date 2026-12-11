@@ -14,7 +14,7 @@ import { isMcpAuthEnabled, resolveRuntimeMcpAuthMode } from '../../../lib/mcpAut
  *
  * Answers 404 for every request unless resolveRuntimeMcpAuthMode() returns "local"
  * or (STG-01) "staging_remote" (lib/mcpAuthGate.ts): never on Production,
- * Preview or any production build that is not a staging-remote build. The
+ * Preview or any production build that is not a remote (staging- or production-remote) build. The
  * authorization server module is only loaded after that check.
  */
 export const config = { api: { bodyParser: false, externalResolver: true } };
@@ -32,8 +32,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   // authorization server nor oidc-provider is emitted into the bundle and
   // every request gets 404. (An early `return` is not enough: webpack only
   // prunes dead `if` branches.)
-  // STG-01: ...or a staging-remote build (AURA_MCP_REMOTE_BUILD is inlined too; '' in every other build).
-  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote') {
+  // STG-01 / PROD-OPTIN: ...or a remote build (AURA_MCP_REMOTE_BUILD is inlined too; '' in every other build).
+  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote' || process.env.AURA_MCP_REMOTE_BUILD === 'production-remote') {
     const mcpConfig = remoteMcpConfigFromEnv();
     const gate = resolveRuntimeMcpAuthMode(mcpConfig);
     if (!mcpConfig || !isMcpAuthEnabled(gate)) return notFound(res);

@@ -47,7 +47,7 @@ export async function runDailyCleanup(): Promise<DailyCleanupReport> {
   let mcpStoreCleanup: DailyCleanupReport['mcpStoreCleanup'] = { skipped: 'mcp_disabled' };
   // Same build-time guard as pages/api/oauth/[...oidc].ts: in every other
   // build the import below is dead code and is not bundled.
-  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote') {
+  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote' || process.env.AURA_MCP_REMOTE_BUILD === 'production-remote') {
     const config = remoteMcpConfigFromEnv();
     if (config && isMcpAuthEnabled(resolveRuntimeMcpAuthMode(config))) {
       try {

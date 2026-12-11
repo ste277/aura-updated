@@ -12,8 +12,8 @@ import { ConnectSignInClient } from './ConnectSignInClient';
 export const dynamic = 'force-dynamic';
 
 export default function ConnectSignInPage({ searchParams }: { searchParams: { returnTo?: string | string[] } }) {
-  // STG-01: production builds serve this only when built as a staging-remote build (literal, inlined).
-  if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote') notFound();
+  // STG-01 / PROD-OPTIN: production builds serve this only when built as a remote build (literal, inlined).
+  if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote' && process.env.AURA_MCP_REMOTE_BUILD !== 'production-remote') notFound();
   if (!isMcpAuthEnabled(resolveRuntimeMcpAuthMode(remoteMcpConfigFromEnv()))) notFound();
   const returnTo = safeOAuthReturnTo(searchParams.returnTo);
   return <ConnectSignInClient returnTo={returnTo} />;
