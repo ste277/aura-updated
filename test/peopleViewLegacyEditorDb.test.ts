@@ -24,47 +24,53 @@ const peopleRoute = require('../apps/web/app/api/people/route');
 const personRoute = require('../apps/web/app/api/people/[personId]/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
 import { verifyClientSessionForTests } from './clientSessionTestSupport';
+import { createWriteCapture } from './peopleEditorWriteCapture';
 // I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
 verifyClientSessionForTests();
 
 let allPassed = true;
 function check(label: string, condition: boolean, detail?: unknown) {
   console.log(`${condition ? 'OK  ' : 'FAIL'} ${label}${!condition && detail !== undefined ? ` -- ${JSON.stringify(detail).slice(0, 300)}` : ''}`);
+  // AURA-CI-DEBT-14: a failing check also says what happened to the most recent save (never dispatched /
+  // unanswered / rejected / confirmed but state not reached).
+  if (!condition) console.log(`     ${capture.diagnosis()}`);
   if (!condition) allPassed = false;
 }
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 let token = '';
-const submitted: Array<{ method: string; url: string; body: any; status: number }> = [];
-
 // In-process fetch -> real route handlers (real validation, real database).
-(global as any).fetch = async (url: string, init: any = {}) => {
-  const method = init.method ?? 'GET';
-  const body = init.body ? JSON.parse(init.body) : undefined;
+// AURA-CI-DEBT-14: writes are recorded when DISPATCHED (status filled in when the route answers), not after.
+const capture = createWriteCapture(async (method, url, body, init) => {
   const req: any = {
     cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE ? { value: token } : undefined) },
     json: async () => body,
     headers: new Headers(init.headers ?? {}),
     nextUrl: new URL(`http://localhost${url}`),
   };
-  let res: Response;
-  if (url === '/api/cities/custom') res = new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
-  else if (url === '/api/people') res = await (method === 'POST' ? peopleRoute.POST(req) : peopleRoute.GET(req));
-  else {
-    const m = /^\/api\/people\/([^/]+)$/.exec(url);
-    if (!m) throw new Error(`unrouted ${method} ${url}`);
-    const ctx = { params: { personId: m[1] } };
-    res = await (method === 'PATCH' ? personRoute.PATCH(req, ctx) : method === 'DELETE' ? personRoute.DELETE(req, ctx) : personRoute.GET(req, ctx));
-  }
-  if (method !== 'GET') submitted.push({ method, url, body, status: res.status });
-  return res;
-};
+  if (url === '/api/cities/custom') return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+  if (url === '/api/people') return method === 'POST' ? peopleRoute.POST(req) : peopleRoute.GET(req);
+  const m = /^\/api\/people\/([^/]+)$/.exec(url);
+  if (!m) throw new Error(`unrouted ${method} ${url}`);
+  const ctx = { params: { personId: m[1] } };
+  return method === 'PATCH' ? personRoute.PATCH(req, ctx) : method === 'DELETE' ? personRoute.DELETE(req, ctx) : personRoute.GET(req, ctx);
+});
+const submitted = capture.writes;
+(global as any).fetch = capture.fetch;
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 const settle = async () => { for (let i = 0; i < 5; i++) await flush(); };
 const buttons = (root: HTMLElement) => Array.from(root.querySelectorAll('button')) as HTMLButtonElement[];
 const byText = (root: HTMLElement, t: string) => buttons(root).find((b) => b.textContent?.trim() === t);
-const submit = (form: HTMLFormElement) => act(async () => { form.dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 30)); });
+/**
+ * AURA-CI-DEBT-14: submit, then wait explicitly (bounded) for every save it dispatched to be answered and for the
+ * page to leave "Saving…" -- instead of a fixed 30 ms + settle() window that a slow server write outran.
+ */
+const submit = async (form: HTMLFormElement) => {
+  const n = submitted.length;
+  await act(async () => { form.dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); });
+  await capture.awaitWrites(n, 'editor submit');
+};
 const selectValue = async (el: HTMLSelectElement, value: string) => {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!;
   await act(async () => { setter.call(el, value); el.dispatchEvent(new (window as any).Event('change', { bubbles: true })); });
@@ -76,6 +82,7 @@ const setFlags = (server: boolean, presentation: boolean) => {
 
 /** Opens the edit form for the person named `name`; returns the mounted root. */
 async function openEditor(name: string) {
+  await capture.assertQuiet(`openEditor(${name})`); // AURA-CI-DEBT-14: no unfinished write may reach this scenario
   const h = await mount(React.createElement(PeopleView, { onBack: () => {} }));
   await settle();
   const root = h.container as HTMLElement;
@@ -169,6 +176,7 @@ async function main() {
     await h.unmount();
   }
 
+  await capture.assertQuiet('end of suite');
   await pool.query(`DELETE FROM "SavedPerson" WHERE "ownerUserId" = $1`, [user.id]);
 }
 
