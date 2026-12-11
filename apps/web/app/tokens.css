@@ -131,6 +131,7 @@ textarea {
   }
   .as-ask-transcript > * {
     scroll-margin-top: 12px;
-    scroll-margin-bottom: calc(76px + 76px + env(safe-area-inset-bottom, 0px));
+    /* --ask-bottom-clear is set while the on-screen keyboard is open (AskAuraView). */
+    scroll-margin-bottom: var(--ask-bottom-clear, calc(76px + 76px + env(safe-area-inset-bottom, 0px)));
   }
 }

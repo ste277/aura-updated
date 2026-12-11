@@ -27,8 +27,8 @@ import { DailyAssistantContext, localDateForContext, profileFromActivity, resolv
 import { labelForRawScore, nearbyCheckInstants, runTimingSearch, timingLabelStrength, TimingCandidate, TimingSearchRequest, TimingSearchResponse, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
 import { evaluateEverydaySharedCandidate, findEverydaySharedTiming } from '../../../packages/recommendation/src/everydayTimingFit';
 import { getActionCards, getActivityDiscoveryCards } from '../../../packages/recommendation/src/actionCards';
-import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
-import { isInauspiciousCommencementWindow } from '../../../packages/panchang/src/windows';
+import { describeCautionOverlaps, formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
+import { isInauspiciousCommencementWindow, type SolarWindowType } from '../../../packages/panchang/src/windows';
 import { isSuitableOpportunity } from './constrainedTimingSearch';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { handleMuhurthamSearchBody, handleSharedMuhurthamSearchBody } from './muhurthamSearchRequest';
@@ -387,10 +387,11 @@ function formatClock(iso: string, timezone: string): string {
 }
 
 // AURA-ASK-FIX-02 (F3) -- `strongerOptionShown`: this card sits beside a
-// stronger one (a shown candidate with a higher displayed score, a CHECK
-// with a better nearby time), the only case in which the summary may say
-// "not the strongest". Judged by the displayed score, not list position:
-// the FIND order can differ from it (O-4, investigation only).
+// stronger one (a shown candidate with a higher score -- the shared score
+// for SHARED results -- or a CHECK with a better nearby time), the only
+// case in which the summary may say "not the strongest". Judged by score,
+// not list position: the FIND order can differ from it (O-4, investigation
+// only).
 function shownStrongerThan(candidate: TimingCandidate, shown: readonly TimingCandidate[]): boolean {
   return shown.some((other) => other !== candidate && other.label !== 'CAUTION' && other.score > candidate.score);
 }
@@ -431,7 +432,7 @@ function checkPlanActions(
 ): AskAuraAction[] {
   const actions: AskAuraAction[] = [];
   if (requested.label !== 'CAUTION') actions.push({ type: 'PLAN_THIS', label: 'Plan this', planPayload: payloadFor(requested) });
-  if (betterNearby) actions.push({ type: 'PLAN_THIS', label: `Plan ${formatClock(betterNearby.start, timezone)} instead`, planPayload: payloadFor(betterNearby) });
+  if (betterNearby && betterNearby.label !== 'CAUTION') actions.push({ type: 'PLAN_THIS', label: `Plan ${formatClock(betterNearby.start, timezone)} instead`, planPayload: payloadFor(betterNearby) });
   return actions;
 }
 
@@ -1296,7 +1297,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
           activityTitle,
           scope: 'SHARED',
           personName: person.name,
-          results: outcome.candidates.slice(0, 3).map((c) => ({ ...candidateCard(c.generalCandidate, deps.context.timezone, shownStrongerThan(c.generalCandidate, outcome.candidates.slice(0, 3).map((o) => o.generalCandidate))), sharedScore: c.sharedScore, rating: c.rating })),
+          results: outcome.candidates.slice(0, 3).map((c, _i, shown) => ({ ...candidateCard(c.generalCandidate, deps.context.timezone, shown.some((o) => o !== c && o.sharedScore > c.sharedScore)), sharedScore: c.sharedScore, rating: c.rating })),
         },
       ],
       actions: best
@@ -1696,10 +1697,9 @@ function describeDayWindows(field: 'SUPPORTIVE_WINDOWS' | 'CAUTION_WINDOWS', win
   const supportive = byStart(upcoming(windows.filter((w) => w.type === 'BRAHMA' || w.type === 'ABHIJIT')));
   if (supportive.length === 0) return `The supportive Panchang windows (Brahma Muhurtham and Abhijit Muhurtham) have passed ${dayWord}. For a specific activity, ask “When should I … today?”`;
   const describe = (w: { start: string; end: string; label: string }) => {
-    const overlaps = cautions
-      .map((c) => ({ c, minutes: (Math.min(ms(w.end), ms(c.end)) - Math.max(ms(w.start), ms(c.start))) / 60000 }))
-      .filter((o) => o.minutes > 0)
-      .map((o) => ({ label: o.c.label, minutes: o.minutes, coverage: (ms(o.c.start) <= ms(w.start) && ms(o.c.end) >= ms(w.end) ? 'FULL' : 'PARTIAL') as 'FULL' | 'PARTIAL' }));
+    // The shared overlap arithmetic and ordering (windowOverlap.ts), on an epoch-ms axis.
+    const overlaps = describeCautionOverlaps(ms(w.start), ms(w.end), cautions.map((c) => ({ type: c.type as SolarWindowType, label: c.label, start: ms(c.start), end: ms(c.end) })))
+      .map((o) => ({ label: o.label, minutes: o.overlapLength / 60000, coverage: o.coverage }));
     return `${w.label} ${span(w)}${overlaps.length > 0 ? `, overlapping ${formatCautionOverlapList(overlaps)}` : ''}`;
   };
   return `Supportive Panchang windows ${dayWord}: ${supportive.map(describe).join('; ')}. This is general Panchang guidance -- for a specific activity, ask “When should I … today?”`;
@@ -1904,7 +1904,9 @@ function handlePlanIt(parsed: ParsedAskAuraRequest): AskAuraResponse {
   const activity = FULL_ACTIVITY_CATALOG.find((a) => a.id === parsed.activityId);
   return {
     intent: parsed.intent,
-    message: 'Use "Plan this" on the result above to save it.',
+    // AURA-ASK-FIX-02 -- a CHECK at a time Aura advised against has no
+    // "Plan this" button, so the message points to the Plan action shown.
+    message: 'Use a Plan action on the result above to save it, or open Plan to choose a time.',
     actions: activity ? [{ type: 'OPEN_PLAN', label: 'Open in Plan', activityId: activity.id }] : [],
     context: parsed,
   };

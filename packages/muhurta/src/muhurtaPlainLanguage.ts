@@ -49,7 +49,7 @@ export function summarizeReasonsPlainly(reasons: MuhurtaReason[], context: Plain
   const { strength, strongerOptionShown = false } = context;
 
   if (strength === 'STRONG') {
-    if (cautionCount === 0) return 'Conditions are strongly supportive for this.';
+    if (cautionCount === 0) return supportCount > 0 ? 'Conditions are strongly supportive for this.' : 'Conditions are supportive for this.';
     return cautionCount === 1
       ? 'Conditions are supportive overall, with one factor to keep in mind.'
       : 'Conditions are supportive overall, with a few factors to keep in mind.';

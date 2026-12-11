@@ -469,7 +469,12 @@ export function AskAuraView({
         className={hasConversationStarted ? 'as-ask-transcript' : undefined}
         style={
           hasConversationStarted
-            ? { background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg, overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: spacing.md }
+            ? {
+                background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg, overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: spacing.md,
+                // AURA-ASK-FIX-02 (review N8) -- with the keyboard open the composer sits just above it, so a
+                // scrolled-in entry must clear the keyboard plus the composer (tokens.css scroll-margin-bottom).
+                ...(keyboardInset > 0 ? ({ '--ask-bottom-clear': `${keyboardInset + 8 + 76}px` } as React.CSSProperties) : {}),
+              }
             : { display: 'flex', flexDirection: 'column', gap: spacing.md }
         }
       >

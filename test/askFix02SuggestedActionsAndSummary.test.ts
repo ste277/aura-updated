@@ -36,6 +36,15 @@ async function main() {
     ['Is this a good time?', undefined],
     ['Should I avoid anything right now?', undefined],
     ['When is a good time for it?', undefined],
+    // review N1/N2 and title nits
+    ['Is 6 PM today a good time?', undefined],
+    ['Is tomorrow at 9 AM good for a meeting?', 'Meeting'],
+    ['which is better for my taxes, 9 AM or 6 PM today?', 'Taxes'],
+    ['When should I do my morning pages?', 'Morning pages'],
+    ['find a time for evening prayers', 'Evening prayers'],
+    ['find a time for my 1:1 with boss', '1:1 with boss'],
+    ['When should I avoid traffic?', 'Avoid traffic'],
+    ['yes', undefined],
   ];
   for (const [q, want] of titles) check(`F2 title of "${q}" is ${want === undefined ? 'none (ask which activity)' : `"${want}"`}`, extractTaskTitle(q) === want, extractTaskTitle(q));
 
@@ -53,8 +62,32 @@ async function main() {
     ['Is this a good time to work out?', (p) => p.intent === 'TIMING_CHECK' && p.activityId === 'workout', 'unchanged: catalog activity CHECK'],
     ['When is the best time for deep work?', (p) => p.intent === 'TIMING_FIND' && p.activityId === 'deep-work', 'unchanged: catalog activity FIND'],
     ['Should I avoid workout right now?', (p) => p.intent !== 'PANCHANG_QUERY', 'a named activity is never turned into a Panchang answer'],
+    // review B1: "best time to/for X" is a FIND for X, never the generic window answer
+    ['What is the best time to plant tomatoes', (p) => p.intent === 'TIMING_FIND' && p.taskTitle === 'Plant tomatoes', 'B1 FIND for "Plant tomatoes"'],
+    ['what is the best time for my mom', (p) => p.intent !== 'PANCHANG_QUERY', 'B1 not a window answer'],
+    ["What's the best window for pottery today?", (p) => p.intent !== 'PANCHANG_QUERY', 'B1 not a window answer'],
+    // review N1/N2
+    ['Is 6 PM today a good time?', (p) => p.intent === 'TIMING_CHECK' && p.awaiting === 'ACTIVITY' && Boolean(p.exactTime) && !p.taskTitle, 'N1 asks which activity, keeps 6 PM'],
+    ['which is better for my taxes, 9 AM or 6 PM today?', (p) => p.intent === 'TIMING_COMPARE' && p.confidence === 'HIGH' && p.taskTitle === 'Taxes', 'N2 still a COMPARE for "Taxes"'],
+    // review N4: the stated day is kept; a clock time or a person keeps the ordinary path
+    ['What should I avoid on friday?', (p) => p.intent === 'PANCHANG_QUERY' && p.panchangField === 'CAUTION_WINDOWS' && p.horizonPhrase !== 'TODAY', 'N4 caution windows for that day'],
+    ['Is there anything to avoid at 3 PM today?', (p) => !(p.intent === 'PANCHANG_QUERY' && p.panchangField === 'CAUTION_WINDOWS'), 'N4 a clock time is not "right now"'],
+    ['Should I avoid anything with Priya today?', (p) => p.intent !== 'PANCHANG_QUERY', 'N4 a person keeps the shared path'],
   ];
   for (const [q, ok, what] of routes) { const p = parse(q); check(`F2 "${q}": ${what}`, ok(p), p); }
+
+  // review N3: while Aura waits for the activity, an uncataloged answer is accepted with its own title.
+  {
+    const ask = parse('Is now a good time?');
+    const short = parseAskAuraRequest('taxes', { now: NOW, timezone: 'Asia/Kolkata', previous: ask } as any);
+    check('N3 a bare uncataloged reply stays a miss (ASK-FIX-01 rule: "banana phone" is never a task)', short.awaiting === 'ACTIVITY' && short.slotMiss === true && !short.taskTitle, short);
+    const full = parseAskAuraRequest('Can I do my taxes now?', { now: NOW, timezone: 'Asia/Kolkata', previous: ask } as any);
+    check('N3 "Is now a good time?" -> "Can I do my taxes now?" checks "Taxes"', full.intent === 'TIMING_CHECK' && full.taskTitle === 'Taxes' && !full.awaiting, full);
+    const find = parseAskAuraRequest('find a time for groceries', { now: NOW, timezone: 'Asia/Kolkata', previous: parse('find a time today') } as any);
+    check('N3 "find a time today" -> "find a time for groceries" finds a time for "Groceries"', find.intent === 'TIMING_FIND' && find.taskTitle === 'Groceries' && !find.awaiting, find);
+    const why = parseAskAuraRequest('Why?', { now: NOW, timezone: 'Asia/Kolkata', previous: ask } as any);
+    check('N3 a question/follow-up is never taken as the activity', why.taskTitle !== 'Why', why);
+  }
 
   // ---- F2/F3 through the real orchestrator ----------------------------------------------------
   const context: DailyAssistantContext = { now: NOW, latitude: 13.0827, longitude: 80.2707, timezone: 'Asia/Kolkata', tzOffsetMinutes: 330 };
@@ -103,7 +136,7 @@ async function main() {
     if (caution && better) seen.cautionWithBetter++; else if (caution) seen.cautionAlone++; else if (better) seen.goodWithBetter++; else seen.good++;
     const ok =
       (caution ? !planThis : planThis?.planPayload?.plannedStartAt === requested.start) &&
-      (better ? instead?.planPayload?.plannedStartAt === better.start && Boolean(instead?.label.includes(better.startLabel)) : !instead);
+      (better && better.label !== 'CAUTION' ? instead?.planPayload?.plannedStartAt === better.start && Boolean(instead?.label.includes(better.startLabel)) : !instead);
     if (!ok) check(`F2 CHECK at ${now.toISOString()}: Plan actions match the checked/better times`, false, { requested: [requested.label, requested.start], better: better?.start, plans: plans.map((a) => [a.label, a.planPayload?.plannedStartAt]) });
     // F3 on the live cards: the explanation never contradicts the label beside it.
     for (const c of [requested, better].filter(Boolean)) {
