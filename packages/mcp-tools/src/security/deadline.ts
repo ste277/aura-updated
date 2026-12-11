@@ -38,6 +38,23 @@ export function isStoreUnavailableError(err: unknown): err is StoreUnavailableEr
  */
 export const MCP_PG_POOL_BOUNDS = Object.freeze({ max: 5, connectionTimeoutMillis: 2000, query_timeout: 3000, idleTimeoutMillis: 10_000 });
 
+/**
+ * AURA-MCP-REL-01 (O-1): the first-connection allowance. After idle the
+ * database may be scaled to zero, and its first connection (wake + TLS +
+ * first query) can take ~1.2-1.4 s, more than the steady-state decision
+ * deadline (1250 ms). A pool with NO established connection may therefore
+ * spend up to this bound on a decision; once any connection is established
+ * the steady-state bounds apply again. It is a bound, not a wait: the answer
+ * is still fail-closed (deny / 503) when it expires, and nothing is retried.
+ * The driver connect timeout is raised to this bound only for a checkout
+ * that starts on a cold pool (steady state keeps MCP_PG_POOL_BOUNDS). Cold
+ * detection and that per-checkout switch are the host's
+ * (apps/web/lib/poolWarmth.ts), injected into the limiter as `isPoolCold`
+ * and `checkout`.
+ */
+export const COLD_CONNECT_DEADLINE_MS = 3000;
+
+
 /** Validates a millisecond option: an integer in [min, max]. */
 export function boundedMs(name: string, value: number | undefined, fallback: number, min: number, max: number): number {
   const v = value ?? fallback;

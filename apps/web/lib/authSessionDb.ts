@@ -49,11 +49,24 @@ import {
   type SessionUnavailableReason,
 } from './sessionErrors';
 import { SESSION_ID_HASH_PATTERN, SESSION_TTL_HOURS, USER_ID_PATTERN } from './authSessionToken';
+import { connectWithAllowance, isPoolCold, trackPoolWarmth } from './poolWarmth';
 
 export const SESSION_POOL_APPLICATION_NAME = 'aura-session';
 
 /** L1: dedicated pool bounds (five connections; 500 ms acquisition). */
 export const SESSION_POOL_BOUNDS = Object.freeze({ max: 5, connectionTimeoutMillis: 500, idleTimeoutMillis: 10_000 });
+
+/**
+ * REL-01 (O-1): first-connection allowance for the session pool, ms. Only a
+ * query that STARTS while the pool has no established connection
+ * (poolWarmth.ts) and whose own budget is not tighter than its normal
+ * acquisition bound may spend up to this long ACQUIRING its connection (the
+ * driver connect timeout is raised for that checkout only). Only the extra
+ * acquisition time is added to its own deadline, never more than this bound
+ * in total; a caller deadline still applies. Steady state is unchanged
+ * (500 ms acquisition, the per-operation deadlines). Fail-closed; no retry.
+ */
+export const SESSION_COLD_CONNECT_MS = 3000;
 
 /**
  * Fixed 30-day lifetime = 720 ELAPSED hours (R1). An hours interval is added
@@ -144,6 +157,8 @@ export function createSessionPool(
     idleTimeoutMillis: boundedInt('idleTimeoutMillis', overrides.idleTimeoutMillis ?? SESSION_POOL_BOUNDS.idleTimeoutMillis, 100, 60_000),
     application_name: SESSION_POOL_APPLICATION_NAME,
   });
+  // REL-01 (O-1): cold-pool detection and the per-checkout driver connect timeout.
+  trackPoolWarmth(pool, { baseConnectMs: pool.options.connectionTimeoutMillis ?? SESSION_POOL_BOUNDS.connectionTimeoutMillis, coldConnectMs: SESSION_COLD_CONNECT_MS });
   // An idle client that errors (server restart, terminated backend) must not
   // crash the process. Log the class only -- never a message, which can quote values.
   pool.on('error', (err) => {
@@ -243,7 +258,8 @@ export async function boundedSessionQuery(
   }
   const clock = opts.clock ?? SYSTEM_SESSION_CLOCK;
   const startedAt = clock.now();
-  const deadlineAt = Math.min(startedAt + b.deadlineMs, opts.deadlineAt ?? Number.POSITIVE_INFINITY);
+  const callerDeadlineAt = opts.deadlineAt ?? Number.POSITIVE_INFINITY;
+  let deadlineAt = Math.min(startedAt + b.deadlineMs, callerDeadlineAt);
   const remaining = () => deadlineAt - clock.now();
 
   // Nothing is sent once the caller's budget is gone.
@@ -266,14 +282,19 @@ export async function boundedSessionQuery(
   };
 
   // L1 -- acquire within min(acquisition maximum, remaining budget).
-  const connecting = pool.connect();
+  // REL-01 (O-1): a checkout that starts on a cold pool may acquire for up to
+  // SESSION_COLD_CONNECT_MS (bounded by the caller deadline); the driver
+  // connect timeout is raised for THIS checkout only (poolWarmth.ts).
+  const cold = isPoolCold(pool) && b.deadlineMs >= b.acquireTimeoutMs;
+  const coldCapAt = Math.min(startedAt + Math.max(b.deadlineMs, SESSION_COLD_CONNECT_MS), callerDeadlineAt);
+  const connecting = connectWithAllowance<PoolClient>(pool as unknown as { connect(): Promise<PoolClient> }, cold);
   connecting.then(
     (c) => {
       if (abandoned) c.release(new Error('session query abandoned during checkout'));
     },
     () => {}
   );
-  const acquireWait = Math.min(b.acquireTimeoutMs, remaining());
+  const acquireWait = cold ? Math.min(SESSION_COLD_CONNECT_MS, coldCapAt - clock.now()) : Math.min(b.acquireTimeoutMs, remaining());
   const acquireTimer = timeout(clock, acquireWait);
   let acquired: PoolClient | typeof TIMED_OUT;
   try {
@@ -286,7 +307,12 @@ export async function boundedSessionQuery(
   }
   if (acquired === TIMED_OUT) {
     abandoned = true;
-    throw new SessionVerificationUnavailableError(remaining() > 0 ? 'acquire' : 'deadline', 'failed');
+    throw new SessionVerificationUnavailableError(remaining() > 0 || (cold && coldCapAt - clock.now() > 0) ? 'acquire' : 'deadline', 'failed');
+  }
+  if (cold) {
+    // Only the acquisition time beyond the normal bound extends this operation, capped at the allowance.
+    const extra = Math.max(0, clock.now() - startedAt - b.acquireTimeoutMs);
+    deadlineAt = Math.min(startedAt + b.deadlineMs + extra, coldCapAt);
   }
   client = acquired;
   client.on('error', onClientError);

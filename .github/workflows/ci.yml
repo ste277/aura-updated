@@ -426,6 +426,11 @@ jobs:
         run: npx ts-node test/homeFix02OverlapSurfaces.test.ts
       - name: Run HOME-FIX-02 mounted Home guidance (jsdom) test
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/homeFix02HomeGuidanceJsdom.test.ts
+      # AURA-MCP-REL-01-I1 (O-7) -- the mounted You screen's sign-out area: the
+      # "assistants stay connected" note only with an active connection, one
+      # request, never delays Sign out, nothing in a Production build.
+      - name: Run MCP-REL-01-I1 sign-out assistant notice (jsdom) test
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/mcpSignOutAssistantNoticeJsdom.test.ts
       # AURA-MR3 -- mounted RhythmSettingsEditor: minimal PATCH bodies,
       # cancel, validation, failed/duplicate saves, pause/resume.
       - name: Run MR3 My Rhythm preferences editor (jsdom) test

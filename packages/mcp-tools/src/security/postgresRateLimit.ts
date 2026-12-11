@@ -1,5 +1,5 @@
 import type { PgQueryable } from '../auth/postgresAdapter';
-import { boundedMs, commitConfirmed, expiredAt, guardClient, monotonicNow, singleFlight, transactionTimeouts, type BoundedClient } from './deadline';
+import { boundedMs, COLD_CONNECT_DEADLINE_MS, commitConfirmed, expiredAt, guardClient, monotonicNow, singleFlight, transactionTimeouts, type BoundedClient } from './deadline';
 import type { McpRateLimiter, RateLimitDecision, RateLimitRule } from './rateLimit';
 
 /**
@@ -73,6 +73,21 @@ export interface PostgresRateLimiterOptions {
   /** Client-side bound for the whole decision, ms (default 1250, so a deny lands within 1.5 s even with timer jitter). On expiry: deny. */
   decisionDeadlineMs?: number;
   /**
+   * REL-01 (O-1): the bound for a decision that starts while the pool has no
+   * established connection (as reported by `isPoolCold`), ms (default
+   * COLD_CONNECT_DEADLINE_MS = 3000; never below decisionDeadlineMs). Still
+   * fail-closed on expiry; no retry.
+   */
+  coldConnectDeadlineMs?: number;
+  /** REL-01 (O-1): host-supplied cold-pool probe (pure). Absent: never cold (steady-state bound only). */
+  isPoolCold?: () => boolean;
+  /**
+   * REL-01 (O-1): host-supplied checkout used INSTEAD of `pool.connect()`;
+   * receives whether this decision is cold, so the host can raise the driver
+   * connect timeout for that one checkout. Absent: `pool.connect()`.
+   */
+  checkout?: (cold: boolean) => Promise<PooledClient>;
+  /**
    * I2b-S8 (S3-8): server-side `idle_in_transaction_session_timeout`, ms
    * (default: lockTimeoutMs, i.e. 1000). A process frozen mid-decision
    * (serverless freeze) would otherwise hold its shard row lock until TCP
@@ -138,6 +153,7 @@ export function createPostgresRateLimiter(options: PostgresRateLimiterOptions): 
   const lockTimeoutMs = boundedMs('lockTimeoutMs', options.lockTimeoutMs, 1000, 10, 10_000);
   const statementTimeoutMs = boundedMs('statementTimeoutMs', options.statementTimeoutMs, 1000, 50, 30_000);
   const decisionDeadlineMs = boundedMs('decisionDeadlineMs', options.decisionDeadlineMs, 1250, 50, 30_000);
+  const coldConnectDeadlineMs = Math.max(decisionDeadlineMs, boundedMs('coldConnectDeadlineMs', options.coldConnectDeadlineMs, COLD_CONNECT_DEADLINE_MS, 50, 30_000));
   const idleInTransactionTimeoutMs = boundedMs('idleInTransactionTimeoutMs', options.idleInTransactionTimeoutMs, lockTimeoutMs, 100, 60_000);
   // Integers validated above, so interpolation is safe; SET cannot take bind parameters.
   const BEGIN = transactionTimeouts({ statementTimeoutMs, lockTimeoutMs, idleInTransactionTimeoutMs });
@@ -221,7 +237,10 @@ export function createPostgresRateLimiter(options: PostgresRateLimiterOptions): 
       let answered = false;
       let guard: ReturnType<typeof guardClient> | undefined;
       // I2b-S11 (P3-1): absolute monotonic deadline; the timer only wakes us.
-      const phase = { deadlineAt: monotonicNow() + decisionDeadlineMs, commitSent: false };
+      // REL-01 (O-1): a decision that starts on a cold pool (no established connection) gets the first-connection bound.
+      const cold = options.isPoolCold?.() === true;
+      const boundMs = cold ? coldConnectDeadlineMs : decisionDeadlineMs;
+      const phase = { deadlineAt: monotonicNow() + boundMs, commitSent: false };
       const answer = (d: RateLimitDecision) => {
         if (answered) return;
         answered = true;
@@ -235,12 +254,12 @@ export function createPostgresRateLimiter(options: PostgresRateLimiterOptions): 
         // After COMMIT was sent the outcome is unknown: by deadline (shedding) or by a lost connection (infrastructure).
         answer(unavailable(phase.commitSent && cause === 'deadline' ? 'commit_timeout' : phase.commitSent && cause === 'driver' ? 'commit_lost' : cause));
       };
-      const timer = setTimeout(() => fail('deadline'), decisionDeadlineMs);
+      const timer = setTimeout(() => fail('deadline'), boundMs);
 
       (async () => {
         let c: PooledClient;
         try {
-          c = await pool.connect();
+          c = await (options.checkout ? options.checkout(cold) : pool.connect());
         } catch {
           fail('checkout');
           return;
