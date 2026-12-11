@@ -1146,6 +1146,93 @@ async function scenarioRel01(app: App, keys: OAuthKeyMaterial) {
   await admin.query(`DELETE FROM "McpAuditEvent" WHERE "clientId" = $1`, [`rel01-${run}`]);
   await admin.query(`DELETE FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [`rel01-${run}`]);
 
+  // Serverless lifecycle (acceptance check 1): only the waitUntil promises registered DURING a request's
+  // persist() are awaited -- never flush() -- and the event must be stored once they settle, including an
+  // event that arrives while an earlier flush is already in flight.
+  {
+    const wuClient = `rel01-wu-${run}`;
+    const regs: Promise<unknown>[] = [];
+    let inRequest = false;
+    const wu = createMcpAuditStore(auditPool, { log: () => undefined, waitUntil: (p) => { if (inRequest) regs.push(p); } });
+    const request = (n: number, tagged: boolean) => {
+      inRequest = true;
+      try {
+        for (let i = 0; i < n; i += 1) wu.persist(sanitizeAuditEvent({ event: 'mcp.request', outcome: 'ok', status: 200, clientId: wuClient, latencyMs: i, ...(tagged ? { addressTag: auditAddressTag(k, `wu${i}`) } : {}) }, undefined, new Set(), keys.auditKey));
+      } finally {
+        inRequest = false;
+      }
+    };
+    request(150, false); // request 1: its flush starts on the next tick
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    const inFlight = wu.stats().queued < 150; // request 1's first batch has been taken
+    // Request 2 arrives while that flush is in flight. Its address tags are not in the in-flight flush (tags
+    // are taken once, at its start), so they are stored only if request 2's own promise covers a later flush.
+    request(3, true);
+    const registered = regs.length;
+    await Promise.all(regs);
+    const stored = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAuditEvent" WHERE "clientId" = $1`, [wuClient])).rows[0].n;
+    const tagRows = (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [wuClient])).rows[0].n;
+    out.auditLifecycle = { inFlight, registered, stored, tagRows, stats: wu.stats() };
+    check('L D7 lifecycle: each request registers its audit write with waitUntil while open; once those promises settle every event and address tag is stored, including ones enqueued during an in-flight flush (no flush() call)', inFlight && registered === 2 && stored === 153 && tagRows === 3 && wu.stats().dropped === 0 && wu.stats().tagsDropped === 0, out.auditLifecycle);
+    await admin.query(`DELETE FROM "McpAuditEvent" WHERE "clientId" = $1`, [wuClient]);
+    await admin.query(`DELETE FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [wuClient]);
+  }
+  // Tag-set overflow is counted and logged (class and count only), like the event queue.
+  {
+    const tagLogs: string[] = [];
+    const full = createMcpAuditStore(deadPool, { log: (l) => tagLogs.push(l), waitUntil: () => undefined });
+    const tagged = (from: number, n: number) => {
+      for (let i = from; i < from + n; i += 1) full.persist({ ts: new Date().toISOString(), event: 'mcp.request', outcome: 'ok', clientId: `rel01-tags-${run}`, addressTag: i.toString(16).padStart(8, '0') } as SanitizedAuditEvent);
+    };
+    tagged(0, AUDIT_MAX_QUEUE); // queue and tag set both full
+    await full.flush(); // dead database: all events dropped, one tag batch (100) dropped, 900 tags still waiting
+    tagged(AUDIT_MAX_QUEUE, 150); // the queue has room again; the tag set takes 100 more, then overflows by 50
+    const tagsDropped = full.stats().tagsDropped;
+    out.tagOverflow = { tagsDropped, logs: tagLogs.filter((l) => l.includes('tag')).slice(0, 2) };
+    check('L D6 address-tag overflow is bounded, counted and logged with counts only', tagsDropped === 150 && tagLogs.some((l) => /^\[aura-mcp-audit-store\] tag set full; \d+ tag\(s\) dropped in total$/.test(l)), out.tagOverflow);
+  }
+  // Scheduled cleanup coverage (acceptance check 2): the daily route's MCP part, end to end through the app's
+  // own MCP state, removes aged audit events AND address-bucket rows, keeps fresh ones, and is idempotent.
+  {
+    const schedClient = `rel01-sched-${run}`;
+    await admin.query(`INSERT INTO "McpAuditEvent" ("ts","event","outcome","clientId") VALUES (now() - interval '31 days', 'mcp.request', 'ok', $1), (now(), 'mcp.request', 'ok', $1)`, [schedClient]);
+    await admin.query(`INSERT INTO "McpAddressBucketDay" ("day","clientId","addressTag") VALUES (current_date - 31, $1, 'abcdef02'), (current_date, $1, 'abcdef03')`, [schedClient]);
+    await admin.query(`INSERT INTO "McpRateLimitWindow" ("key","windowStart","count","expiresAt") VALUES ($1, now() - interval '2 hours', 1, now() - interval '1 hour')`, [`rel01-sched-old-${run}`]);
+    const saved = { mode: process.env.AURA_MCP_AUTH_MODE, store: process.env.AURA_MCP_OAUTH_STORE, en: process.env.AURA_MCP_REMOTE_ENABLED, res: process.env.AURA_MCP_RESOURCE_URL, as: process.env.AURA_MCP_AUTHORIZATION_SERVER, node: process.env.NODE_ENV };
+    Object.assign(process.env, { AURA_MCP_AUTH_MODE: 'local-dev', AURA_MCP_OAUTH_STORE: 'postgres', AURA_MCP_REMOTE_ENABLED: '1', AURA_MCP_RESOURCE_URL: 'http://127.0.0.1:9/api/mcp', AURA_MCP_AUTHORIZATION_SERVER: 'http://127.0.0.1:9' });
+    const restore = (k: string, v: string | undefined) => (v === undefined ? delete process.env[k] : (process.env[k] = v));
+    try {
+      const { runDailyCleanup } = await import('../apps/web/lib/dailyCleanup');
+      const r1 = await runDailyCleanup();
+      const remaining = async () => ({
+        events: (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpAuditEvent" WHERE "clientId" = $1`, [schedClient])).rows[0].n,
+        buckets: (await admin.query<{ d: string }>(`SELECT "addressTag" d FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [schedClient])).rows.map((x) => x.d),
+        window: (await admin.query<{ n: number }>(`SELECT count(*)::int n FROM "McpRateLimitWindow" WHERE key = $1`, [`rel01-sched-old-${run}`])).rows[0].n,
+      });
+      const after1 = await remaining();
+      const r2 = await runDailyCleanup();
+      const after2 = await remaining();
+      const mcp1 = r1.mcpStoreCleanup as Record<string, { deleted?: number; error?: string; skipped?: string }>;
+      const parts = ['oauthExpired', 'oauthOrphaned', 'rateLimitWindows', 'auditEvents'];
+      process.env.NODE_ENV = 'production'; // a Production build (no staging-remote opt-in): the MCP part never runs
+      const rProd = await runDailyCleanup();
+      out.scheduledCleanup = { r1, after1, after2, prod: rProd.mcpStoreCleanup };
+      check('L O-6/D7 scheduled daily cleanup (runDailyCleanup): every MCP part runs without error; aged audit events and address-bucket rows and expired limiter windows are removed, fresh ones kept; a second run leaves them unchanged',
+        parts.every((p) => typeof mcp1[p]?.deleted === 'number') && (mcp1.auditEvents.deleted ?? 0) >= 2 && after1.events === 1 && JSON.stringify(after1.buckets) === '["abcdef03"]' && after1.window === 0 && JSON.stringify(after2) === JSON.stringify(after1) && 'authSessionCleanup' in r2, out.scheduledCleanup);
+      check('L O-6 Production exclusion: in a Production build without the staging-remote opt-in the MCP part is skipped (mcp_disabled)', JSON.stringify(rProd.mcpStoreCleanup) === '{"skipped":"mcp_disabled"}', rProd.mcpStoreCleanup);
+    } finally {
+      restore('AURA_MCP_AUTH_MODE', saved.mode);
+      restore('AURA_MCP_OAUTH_STORE', saved.store);
+      restore('AURA_MCP_REMOTE_ENABLED', saved.en);
+      restore('AURA_MCP_RESOURCE_URL', saved.res);
+      restore('AURA_MCP_AUTHORIZATION_SERVER', saved.as);
+      restore('NODE_ENV', saved.node);
+      await admin.query(`DELETE FROM "McpAuditEvent" WHERE "clientId" = $1`, [schedClient]);
+      await admin.query(`DELETE FROM "McpAddressBucketDay" WHERE "clientId" = $1`, [schedClient]);
+    }
+  }
+
   // ---- O-7: copy only (behaviour unchanged; covered by the session-binding tests) ---------------------------
   const stackP = makeStack(app, OAUTH, keys);
   const cP = await cluster(1, [stackP]);

@@ -15,10 +15,14 @@
  *   - events are queued in memory (bounded: MAX_QUEUE) and written in
  *     batches by one single-flight flusher, outside any request budget, with
  *     a bounded statement (AUDIT_WRITE_DEADLINE_MS);
- *   - a full queue or a failed write DROPS the events and counts them; one
- *     log line per failure class names the count, never an event;
- *   - each flush is registered with the platform `waitUntil`, so a
- *     serverless freeze does not strand it (platformWaitUntil.ts).
+ *   - a full queue (events or address tags) or a failed write DROPS them and
+ *     counts them; one log line per failure class names the count, never an
+ *     event;
+ *   - every enqueue registers a promise with the platform `waitUntil` while
+ *     the request is still open, and that promise settles only after a flush
+ *     that STARTED after the enqueue (not one already in flight), so a
+ *     serverless freeze after the response does not strand the event
+ *     (platformWaitUntil.ts; REL-01-I1 acceptance check 1).
  *   The redacted log line (1-hour runtime logs) is still written for every
  *   event, so a dropped durable row is not a silent loss.
  *
@@ -41,6 +45,8 @@ const COLUMNS = ['ts', 'event', 'outcome', 'status', 'clientId', 'userRef', 'rpc
 export interface McpAuditStoreStats {
   written: number;
   dropped: number;
+  /** D6 address tags dropped because the tag set was full (measurement only). */
+  tagsDropped: number;
   failures: number;
   queued: number;
 }
@@ -61,7 +67,9 @@ export function createMcpAuditStore(pool: BoundedPool, options: { log?: (line: s
   const queue: SanitizedAuditEvent[] = [];
   /** D6 aggregate: distinct "day|clientId|tag" keys waiting to be written (bounded like the queue). */
   const buckets = new Set<string>();
-  const stats = { written: 0, dropped: 0, failures: 0 };
+  const stats = { written: 0, dropped: 0, tagsDropped: 0, failures: 0 };
+  /** Overflow drops only (failed writes are counted in `stats` too): the log cadence is first + every 100th. */
+  const overflow = { events: 0, tags: 0 };
   let flushing: Promise<void> | null = null;
   let scheduled = false;
 
@@ -98,6 +106,7 @@ export function createMcpAuditStore(pool: BoundedPool, options: { log?: (line: s
         await writeBuckets(keys);
       } catch (err) {
         stats.failures += 1;
+        stats.tagsDropped += keys.length;
         log(`[aura-mcp-audit-store] bucket write failed (${err instanceof Error ? err.name : 'Error'}); ${keys.length} tag(s) dropped`);
       }
     }
@@ -130,7 +139,11 @@ export function createMcpAuditStore(pool: BoundedPool, options: { log?: (line: s
     const p = new Promise<void>((resolve) => {
       setImmediate(() => {
         scheduled = false;
-        flush().then(resolve, resolve);
+        // A flush already in flight may have taken its batch before this
+        // enqueue: when anything is still waiting after it, run one more.
+        flush()
+          .then(() => (queue.length > 0 || buckets.size > 0 ? flush() : undefined))
+          .then(resolve, resolve);
       });
     });
     try {
@@ -145,13 +158,21 @@ export function createMcpAuditStore(pool: BoundedPool, options: { log?: (line: s
       try {
         if (queue.length >= AUDIT_MAX_QUEUE) {
           stats.dropped += 1;
-          if (stats.dropped === 1 || stats.dropped % 100 === 0) log(`[aura-mcp-audit-store] queue full; ${stats.dropped} event(s) dropped in total`);
+          overflow.events += 1;
+          if (overflow.events % 100 === 1) log(`[aura-mcp-audit-store] queue full; ${stats.dropped} event(s) dropped in total`);
           return;
         }
         const { addressTag, ...row } = event;
         queue.push(row);
         // The tag is kept only as (UTC day, client, tag): never with the user or the time of day.
-        if (addressTag && event.clientId && buckets.size < AUDIT_MAX_QUEUE) buckets.add(`${event.ts.slice(0, 10)}|${event.clientId}|${addressTag}`);
+        if (addressTag && event.clientId) {
+          if (buckets.size < AUDIT_MAX_QUEUE) buckets.add(`${event.ts.slice(0, 10)}|${event.clientId}|${addressTag}`);
+          else {
+            stats.tagsDropped += 1;
+            overflow.tags += 1;
+            if (overflow.tags % 100 === 1) log(`[aura-mcp-audit-store] tag set full; ${stats.tagsDropped} tag(s) dropped in total`);
+          }
+        }
         schedule();
       } catch {
         // Never affects the request.
