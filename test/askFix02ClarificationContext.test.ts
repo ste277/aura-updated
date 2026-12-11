@@ -1,0 +1,109 @@
+/**
+ * AURA-ASK-FIX-02 (F2, PM correction) -- when Ask Aura asks "which
+ * activity?", the answer COMPLETES the pending request: its date, time,
+ * duration and search intent are kept; only what the answer states
+ * explicitly overrides them; catalog and free-text activities, short
+ * answers and full sentences all behave the same; a generic reply is never
+ * saved as a title. Real parser + orchestrator + Timing Search, no DB.
+ */
+import { parseAskAuraRequest, ParsedAskAuraRequest } from '../packages/recommendation/src/askAuraIntent';
+import { orchestrateAskAura, AskAuraOrchestratorDeps } from '../apps/web/lib/askAuraOrchestrator';
+import { User } from '../apps/web/lib/db';
+
+let failed = 0;
+function check(label: string, condition: boolean, detail?: unknown) {
+  if (!condition) failed += 1;
+  console.log(`${condition ? 'OK  ' : 'FAIL'} ${label}${!condition && detail !== undefined ? ` -- ${JSON.stringify(detail)}` : ''}`);
+}
+
+const NOW = new Date('2026-12-09T04:30:00.000Z'); // Wed 10:00 IST
+const TZ = 'Asia/Kolkata';
+const parse = (q: string, previous?: ParsedAskAuraRequest) => parseAskAuraRequest(q, { now: NOW, timezone: TZ, previous } as any);
+const answer = (opener: string, reply: string) => parse(reply, parse(opener));
+
+async function main() {
+  // Openers that ask for the activity, with the details each one already gave.
+  const checkNow = parse('Is now a good time?');
+  const checkAt = parse('Is 6 PM today a good time?');
+  const findTomorrow = parse('find a time tomorrow');
+  const findLong = parse('find a time today for 90 minutes');
+  check('setup: each opener asks which activity and keeps its details', checkNow.awaiting === 'ACTIVITY' && checkNow.horizonPhrase === 'NOW'
+    && checkAt.awaiting === 'ACTIVITY' && checkAt.exactTime === '18:00' && checkAt.horizonPhrase === 'TODAY'
+    && findTomorrow.awaiting === 'ACTIVITY' && findTomorrow.horizonPhrase === 'TOMORROW'
+    && findLong.awaiting === 'ACTIVITY' && findLong.durationMinutes === 90, { checkNow, checkAt, findTomorrow, findLong });
+
+  // ---- the answer completes the pending request: short / full, catalog / free text ----------------
+  const cases: Array<[string, ParsedAskAuraRequest, string, (p: ParsedAskAuraRequest) => boolean]> = [
+    ['short catalog answer keeps CHECK now', checkNow, 'Workout', (p) => p.intent === 'TIMING_CHECK' && p.activityId === 'workout' && p.horizonPhrase === 'NOW' && !p.awaiting],
+    ['short free-text answer keeps CHECK now', checkNow, 'taxes', (p) => p.intent === 'TIMING_CHECK' && p.taskTitle === 'Taxes' && !p.activityId && p.horizonPhrase === 'NOW' && !p.awaiting],
+    ['full catalog sentence keeps CHECK now', checkNow, 'Can I work out?', (p) => p.intent === 'TIMING_CHECK' && p.activityId === 'workout' && p.horizonPhrase === 'NOW' && !p.awaiting],
+    ['full free-text sentence keeps CHECK now', checkNow, 'Can I do my taxes?', (p) => p.intent === 'TIMING_CHECK' && p.taskTitle === 'Taxes' && p.horizonPhrase === 'NOW' && !p.awaiting],
+    ['short catalog answer keeps the 6 PM instant', checkAt, 'Meditation', (p) => p.intent === 'TIMING_CHECK' && p.activityId === 'meditation' && p.exactTime === '18:00' && p.horizonPhrase === 'TODAY'],
+    ['short free-text answer keeps the 6 PM instant', checkAt, 'taxes', (p) => p.intent === 'TIMING_CHECK' && p.taskTitle === 'Taxes' && p.exactTime === '18:00' && p.horizonPhrase === 'TODAY'],
+    ['full free-text sentence keeps the 6 PM instant (was: checked now)', checkAt, 'Should I do my taxes?', (p) => p.intent === 'TIMING_CHECK' && p.taskTitle === 'Taxes' && p.exactTime === '18:00' && p.horizonPhrase === 'TODAY'],
+    ['full catalog sentence keeps the 6 PM instant', checkAt, 'Should I meditate?', (p) => p.intent === 'TIMING_CHECK' && p.activityId === 'meditation' && p.exactTime === '18:00'],
+    ['short catalog answer keeps FIND tomorrow', findTomorrow, 'Workout', (p) => (p.intent === 'FORWARD_PLAN' || p.intent === 'TIMING_FIND') && p.activityId === 'workout' && p.horizonPhrase === 'TOMORROW'],
+    ['short free-text answer keeps FIND tomorrow', findTomorrow, 'groceries', (p) => (p.intent === 'FORWARD_PLAN' || p.intent === 'TIMING_FIND') && p.taskTitle === 'Groceries' && p.horizonPhrase === 'TOMORROW'],
+    ['full free-text find sentence keeps tomorrow (was: searched today)', findTomorrow, 'When should I do my taxes?', (p) => (p.intent === 'FORWARD_PLAN' || p.intent === 'TIMING_FIND') && p.taskTitle === 'Taxes' && p.horizonPhrase === 'TOMORROW'],
+    ['full catalog find sentence keeps tomorrow (was: searched today)', findTomorrow, 'When should I meditate?', (p) => (p.intent === 'FORWARD_PLAN' || p.intent === 'TIMING_FIND') && p.activityId === 'meditation' && p.horizonPhrase === 'TOMORROW'],
+    ['the stated duration is kept (catalog)', findLong, 'Deep work', (p) => p.intent === 'TIMING_FIND' && p.activityId === 'deep-work' && p.durationMinutes === 90],
+    ['the stated duration is kept (free text)', findLong, 'pottery', (p) => p.intent === 'TIMING_FIND' && p.taskTitle === 'Pottery' && p.durationMinutes === 90],
+    // ---- explicit new information overrides ---------------------------------------------------------
+    ['an explicit time overrides the pending instant', checkAt, 'taxes at 7 PM', (p) => p.intent === 'TIMING_CHECK' && p.taskTitle === 'Taxes' && p.exactTime === '19:00'],
+    ['an explicit day overrides on a FIND (catalog)', findTomorrow, 'meditation today', (p) => p.intent === 'TIMING_FIND' && p.activityId === 'meditation' && p.horizonPhrase === 'TODAY'],
+    ['an explicit day overrides on a FIND (free text)', findTomorrow, 'When should I do my taxes today?', (p) => p.intent === 'TIMING_FIND' && p.taskTitle === 'Taxes' && p.horizonPhrase === 'TODAY'],
+    ['an explicit duration overrides', findLong, 'pottery for 30 minutes', (p) => p.taskTitle === 'Pottery' && p.durationMinutes === 30],
+    ['an explicit day on a CHECK asks for the time -- catalog', checkNow, 'Can I meditate tomorrow?', (p) => p.intent === 'TIMING_CHECK' && p.activityId === 'meditation' && p.horizonPhrase === 'TOMORROW' && p.awaiting === 'WHEN'],
+    ['...and the same for free text (was: a miss)', checkNow, 'Can I do my taxes tomorrow?', (p) => p.intent === 'TIMING_CHECK' && p.taskTitle === 'Taxes' && p.horizonPhrase === 'TOMORROW' && p.awaiting === 'WHEN'],
+    ['an explicit find question on a pending CHECK starts that find (catalog)', checkNow, 'When should I meditate tomorrow?', (p) => (p.intent === 'FORWARD_PLAN' || p.intent === 'TIMING_FIND') && p.activityId === 'meditation' && p.horizonPhrase === 'TOMORROW' && !p.awaiting],
+    ['...and the same for free text', checkNow, 'When should I do my taxes tomorrow?', (p) => (p.intent === 'FORWARD_PLAN' || p.intent === 'TIMING_FIND') && p.taskTitle === 'Taxes' && p.horizonPhrase === 'TOMORROW' && !p.awaiting],
+    // ---- generic / non-activity replies are never titles ------------------------------------------
+    ['a generic reply is a miss, never a title', checkNow, 'anything', (p) => p.awaiting === 'ACTIVITY' && p.slotMiss === true && !p.taskTitle && !p.activityId],
+    ['"ok" is a miss, never a title', findTomorrow, 'ok', (p) => p.awaiting === 'ACTIVITY' && !p.taskTitle && p.horizonPhrase === 'TOMORROW'],
+    ['a follow-up ("Why?") is never a title', checkNow, 'Why?', (p) => p.taskTitle !== 'Why' && !p.activityId],
+    ['a timing-only reply is not an activity (keeps waiting)', findTomorrow, 'in the morning', (p) => p.awaiting === 'ACTIVITY' && !p.taskTitle],
+    // ---- a different complete question is answered directly ---------------------------------------
+    ["a different question is answered directly", checkNow, "What's today's panchang?", (p) => p.intent === 'PANCHANG_QUERY' && !p.awaiting],
+  ];
+  for (const [label, opener, reply, ok] of cases) {
+    const p = parse(reply, opener);
+    check(`"${reply}" after "${opener.intent}${opener.exactTime ? ' ' + opener.exactTime : ''} ${opener.horizonPhrase ?? ''}": ${label}`, ok(p), p);
+  }
+  {
+    const miss = parse('anything', checkNow);
+    const second = parse('anything', miss);
+    check('a second generic reply ends the workflow (no endless re-asking)', second.intent === 'UNKNOWN');
+    const recovered = parse('taxes', miss);
+    check('a free-text answer after one miss still completes, with the original details', recovered.intent === 'TIMING_CHECK' && recovered.taskTitle === 'Taxes' && recovered.horizonPhrase === 'NOW' && !recovered.awaiting, recovered);
+  }
+
+  // ---- through the orchestrator: the saved Plan is the clarified activity at the original time ------
+  const context = { now: NOW, latitude: 13.0827, longitude: 80.2707, timezone: TZ, tzOffsetMinutes: 330 } as any;
+  const deps: AskAuraOrchestratorDeps = { userId: 'askfix02-clar', user: { id: 'askfix02-clar' } as unknown as User, context, activeWindow: 'NEUTRAL' };
+  {
+    const r = await orchestrateAskAura(answer('Is 6 PM today a good time?', 'Should I do my taxes?'), deps);
+    const card = r.cards?.[0] as any;
+    const plans = (r.actions ?? []).filter((a) => a.type === 'PLAN_THIS');
+    check('orchestrator: the CHECK is for 6:00 PM today (the original instant)', card?.requested?.startLabel === '6:00 PM', card?.requested?.startLabel);
+    check('orchestrator: every Plan action is titled "Taxes", never the sentence or a generic word', plans.every((a) => a.planPayload?.title === 'Taxes'), plans.map((a) => a.planPayload?.title));
+    const planThis = plans.find((a) => a.label === 'Plan this');
+    check('orchestrator: "Plan this" (when offered) saves the original 6:00 PM instant', !planThis || planThis.planPayload?.plannedStartAt === card?.requested?.start, planThis?.planPayload?.plannedStartAt);
+  }
+  {
+    const r = await orchestrateAskAura(answer('find a time today for 90 minutes', 'pottery'), deps);
+    const card = r.cards?.[0] as any;
+    const best = card?.best;
+    check('orchestrator: the FIND for "Pottery" keeps the 90-minute duration', best && (Date.parse(best.end) - Date.parse(best.start)) / 60000 === 90, best && [best.start, best.end]);
+    const plan = (r.actions ?? []).find((a) => a.type === 'PLAN_THIS');
+    check('orchestrator: the saved title is "Pottery"', !plan || plan.planPayload?.title === 'Pottery', plan?.planPayload?.title);
+  }
+  {
+    const r = await orchestrateAskAura(answer('Is now a good time?', 'anything'), deps);
+    check('orchestrator: a generic reply re-asks for the activity and offers nothing to save', r.cards?.[0]?.type === 'CLARIFICATION' && !(r.actions ?? []).some((a) => a.type === 'PLAN_THIS'), r.message);
+  }
+
+  console.log(failed === 0 ? 'ALL ASK-FIX-02 CLARIFICATION CONTEXT CHECKS PASSED' : 'SOME ASK-FIX-02 CLARIFICATION CONTEXT CHECKS FAILED');
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((err) => { console.error(err); process.exit(1); });

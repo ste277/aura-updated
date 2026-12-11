@@ -367,6 +367,10 @@ jobs:
       # label). Real parser, orchestrator and Timing Search; no database.
       - name: Run AURA-ASK-FIX-02 suggested actions and summary test
         run: npx ts-node test/askFix02SuggestedActionsAndSummary.test.ts
+      # AURA-ASK-FIX-02 (F2 correction) -- an answer to "which activity?" completes the pending request
+      # (date, time, duration, intent kept; explicit new details override), catalog and free text alike.
+      - name: Run AURA-ASK-FIX-02 clarification context test
+        run: npx ts-node test/askFix02ClarificationContext.test.ts
       # AURA-ASK-FIX-02 (F1) -- phones / short landscape: one page scroll, newest entry in view above
       # the sticky composer; wider screens keep the bounded transcript.
       - name: Run AURA-ASK-FIX-02 composer and scroll test (jsdom)

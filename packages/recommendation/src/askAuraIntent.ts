@@ -1024,11 +1024,22 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
   // asked a find question ("When should I meditate?").
   const freshFindReplacesCheck =
     previous.intent === 'TIMING_CHECK' && (fresh.intent === 'TIMING_FIND' || fresh.intent === 'FORWARD_PLAN') && !FIND_VERB_RE.test(text);
-  // AURA-ASK-FIX-02 (review N3) -- while waiting for the activity, a full
-  // request for an uncataloged activity ("Can I do my taxes now?") is that
-  // answer too, carrying its own extracted title.
-  const freshFreeTextAnswer = previous.awaiting === 'ACTIVITY' && fresh.confidence === 'HIGH' && fresh.intent !== 'PLAN_OPEN' && ACTIVITY_INTENTS.has(fresh.intent) && Boolean(fresh.taskTitle) && !fresh.awaiting;
-  if ((isCompleteFreshRequest(fresh) || freshFreeTextAnswer) && !freshFindReplacesCheck) return fresh;
+  if (previous.awaiting === 'ACTIVITY') {
+    // AURA-ASK-FIX-02 (F2, PM correction) -- the answer to "which activity?"
+    // COMPLETES the pending request: its day, time, duration and search
+    // intent are kept and only what this reply states explicitly overrides
+    // them (merged below), the same for catalog and free-text activities
+    // and for a short answer or a full sentence. Two exceptions: a complete
+    // question of another kind ("What's today's panchang?") is answered
+    // directly, and an explicit find question on a pending CHECK ("When
+    // should I do my taxes tomorrow?") starts that find, as before.
+    if (isCompleteFreshRequest(fresh) && !ACTIVITY_INTENTS.has(fresh.intent)) return fresh;
+    const explicitFindOnCheck =
+      previous.intent === 'TIMING_CHECK' && (fresh.intent === 'TIMING_FIND' || fresh.intent === 'FORWARD_PLAN') && FIND_VERB_RE.test(text) && Boolean(fresh.activityId || fresh.taskTitle) && !fresh.awaiting;
+    if (explicitFindOnCheck) return { ...fresh, durationMinutes: fresh.durationMinutes ?? previous.durationMinutes };
+  } else if (isCompleteFreshRequest(fresh) && !freshFindReplacesCheck) {
+    return fresh;
+  }
   const base = withoutTransientFields(previous);
   const reply = normalizeShortReply(text);
 
@@ -1066,6 +1077,12 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
 
   // ACTIVITY / WHEN -- the Find a time / Check a time workflows.
   const activity = findActivityIntent(text);
+  // AURA-ASK-FIX-02 (F2) -- an uncataloged activity answers "which
+  // activity?" with its own phrase as the title ("taxes", "Can I do my
+  // taxes?" -> "Taxes"); a generic or non-activity reply ("anything",
+  // "ok", "Why?") has no title and stays a miss.
+  const freeTextActivity =
+    previous.awaiting === 'ACTIVITY' && !activity && !detectFollowUp(normalizeShortReply(text)) ? extractTaskTitle(text) : undefined;
 
   // AURA-ASK-FIX-01 review -- a location stated in a slot reply ("tomorrow
   // 9 AM in Chennai") is carried, so the orchestrator's event-location gate
@@ -1086,7 +1103,7 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
   const merged: ParsedAskAuraRequest = {
     ...base,
     activityId: activity?.id ?? base.activityId,
-    taskTitle: activity ? undefined : base.taskTitle,
+    taskTitle: activity ? undefined : freeTextActivity ?? base.taskTitle,
     horizonPhrase: horizonPhrase ?? base.horizonPhrase,
     customDate: horizonPhrase ? customDate : base.customDate,
     exactTime: clock.status === 'VALID' ? clock.exactTime : base.exactTime,
@@ -1105,9 +1122,7 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
   const newWhen =
     (clock.status === 'VALID' && clock.exactTime !== base.exactTime) ||
     Boolean(horizonPhrase && (horizonPhrase !== base.horizonPhrase || customDate !== base.customDate));
-  // (A bare uncataloged reply -- "banana phone" -- stays a miss, as in
-  // ASK-FIX-01; a full request for one is accepted above.)
-  const progressed = previous.awaiting === 'ACTIVITY' ? Boolean(activity) : isCheck ? usableWhen && newWhen : newWhen;
+  const progressed = previous.awaiting === 'ACTIVITY' ? Boolean(activity || freeTextActivity) : isCheck ? usableWhen && newWhen : newWhen;
   if (!progressed) {
     // A range cannot be checked at one instant: never keep it on a CHECK.
     const partial = isCheck && horizonPhrase && !usableWhen ? { ...merged, horizonPhrase: base.horizonPhrase, customDate: base.customDate } : merged;

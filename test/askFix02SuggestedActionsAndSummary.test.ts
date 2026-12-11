@@ -80,18 +80,7 @@ async function main() {
   ];
   for (const [q, ok, what] of routes) { const p = parse(q); check(`F2 "${q}": ${what}`, ok(p), p); }
 
-  // review N3: while Aura waits for the activity, an uncataloged answer is accepted with its own title.
-  {
-    const ask = parse('Is now a good time?');
-    const short = parseAskAuraRequest('taxes', { now: NOW, timezone: 'Asia/Kolkata', previous: ask } as any);
-    check('N3 a bare uncataloged reply stays a miss (ASK-FIX-01 rule: "banana phone" is never a task)', short.awaiting === 'ACTIVITY' && short.slotMiss === true && !short.taskTitle, short);
-    const full = parseAskAuraRequest('Can I do my taxes now?', { now: NOW, timezone: 'Asia/Kolkata', previous: ask } as any);
-    check('N3 "Is now a good time?" -> "Can I do my taxes now?" checks "Taxes"', full.intent === 'TIMING_CHECK' && full.taskTitle === 'Taxes' && !full.awaiting, full);
-    const find = parseAskAuraRequest('find a time for groceries', { now: NOW, timezone: 'Asia/Kolkata', previous: parse('find a time today') } as any);
-    check('N3 "find a time today" -> "find a time for groceries" finds a time for "Groceries"', find.intent === 'TIMING_FIND' && find.taskTitle === 'Groceries' && !find.awaiting, find);
-    const why = parseAskAuraRequest('Why?', { now: NOW, timezone: 'Asia/Kolkata', previous: ask } as any);
-    check('N3 a question/follow-up is never taken as the activity', why.taskTitle !== 'Why', why);
-  }
+  // Clarification answers (review N3 + PM correction): test/askFix02ClarificationContext.test.ts.
 
   // ---- F2/F3 through the real orchestrator ----------------------------------------------------
   const context: DailyAssistantContext = { now: NOW, latitude: 13.0827, longitude: 80.2707, timezone: 'Asia/Kolkata', tzOffsetMinutes: 330 };
