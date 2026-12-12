@@ -21,10 +21,18 @@
  * written, makes any later deletion with that requestId abort (request_reused).
  *
  * 3.4 The MCP OAuth-store purge is data hygiene only: grants already stopped
- * working at the COMMIT. When MCP is enabled the receipt records the account
- * id as `pending`; the request runs attempt 1, and the daily cleanup retries
- * (at most MCP_PURGE_MAX_ATTEMPTS in total). On `done` or `abandoned` the
- * account id is cleared (the migration's CHECKs require it).
+ * working at the COMMIT (every grant use reads Grant.find, which requires the
+ * McpConsentFinalization row that cascaded with the User). When MCP is
+ * enabled the receipt records the account id as `pending`; the request runs
+ * attempt 1, and the daily cleanup retries (at most MCP_PURGE_MAX_ATTEMPTS in
+ * total). On `done` or `abandoned` the account id is cleared (the migration's
+ * CHECKs require it). `abandoned` does NOT end the obligation: the daily MCP
+ * cleanup's id-free sweep (mcpLocalOAuth.ts deletedAccountSweep) removes every
+ * OAuth-store row whose account no longer exists, every day, without the id;
+ * tokens linked only by grant go with the existing orphan sweep; limiter
+ * windows expire within 2 minutes; audit events under the account's
+ * pseudonym expire with the 30-day retention. Each abandonment is logged and
+ * counted in the daily report.
  *
  * Nothing here logs a user id, email, requestId or receipt hash.
  */
@@ -103,12 +111,18 @@ export function mcpPurgeNeeded(): boolean {
  */
 export async function deleteAccountTransaction(
   input: DeleteAccountInput,
-  opts: { clock?: SessionClock; purgeNeeded?: boolean; inTransactionHook?: (client: PoolClient, step: 'before_commit') => Promise<void> } = {}
+  opts: {
+    clock?: SessionClock;
+    purgeNeeded?: boolean;
+    inTransactionHook?: (client: PoolClient, step: 'before_commit') => Promise<void>;
+    /** Fault injection (tests only): runs instead of the plain COMMIT, e.g. COMMIT then a lost acknowledgement. */
+    commitHook?: (client: PoolClient) => Promise<unknown>;
+  } = {}
 ): Promise<DeleteAccountResult> {
   if (!USER_ID_PATTERN.test(input.userId) || !SESSION_ID_HASH_PATTERN.test(input.idHash) || !RECEIPT_PATTERN.test(input.receiptHash)) {
     return { kind: 'not_authenticated' };
   }
-  if (opts.inTransactionHook && process.env.NODE_ENV === 'production') throw new Error('inTransactionHook is unavailable in production.');
+  if ((opts.inTransactionHook || opts.commitHook) && process.env.NODE_ENV === 'production') throw new Error('Test hooks are unavailable in production.');
   const purge: 'pending' | 'not_needed' = (opts.purgeNeeded ?? mcpPurgeNeeded()) ? 'pending' : 'not_needed';
   const clock = opts.clock ?? SYSTEM_SESSION_CLOCK;
   const deadlineAt = clock.now() + DELETION_BOUNDS.deadlineMs;
@@ -219,7 +233,7 @@ export async function deleteAccountTransaction(
   if (!(remaining() >= 1)) return rollback({ kind: 'unavailable' });
   let reply: unknown;
   try {
-    reply = await within(client.query('COMMIT'));
+    reply = await within(opts.commitHook ? opts.commitHook(client) : client.query('COMMIT'));
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
     if (err !== TIMED_OUT && typeof code === 'string' && ROLLED_BACK_AT_COMMIT.includes(code.slice(0, 2))) {
@@ -367,7 +381,7 @@ export async function runDueMcpPurges(
       if (terminal === 'done') report.done += 1;
       else {
         report.abandoned += 1;
-        console.error(`[account-deletion] MCP store purge abandoned after ${MCP_PURGE_MAX_ATTEMPTS} attempts`);
+        console.error(`[account-deletion] MCP store purge abandoned after ${MCP_PURGE_MAX_ATTEMPTS} attempts; the daily deleted-account sweep continues without the id`);
       }
     } catch {
       // The state stays 'pending' with the attempt counted: the next run finishes it.

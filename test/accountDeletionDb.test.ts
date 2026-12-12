@@ -43,6 +43,10 @@ import { POST as verifyCodeRoute } from '../apps/web/app/api/auth/verify-code/ro
 import { createPostgresAdapterStore } from '../packages/mcp-tools/src/auth/postgresAdapter';
 import { ephemeralOAuthKeys } from '../packages/mcp-tools/src/auth/keys';
 import { auditUserRef } from '../packages/mcp-tools/src/security/audit';
+import { grantAuthorizationItems, withConsentFinalization } from '../packages/mcp-tools/src/auth/consentFinalization';
+import { finalizeConsent } from '../apps/web/lib/mcpConsentFinalization';
+import { createAuthCode } from '../apps/web/lib/db';
+import { hashAuthCode } from '../apps/web/lib/auth';
 
 const URL_ = process.env.DATABASE_URL!;
 if (!URL_ || !['127.0.0.1', 'localhost', '::1'].includes(new URL(URL_).hostname)) {
@@ -325,6 +329,103 @@ async function counts(userId: string) {
     check('14c. verify-code with intent=delete for an existing account: a fresh session for that account', ve.status === 200 && veBody.account === true && veBody.userId === real.id && !!m);
     const fresh = await del(m![1], real.id, { confirm: 'DELETE', requestId: newRequestId() });
     check('14d. that fresh session satisfies recent authentication: the web-path deletion succeeds and removes every row (tests 1 and 4)', fresh.status === 200 && Object.values(await rowsReferencing(real.id)).every((n) => n === 0) && (await getSessionFromRequest(req('/', { token: real.token }))) === null);
+  }
+
+  // --- PM review: credentials, id-free backstop, races, uncertain outcomes -------------------------
+  {
+    const { getMcpAuthState: state } = await import('../apps/web/lib/mcpLocalOAuth');
+    const storePool = new Pool({ connectionString: URL_, max: 2 });
+    const wrapped = withConsentFinalization(createPostgresAdapterStore({ db: storePool, fieldKeys: ephemeralOAuthKeys().cookieKeys }), (await import('../apps/web/lib/mcpLocalOAuth')).mcpConsentFinalizationHooks);
+    const Grant = new wrapped.factory('Grant');
+    const resource = 'http://127.0.0.1:9/api/mcp';
+    const g = await seedUser('grant');
+    const sg = await getSessionFromRequest(req('/', { token: g.token }));
+    if (!sg || sg === SESSION_UNAVAILABLE) throw new Error('no session for G');
+    const grantId = `grant-${randomUUID()}`;
+    const payload = { kind: 'Grant', accountId: g.id, clientId: 'client-g', resources: { [resource]: 'mcp:tools' }, iat: Math.floor(Date.now() / 1000) };
+    await Grant.upsert(grantId, payload as never, 3600);
+    const fin = await finalizeConsent(getSessionPool(), { grantId, userId: g.id, clientId: 'client-g', authorization: grantAuthorizationItems(payload)!, grantLifetimeSeconds: 3600, session: { idHash: sg.idHash, userId: g.id, expiresAt: sg.expiresAt }, deadlineAt: performance.now() + 3000 });
+    const usableBefore = !!(await Grant.find(grantId));
+    // Deletion with the physical purge NOT run (as if every purge attempt failed).
+    const r = await deleteAccountTransaction({ userId: g.id, idHash: sg.idHash, receiptHash: receiptHashOf(newRequestId())! }, { purgeNeeded: true });
+    const stillStored = (await q(`SELECT 1 FROM "McpOAuthPayload" WHERE "model" = 'Grant' AND "accountId" = $1`, [g.id])).length === 1;
+    const usableAfter = !!(await Grant.find(grantId));
+    check('R1. assistant credentials are unusable at the deletion COMMIT even when the physical purge never ran: the grant row is still stored, but Grant.find (consent resume, code redemption, refresh and the /api/mcp token check all load the grant through it) returns nothing', fin === 'finalized' && usableBefore && r.kind === 'deleted' && stillStored && !usableAfter, { fin, usableBefore, r, stillStored, usableAfter });
+
+    // R2 id-free backstop: rows of deleted accounts are removed by the daily MCP sweep without any stored id.
+    const ghostId = randomUUID();
+    await q(`INSERT INTO "McpOAuthPayload" ("model","id","payload","accountId","grantId","clientId","expiresAt","createdAt") VALUES ('RefreshToken',$1,'{}',$2,'gx','c',now() + interval '1 day',now() - interval '20 minutes'),('Session',$3,'{}',$2,NULL,'c',now() + interval '1 hour',now() - interval '20 minutes'),('RefreshToken',$4,'{}',$2,'gx','c',now() + interval '1 day',now())`, [`old-${randomUUID()}`, ghostId, `sess-${randomUUID()}`, `fresh-${randomUUID()}`]);
+    await q(`UPDATE "McpOAuthPayload" SET "createdAt" = now() - interval '20 minutes' WHERE "accountId" IN ($1, $2)`, [b.id, g.id]);
+    const sweep = state(config).deletedAccountSweep;
+    let swept = 0;
+    for (let i = 0; i < 20 && sweep; i++) { const n = await sweep(500); swept += n; if (n < 500) break; }
+    const ghostLeft = (await q(`SELECT "id" FROM "McpOAuthPayload" WHERE "accountId" = $1`, [ghostId])).map((x) => String(x.id));
+    const gLeft = (await q(`SELECT 1 FROM "McpOAuthPayload" WHERE "accountId" = $1`, [g.id])).length;
+    const bKept = (await q(`SELECT 1 FROM "McpOAuthPayload" WHERE "accountId" = $1`, [b.id])).length;
+    check('R2. the id-free daily sweep removes OAuth-store rows of deleted accounts older than 10 minutes (incl. the unpurged grant of R1), keeps a fresh one and every row of an existing account', !!sweep && swept >= 2 && ghostLeft.length === 1 && ghostLeft[0].startsWith('fresh-') && gLeft === 0 && bKept === 1, { swept, ghostLeft, gLeft, bKept });
+    const { runDailyCleanup } = await import('../apps/web/lib/dailyCleanup');
+    const report = await runDailyCleanup();
+    const mcpPart = report.mcpStoreCleanup as Record<string, { deleted?: number }>;
+    check('R2b. the daily cleanup runs the sweep and reports it (deletedAccounts), alongside the purge retry and receipt counts', typeof mcpPart.deletedAccounts?.deleted === 'number' && 'accountDeletionPurge' in report && 'accountDeletionReceipts' in report, report);
+
+    // R3 concurrent token issuance: a consent finalization racing the deletion can never leave a usable grant.
+    const h = await seedUser('race-consent');
+    const sh = await getSessionFromRequest(req('/', { token: h.token }));
+    if (!sh || sh === SESSION_UNAVAILABLE) throw new Error('no session for H');
+    let release!: () => void;
+    const held = new Promise<void>((r2) => { release = r2; });
+    const deleting = deleteAccountTransaction({ userId: h.id, idHash: sh.idHash, receiptHash: receiptHashOf(newRequestId())! }, { purgeNeeded: false, inTransactionHook: () => held });
+    await new Promise((r2) => setTimeout(r2, 150));
+    const raceGrant = `grant-${randomUUID()}`;
+    const finalizing = finalizeConsent(getSessionPool(), { grantId: raceGrant, userId: h.id, clientId: 'client-h', authorization: ['res:x mcp:tools'], grantLifetimeSeconds: 3600, session: { idHash: sh.idHash, userId: h.id, expiresAt: sh.expiresAt }, deadlineAt: performance.now() + 4000 }).then((v) => v, (e) => `error:${(e as Error).name}`);
+    await new Promise((r2) => setTimeout(r2, 150));
+    release();
+    const [delR, finR] = await Promise.all([deleting, finalizing]);
+    const finRows = (await q(`SELECT 1 FROM "McpConsentFinalization" WHERE "userId" = $1`, [h.id])).length;
+    check('R3. a consent finalization (token issuance) racing an open deletion waits, then is refused or fails; no finalization -> no usable grant', delR.kind === 'deleted' && finR !== 'finalized' && finRows === 0, { delR, finR, finRows });
+
+    // R4 sign-in race: a code verification racing the deletion never yields a session for the deleted account.
+    const k = await seedUser('race-signin');
+    const sk = await getSessionFromRequest(req('/', { token: k.token }));
+    if (!sk || sk === SESSION_UNAVAILABLE) throw new Error('no session for K');
+    const code = '246810';
+    await createAuthCode({ email: k.email, codeHash: hashAuthCode(k.email, code), expiresAt: new Date(Date.now() + 600_000), requestIp: null } as never);
+    let release2!: () => void;
+    const held2 = new Promise<void>((r2) => { release2 = r2; });
+    const deleting2 = deleteAccountTransaction({ userId: k.id, idHash: sk.idHash, receiptHash: receiptHashOf(newRequestId())! }, { purgeNeeded: false, inTransactionHook: () => held2 });
+    await new Promise((r2) => setTimeout(r2, 150));
+    const signing = verifyCodeRoute(req('/api/auth/verify-code', { body: { email: k.email, code } }));
+    await new Promise((r2) => setTimeout(r2, 150));
+    release2();
+    const [delK, signRes] = await Promise.all([deleting2, signing]);
+    const signBody = await signRes.json().catch(() => ({}));
+    const liveOld = (await q(`SELECT 1 FROM "AuthSession" WHERE "userId" = $1`, [k.id])).length;
+    check('R4. a sign-in racing the deletion never yields a live session for the deleted account (refused, or a NEW empty account if it ran after)', delK.kind === 'deleted' && liveOld === 0 && (signRes.status !== 200 || signBody.userId !== k.id) && (await q(`SELECT 1 FROM "User" WHERE id = $1`, [k.id])).length === 0, { delK, status: signRes.status, signBody, liveOld });
+
+    // R5 repeated deletion: two concurrent deletions of one account -> exactly one commits; repeating it after is refused.
+    const m = await seedUser('repeat');
+    const [d1, d2] = await Promise.all([
+      del(m.token, m.id, { confirm: 'DELETE', requestId: newRequestId() }),
+      del(m.token, m.id, { confirm: 'DELETE', requestId: newRequestId() }),
+    ]);
+    const statuses = [d1.status, d2.status].sort();
+    const d3 = await del(m.token, m.id, { confirm: 'DELETE', requestId: newRequestId() });
+    check('R5. two concurrent deletions: exactly one 200, the other refused (401, its receipt rolled back); a later repeat is 401', statuses[0] === 200 && statuses[1] === 401 && d3.status === 401, { statuses, d3: d3.status });
+
+    // R6 uncertain outcome: the COMMIT happened but its acknowledgement was lost -> status_unknown, then the probe answers deleted.
+    const n = await seedUser('lost-ack');
+    const sn = await getSessionFromRequest(req('/', { token: n.token }));
+    if (!sn || sn === SESSION_UNAVAILABLE) throw new Error('no session for N');
+    const rhN = receiptHashOf(newRequestId())!;
+    const lost = await deleteAccountTransaction({ userId: n.id, idHash: sn.idHash, receiptHash: rhN }, { purgeNeeded: false, commitHook: async (c) => { await c.query('COMMIT'); const e = new Error('Connection terminated unexpectedly'); throw e; } });
+    check('R6. a COMMIT whose acknowledgement is lost is status_unknown (never deleted, never not-deleted); the receipt probe then answers deleted', lost.kind === 'status_unknown' && (await probeDeletion(rhN)) === 'deleted' && (await q(`SELECT 1 FROM "User" WHERE id = $1`, [n.id])).length === 0, lost);
+    const o = await seedUser('rejected-commit');
+    const so = await getSessionFromRequest(req('/', { token: o.token }));
+    if (!so || so === SESSION_UNAVAILABLE) throw new Error('no session for O');
+    const rhO = receiptHashOf(newRequestId())!;
+    const rej = await deleteAccountTransaction({ userId: o.id, idHash: so.idHash, receiptHash: rhO }, { purgeNeeded: false, commitHook: async (c) => { await c.query('ROLLBACK'); const e = new Error('serialization failure') as Error & { code: string }; e.code = '40001'; throw e; } });
+    check('R6b. a COMMIT PostgreSQL rejects (SQLSTATE 40) is a confirmed rollback (unavailable): the account and every row remain, the probe answers not_deleted', rej.kind === 'unavailable' && (await q(`SELECT 1 FROM "User" WHERE id = $1`, [o.id])).length === 1 && (await probeDeletion(rhO)) === 'not_deleted', rej);
+    await storePool.end();
   }
 
   // --- 15 bounded retry ------------------------------------------------------------------

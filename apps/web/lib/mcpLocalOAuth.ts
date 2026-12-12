@@ -109,6 +109,42 @@ export interface LocalState {
    * is idempotent). Never logs the user id or the pseudonym.
    */
   purgeAccount: (userId: string) => Promise<void>;
+  /**
+   * AURA-ACCOUNT-01-I1 (PM review 1/2): the id-free backstop for purges that never succeeded. Deletes, in one
+   * bounded batch, OAuth-store rows (grants, tokens, codes, provider sessions) whose `accountId` no longer
+   * exists in "User" and that are older than `minAgeSeconds`. Needs no stored account id, so a deletion's
+   * obligation stays recoverable after its receipt's id was cleared. Present only where the OAuth store and
+   * the Aura database are the SAME database (staging / Production remote: enforced by the gate; local:
+   * when the URLs match); otherwise undefined (`not_configured`).
+   */
+  deletedAccountSweep?: (batch?: number, minAgeSeconds?: number) => Promise<number>;
+}
+
+/** Rows of deleted accounts: only once older than this (never a row written while its account existed moments ago). */
+export const DELETED_ACCOUNT_SWEEP_MIN_AGE_SECONDS = 600;
+
+function deletedAccountSweep(pool: Pool): NonNullable<LocalState['deletedAccountSweep']> {
+  return async (batch = 500, minAgeSeconds = DELETED_ACCOUNT_SWEEP_MIN_AGE_SECONDS) => {
+    const n = Number.isInteger(batch) && batch >= 1 && batch <= 10_000 ? batch : 500;
+    const age = Number.isInteger(minAgeSeconds) && minAgeSeconds >= 60 && minAgeSeconds <= 86_400 ? minAgeSeconds : DELETED_ACCOUNT_SWEEP_MIN_AGE_SECONDS;
+    const r = await boundedStatement(
+      pool,
+      `DELETE FROM "McpOAuthPayload" WHERE ctid IN (
+         SELECT p.ctid FROM "McpOAuthPayload" p
+          WHERE p."accountId" IS NOT NULL AND p."createdAt" < now() - make_interval(secs => $2::int)
+            AND NOT EXISTS (SELECT 1 FROM "User" u WHERE u."id" = p."accountId")
+          LIMIT $1)`,
+      [n, age],
+      { deadlineMs: 5000, statementTimeoutMs: 4000, lockTimeoutMs: 1000 }
+    );
+    return r.rowCount ?? 0;
+  };
+}
+
+/** True when the OAuth store URL is the Aura database URL (the sweep's NOT EXISTS reads "User"). */
+function oauthStoreIsAuraDb(env: Record<string, string | undefined>, storeUrl: string): boolean {
+  const aura = env.AURA_DATABASE_URL || env.DATABASE_URL;
+  return !!aura && aura === storeUrl;
 }
 
 /** Bounds for the purge's own statements (one attempt; the caller owns retries). */
@@ -287,6 +323,7 @@ export function getLocalMcpAuth(config: RemoteMcpConfig): LocalState {
   let auditStore: McpAuditStore | undefined;
   let limiterCleanup: LocalState['limiterCleanup'];
   let purgeAccount: LocalState['purgeAccount'] | undefined;
+  let sweepDeleted: LocalState['deletedAccountSweep'];
   if (storeKind === 'postgres') {
     const connectionString = localOAuthDatabaseUrl(env);
     const storePool = boundedPool(connectionString, 'store');
@@ -299,6 +336,7 @@ export function getLocalMcpAuth(config: RemoteMcpConfig): LocalState {
     limiterCleanup = (batch) => pgLimiter.cleanupExpired(batch);
     auditStore = auditStoreFor(connectionString);
     purgeAccount = durableAccountPurge(adapterStore, limiterPool, keys.source === 'configured' ? keys.auditKey : undefined);
+    if (oauthStoreIsAuraDb(env, connectionString)) sweepDeleted = deletedAccountSweep(limiterPool);
   } else {
     // Local: 1-minute windows, bounded at 10,000 windows each.
     rateLimiter = createFixedWindowRateLimiter({ windowMs: 60_000, maxKeys: 10_000 });
@@ -329,7 +367,7 @@ export function getLocalMcpAuth(config: RemoteMcpConfig): LocalState {
   purgeAccount ??= async (userId) => {
     await server.adapterStore.deleteAccount(userId);
   };
-  const state: LocalState = { key, server, rateLimiter, preAuthLimiter, audit, storeKind, addressSource: sources.mcp, hashBucket, preAuthLimits, addressTag, auditStore, limiterCleanup, purgeAccount };
+  const state: LocalState = { key, server, rateLimiter, preAuthLimiter, audit, storeKind, addressSource: sources.mcp, hashBucket, preAuthLimits, addressTag, auditStore, limiterCleanup, purgeAccount, deletedAccountSweep: sweepDeleted };
   globalRef.__auraMcpLocalOAuth = state;
   return state;
 }
@@ -410,6 +448,8 @@ export function getStagingRemoteMcpAuth(config: RemoteMcpConfig): LocalState {
     auditStore,
     limiterCleanup: (batch) => rateLimiter.cleanupExpired(batch),
     purgeAccount: durableAccountPurge(adapterStore, limiterPool, keys.auditKey),
+    // The gate verified the store database IS the pinned Aura database (S6 / P6 + store_not_production_db).
+    deletedAccountSweep: oauthStoreIsAuraDb(env, connectionString) || !env.AURA_MCP_OAUTH_DATABASE_URL ? deletedAccountSweep(limiterPool) : undefined,
   };
   stagingRef.__auraMcpStagingOAuth = state;
   return state;

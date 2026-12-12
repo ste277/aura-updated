@@ -28,7 +28,9 @@ function main() {
   const migrationDirs = fs.readdirSync(migrationsDir).filter((d) => /^\d{4}_/.test(d));
   // 51, not 50 -- HPG3-A1 (migration 0051) landed on main after DR3 was
   // authored; this count tracks the repository's real history.
-  check('1. migration count remains 51 -- DR3 required no schema change', migrationDirs.length === 51);
+  // AURA-ACCOUNT-01-I1 (PM review 7): counts the history DR3 was written against (0001-0051) instead of every
+  // migration ever added (later features own their migrations and their own guards; this check went stale at 0052).
+  check('1. migrations through 0051 remain exactly 51 -- DR3 required no schema change', migrationDirs.filter((d) => d < '0052').length === 51);
 
   // ============================================================
   // dayConstructor.ts (the pure placement engine) and the astrology
