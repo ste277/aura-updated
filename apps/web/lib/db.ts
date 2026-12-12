@@ -2934,6 +2934,21 @@ export async function spendAuthCodeAttempt(
  * CALLER's client inside its open transaction (with the AuthSession INSERT),
  * so the code and the session commit or roll back together.
  */
+/**
+ * AURA-ACCOUNT-01-I1 (R2) -- the account id for an email, or null. Read-only:
+ * the deletion sign-in path (intent=delete) must never create an account.
+ */
+export async function findUserIdByEmail(email: string): Promise<string | null> {
+  const result = await pool.query(`SELECT id FROM "User" WHERE lower(email) = lower($1)`, [email]);
+  return result.rows[0]?.id ?? null;
+}
+
+/** AURA-ACCOUNT-01-I1 (R2) -- consumes a verified code without creating a session (no account for the email). */
+export async function consumeAuthCode(id: string): Promise<boolean> {
+  const result = await pool.query(`UPDATE "AuthCode" SET "consumedAt" = now() WHERE id = $1 AND "consumedAt" IS NULL RETURNING id`, [id]);
+  return result.rowCount === 1;
+}
+
 export async function consumeAuthCodeInTransaction(client: PoolClient, id: string): Promise<boolean> {
   const result = await client.query(
     `UPDATE "AuthCode" SET "consumedAt" = now() WHERE id = $1 AND "consumedAt" IS NULL RETURNING id`,

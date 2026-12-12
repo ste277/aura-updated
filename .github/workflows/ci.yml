@@ -449,6 +449,10 @@ jobs:
       # request, never delays Sign out, nothing in a Production build.
       - name: Run MCP-REL-01-I1 sign-out assistant notice (jsdom) test
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/mcpSignOutAssistantNoticeJsdom.test.ts
+      # AURA-ACCOUNT-01-I1 -- the deletion screens: entry point, typed confirmation,
+      # done / re-authentication / check-again / signed-out views, public page.
+      - name: Run account deletion screens (jsdom) test (ACCOUNT-01-I1)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/accountDeletionUiJsdom.test.ts
       # AURA-MR3 -- mounted RhythmSettingsEditor: minimal PATCH bodies,
       # cancel, validation, failed/duplicate saves, pause/resume.
       - name: Run MR3 My Rhythm preferences editor (jsdom) test
@@ -1112,6 +1116,13 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/rel04AccountIsolation.test.ts
+      # AURA-ACCOUNT-01-I1 (R1/R4) -- the deletion transition on the same harness: discard
+      # only on a proven deletion (200 or receipt probe), unknown keeps everything,
+      # account switch / failed cleanup / other device never replay into another account.
+      - name: Run account deletion client transition test (ACCOUNT-01-I1)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/accountDeletionClient.test.ts
       # 39309/39310 (AUTH + Android convergence, P1): the edge account boundary on AUTH I2's real v2 tokens
       # (both cookie formats, invalid/expired/missing/malformed statements, legacy-cookie conflicts, fail-closed).
       - name: Run REL-04 v2 account boundary test (AUTH + Android convergence, P1)
@@ -2016,6 +2027,16 @@ jobs:
       # timeout (503), the production __Host- cookie contract and the cron cleanup.
       - name: Run session I2 integration DB test (AUTH-SESSION-01-I2)
         run: npx ts-node test/authSessionI2Db.test.ts
+      # AURA-ACCOUNT-01-I1 -- account deletion on the same disposable database:
+      # every FK to User cascades (catalog + full graph), isolation, the 0062
+      # control, sessions, recent authentication, atomicity, concurrency, the
+      # receipt probe (incl. a probe waiting on an open deletion), the MCP
+      # OAuth-store purge and its bounded retry, intent=delete, re-registration.
+      - name: Run account deletion DB test (ACCOUNT-01-I1)
+        env:
+          # Synthetic: the local MCP mode (OAuth-store purge) refuses the development fallback secret.
+          AUTH_SECRET: ci-account01-synthetic-session-secret-0123456789
+        run: npx ts-node test/accountDeletionDb.test.ts
       # AURA-AUTH-SESSION-01-I2-R1 (39247) F2 -- ONE 2 s sign-in budget across
       # acquisition, pre-commit work, COMMIT and release read-back (latency proxy,
       # real routes); F3 -- a session-store outage is 503 + Retry-After at MCP

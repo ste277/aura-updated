@@ -118,6 +118,7 @@ export function withConsentFinalization(store: OAuthStore, hooks: ConsentFinaliz
     factory: FinalizedGrantAdapter,
     listUserGrants: (userId) => store.listUserGrants(userId),
     revokeUserClientGrants: (userId, clientId) => store.revokeUserClientGrants(userId, clientId),
+    deleteAccount: (userId) => store.deleteAccount(userId),
     cleanupExpired: () => store.cleanupExpired(),
     size: (model) => store.size(model),
   };

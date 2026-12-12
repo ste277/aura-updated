@@ -118,7 +118,7 @@ check('5i. people LIST route is untouched by Groups', !/Group/.test(read('apps/w
 // ---------------- 6. migration guards ----------------
 const migDir = path.join(root, 'apps/web/prisma/migrations');
 const migs = fs.readdirSync(migDir).filter((d) => /^\d{4}_/.test(d)).sort();
-check('6a. the only migrations at or after 0059 are 0059_people_groups, (MG-3) 0060_planned_moments and (REL-01-I1) 0061_mcp_audit_event', JSON.stringify(migs.filter((d) => d >= '0059')) === '["0059_people_groups","0060_planned_moments","0061_mcp_audit_event"]', migs.slice(-4));
+check('6a. the only migrations at or after 0059 are 0059_people_groups, (MG-3) 0060_planned_moments and (REL-01-I1) 0061_mcp_audit_event and (ACCOUNT-01-I1) 0062_account_deletion', JSON.stringify(migs.filter((d) => d >= '0059')) === '["0059_people_groups","0060_planned_moments","0061_mcp_audit_event","0062_account_deletion"]', migs.slice(-4));
 check('6b. migration numbers are unique', new Set(migs.map((d) => d.slice(0, 4))).size === migs.length);
 const sql = read('apps/web/prisma/migrations/0059_people_groups/migration.sql');
 const sqlCode = sql.replace(/--.*$/gm, '');
@@ -141,7 +141,7 @@ for (const rel of ['test/availabilityPreferencesPref01.test.ts', 'test/insightsA
   // second; nothing else at or after 0057 may appear.
   const late = lists.length === 1 ? lists[0].filter((n) => n >= '0057') : [];
   const ok = lists.length === 1 && late.includes('0058_my_people_relationship_rhythms') && late.includes('0059_people_groups')
-    && late.every((n) => ['0057_mcp_consent_finalization', '0058_my_people_relationship_rhythms', '0059_people_groups', '0060_planned_moments', '0061_mcp_audit_event'].includes(n));
+    && late.every((n) => ['0057_mcp_consent_finalization', '0058_my_people_relationship_rhythms', '0059_people_groups', '0060_planned_moments', '0061_mcp_audit_event', '0062_account_deletion'].includes(n));
   check(`6h. ${rel} allow-list gains exactly 0059_people_groups and nothing else (0057 from #407 tolerated)`, ok, lists);
 }
 

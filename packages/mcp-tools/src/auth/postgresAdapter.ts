@@ -382,6 +382,14 @@ export function createPostgresAdapterStore(options: PostgresAdapterOptions): OAu
       );
       return new Set(r.rows.filter((row) => row.model === 'Grant').map((row) => row.grantId)).size;
     },
+    async deleteAccount(userId: string): Promise<number> {
+      const r = await db.query(
+        `DELETE FROM ${TABLE} WHERE "accountId" = $1
+            OR "grantId" IN (SELECT "grantId" FROM ${TABLE} WHERE "model" = 'Grant' AND "accountId" = $1 AND "grantId" IS NOT NULL)`,
+        [userId],
+      );
+      return r.rowCount ?? 0;
+    },
     cleanupExpired,
     cleanupOrphanedTokens,
     async confirmIssuedActivation(model: string, id: string): Promise<'active' | 'consumed' | 'pending' | 'absent'> {

@@ -26,7 +26,7 @@ export type SignInCodeRequestResult =
   | { kind: 'FAILED'; message: string };
 
 export async function requestSignInCode(
-  body: { email: string; guestStateToken?: string | null },
+  body: { email: string; guestStateToken?: string | null; intent?: 'delete' },
   fetchImpl: typeof fetch = fetch
 ): Promise<SignInCodeRequestResult> {
   let res: Response;
@@ -34,7 +34,11 @@ export async function requestSignInCode(
     res = await fetchImpl('/api/auth/request-link', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body.guestStateToken ? { email: body.email, guestStateToken: body.guestStateToken } : { email: body.email }),
+      body: JSON.stringify(
+        body.intent === 'delete'
+          ? { email: body.email, intent: 'delete' } // AURA-ACCOUNT-01-I1 (R2): code only; never creates an account
+          : body.guestStateToken ? { email: body.email, guestStateToken: body.guestStateToken } : { email: body.email }
+      ),
     });
   } catch (err) {
     console.error('request-link failed:', err);
@@ -68,6 +72,7 @@ export async function requestSignInCode(
 // ---------------------------------------------------------------------------
 
 export const VERIFY_TIMEOUT_MS = 15_000;
+export const NO_ACCOUNT_TO_DELETE_MESSAGE = 'No Aura account uses this email address. There is nothing to delete.';
 export const AUTH_TRANSITION_UNSETTLED_CODE = 'auth_transition_unsettled';
 export const AUTH_TRANSITION_UNSETTLED_MESSAGE = 'Signing in or out is still in progress on this device. Nothing was changed; try again in a moment.';
 export const SIGN_IN_BUSY_MESSAGE = 'Another window is signing in or out. Try again in a moment.';
@@ -75,18 +80,21 @@ export const SIGN_IN_UNCONFIRMED_MESSAGE = "Signed in, but Aura couldn't confirm
 
 export type VerifySignInResult =
   | { kind: 'VERIFIED'; userId: string }
+  /** AURA-ACCOUNT-01-I1 (R2), intent=delete only: the code verified and no account uses the email (no session). */
+  | { kind: 'NO_ACCOUNT'; message: string }
   | { kind: 'REJECTED'; message: string }
   | { kind: 'FAILED'; message: string }
   | { kind: 'BUSY'; message: string }
   | { kind: 'UNCONFIRMED'; message: string };
 
-async function readVerifyAnswer(res: Response): Promise<{ ok: true; userId: string } | { ok: false; status: number; error: string | null } | null> {
+async function readVerifyAnswer(res: Response): Promise<{ ok: true; userId: string } | { ok: true; noAccount: true } | { ok: false; status: number; error: string | null } | null> {
   if (res.redirected || res.type === 'opaqueredirect') return null;
   if (!isJsonMediaType(res.headers?.get?.('content-type'))) return res.status >= 400 && res.status < 500 ? { ok: false, status: res.status, error: null } : null;
   let body: unknown;
   try { body = await res.json(); } catch { return null; }
   if (res.status === 200) {
-    const b = body as { ok?: unknown; userId?: unknown };
+    const b = body as { ok?: unknown; userId?: unknown; account?: unknown };
+    if (b && b.ok === true && b.account === false) return { ok: true, noAccount: true };
     return b && b.ok === true && typeof b.userId === 'string' && b.userId ? { ok: true, userId: b.userId } : null;
   }
   if (res.status >= 400 && res.status < 500) {
@@ -101,7 +109,7 @@ async function readVerifyAnswer(res: Response): Promise<{ ok: true; userId: stri
   return null;
 }
 
-export async function verifySignInCode(body: { email: string; code: string }, fetchImpl: typeof fetch = (i, n) => fetch(i, n)): Promise<VerifySignInResult> {
+export async function verifySignInCode(body: { email: string; code: string; intent?: 'delete' }, fetchImpl: typeof fetch = (i, n) => fetch(i, n)): Promise<VerifySignInResult> {
   const r = await withAuthLock(async (): Promise<VerifySignInResult> => {
     const previous = getVerifiedAccount();
     const tx = beginTransition('signing-in');
@@ -142,6 +150,11 @@ export async function verifySignInCode(body: { email: string; code: string }, fe
       }
       tx.end('unknown');
       return { kind: 'FAILED', message };
+    }
+    if ('noAccount' in answer) {
+      // No session was created; the session stays as it was (no cookie was set).
+      tx.end('resumed');
+      return { kind: 'NO_ACCOUNT', message: NO_ACCOUNT_TO_DELETE_MESSAGE };
     }
     let session: Awaited<ReturnType<typeof readSessionAnswer>> | typeof DEADLINE = null;
     try {

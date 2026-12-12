@@ -10,7 +10,9 @@
  *     are older than ORPHAN_MIN_AGE_SECONDS (the code-reuse race of #458).
  *     They are already refused (`grant_missing`); removal is data hygiene;
  *   - expired rate-limit windows;
- *   - durable audit events past the retention (mcpAuditStore.ts).
+ *   - durable audit events past the retention (mcpAuditStore.ts);
+ *   - AURA-ACCOUNT-01-I1: OAuth-store rows of DELETED accounts (the id-free
+ *     backstop behind the per-account purge; same database only).
  * Live rows are never touched: every statement is conditional on expiry or
  * on the grant being gone. A repeated run deletes nothing new (idempotent).
  * Each part reports its own count or `unavailable`; one failing part never
@@ -31,6 +33,7 @@ export interface McpStoreCleanupReport {
   oauthOrphaned: CleanupPart;
   rateLimitWindows: CleanupPart;
   auditEvents: CleanupPart;
+  deletedAccounts: CleanupPart;
 }
 
 async function batches(run: (() => Promise<number>) | undefined, batch: number, deadlineAt: number, now: () => number): Promise<CleanupPart> {
@@ -60,5 +63,6 @@ export async function runMcpStoreCleanup(config: RemoteMcpConfig, now: () => num
     oauthOrphaned: await batches(durable && store.cleanupOrphanedTokens ? () => store.cleanupOrphanedTokens!(B, ORPHAN_MIN_AGE_SECONDS) : undefined, B, deadlineAt, now),
     rateLimitWindows: await batches(state.limiterCleanup ? () => state.limiterCleanup!(B) : undefined, B, deadlineAt, now),
     auditEvents: await batches(state.auditStore ? () => state.auditStore!.cleanupExpired(B) : undefined, B, deadlineAt, now),
+    deletedAccounts: await batches(state.deletedAccountSweep ? () => state.deletedAccountSweep!(B) : undefined, B, deadlineAt, now),
   };
 }

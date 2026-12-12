@@ -385,6 +385,13 @@ export function YouView({
       <DestructiveButton onClick={signingOut ? undefined : onSignOut} disabled={signingOut} style={{ width: '100%' }}>
         {signingOut ? 'Signing out…' : 'Sign out'}
       </DestructiveButton>
+      {/* AURA-ACCOUNT-01-I1 (D1): You -> Settings -> Delete account, below Sign out. */}
+      <a
+        href="/account/delete"
+        style={{ display: 'block', textAlign: 'center', minHeight: 44, lineHeight: '44px', marginTop: spacing.sm, color: colors.danger, fontSize: 14, fontWeight: 600 }}
+      >
+        Delete account
+      </a>
     </div>
   );
 }
