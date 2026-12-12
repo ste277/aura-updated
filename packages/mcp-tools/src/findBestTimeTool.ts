@@ -21,6 +21,7 @@ export const FIND_BEST_TIME_TOOL = {
     'Read-only and non-personalized: results depend only on the supplied location, timezone, date window and optional work hours.',
     'No Aura account, birth profile or saved preferences are used, and nothing is saved.',
     "Candidates are returned in ranked order with the engine's own score, label (including CAUTION) and structured reasons.",
+    'Order: whole-duration label first, then how well the start moment suits the activity; score rates the whole duration.',
   ].join(' '),
   inputSchema: findBestTimeObjectSchema,
   annotations: {

@@ -153,3 +153,8 @@ export type FindBestTimeInput = z.infer<typeof findBestTimeInputSchema>;
 
 export const PERSONALIZATION_NOTE =
   'Recommendations use the supplied location, timezone and scheduling preferences. No Aura account or birth-profile personalization was applied.';
+
+/** AURA-O4-I1 -- how `candidates` are ordered, and why `score` alone may
+ * not be in descending order. */
+export const ORDERING_NOTE =
+  'Candidates are ordered by their whole-duration label (EXCELLENT, VERY_GOOD, GOOD, USABLE, then CAUTION), then by how well the start moment suits the activity. `score` rates the whole duration, so candidates with the same label are not always in score order.';

@@ -797,11 +797,24 @@ export function findBestTimeForActivity(params: {
  * findOptimalTaskTimes's SEVEN_DAYS path, instead of a second
  * implementation. Runtime behavior for the existing ScoredPlanningOption
  * caller below is unchanged -- this is a type-only generalization. */
-export function selectDailyBestPlanningOptions<T extends { dateLabel: string; startMinute: number; rawScore: number }>(options: T[], limit: number): T[] {
+/** The order both selectors below use when a caller supplies none: higher
+ * `rawScore` first, then the earlier start. findOptimalTaskTimes relies on
+ * this default (its rawScore is the whole-duration score); Timing Search
+ * passes its own recommendation order instead (AURA-O4-I1,
+ * timingSearch.ts compareTimingRecommendations). */
+function compareByRawScoreThenStart(a: { rawScore: number; startMinute: number }, b: { rawScore: number; startMinute: number }): number {
+  return b.rawScore - a.rawScore || a.startMinute - b.startMinute;
+}
+
+export function selectDailyBestPlanningOptions<T extends { dateLabel: string; startMinute: number; rawScore: number }>(
+  options: T[],
+  limit: number,
+  compare: (a: T, b: T) => number = compareByRawScoreThenStart
+): T[] {
   const byDate = new Map<string, T>();
   for (const option of options) {
     const existing = byDate.get(option.dateLabel);
-    if (!existing || option.rawScore > existing.rawScore || (option.rawScore === existing.rawScore && option.startMinute < existing.startMinute)) {
+    if (!existing || compare(option, existing) < 0) {
       byDate.set(option.dateLabel, option);
     }
   }
@@ -809,13 +822,18 @@ export function selectDailyBestPlanningOptions<T extends { dateLabel: string; st
 }
 
 /** Generic for the same reason as selectDailyBestPlanningOptions above --
- * this is the diversity/dedup strategy: sort by score, drop exact
+ * this is the diversity/dedup strategy: sort by `compare` (default: score,
+ * then earlier start), drop exact
  * date+time duplicates, then greedily pick options that don't repeat a
  * clock time within 90 minutes or repeat a date already picked, relaxing
  * those two constraints in two more passes if too few survive. */
-export function selectDiversePlanningOptions<T extends { dateLabel: string; startMinute: number; rawScore: number; startTime: string }>(options: T[], limit = 3): T[] {
+export function selectDiversePlanningOptions<T extends { dateLabel: string; startMinute: number; rawScore: number; startTime: string }>(
+  options: T[],
+  limit = 3,
+  compare: (a: T, b: T) => number = compareByRawScoreThenStart
+): T[] {
   const ranked = options
-    .sort((a, b) => b.rawScore - a.rawScore || a.startMinute - b.startMinute)
+    .sort(compare)
     .filter((option, index, list) => list.findIndex((item) => item.dateLabel === option.dateLabel && item.startTime === option.startTime) === index);
   const selected: T[] = [];
   for (const option of ranked) {
