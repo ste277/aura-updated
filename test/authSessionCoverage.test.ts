@@ -29,7 +29,8 @@
  *       same-file function, or its file is on the explicit PUBLIC list below
  *       (with its reason) -- a new route must be classified;
  *   C8  B4: only the sign-in routes issue a session (createSignInSession /
- *       setSessionCookie / issueSessionToken); only logout clears v2 cookies;
+ *       setSessionCookie / issueSessionToken); only logout and a confirmed
+ *       account deletion (AURA-ACCOUNT-01-I1) clear v2 cookies;
  *   C9  no injected seam re-verifies: `getSession: () => getSessionFromRequest` is forbidden;
  *   C10 lib/session.ts does no work at import (TypeScript AST: no top-level call
  *       other than Symbol(); no pool, key or env access at module load);
@@ -56,6 +57,7 @@ function check(label: string, ok: boolean, note = '') {
 /** Routes that authenticate by other means, or serve no user data. Reason required. */
 export const PUBLIC_ROUTES: Record<string, string> = {
   'apps/web/app/api/aura-moments/[token]/response/route.ts': 'recipient response, authorised by the unguessable share token',
+  'apps/web/app/api/account-deletion/status/route.ts': 'ACCOUNT-01 deletion receipt probe: the 256-bit requestId is the credential; answers deleted / not_deleted only',
   'apps/web/app/api/auth/request-link/route.ts': 'requests a sign-in link (pre-authentication)',
   'apps/web/app/api/guest/state/route.ts': 'guest search state (signed short-lived guest token, no account)',
   'apps/web/app/api/guest/timing-search/route.ts': 'guest timing search (no account)',
@@ -185,7 +187,7 @@ function scan(root: string): Scan {
     // C8
     const signInRoute = is('app/api/auth/verify-code/route.ts') || is('app/api/auth/verify/route.ts');
     if (!isSession && !signInRoute && /\b(createSignInSession|setSessionCookie|issueSessionToken)\s*\(/.test(src)) violations.push(`C8 ${rel}: issues a session outside sign-in (B4)`);
-    if (!isSession && !is('app/api/auth/logout/route.ts') && /\bclearSessionCookies\s*\(/.test(src)) violations.push(`C8 ${rel}: clears v2 session cookies outside logout`);
+    if (!isSession && !is('app/api/auth/logout/route.ts') && !is('app/api/users/delete-account/route.ts') && /\bclearSessionCookies\s*\(/.test(src)) violations.push(`C8 ${rel}: clears v2 session cookies outside logout`);
     // C9
     if (/getSession\s*:\s*\(\s*\)\s*=>\s*getSession(WithUser)?FromRequest/.test(src)) violations.push(`C9 ${rel}: a seam re-verifies instead of passing the verified session`);
     // C11

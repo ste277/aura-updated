@@ -41,14 +41,14 @@ export async function POST(req: NextRequest) {
   // enabled, the MCP OAuth store, orphaned tokens, rate-limit windows and
   // durable audit events. Background only and independent of the dispatch
   // result: a failure is reported, never thrown.
-  const { authSessionCleanup, mcpConsentCleanup, mcpStoreCleanup } = await runDailyCleanup();
+  const { authSessionCleanup, mcpConsentCleanup, mcpStoreCleanup, accountDeletionPurge, accountDeletionReceipts } = await runDailyCleanup();
 
   // Brief section 48: the exact counts a performance report needs, plus
   // total wall-clock duration -- no Panchang/Muhurtham/Timing
   // Search/natal computation happens anywhere in this path.
   // AURA-REM-01: 503 (not 200) when Web Push isn't configured, so a
   // scheduler's run history shows the misconfiguration instead of "success".
-  return NextResponse.json({ ...result, durationMs, authSessionCleanup, mcpConsentCleanup, mcpStoreCleanup }, { status: result.configured ? 200 : 503 });
+  return NextResponse.json({ ...result, durationMs, authSessionCleanup, mcpConsentCleanup, mcpStoreCleanup, accountDeletionPurge, accountDeletionReceipts }, { status: result.configured ? 200 : 503 });
 }
 
 // Vercel Cron Jobs invoke via GET by default; support both so the same

@@ -338,6 +338,7 @@ async function main() {
       { file: 'app/find/GuestFindClient.tsx', kind: 'global-fetch', re: /^fetch\(i, \{ \.\.\.n, signal \}\)$/, count: 1, why: 'sign-in code request (auth, exempt)' },
       { file: 'app/page.tsx', kind: 'global-fetch', re: /^fetch\(input, init\)$/, count: 1, why: 'session bootstrap (/api/auth/session, exempt)' },
       { file: 'app/page.tsx', kind: 'global-fetch', re: /^fetch\(url, init\)$/, count: 1, why: 'performSignOut transport: it states its account itself (C10, R5)' },
+      { file: 'app/account/delete/AccountDeleteClient.tsx', kind: 'global-fetch', re: /^fetch\(i, n\)$/, count: 1, why: 'ACCOUNT-01-I1 performAccountDeletion transport: the deletion states its account itself; the receipt probe and session read are exempt' },
       { file: 'lib/accountSession.ts', kind: 'global-fetch', re: /^fetch\(i, n\)$/, count: 1, why: 'the designated session check (/api/auth/session, exempt)' },
       { file: 'lib/signInCode.ts', kind: 'global-fetch', re: /^fetchImpl: typeof fetch = fetch$|^fetch\(i, n\)$/, count: 2, why: 'sign-in code request / verification (auth, exempt)' },
       { file: 'lib/apiTransport.ts', kind: 'global-fetch', re: /^globalThis\.fetch\(input, init\)$/, count: 2, why: 'the ONE request layer itself (it states the account) and its session check' },

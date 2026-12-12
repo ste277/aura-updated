@@ -43,7 +43,12 @@ export async function POST(req: NextRequest) {
   // (lib/magicLinkGate.ts). Everywhere else no token is created, so none can be
   // emailed, returned or logged; sign-in uses the 6-digit code below.
   let verifyUrl: string | null = null;
-  if (magicLinksEnabled()) {
+  // AURA-ACCOUNT-01-I1 (R2): intent=delete (the public /delete-account page) is
+  // code-only: the magic link's GET /api/auth/verify would create an account.
+  // Everything else -- quota, response and timing -- is identical, so the
+  // answer never reveals whether an account exists.
+  const forDeletion = body.intent === 'delete';
+  if (magicLinksEnabled() && !forDeletion) {
     const token = createMagicLinkToken(email);
     // Build the link from the PUBLIC origin, not req.nextUrl.origin — behind a
     // tunnel or reverse proxy nextUrl reports the internal address

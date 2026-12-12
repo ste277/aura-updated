@@ -60,7 +60,8 @@ self.addEventListener('activate', (event) => {
 const STATE_CACHE = 'aura-sw-state-v1';
 const STATE_URL = '/__aura-sw-state__';
 const ACCOUNT_HEADER = 'x-aura-expected-account';
-const AUTH_COOKIE_ROUTES = ['/api/auth/logout', '/api/auth/verify-code'];
+// AURA-ACCOUNT-01-I1: a confirmed account deletion clears the session cookie too.
+const AUTH_COOKIE_ROUTES = ['/api/auth/logout', '/api/auth/verify-code', '/api/users/delete-account'];
 // Below every client-side auth timeout (sign-out 10 s, sign-in 15 s), so the page receives the
 // explicit "still in progress" answer rather than timing out on its own.
 const AUTH_SETTLE_TIMEOUT_MS = 8000;

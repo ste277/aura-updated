@@ -361,7 +361,7 @@ model CustomCity {
 model HabitLog {
   id             String   @id @default(uuid())
   userId         String
-  user           User     @relation(fields: [userId], references: [id])
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   habitId        String?
   habit          Habit?   @relation(fields: [habitId], references: [id])
   activityTitle  String
@@ -614,7 +614,7 @@ model PlannedActivity {
 model VisitLog {
   id        String   @id @default(uuid())
   userId    String
-  user      User     @relation(fields: [userId], references: [id])
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   visitedAt DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([userId, visitedAt])
@@ -626,7 +626,7 @@ model VisitLog {
 model Habit {
   id               String    @id @default(uuid())
   userId           String
-  user             User      @relation(fields: [userId], references: [id])
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   title            String
   category         String    // "WORKOUT" | "MEAL" | "MICRO_BREAK" | "FOCUS" | "REST"
   targetWindowType String    // "BRAHMA" | "ABHIJIT" | "RAHU_KALAM" | "GULIKA" | "YAMA" | "NEUTRAL"
@@ -1486,4 +1486,22 @@ model PlannedMomentGroup {
 
   @@index([plannedMomentId])
   @@index([ownerUserId])
+}
+
+// AURA-ACCOUNT-01-I1 (migration 0062, R1/R3) -- the account-deletion receipt
+// and the MCP OAuth-store purge retry state. No relation to User: a receipt
+// outlives the deleted account. Keyed by SHA-256(requestId); no email or
+// other personal data. CHECK constraints live in the migration. Written
+// through raw SQL (apps/web/lib/accountDeletion.ts).
+model AccountDeletion {
+  receiptHash      String    @id
+  kind             String
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt        DateTime  @db.Timestamptz(3)
+  mcpPurgeState    String?
+  mcpPurgeUserId   String?
+  mcpPurgeAttempts Int       @default(0)
+  mcpPurgeNextAt   DateTime? @db.Timestamptz(3)
+
+  @@index([expiresAt], map: "AccountDeletion_expiresAt_idx")
 }
