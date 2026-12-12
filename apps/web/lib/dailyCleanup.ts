@@ -76,7 +76,8 @@ export async function runDailyCleanup(): Promise<DailyCleanupReport> {
   }
   let accountDeletionReceipts: DailyCleanupPart;
   try {
-    // Review SF-2: batches until a short one, within a time budget, so unauthenticated probe rows cannot outgrow the sweep.
+    // Review SF-2 / final F1: batches until a short one, within a time budget. Probe rows are also bounded on
+    // their own (1-hour lifetime, removed by later probes), so this sweep is not their only limit.
     let deleted = 0;
     const until = Date.now() + 10_000;
     for (let i = 0; i < 40 && Date.now() < until; i++) {

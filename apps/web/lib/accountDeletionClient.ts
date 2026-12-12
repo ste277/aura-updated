@@ -335,7 +335,8 @@ export async function checkPendingDeletion(deps: DeletionDeps): Promise<Deletion
     const transition = beginTransition('signing-out');
     const c = await cleanupConfirmed(pending.owner, deps);
     clearPending(storage);
-    transition?.end('signed-out');
+    // Final review F5: this tab may have verified another account meanwhile -- reconcile, never assume.
+    if (transition) await endUnconfirmed(transition, deps.fetch, pending.owner, deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS);
     return { outcome: 'deleted' as const, localCleanup: c.complete ? ('complete' as const) : ('incomplete' as const), legacyKept: c.legacyKept };
   });
   return r ?? { outcome: 'busy' };

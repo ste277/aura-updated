@@ -141,10 +141,25 @@ function deletedAccountSweep(pool: Pool): NonNullable<LocalState['deletedAccount
   };
 }
 
-/** True when the OAuth store URL is the Aura database URL (the sweep's NOT EXISTS reads "User"). */
+/** Host (Neon -pooler suffix removed), port and database of a Postgres URL; null when unparsable. */
+function dbIdentity(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'postgres:' && u.protocol !== 'postgresql:') return null;
+    const [first, ...rest] = u.hostname.toLowerCase().split('.');
+    const host = [first.replace(/-pooler$/, ''), ...rest].join('.');
+    return `${host}:${u.port || '5432'}/${decodeURIComponent(u.pathname.replace(/^\//, ''))}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Final review F2: the OAuth store is the Aura database (same host, port and database -- as the gate compares). */
 function oauthStoreIsAuraDb(env: Record<string, string | undefined>, storeUrl: string): boolean {
   const aura = env.AURA_DATABASE_URL || env.DATABASE_URL;
-  return !!aura && aura === storeUrl;
+  if (!aura) return false;
+  const a = dbIdentity(aura);
+  return a !== null && a === dbIdentity(storeUrl);
 }
 
 /** Bounds for the purge's own statements (one attempt; the caller owns retries). */
@@ -449,7 +464,7 @@ export function getStagingRemoteMcpAuth(config: RemoteMcpConfig): LocalState {
     limiterCleanup: (batch) => rateLimiter.cleanupExpired(batch),
     purgeAccount: durableAccountPurge(adapterStore, limiterPool, keys.auditKey),
     // The gate verified the store database IS the pinned Aura database (S6 / P6 + store_not_production_db).
-    deletedAccountSweep: oauthStoreIsAuraDb(env, connectionString) || !env.AURA_MCP_OAUTH_DATABASE_URL ? deletedAccountSweep(limiterPool) : undefined,
+    deletedAccountSweep: oauthStoreIsAuraDb(env, connectionString) ? deletedAccountSweep(limiterPool) : undefined,
   };
   stagingRef.__auraMcpStagingOAuth = state;
   return state;

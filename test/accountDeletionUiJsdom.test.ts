@@ -107,7 +107,7 @@ async function main() {
     await settle();
     await click(button(h.container, 'Permanently delete my account')!);
     await settle();
-    check('U4 reauth_required shows "Sign in again to continue" with the 10-minute reason', /Sign in again to continue/.test(text(h.container)) && /last 10 minutes/.test(text(h.container)));
+    check('U4 reauth_required shows "Sign in again to continue" with the 10-minute reason, via /delete-account (intent=delete), with no account-creating sign-in form', /Sign in again to continue/.test(text(h.container)) && /last 10 minutes/.test(text(h.container)) && !!h.container.querySelector('a[href="/delete-account"]') && !h.container.querySelector('input'));
     await h.unmount();
   }
 

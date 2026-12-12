@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { LoginScreen } from '../../../components/LoginScreen';
 import {
   DELETION_BUSY_MESSAGE,
   DELETION_DONE_MESSAGE,
@@ -134,11 +133,15 @@ export function AccountDeleteClient({ account, navigate = assignLocation }: { ac
   }
 
   if (view.kind === 'reauth') {
+    // Final review F3: re-authentication also goes through intent=delete, so a mistyped email or an account
+    // deleted meanwhile can never create an account.
     return (
       <main style={page}>
         <h1 style={{ fontSize: 24 }}>Sign in again to continue</h1>
         <p>For your security, deleting your account needs a sign-in from the last 10 minutes.</p>
-        <LoginScreen onLoggedInCheck={() => navigate('/account/delete')} />
+        <a href="/delete-account" style={{ display: 'inline-block', minHeight: 44, lineHeight: '44px', fontWeight: 600 }}>
+          Verify your email
+        </a>
       </main>
     );
   }

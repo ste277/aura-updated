@@ -46,6 +46,14 @@ import { remoteMcpConfigFromEnv } from './mcpRemoteConfig';
 
 export const REAUTH_WINDOW_MINUTES = 10;
 export const RECEIPT_TTL_DAYS = 7;
+/**
+ * Final review F1: a PROBE row only has to outlive any deletion attempt with the same requestId (that
+ * transaction's own deadline is DELETION_BOUNDS.deadlineMs = 8 s, and a client never re-sends a requestId),
+ * so it lives one hour, and every probe removes a bounded batch of expired probe rows: the table holds at
+ * most about one hour of probe traffic, independent of the daily sweep.
+ */
+export const PROBE_TTL_MINUTES = 60;
+const PROBE_SELF_CLEAN_BATCH = 50;
 export const MCP_PURGE_MAX_ATTEMPTS = 5;
 /** Between purge attempts. Below 24 h so a daily cleanup never skips a due row by minutes. */
 export const MCP_PURGE_RETRY_HOURS = 20;
@@ -271,12 +279,15 @@ export async function probeDeletion(receiptHash: string, opts: { clock?: Session
     const pool = getSessionPool();
     const inserted = await boundedSessionQuery(
       pool,
-      `INSERT INTO "AccountDeletion" ("receiptHash", "kind", "expiresAt") VALUES (${r}, 'probe', now() + make_interval(days => ${RECEIPT_TTL_DAYS})) ` +
+      `INSERT INTO "AccountDeletion" ("receiptHash", "kind", "expiresAt") VALUES (${r}, 'probe', now() + make_interval(mins => ${PROBE_TTL_MINUTES})) ` +
         `ON CONFLICT ("receiptHash") DO NOTHING RETURNING "kind"`,
       SESSION_CLEANUP_BOUNDS,
       { clock: opts.clock }
     );
-    if (inserted.rowCount === 1) return 'not_deleted';
+    if (inserted.rowCount === 1) {
+      await removeExpiredProbes(pool, opts.clock);
+      return 'not_deleted';
+    }
     const existing = await boundedSessionQuery(pool, `SELECT "kind" FROM "AccountDeletion" WHERE "receiptHash" = ${r}`, SESSION_CLEANUP_BOUNDS, { clock: opts.clock });
     if (existing.rows.length !== 1) return 'unknown';
     if (existing.rows[0].kind === 'deletion') return 'deleted';
@@ -284,6 +295,20 @@ export async function probeDeletion(receiptHash: string, opts: { clock?: Session
     return 'unknown';
   } catch {
     return 'unknown';
+  }
+}
+
+/** Best effort, bounded: expired PROBE rows only (deletion receipts are never touched here). */
+async function removeExpiredProbes(pool: ReturnType<typeof getSessionPool>, clock?: SessionClock): Promise<void> {
+  try {
+    await boundedSessionQuery(
+      pool,
+      `DELETE FROM "AccountDeletion" WHERE ctid IN (SELECT ctid FROM "AccountDeletion" WHERE "kind" = 'probe' AND "expiresAt" < now() LIMIT ${PROBE_SELF_CLEAN_BATCH})`,
+      SESSION_CLEANUP_BOUNDS,
+      { clock }
+    );
+  } catch {
+    /* the daily sweep removes them too */
   }
 }
 

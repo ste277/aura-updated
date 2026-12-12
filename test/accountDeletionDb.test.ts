@@ -283,6 +283,12 @@ async function counts(userId: string) {
     const unknownId = newRequestId();
     const st2 = await (await statusRoute(req('/api/account-deletion/status', { body: { requestId: unknownId } }))).json();
     check('12d. a requestId with no deletion -> not_deleted', st2.status === 'not_deleted', st2);
+    const [probeRow] = await q(`SELECT EXTRACT(EPOCH FROM ("expiresAt" - "createdAt"))::int AS ttl FROM "AccountDeletion" WHERE "receiptHash" = $1`, [receiptHashOf(unknownId)]);
+    const staleProbe = receiptHashOf(newRequestId())!;
+    await q(`INSERT INTO "AccountDeletion" ("receiptHash","kind","createdAt","expiresAt") VALUES ($1,'probe',now() - interval '2 hours',now() - interval '1 hour')`, [staleProbe]);
+    await probeDeletion(receiptHashOf(newRequestId())!);
+    const staleLeft = (await q(`SELECT 1 FROM "AccountDeletion" WHERE "receiptHash" = $1`, [staleProbe])).length;
+    check('12g. a probe row lives one hour (not 7 days), and each new probe removes expired probe rows: probe storage stays bounded by recent traffic', probeRow.ttl === 3600 && staleLeft === 0, { probeRow, staleLeft });
     const c = await seedUser('c');
     const late = await del(c.token, c.id, { confirm: 'DELETE', requestId: unknownId });
     check('12e. after a not_deleted probe, a late deletion with that requestId aborts (409 request_reused) and deletes nothing', late.status === 409 && (await q(`SELECT 1 FROM "User" WHERE id = $1`, [c.id])).length === 1, late.status);
