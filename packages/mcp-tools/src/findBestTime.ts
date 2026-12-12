@@ -36,7 +36,8 @@ export interface RankedCandidate extends TimingCandidate {
 export interface FindBestTimeResult {
   personalized: false;
   personalizationNote: string;
-  /** AURA-O4-I1 -- how `candidates` are ordered (label band, then start). */
+  /** AURA-O4-I1 -- how `candidates` are ordered (label band, then start
+   * suitability, then score, then the earlier start). */
   orderingNote: string;
   query: {
     activityId?: string;

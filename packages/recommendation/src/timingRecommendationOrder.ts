@@ -65,4 +65,4 @@ export function topPickBasis(ordered: readonly Pick<TimingCandidate, 'label' | '
 
 /** AURA-O4-I1 -- the one wording every surface uses when the first option
  * is first for its start rather than its whole-duration score. */
-export const STRONGER_START_TOP_PICK_NOTE = 'Ranked first for its stronger start. Options with the same rating can score slightly higher over the whole session.';
+export const STRONGER_START_TOP_PICK_NOTE = 'Ranked first for its stronger start. Options with the same rating can score higher over the whole session.';

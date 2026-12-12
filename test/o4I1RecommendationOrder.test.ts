@@ -56,7 +56,13 @@ function synthetic(start: string, label: TimingCandidate['label'], score: number
     label,
     muhurtaScore: 0,
     auraFitScore,
-    reasons: [],
+    // Two supports and one caution: a MODERATE (GOOD/USABLE) card can then
+    // say "isn't the strongest window" -- so the 5x checks are not vacuous.
+    reasons: [
+      { code: 'O4_SUPPORT_A' as never, factor: 'TITHI', polarity: 'SUPPORT' },
+      { code: 'O4_SUPPORT_B' as never, factor: 'NAKSHATRA', polarity: 'SUPPORT' },
+      { code: 'O4_CAUTION' as never, factor: 'YOGA', polarity: 'CAUTION' },
+    ],
     metadata: { windowType: 'NEUTRAL' as never, windowLabel: 'Neutral', activityType: 'Deep Work', dateLabel: 'Wed, Dec 9' },
   };
 }
@@ -206,11 +212,37 @@ async function main() {
     const lowerOther = card.others.find((o) => o.start === lowerBand.start);
     check('5c. Ask: the top pick is never described as "not the strongest"', !card.best.reasons.some((r) => /strongest/.test(r)));
     check('5d. Ask: a same-band option is not called "not the strongest" either', !(sameBandOther?.reasons ?? []).some((r) => /strongest/.test(r)), sameBandOther);
-    check('5g. Ask: a lower-band option is still described as not the strongest when it is workable', lowerOther !== undefined);
+    check('5g. Ask: a lower-band option is still described as not the strongest', (lowerOther?.reasons ?? []).some((r) => /isn't the strongest/.test(r)), lowerOther);
+    check('5h. Ask: the top pick has a real explanation (non-vacuous 5c)', card.best.reasons.length === 1 && /generally supportive/.test(card.best.reasons[0]), card.best);
     const html = (rankingNote?: string) => renderToStaticMarkup(React.createElement(TimingResultCard, { kicker: 'BEST MATCH', candidate: top, activityTitle: 'Deep Work', durationMinutes: 60, timezone: 'Asia/Kolkata', isSaving: false, isPlanned: false, onPlan: () => {}, rankingNote }));
     const withNote = html(topPickBasis([top, sameBandHigherScore, lowerBand]) === 'STRONGER_START' ? STRONGER_START_TOP_PICK_NOTE : undefined);
     check('5e. Find a Time: BEST MATCH shows the stronger-start note beside its own whole-duration score', withNote.includes('data-timing-ranking-note') && withNote.includes('Ranked first for its stronger start') && withNote.includes('7.1'));
     check('5f. Find a Time: no note when none is passed', !html().includes('data-timing-ranking-note'));
+  }
+
+  // ------------------------------------------------------------------
+  // 6. CHECK "better nearby" and COMPARE agree with the shared order.
+  // ------------------------------------------------------------------
+  {
+    let checks = 0, nearbyOk = true, compareOk = true;
+    for (let d = 0; d < 10; d++) {
+      const now = new Date(Date.UTC(2026, 11, 1 + d, 0, 30));
+      for (const id of ['deep-work', 'workout', 'learning']) {
+        const find = runTimingSearch({ mode: 'FIND', activityId: id, durationMinutes: 60, horizon: 'TODAY', limit: 3, context: { ...CHENNAI, now } });
+        for (const c of find.candidates) {
+          const r = runTimingSearch({ mode: 'CHECK', activityId: id, durationMinutes: 60, candidateStart: c.start, context: { ...CHENNAI, now } });
+          checks++;
+          const requested = r.requestedCandidate!;
+          if (r.betterNearby && !(compareTimingRecommendations(r.betterNearby, requested) < 0 && r.betterNearby.score >= requested.score + 0.5)) nearbyOk = false;
+        }
+        if (find.candidates.length >= 2) {
+          const cmp = runTimingSearch({ mode: 'COMPARE', activityId: id, durationMinutes: 60, candidateStarts: [...find.candidates].reverse().map((c) => c.start), context: { ...CHENNAI, now } });
+          if (cmp.candidates.map((c) => c.start).join() !== find.candidates.map((c) => c.start).join()) compareOk = false;
+        }
+      }
+    }
+    check(`6a. CHECK offers a "better nearby" time only when the shared order ranks it above the requested one, with the existing 0.5 margin (${checks} checks)`, checks > 30 && nearbyOk);
+    check('6b. COMPARE of FIND\'s own options returns them in FIND\'s order', compareOk);
   }
 
   console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
