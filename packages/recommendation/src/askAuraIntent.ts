@@ -120,6 +120,10 @@ export interface ParsedAskAuraRequest {
    * against the owner's own SavedPeople list server-side; this parser
    * never sees or touches SavedPerson data. */
   personNameQuery?: string;
+  /** AURA-ASK-FIX-03 -- the person just declined with "Try General
+   * instead", kept only while that request awaits its activity, so the
+   * declined name is never taken as the activity's title. */
+  declinedPersonName?: string;
 
   /** Ask Aura Event Location V1 -- raw "in <location>" text extracted from
    * the prompt (e.g. "Chennai"), never resolved here (this file stays
@@ -225,6 +229,8 @@ export function extractTaskTitle(text: string): string | undefined {
   t = t.replace(/^(?:a|an|the|my|some)(?:\s+|$)/, '');
   t = t.replace(/\s+(?:to|for|at|on|by|in)$/, '').trim();
   if (TASK_TITLE_NON_ACTIVITY.has(t) || /^avoid (?:anything|something)\b/.test(t)) return undefined;
+  // AURA-ASK-FIX-03 -- "with Rohini" names a person, not an activity.
+  if (/^with\s+\S+(?:\s+\S+)?$/.test(t)) return undefined;
   if (t.length > 48 || t.split(' ').length > 6) return undefined;
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
@@ -1043,6 +1049,29 @@ function freeTextActivityAnswer(text: string, fresh: ParsedAskAuraRequest, perso
   return extractTaskTitle(reply);
 }
 
+/** AURA-ASK-FIX-03 -- a free-text answer to "which activity?" that is only
+ * a person already in this conversation is not an activity:
+ *  - the person just declined with "Try General instead": "Rohini" or
+ *    "with Rohini" is no activity, and a leading name is taken out
+ *    ("Rohini pottery" -> "Pottery"). A name later in the phrase is part of
+ *    the activity and is kept ("call Rohini" stays "Call rohini").
+ *  - the person the request is already shared with: only the bare name is
+ *    rejected.
+ * Names are matched literally (never as a pattern). */
+function withoutNamedPerson(title: string | undefined, declined: string | undefined, sharedWith: string | undefined): string | undefined {
+  if (!title) return title;
+  const t = title.toLowerCase();
+  const isOnly = (name: string | undefined) => Boolean(name) && (t === name!.trim().toLowerCase() || t === `with ${name!.trim().toLowerCase()}`);
+  if (isOnly(declined) || isOnly(sharedWith)) return undefined;
+  if (declined) {
+    const name = declined.trim().toLowerCase();
+    for (const lead of [`with ${name} `, `${name} `]) {
+      if (name && t.startsWith(lead)) return extractTaskTitle(t.slice(lead.length));
+    }
+  }
+  return title;
+}
+
 /** Whether a reply names its own day (relative or calendar). */
 function replyStatesDay(text: string, context: AskAuraParseContext): boolean {
   if (parseHorizonPhrase(text).horizonPhrase) return true;
@@ -1056,7 +1085,7 @@ function isCompleteFreshRequest(fresh: ParsedAskAuraRequest): boolean {
 }
 
 function withoutTransientFields(previous: ParsedAskAuraRequest): ParsedAskAuraRequest {
-  const { awaiting: _awaiting, slotMiss: _slotMiss, followUp: _followUp, personChoices: _personChoices, ...rest } = previous;
+  const { awaiting: _awaiting, slotMiss: _slotMiss, followUp: _followUp, personChoices: _personChoices, declinedPersonName: _declined, ...rest } = previous;
   return rest;
 }
 
@@ -1109,8 +1138,10 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
 
   // A second reply that does not answer the pending question ends the
   // workflow (UNKNOWN -> the recoverable fallback), so no question repeats forever.
+  // AURA-ASK-FIX-03 -- the declined name stays only while the activity is still awaited.
+  const keepDeclined = (awaiting: AskAwaitingSlot | undefined) => (awaiting === 'ACTIVITY' && previous.declinedPersonName ? { declinedPersonName: previous.declinedPersonName } : {});
   const endIfRepeatedMiss = (partial: ParsedAskAuraRequest, awaiting: AskAwaitingSlot | undefined = previous.awaiting): ParsedAskAuraRequest =>
-    previous.slotMiss && previous.awaiting === awaiting ? { intent: 'UNKNOWN', confidence: 'LOW' } : { ...partial, awaiting, slotMiss: true };
+    previous.slotMiss && previous.awaiting === awaiting ? { intent: 'UNKNOWN', confidence: 'LOW' } : { ...partial, awaiting, slotMiss: true, ...keepDeclined(awaiting) };
 
   if (previous.awaiting === 'PERSON') {
     if (reply === ASK_AURA_TRY_GENERAL.toLowerCase() || reply === 'general') {
@@ -1120,7 +1151,14 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
       // from it) would be titled with that sentence. Ask for the activity
       // instead, keeping the day/time already given.
       if (!base.activityId) {
-        return { ...general, taskTitle: undefined, intent: base.intent === 'TIMING_CHECK' ? 'TIMING_CHECK' : 'TIMING_FIND', confidence: 'HIGH', awaiting: 'ACTIVITY' };
+        return {
+          ...general,
+          taskTitle: undefined,
+          intent: base.intent === 'TIMING_CHECK' ? 'TIMING_CHECK' : 'TIMING_FIND',
+          confidence: 'HIGH',
+          awaiting: 'ACTIVITY',
+          ...(base.personNameQuery ? { declinedPersonName: base.personNameQuery } : {}),
+        };
       }
       return general;
     }
@@ -1149,7 +1187,8 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
   // information too (review B2): it is carried, never silently dropped.
   const replyScope = previous.awaiting === 'ACTIVITY' ? parseScope(text) : {};
   const freshPerson = replyScope.scope === 'SHARED' && replyScope.personNameQuery && !NOT_A_PERSON_NAME.has(replyScope.personNameQuery) ? replyScope.personNameQuery : undefined;
-  const freeTextActivity = previous.awaiting === 'ACTIVITY' && !activity ? freeTextActivityAnswer(text, fresh, freshPerson) : undefined;
+  const freeTextActivity =
+    previous.awaiting === 'ACTIVITY' && !activity ? withoutNamedPerson(freeTextActivityAnswer(text, fresh, freshPerson), previous.declinedPersonName, previous.personNameQuery) : undefined;
 
   // AURA-ASK-FIX-01 review -- a location stated in a slot reply ("tomorrow
   // 9 AM in Chennai") is carried, so the orchestrator's event-location gate
@@ -1197,7 +1236,7 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
     return endIfRepeatedMiss(partial);
   }
 
-  if (!merged.activityId && !merged.taskTitle) return { ...merged, awaiting: 'ACTIVITY' };
+  if (!merged.activityId && !merged.taskTitle) return { ...merged, awaiting: 'ACTIVITY', ...keepDeclined('ACTIVITY') };
 
   if (isCheck) {
     if (merged.horizonPhrase === 'NOW') return { ...merged, intent: 'TIMING_CHECK', confidence: 'HIGH', exactTime: undefined };
@@ -1539,8 +1578,11 @@ function parseFreshAskAuraRequest(rawText: string, context: AskAuraParseContext)
     // request: Forward Planner has no shared/person concept at all, so a
     // resolved personNameQuery always stays on the existing, unmodified
     // TIMING_FIND (shared-timing) path regardless of horizon.
+    // AURA-ASK-FIX-03 -- and only for a catalog activity: a free-text one
+    // ("my taxes tomorrow") is an ordinary find on that day, as it already
+    // is when it answers "which activity?" (ASK-FIX-02 review B5).
     const intent: AskAuraIntent =
-      !personNameQuery && scope !== 'SHARED' && isFutureHorizonForPlanning(horizonPhrase, customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
+      resolved.activityId && !personNameQuery && scope !== 'SHARED' && isFutureHorizonForPlanning(horizonPhrase, customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
     return {
       intent,
       confidence: 'HIGH',
@@ -1612,7 +1654,7 @@ function parseFreshAskAuraRequest(rawText: string, context: AskAuraParseContext)
     // this weekend good for meditation?" must resolve to the SAME intent,
     // never diverge based on verb phrasing alone.
     const dateOnlyIntent: AskAuraIntent =
-      !personNameQuery && scope !== 'SHARED' && isFutureHorizonForPlanning(horizonPhrase, customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
+      resolved.activityId && !personNameQuery && scope !== 'SHARED' && isFutureHorizonForPlanning(horizonPhrase, customDate, context.now, context.timezone) ? 'FORWARD_PLAN' : 'TIMING_FIND';
     return {
       intent: dateOnlyIntent,
       confidence: 'HIGH',

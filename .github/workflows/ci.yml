@@ -375,6 +375,8 @@ jobs:
       # (date, time, duration, intent kept; explicit new details override), catalog and free text alike.
       - name: Run AURA-ASK-FIX-02 clarification context test
         run: npx ts-node test/askFix02ClarificationContext.test.ts
+      - name: Run AURA-ASK-FIX-03 conversational defects test
+        run: npx ts-node test/askFix03ConversationalDefects.test.ts
       # AURA-ASK-FIX-02 (F1) -- phones / short landscape: one page scroll, newest entry in view above
       # the sticky composer; wider screens keep the bounded transcript.
       - name: Run AURA-ASK-FIX-02 composer and scroll test (jsdom)
