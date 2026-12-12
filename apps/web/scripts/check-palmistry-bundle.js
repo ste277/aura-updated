@@ -78,8 +78,9 @@ const IMAGE_INPUT_SENTINELS = [
   // AURA-PALM-04-I5 -- the camera adapter (lib/palm-analysis/camera.ts) and its UI note (PalmImageInput.tsx); used at runtime
   'palm-04-camera@0.1.0', // camera.ts (toJSON kind) and PalmImageInput.tsx camera note (data-version)
   'The camera turns on only when you choose Use camera, takes one still photo on this device and then turns off. No video is recorded, the microphone is not used, and nothing is uploaded or saved.', // PalmImageInput.tsx camera note
-  // AURA-PALM-D6-I1 -- the personalised reading view (same file, same production stub); used at runtime
-  'palm-d6-reading-ui@0.1.0', // PalmImageInput.tsx reading view (data-version)
+  // AURA-PALM-D6-I1 / SCAN-03 -- the personalised reading view, now V1R's (same file, same production stub); used at runtime
+  'palm-scan-03-reading-ui@0.1.0', // PalmImageInput.tsx reading view (data-version)
+  'The reading content for the scanner has not been approved for publication yet, so no interpretation is shown.', // publication-blocked note
   'The reading text is unreviewed research content from the traditions and is not published.', // reading development note
 ];
 

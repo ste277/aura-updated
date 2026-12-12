@@ -19,10 +19,10 @@ const ids = (r) => items(r).map((i) => i.recordId);
 /** Every user-facing string in a reading. */
 const userText = (r) => [...r.sections.flatMap((s) => [s.title, ...s.items.flatMap((i) => [i.observation, i.tradition.label, i.tradition.text, i.reflection])]), ...r.notAssessed.flatMap((n) => [n.label, n.wording])];
 
-test('R1 research-preview: a rich synthetic reading (two populated sections; what-you-bring is empty in V1), every item marked unapproved and unvalidated', () => {
+test('R1 research-preview: a rich synthetic reading (all three sections populated; FINGER under what-you-bring, SCAN-03 editorial decision), every item marked unapproved and unvalidated', () => {
   const r = research({ headPts: ORIGIN['joined-run'].head, lifePts: ORIGIN['joined-run'].life, ratio: 0.7, heartPts: heart(0.17) });
-  assert.deepEqual(ids(r), ['V1R-WE-HEAD-SLOPING', 'V1R-WE-ORIGIN-JOINED', 'V1R-WE-FINGER-SHORT', 'V1R-WE-HEART-BETWEEN']);
-  assert.deepEqual(r.sections.map((s) => s.id), ['how-you-think-and-work', 'how-you-care']); // PITR deferred: no record targets what-you-bring
+  assert.deepEqual(ids(r), ['V1R-WE-HEAD-SLOPING', 'V1R-WE-ORIGIN-JOINED', 'V1R-WE-HEART-BETWEEN', 'V1R-WE-FINGER-SHORT']);
+  assert.deepEqual(r.sections.map((s) => s.id), ['how-you-think-and-work', 'how-you-care', 'what-you-bring']); // FINGER-LONG/-SHORT are the only what-you-bring records (PITR deferred)
   assert.deepEqual([r.contentStatus, r.publicationApproved, r.parametersValidated, r.tierCeiling, r.emptyResult], ['UNAPPROVED_RESEARCH_CONTENT', false, false, 'tentative', null]);
   for (const it of items(r)) assert.deepEqual([it.contentStatus, it.parametersValidated, it.approval], ['UNAPPROVED_RESEARCH_CONTENT', false, null]);
 });
@@ -64,7 +64,7 @@ test('R4 publication with the shipped (empty) register: no items for any scenari
 
 test('R5 publication with a test register: approved items only, each with its approval; a partly passing register never falls back', () => {
   const full = runPipeline(makeInput({}), { mode: 'publication', state: stateWith(fullRegister()) });
-  assert.deepEqual(ids(full), ['V1R-WE-HEAD-STRAIGHT', 'V1R-WE-ORIGIN-SEPARATE', 'V1R-WE-FINGER-LONG', 'V1R-WE-HEART-JUPITER']);
+  assert.deepEqual(ids(full), ['V1R-WE-HEAD-STRAIGHT', 'V1R-WE-ORIGIN-SEPARATE', 'V1R-WE-HEART-JUPITER', 'V1R-WE-FINGER-LONG']);
   for (const it of items(full)) { assert.equal(it.contentStatus, 'APPROVED'); assert.equal(it.approval.decisionRef, `TEST-${it.recordId}`); assert.deepEqual(it.conditionsOpen, []); }
   assert.deepEqual([full.publicationApproved, full.parametersValidated], [true, true]);
   const partial = runPipeline(makeInput({}), { mode: 'publication', state: stateWith(fullRegister({ entries: [approve('V1R-WE-FINGER-LONG')], params: [approveParams('finger-proportion')] })) });

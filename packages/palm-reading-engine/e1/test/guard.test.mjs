@@ -375,13 +375,16 @@ if (mode === 'crash') process.exit(42);`;
 test('G2 nothing outside the engine package imports or names E1; no manifest, alias or config resolves to it', () => {
   const outside = code(['apps', 'packages'].flatMap((d) => read(path.join(REPO, d)))).filter((f) => !path.resolve(f).startsWith(PKG + path.sep) && path.resolve(f) !== GUARD);
   const hits = outside.filter((f) => /palm-reading-engine\/e1|aura\.palm\.e1|composeFromObservations|generateE1Reading/.test(fs.readFileSync(f, 'utf8')));
-  // D6-I1 (owner-approved B3): exactly ONE app module -- the dev-gated scanner, swapped for a stub in every production
-  // build -- names E1, in exactly one statement importing only the development-gated confirmed-scanner entry point
-  const APP = path.join('apps', 'web', 'components', 'palm-scan', 'PalmImageInput.tsx');
-  const IMPORT = "import { generateConfirmedScannerReading } from '../../../../packages/palm-reading-engine/e1/src/reading';";
-  assert.deepEqual(hits.map((f) => path.relative(REPO, f)), [APP]);
-  const appLines = fs.readFileSync(path.join(REPO, APP), 'utf8').split('\n').filter((l) => /palm-reading-engine|aura\.palm\.e1/.test(l));
-  assert.deepEqual(appLines.map((l) => l.trim()), [IMPORT]);
+  // SCAN-03 (owner-approved Option A, 2026-12-10; replaces the D6-I1 app exception): NO app module names E1. The
+  // dev-gated scanner, swapped for a stub in every production build, names the engine package in exactly one statement:
+  // the V1R reading entry point (V1R reaches E1 only through its bound bridge, G2b below)
+  const APPROVED = Object.freeze({
+    file: path.join('apps', 'web', 'components', 'palm-scan', 'PalmImageInput.tsx'),
+    line: "import { generateV1RReading as readV1R } from '../../../../packages/palm-reading-engine/v1r/src/reading.mjs';",
+  });
+  assert.deepEqual(hits.map((f) => path.relative(REPO, f)), []);
+  const appLines = fs.readFileSync(path.join(REPO, APPROVED.file), 'utf8').split('\n').filter((l) => /palm-reading-engine|aura\.palm\.e1/.test(l));
+  assert.deepEqual(appLines.map((l) => l.trim()), [APPROVED.line]);
   const manifests = read(REPO).filter((f) => /(^|\/)(package\.json|tsconfig[\w.-]*\.json|next\.config\.[cm]?js)$/.test(f) && !f.includes(`${path.sep}node_modules${path.sep}`) && !path.resolve(f).startsWith(PKG + path.sep));
   for (const m of manifests) assert.ok(!/palm-reading-engine/.test(fs.readFileSync(m, 'utf8')), `${path.relative(REPO, m)} references the engine package`);
 });
@@ -391,8 +394,8 @@ test('G2 nothing outside the engine package imports or names E1; no manifest, al
 // only by text: every import / export-from / import() / require() specifier that resolves into e1 -- or names it by
 // path -- is refused. The ONLY exceptions are bound to exact bytes, each occurring exactly once, in exactly one file:
 //   * the three V1R bridge statements (V1R reuses exactly six exported E1 helpers, read-only, from one module);
-//   * two string fixtures inside the frozen G6 isolation test (its approved D6-I1 assertion and one negative
-//     fixture; neither is an import). The authoritative AST check is the privacy gate's B2e.
+//   * one string fixture inside the frozen G6 isolation test (a negative fixture, not an import; SCAN-03 moved its
+//     approved assertion from E1 to V1R, so it no longer names E1). The authoritative AST check is the privacy gate's B2e.
 export const V1R_BRIDGE_REL = 'v1r/src/e1-bridge.mjs';
 export const V1R_APPROVED_HELPERS = Object.freeze(['frameFromInput', 'fingerBasesFromInput', 'placeTraceFromInput', 'headSlope', 'heartEndingZone', 'captureOwnData']);
 const G2B_EXCEPTIONS = Object.freeze({
@@ -402,7 +405,6 @@ const G2B_EXCEPTIONS = Object.freeze({
     "import { captureOwnData } from '../../e1/src/identity.mjs';",
   ],
   'prototype/test/isolation.test.mjs': [
-    `line: "import { generateConfirmedScannerReading } from '../../../../packages/palm-reading-engine/e1/src/reading';",`,
     "const e1 = require('../../../../packages/palm-reading-engine/e1/src/packaged.mjs');",
   ],
 });

@@ -1480,11 +1480,14 @@ jobs:
       # PALM-D6-I1: personalised reading at confirmation (development-only, synthetic fixtures only)
       - name: Run personalised reading integration tests (PALM-D6-I1, E1 parity, gate, guards)
         run: npx ts-node test/palmD6I1Reading.test.ts
-      - name: Run personalised reading component tests (PALM-D6-I1, jsdom)
-        run: npx ts-node --project tsconfig.jsdom-tests.json test/palmD6I1ReadingJsdom.test.ts
-      - name: Run personalised reading landmark-retention tests (PALM-D6-I1-R1, mounted React state, jsdom)
-        run: npx ts-node --project tsconfig.jsdom-tests.json test/palmD6I1R1RetentionJsdom.test.ts
-      - name: Run personalised reading browser tests (PALM-D6-I1, loader parity, journeys, DR-1; runner's Google Chrome, no network)
+      # PALM-SCAN-03: the scanner shows V1R's reading (publication blocked by default; explicit research preview in development)
+      - name: Run V1R reading integration tests (PALM-SCAN-03, source rules, scanner options, bundle controls)
+        run: npx ts-node test/palmScan03Reading.test.ts
+      - name: Run V1R reading component tests (PALM-SCAN-03, jsdom)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/palmScan03ReadingJsdom.test.ts
+      - name: Run V1R reading retention tests (PALM-SCAN-03, landmarks / V1R input / V1R output in mounted React state, jsdom)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/palmScan03RetentionJsdom.test.ts
+      - name: Run personalised reading browser tests (PALM-D6-I1 / SCAN-03, loader parity, journeys, DR-1; runner's Google Chrome, no network)
         env:
           PALM_BROWSER_CHANNEL: chrome
         run: npx ts-node test/palmD6I1JourneyBrowser.test.ts
