@@ -50,6 +50,11 @@ import {
 import { evaluateActivityFit } from './auraFitEngine';
 import { FULL_ACTIVITY_CATALOG } from './personalizedTasks';
 import { getActivityDefinition } from './activityDefinitions';
+import { commencementSuitability, compareTimingRecommendations } from './timingRecommendationOrder';
+
+// AURA-O4-I1 -- the shared recommendation order lives in its own
+// dependency-free module so client components can use it too.
+export { commencementSuitability, compareTimingRecommendations, timingLabelBand, topPickBasis, STRONGER_START_TOP_PICK_NOTE, type TimingTopPickBasis } from './timingRecommendationOrder';
 
 export type TimingSearchMode = 'FIND' | 'CHECK' | 'COMPARE';
 
@@ -596,7 +601,7 @@ function runFind(request: TimingSearchRequest): TimingSearchResponse {
         throw err;
       }
       if (candidate.conflicts?.some((conflict) => conflict.type === 'FRICTION_WINDOW_BLOCKED')) continue;
-      ranked.push(toRanked(candidate, startMinute, candidate.auraFitScore ?? candidate.muhurtaScore * 5 + 55));
+      ranked.push(toRanked(candidate, startMinute, commencementSuitability(candidate)));
     }
   }
 
@@ -608,11 +613,15 @@ function runFind(request: TimingSearchRequest): TimingSearchResponse {
     return { mode: 'FIND', candidates: [], unavailableDayCount, unavailable: { reason: 'SOLAR_NO_EVENT' } };
   }
 
+  // AURA-O4-I1 -- the per-day pick, the diversity pass and the final order
+  // all use the one shared recommendation order (label band, then
+  // commencement, then score, then start), so diversification can drop a
+  // candidate for spacing but can never list a lower band above a higher one.
   const diversified = dayOffsets.length >= MULTI_DAY_DIVERSITY_THRESHOLD_DAYS
-    ? selectDailyBestPlanningOptions(ranked, Math.min(limit, dayOffsets.length))
-    : selectDiversePlanningOptions(ranked, limit);
+    ? selectDailyBestPlanningOptions(ranked, Math.min(limit, dayOffsets.length), compareTimingRecommendations)
+    : selectDiversePlanningOptions(ranked, limit, compareTimingRecommendations);
   const finalCandidates = diversified
-    .sort((a, b) => b.rawScore - a.rawScore)
+    .sort(compareTimingRecommendations)
     .slice(0, limit)
     .map(stripRankingFields);
 

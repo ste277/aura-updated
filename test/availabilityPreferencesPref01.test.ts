@@ -8,7 +8,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { runTimingSearch, type TimingCandidate, type TimingSearchRequest } from '../packages/recommendation/src/timingSearch';
+import { runTimingSearch, compareTimingRecommendations, type TimingCandidate, type TimingSearchRequest } from '../packages/recommendation/src/timingSearch';
 import { buildWorkHoursPreferenceExclusions, runTimingSearchWithDailyRhythm } from '../apps/web/lib/timingSearchDailyRhythm';
 import { applyDailyRhythmPreference, resolveDailyRhythmSearchLimit, explainDailyRhythmPlacement } from '../apps/web/lib/dailyRhythmScheduling';
 import { describeFindATimePreferenceHint, preferenceSectionIdFromSearch, preferenceSettingsHref, PREFERENCE_SECTION_IDS } from '../apps/web/lib/preferenceLinks';
@@ -87,8 +87,8 @@ const starts = (list: readonly TimingCandidate[]) => list.map((c) => c.start).jo
   const engineOutsideWork = runTimingSearch({ ...find('workout'), excludedIntervals: exclusions });
   const result = runTimingSearchWithDailyRhythm(find('workout'), TZ, MON_FRI_9_18);
   check('3a. Suggestions are exactly the engine\'s own per-day best outside working hours (no re-scoring)', starts([...engineOutsideWork.candidates].sort((a, b) => a.start.localeCompare(b.start))) === starts([...result.candidates].sort((a, b) => a.start.localeCompare(b.start))));
-  const keys = result.candidates.map((c) => c.auraFitScore ?? c.muhurtaScore * 5 + 55);
-  check('3b. Order follows the engine\'s own ranking key (best first)', keys.every((k, i) => i === 0 || keys[i - 1] >= k));
+  // AURA-O4-I1 -- the engine's shared recommendation order.
+  check('3b. Order follows the engine\'s own recommendation order (best first)', result.candidates.every((c, i, list) => i === 0 || compareTimingRecommendations(list[i - 1], c) <= 0));
   check('3c. Panchang friction windows are still never suggested', result.candidates.every((c) => !(c.conflicts ?? []).some((x) => x.type === 'FRICTION_WINDOW_BLOCKED')));
 }
 
