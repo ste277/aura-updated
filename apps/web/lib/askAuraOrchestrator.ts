@@ -24,7 +24,7 @@ import {
   parseFollowUpChange,
 } from '../../../packages/recommendation/src/askAuraIntent';
 import { DailyAssistantContext, localDateForContext, profileFromActivity, resolveHorizonDayOffsets } from '../../../packages/recommendation/src/dailyAssistant';
-import { labelForRawScore, nearbyCheckInstants, runTimingSearch, STRONGER_START_TOP_PICK_NOTE, timingLabelBand, timingLabelStrength, topPickBasis, TimingCandidate, TimingSearchRequest, TimingSearchResponse, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
+import { labelForRawScore, nearbyCheckInstants, rahuYamaStartNote, runTimingSearch, timingLabelBand, timingLabelStrength, topPickNote, TimingCandidate, TimingSearchRequest, TimingSearchResponse, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
 import { evaluateEverydaySharedCandidate, findEverydaySharedTiming } from '../../../packages/recommendation/src/everydayTimingFit';
 import { getActionCards, getActivityDiscoveryCards } from '../../../packages/recommendation/src/actionCards';
 import { describeCautionOverlaps, formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
@@ -393,7 +393,8 @@ function formatClock(iso: string, timezone: string): string {
 // AURA-O4-I1: judged by rating band, the same primary key as the shared
 // FIND order, so the first option is never called "not the strongest"
 // because a same-band option scores a little higher over the whole session
-// (it is first for its stronger start -- see STRONGER_START_TOP_PICK_NOTE).
+// (it is first for its stronger start or its start outside Rahu Kalam /
+// Yamagandam -- see topPickNote).
 function shownStrongerThan(candidate: TimingCandidate, shown: readonly TimingCandidate[]): boolean {
   return shown.some((other) => other !== candidate && timingLabelBand(other.label) > timingLabelBand(candidate.label));
 }
@@ -1337,7 +1338,12 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
   const message = result.unavailable
     ? `Timing recommendations are unavailable for this date and location because the required solar timing could not be determined${activityTitle !== 'this' ? ` for ${activityTitle}` : ''}.`
     : best
-      ? `I'd choose ${formatClock(best.start, deps.context.timezone)}.${topPickBasis(result.candidates.slice(result.candidates.indexOf(best)).filter(isSuitableOpportunity)) === 'STRONGER_START' ? ` ${STRONGER_START_TOP_PICK_NOTE}` : ''}`
+      ? [
+          `I'd choose ${formatClock(best.start, deps.context.timezone)}.`,
+          // AURA-O4-I1 -- why it is first, and any caution it still carries.
+          topPickNote(result.candidates.slice(result.candidates.indexOf(best)).filter(isSuitableOpportunity)),
+          rahuYamaStartNote(best, true),
+        ].filter(Boolean).join(' ')
       : onlyUnsuitable
         ? `I couldn't find a genuinely suitable time${activityTitle !== 'this' ? ` for ${activityTitle.toLowerCase()}` : ''} in that range -- none of the options is a good fit.`
         : "I couldn't find a strong time in that range.";

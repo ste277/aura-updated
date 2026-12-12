@@ -22,6 +22,10 @@ import {
   timingLabelBand,
   topPickBasis,
   STRONGER_START_TOP_PICK_NOTE,
+  OUTSIDE_RAHU_YAMA_TOP_PICK_NOTE,
+  topPickNote,
+  rahuYamaStartWindow,
+  rahuYamaStartNote,
   type TimingCandidate,
   type TimingSearchRequest,
 } from '../packages/recommendation/src/timingSearch';
@@ -48,7 +52,7 @@ const ACTIVITIES = ['deep-work', 'workout', 'meditation', 'learning', 'family-di
 const inOrder = (list: readonly TimingCandidate[]) => list.every((c, i) => i === 0 || compareTimingRecommendations(list[i - 1], c) <= 0);
 const bandMonotone = (list: readonly TimingCandidate[]) => list.every((c, i) => i === 0 || timingLabelBand(list[i - 1].label) >= timingLabelBand(c.label));
 
-function synthetic(start: string, label: TimingCandidate['label'], score: number, auraFitScore: number): TimingCandidate {
+function synthetic(start: string, label: TimingCandidate['label'], score: number, auraFitScore: number, windowType = 'NEUTRAL'): TimingCandidate {
   return {
     start,
     end: new Date(Date.parse(start) + 3600000).toISOString(),
@@ -63,7 +67,7 @@ function synthetic(start: string, label: TimingCandidate['label'], score: number
       { code: 'O4_SUPPORT_B' as never, factor: 'NAKSHATRA', polarity: 'SUPPORT' },
       { code: 'O4_CAUTION' as never, factor: 'YOGA', polarity: 'CAUTION' },
     ],
-    metadata: { windowType: 'NEUTRAL' as never, windowLabel: 'Neutral', activityType: 'Deep Work', dateLabel: 'Wed, Dec 9' },
+    metadata: { windowType: windowType as never, windowLabel: 'Neutral', activityType: 'Deep Work', dateLabel: 'Wed, Dec 9' },
   };
 }
 
@@ -181,7 +185,7 @@ async function main() {
     check("4d. Ask Aura's choice is Find a Time's first suitable option for the same request", askFirstSuitable);
     const mcp = executeFindBestTime({ activityId: 'workout', durationMinutes: 60, timezone: 'Asia/Kolkata', location: { latitude: CHENNAI.latitude, longitude: CHENNAI.longitude }, horizon: 'TODAY', referenceTime: '2026-12-02T00:30:00Z' });
     check('4e. MCP result states how candidates are ordered, distinct from the score', mcp.ok && mcp.result.orderingNote === ORDERING_NOTE && /whole-duration label/.test(ORDERING_NOTE) && /score` rates the whole duration/.test(ORDERING_NOTE));
-    check('4f. MCP tool description distinguishes the order from the score', /whole-duration label first, then how well the start moment suits/.test(FIND_BEST_TIME_TOOL.description));
+    check('4f. MCP tool description distinguishes the order from the score', /whole-duration label first; within a label, starts outside Rahu Kalam and Yamagandam first, then how well the start moment suits/.test(FIND_BEST_TIME_TOOL.description));
     const fp = (o: Partial<ForwardPlannerRankInput>): ForwardPlannerRankInput => ({ localDate: '2026-12-10', start: '2026-12-10T04:00:00.000Z', end: '2026-12-10T05:00:00.000Z', personalRelevance: 'RELEVANT', relevantThemes: [], timingLabel: 'GOOD', timingScore: 7.5, ...o });
     const ranked = rankForwardPlannerCandidates([
       fp({ localDate: 'a', timingScore: 7.9, commencementScore: 60 }),
@@ -243,6 +247,59 @@ async function main() {
     }
     check(`6a. CHECK offers a "better nearby" time only when the shared order ranks it above the requested one, with the existing 0.5 margin (${checks} checks)`, checks > 30 && nearbyOk);
     check('6b. COMPARE of FIND\'s own options returns them in FIND\'s order', compareOk);
+  }
+
+  // ------------------------------------------------------------------
+  // 7. Approved mitigation: within a band, starts outside Rahu Kalam and
+  //    Yamagandam come first -- a preference, never an exclusion.
+  // ------------------------------------------------------------------
+  {
+    const rahuStrong = synthetic('2026-12-09T03:00:00.000Z', 'GOOD', 7.9, 95, 'RAHU_KALAM');
+    const neutralWeak = synthetic('2026-12-09T05:00:00.000Z', 'GOOD', 7.1, 60);
+    const yama = synthetic('2026-12-09T06:00:00.000Z', 'GOOD', 7.5, 90, 'YAMA');
+    const gulika = synthetic('2026-12-09T07:00:00.000Z', 'GOOD', 7.3, 92, 'GULIKA');
+    const usableNeutral = synthetic('2026-12-09T09:00:00.000Z', 'USABLE', 6.5, 99);
+    const sorted = [rahuStrong, yama, usableNeutral, neutralWeak, gulika].sort(compareTimingRecommendations);
+    check('7a. within a band, starts outside Rahu Kalam/Yamagandam come first, even with a weaker start and lower score', sorted[0] === gulika && sorted[1] === neutralWeak && sorted[2] === rahuStrong && sorted[3] === yama, sorted.map((c) => c.metadata.windowType));
+    check('7b. Gulika is not part of the preference (it keeps its commencement order)', sorted[0] === gulika);
+    check('7c. the preference never crosses a band: a GOOD Rahu start still ranks above a USABLE neutral one', sorted.indexOf(rahuStrong) < sorted.indexOf(usableNeutral));
+    const viaOverlap = { ...synthetic('2026-12-09T04:00:00.000Z', 'GOOD', 7.0, 80, 'GULIKA'), cautionOverlaps: [{ windowType: 'RAHU_KALAM' as never, label: 'Rahu Kalam', overlapStart: '2026-12-09T04:00:00.000Z', overlapEnd: '2026-12-09T04:30:00.000Z', overlapMinutes: 30, coverage: 'PARTIAL' as never }] };
+    check('7d. a Rahu Kalam overlap beginning at the start counts even when the start window resolves to Gulika', rahuYamaStartWindow(viaOverlap) === 'RAHU_KALAM');
+    const laterOverlap = { ...synthetic('2026-12-09T04:00:00.000Z', 'GOOD', 7.0, 80), cautionOverlaps: [{ windowType: 'RAHU_KALAM' as never, label: 'Rahu Kalam', overlapStart: '2026-12-09T04:30:00.000Z', overlapEnd: '2026-12-09T05:00:00.000Z', overlapMinutes: 30, coverage: 'PARTIAL' as never }] };
+    check('7e. running INTO Rahu Kalam later is not a Rahu start (the whole-duration score already weighs it)', rahuYamaStartWindow(laterOverlap) === undefined);
+    check('7f. topPickNote: first because it starts outside Rahu Kalam/Yamagandam', topPickNote([neutralWeak, rahuStrong]) === OUTSIDE_RAHU_YAMA_TOP_PICK_NOTE && topPickNote([neutralWeak, synthetic('2026-12-09T08:00:00.000Z', 'GOOD', 7.9, 50)]) === STRONGER_START_TOP_PICK_NOTE);
+
+    // No alternative outside the caution period: still recommended, caution stated.
+    const onlyRahu = [rahuStrong, synthetic('2026-12-09T03:15:00.000Z', 'GOOD', 7.6, 90, 'RAHU_KALAM'), usableNeutral];
+    const now = new Date('2026-12-09T00:30:00.000Z');
+    const user = { id: 'o4', cityName: 'Chennai', latitude: CHENNAI.latitude, longitude: CHENNAI.longitude, timezone: 'Asia/Kolkata' } as unknown as User;
+    const parsed = parseAskAuraRequest('find a time for deep work today', { now, timezone: 'Asia/Kolkata' } as never);
+    const ask = await orchestrateAskAura(parsed, { userId: 'o4', user, context: { ...CHENNAI, now }, activeWindow: 'NEUTRAL', constrainedTimingSearch: async () => ({ mode: 'FIND', candidates: onlyRahu }) } as AskAuraOrchestratorDeps);
+    const askBest = ((ask.cards ?? [])[0] as unknown as { best?: { start: string } } | undefined)?.best?.start;
+    check('7g. no alternative in the band: the Rahu Kalam start is still recommended (no exclusion)', askBest === rahuStrong.start, ask.message);
+    check('7h. ...and Ask says so plainly', ask.message.includes('Starts during Rahu Kalam. No time with this rating in your search starts outside Rahu Kalam and Yamagandam.'), ask.message);
+    const outside = await orchestrateAskAura(parsed, { userId: 'o4', user, context: { ...CHENNAI, now }, activeWindow: 'NEUTRAL', constrainedTimingSearch: async () => ({ mode: 'FIND', candidates: [neutralWeak, rahuStrong] }) } as AskAuraOrchestratorDeps);
+    check('7i. Ask explains a top pick chosen for starting outside Rahu Kalam/Yamagandam, with no caution line', outside.message.includes(OUTSIDE_RAHU_YAMA_TOP_PICK_NOTE) && !outside.message.includes('Starts during'), outside.message);
+    const card = renderToStaticMarkup(React.createElement(TimingResultCard, { kicker: 'BEST MATCH', candidate: rahuStrong, activityTitle: 'Deep Work', durationMinutes: 60, timezone: 'Asia/Kolkata', isSaving: false, isPlanned: false, onPlan: () => {}, rankingNote: rahuYamaStartNote(rahuStrong, true) }));
+    check('7j. Find a Time: the best match states its remaining Rahu Kalam start', card.includes('Starts during Rahu Kalam.'));
+
+    const fp = (o: Partial<ForwardPlannerRankInput>): ForwardPlannerRankInput => ({ localDate: 'x', start: '2026-12-10T04:00:00.000Z', end: '2026-12-10T05:00:00.000Z', personalRelevance: 'RELEVANT', relevantThemes: [], timingLabel: 'GOOD', timingScore: 7.5, ...o });
+    const ranked = rankForwardPlannerCandidates([fp({ localDate: 'rahu', commencementScore: 99, timingScore: 7.9, startsInRahuOrYama: true }), fp({ localDate: 'plain', commencementScore: 60, timingScore: 7.0 }), fp({ localDate: 'usable', timingLabel: 'USABLE', commencementScore: 99 })]);
+    check('7k. Forward Planner: same preference within a band, never across bands', ranked.map((r) => r.localDate).join(',') === 'plain,rahu,usable', ranked.map((r) => r.localDate));
+
+    // Engine: a top pick still starting in Rahu/Yama has no same-band alternative outside them anywhere in the eligible pool.
+    let rahuTops = 0, consistent = true;
+    for (let d = 0; d < 30; d++) {
+      const now2 = new Date(Date.UTC(2026, 11, 1 + d, 0, 30));
+      for (const id of ['workout', 'tea-break', 'catch-up', 'shopping-trip', 'deep-work']) {
+        const top = runTimingSearch({ mode: 'FIND', activityId: id, durationMinutes: 60, horizon: 'TODAY', limit: 3, context: { ...CHENNAI, now: now2 } }).candidates[0];
+        if (!top || !rahuYamaStartWindow(top)) continue;
+        rahuTops++;
+        const pool = runTimingSearch({ mode: 'FIND', activityId: id, durationMinutes: 60, horizon: 'TODAY', limit: 1000, context: { ...CHENNAI, now: now2 } }).candidates;
+        if (pool.some((c) => c.label === top.label && !rahuYamaStartWindow(c))) consistent = false;
+      }
+    }
+    check(`7l. every remaining Rahu/Yama top pick (${rahuTops} in this sweep) has no same-band start outside them in the eligible pool`, consistent);
   }
 
   console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);

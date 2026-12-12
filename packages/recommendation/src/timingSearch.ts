@@ -54,7 +54,7 @@ import { commencementSuitability, compareTimingRecommendations } from './timingR
 
 // AURA-O4-I1 -- the shared recommendation order lives in its own
 // dependency-free module so client components can use it too.
-export { commencementSuitability, compareTimingRecommendations, timingLabelBand, topPickBasis, STRONGER_START_TOP_PICK_NOTE, type TimingTopPickBasis } from './timingRecommendationOrder';
+export { commencementSuitability, compareTimingRecommendations, timingLabelBand, topPickBasis, topPickNote, rahuYamaStartWindow, rahuYamaStartNote, STRONGER_START_TOP_PICK_NOTE, OUTSIDE_RAHU_YAMA_TOP_PICK_NOTE, type TimingTopPickBasis } from './timingRecommendationOrder';
 
 export type TimingSearchMode = 'FIND' | 'CHECK' | 'COMPARE';
 

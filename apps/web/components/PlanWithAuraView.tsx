@@ -17,7 +17,7 @@ import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
 import { PageHeader, SegmentedControl, SecondaryButton, EmptyState, TextButton } from './ui';
 import type { TimingCandidate, TimingCandidateLabel, TimingSearchDateRange, TimingSearchMode, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
-import { STRONGER_START_TOP_PICK_NOTE, topPickBasis } from '../../../packages/recommendation/src/timingRecommendationOrder';
+import { rahuYamaStartNote, topPickNote } from '../../../packages/recommendation/src/timingRecommendationOrder';
 import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
 import type { TimingSearchResponseWithDailyRhythm } from '../lib/timingSearchDailyRhythm';
 import type { MuhurtaReason } from '../../../packages/muhurta/src/activityOntology';
@@ -2300,7 +2300,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
               isSharingMoment={sharingMomentKey === findCandidateKey(findResult.candidates[0])}
               shareFeedback={momentShareFeedback?.key === findCandidateKey(findResult.candidates[0]) ? momentShareFeedback.text : null}
               dailyRhythmNote={findResult.dailyRhythmNotes?.[findResult.candidates[0].start]}
-              rankingNote={findResult.candidates[0].label !== 'CAUTION' && topPickBasis(findResult.candidates) === 'STRONGER_START' ? STRONGER_START_TOP_PICK_NOTE : undefined}
+              rankingNote={[findResult.candidates[0].label !== 'CAUTION' ? topPickNote(findResult.candidates) : undefined, rahuYamaStartNote(findResult.candidates[0], true)].filter(Boolean).join(' ') || undefined}
             />
           )}
           {findResult.candidates[0] && renderPlanOverlapPanel(findCandidateKey(findResult.candidates[0]))}
