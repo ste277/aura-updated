@@ -17,6 +17,7 @@ import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
 import { PageHeader, SegmentedControl, SecondaryButton, EmptyState, TextButton } from './ui';
 import type { TimingCandidate, TimingCandidateLabel, TimingSearchDateRange, TimingSearchMode, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
+import { rahuYamaStartNote, topPickNote } from '../../../packages/recommendation/src/timingRecommendationOrder';
 import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
 import type { TimingSearchResponseWithDailyRhythm } from '../lib/timingSearchDailyRhythm';
 import type { MuhurtaReason } from '../../../packages/muhurta/src/activityOntology';
@@ -2299,6 +2300,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
               isSharingMoment={sharingMomentKey === findCandidateKey(findResult.candidates[0])}
               shareFeedback={momentShareFeedback?.key === findCandidateKey(findResult.candidates[0]) ? momentShareFeedback.text : null}
               dailyRhythmNote={findResult.dailyRhythmNotes?.[findResult.candidates[0].start]}
+              rankingNote={[findResult.candidates[0].label !== 'CAUTION' ? topPickNote(findResult.candidates) : undefined, rahuYamaStartNote(findResult.candidates[0])].filter(Boolean).join(' ') || undefined}
             />
           )}
           {findResult.candidates[0] && renderPlanOverlapPanel(findCandidateKey(findResult.candidates[0]))}
@@ -2542,6 +2544,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 isPlanned={plannedOpportunityKeys.has(findCandidateKey(compareResult.candidates[0]))}
                 onPlan={() => saveOpportunity(findCandidateKey(compareResult.candidates[0]), planPayloadFromCandidate(compareResult.candidates[0], compareDurationMinutes, undefined, undefined, compareTaskTitle), resolveActivitySelection(compareTaskTitle).activityId)}
                 dailyRhythmNote={compareResult.dailyRhythmNotes?.[compareResult.candidates[0].start]}
+                rankingNote={[compareResult.candidates[0].label !== 'CAUTION' ? topPickNote(compareResult.candidates) : undefined, rahuYamaStartNote(compareResult.candidates[0])].filter(Boolean).join(' ') || undefined}
               />
               <SectionHeader label="Compared With" />
               {compareResult.candidates.slice(1).map((candidate) => (
@@ -3140,6 +3143,7 @@ export function TimingResultCard({
   isSharingMoment,
   shareFeedback,
   dailyRhythmNote,
+  rankingNote,
 }: {
   kicker: string;
   candidate: TimingCandidate;
@@ -3175,6 +3179,9 @@ export function TimingResultCard({
    * say about this specific candidate (unconfigured, non-workday, a WORK
    * activity, etc.) -- never invented here. */
   dailyRhythmNote?: string;
+  /** AURA-O4-I1 -- why this option is listed first, when that is its
+   * stronger start rather than its whole-duration score. */
+  rankingNote?: string;
 }) {
   const [showAllReasons, setShowAllReasons] = useSessionState(false);
   const start = new Date(candidate.start);
@@ -3204,6 +3211,11 @@ export function TimingResultCard({
             <div style={{ color: '#dbe7f4', fontSize: 12, marginTop: 7, fontWeight: 800 }}>
               <span aria-hidden="true">✦ </span>
               {dailyRhythmNote}
+            </div>
+          )}
+          {rankingNote && (
+            <div data-timing-ranking-note style={{ color: '#aab7d2', fontSize: 12, marginTop: 7, lineHeight: 1.4 }}>
+              {rankingNote}
             </div>
           )}
         </div>

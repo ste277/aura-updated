@@ -78,7 +78,7 @@
  * wording (dayPlanPreviewPresentation.ts for Plan My Day, this file for
  * Find a Time).
  */
-import { runTimingSearch, DEFAULT_FIND_LIMIT, type TimingCandidate, type TimingSearchMode, type TimingSearchRequest, type TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
+import { runTimingSearch, compareTimingRecommendations, DEFAULT_FIND_LIMIT, type TimingCandidate, type TimingSearchMode, type TimingSearchRequest, type TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
 import {
   isDailyRhythmConfigured,
   isConfiguredWorkday,
@@ -209,12 +209,6 @@ function preferenceSpan(request: TimingSearchRequest, timezone: string): { from:
   return { from: addDaysToDateStr(today, -1), to: requestedEnd && requestedEnd > defaultEnd ? requestedEnd : defaultEnd };
 }
 
-function engineRankKey(candidate: TimingCandidate): number {
-  // The engine's own ranking key (timingSearch.ts toRanked) -- used only to
-  // interleave the two passes back into the engine's order, never to re-score.
-  return candidate.auraFitScore ?? candidate.muhurtaScore * 5 + 55;
-}
-
 /**
  * AURA-PREF-01 -- soft work-hours preference for FIND, applied BEFORE the
  * engine's own per-day selection (the previous post-filter only ever saw each
@@ -237,7 +231,9 @@ function runFindWithWorkHoursPreference(request: TimingSearchRequest, timezone: 
   const dayOf = (c: TimingCandidate) => getDatePartsInTimezone(timezone, new Date(c.start)).dateStr;
   const preferredDays = new Set(preferred.candidates.map(dayOf));
   const fallback = full.candidates.filter((c) => !preferredDays.has(dayOf(c)));
-  const merged = [...preferred.candidates, ...fallback].sort((a, b) => engineRankKey(b) - engineRankKey(a));
+  // The engine's own shared recommendation order (AURA-O4-I1) interleaves
+  // the two passes -- never a re-score, never a second ranking rule.
+  const merged = [...preferred.candidates, ...fallback].sort(compareTimingRecommendations);
   return { ...full, candidates: merged };
 }
 

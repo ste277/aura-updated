@@ -1,5 +1,5 @@
 import { findSharedMuhurthams, isSupportedMuhurthamActivity } from '../../../packages/recommendation/src/muhurthamFinder';
-import { runTimingSearch } from '../../../packages/recommendation/src/timingSearch';
+import { runTimingSearch, compareTimingRecommendations } from '../../../packages/recommendation/src/timingSearch';
 import { findEverydaySharedTiming } from '../../../packages/recommendation/src/everydayTimingFit';
 import { getDatePartsInTimezone } from '../../../packages/panchang/src/localDate';
 import type { AuraMoment, AuraMomentAlternativePreference } from './db';
@@ -133,7 +133,8 @@ export type FindAuraMomentAlternativesOutcome =
  * path byte-for-byte -- this is only used by the three new PLAN
  * strategies). Excludes the original candidate's exact start instant
  * (brief section 9), excludes the DIFFERENT_DAY preference's own date,
- * ranks by score descending, and caps to MAX_ALTERNATIVES. */
+ * ranks by score descending (Timing Search FIND pools: the shared
+ * recommendation order, AURA-O4-I1), and caps to MAX_ALTERNATIVES. */
 function finalizeAlternatives<T>(
   items: T[],
   getStartIso: (item: T) => string,
@@ -142,7 +143,10 @@ function finalizeAlternatives<T>(
   getRatingLabel: (item: T) => string,
   timezone: string,
   originalStartIso: string,
-  excludeDate: string | undefined
+  excludeDate: string | undefined,
+  /** AURA-O4-I1 -- the order to rank by; defaults to score, descending.
+   * Timing Search FIND pools pass the shared recommendation order. */
+  compare: (a: T, b: T) => number = (a, b) => getScore(b) - getScore(a)
 ): AuraMomentAlternativeCandidate[] {
   return items
     .filter((item) => getStartIso(item) !== originalStartIso)
@@ -150,7 +154,7 @@ function finalizeAlternatives<T>(
       if (!excludeDate) return true;
       return getDatePartsInTimezone(timezone, new Date(getStartIso(item))).dateStr !== excludeDate;
     })
-    .sort((a, b) => getScore(b) - getScore(a))
+    .sort(compare)
     .slice(0, MAX_ALTERNATIVES)
     .map((item) => ({
       date: getDatePartsInTimezone(timezone, new Date(getStartIso(item))).dateStr,
@@ -280,7 +284,8 @@ export function findAuraMomentAlternatives(params: {
     (c) => c.label,
     auraMoment.timezone,
     originalStartIso,
-    range.excludeDate
+    range.excludeDate,
+    compareTimingRecommendations
   );
   return { status: 'OK', candidates };
 }

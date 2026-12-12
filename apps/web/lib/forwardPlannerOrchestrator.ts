@@ -36,7 +36,7 @@
  */
 import { getActivityProfileById } from '../../../packages/recommendation/src/personalizedTasks';
 import { familyForActivityProfile } from '../../../packages/recommendation/src/auraFitEngine';
-import { runTimingSearch } from '../../../packages/recommendation/src/timingSearch';
+import { runTimingSearch, commencementSuitability, rahuYamaStartWindow } from '../../../packages/recommendation/src/timingSearch';
 import type { DailyAssistantContext } from '../../../packages/recommendation/src/dailyAssistant';
 import type { TimingCandidateLabel } from '../../../packages/recommendation/src/timingSearch';
 import type { PersonalRelevance, DailyPersonalFitRelevantTheme } from '../../../packages/personal-intelligence/src/context';
@@ -240,6 +240,8 @@ export async function buildForwardPlannerResult(user: User, now: Date, request: 
       relevantThemes: activityFit.relevantThemes,
       timingLabel: candidate.label,
       timingScore: candidate.score,
+      commencementScore: commencementSuitability(candidate),
+      startsInRahuOrYama: Boolean(rahuYamaStartWindow(candidate)),
     });
   }
 
