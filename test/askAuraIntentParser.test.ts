@@ -124,9 +124,10 @@ function parse(text: string, previous?: ParsedAskAuraRequest) {
 // ============================================================
 {
   const r = parse('Best time for coffee tomorrow');
-  // Ask Aura V1 (#109): TOMORROW is a future horizon, so this now routes to
-  // FORWARD_PLAN instead of TIMING_FIND -- never MUHURTHAM_SEARCH either way.
-  check('"Best time for coffee tomorrow" -> FORWARD_PLAN, never MUHURTHAM_SEARCH', r.intent === 'FORWARD_PLAN');
+  // AURA-ASK-FIX-03: "coffee" is free text (no catalog activity), so a
+  // future day is an ordinary TIMING_FIND on that day -- the Forward
+  // Planner plans catalog activities only. Never MUHURTHAM_SEARCH either way.
+  check('"Best time for coffee tomorrow" -> TIMING_FIND tomorrow, never MUHURTHAM_SEARCH', r.intent === 'TIMING_FIND' && r.horizonPhrase === 'TOMORROW');
   // "coffee" alone isn't in coffee-tea's own alias list (only "grab
   // coffee"/"meet for coffee"/etc) -- findActivityIntent() correctly
   // returns no match, so this falls through to the SAME free-text fallback
@@ -896,7 +897,9 @@ for (const pair of PAIR_ORDERINGS) {
 // delta parser prepends itself; pair grammar requires "and i/me", which a
 // bare name delta never has). ---
 {
-  const previous = parseTz('Is next Friday good with Priya?', FRIDAY_NOW);
+  // AURA-ASK-FIX-03: the opener names an activity -- "Is next Friday good
+  // with Priya?" alone now asks which activity (no "With priya" title).
+  const previous = parseTz('Is next Friday good for pottery with Priya?', FRIDAY_NOW);
   const delta = parseFollowUpChange('What about Priya?', previous);
   // parseFollowUpChange prepends "with " to the delta before calling
   // parseScope -- "with priya" -- so this SPECIFIC phrase still resolves
@@ -1038,7 +1041,9 @@ for (const t of ['Should I meditate at 10 AM tomorrow?', 'Is 10 AM tomorrow good
   // still handle "no real activityId, only taskTitle" for FORWARD_PLAN by
   // returning a CLARIFICATION (Forward Planner requires a resolved
   // activityId) -- never passing raw free text into #108's own engine.
-  check('Uncataloged free-text activity + "should I" + date -> FORWARD_PLAN (never UNKNOWN), its own activity phrase kept as the title (AURA-ASK-FIX-02 F2: never the whole sentence)', r.intent === 'FORWARD_PLAN' && r.activityId === undefined && r.taskTitle === 'Unicycle rehearsal' && r.horizonPhrase === 'TOMORROW');
+  // AURA-ASK-FIX-03: free text on a future day is an ordinary TIMING_FIND
+  // on that day (the Forward Planner takes catalog activities only).
+  check('Uncataloged free-text activity + "should I" + date -> TIMING_FIND tomorrow (never UNKNOWN, never the Forward Planner), its own activity phrase kept as the title (AURA-ASK-FIX-02 F2: never the whole sentence)', r.intent === 'TIMING_FIND' && r.activityId === undefined && r.taskTitle === 'Unicycle rehearsal' && r.horizonPhrase === 'TOMORROW');
 }
 
 // --- PERSONAL date-only: existing scope machinery, now reached via the
