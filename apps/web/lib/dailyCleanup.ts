@@ -10,6 +10,11 @@
  *   - MCP OAuth store, orphaned tokens, rate-limit windows and durable audit
  *     events (mcpDailyCleanup.ts) -- only in a build and runtime where MCP is
  *     enabled; everywhere else `skipped`.
+ *   - AURA-ACCOUNT-01-I1 (3.4): due retries of the MCP OAuth-store purge for
+ *     deleted accounts (at most 5 attempts in total), and expired deletion
+ *     receipts whose purge state is terminal (accountDeletion.ts). Runs in
+ *     every build: a pending row with no MCP code to run it fails its attempt
+ *     and is abandoned after the 5th, clearing the stored account id.
  * Every part is bounded, deletes only expired / orphaned rows, and reports
  * its own count or `unavailable`; a failure never throws and never blocks the
  * other parts. Live sessions, finalizations and credentials are never
@@ -20,6 +25,7 @@ import { getSessionPool } from './session';
 import { cleanupConsentFinalizations } from './mcpConsentFinalization';
 import { remoteMcpConfigFromEnv } from './mcpRemoteConfig';
 import { isMcpAuthEnabled, resolveRuntimeMcpAuthMode } from './mcpAuthGate';
+import { cleanupExpiredReceipts, runDueMcpPurges, type PurgeReport } from './accountDeletion';
 
 export type DailyCleanupPart = { deleted: number } | { error: 'unavailable' };
 
@@ -27,6 +33,8 @@ export interface DailyCleanupReport {
   authSessionCleanup: DailyCleanupPart;
   mcpConsentCleanup: DailyCleanupPart;
   mcpStoreCleanup: Record<string, unknown> | { skipped: 'mcp_disabled' } | { error: 'unavailable' };
+  accountDeletionPurge: PurgeReport | { error: 'unavailable' };
+  accountDeletionReceipts: DailyCleanupPart;
 }
 
 export async function runDailyCleanup(): Promise<DailyCleanupReport> {
@@ -59,5 +67,27 @@ export async function runDailyCleanup(): Promise<DailyCleanupReport> {
       }
     }
   }
-  return { authSessionCleanup, mcpConsentCleanup, mcpStoreCleanup };
+  let accountDeletionPurge: DailyCleanupReport['accountDeletionPurge'];
+  try {
+    accountDeletionPurge = await runDueMcpPurges({ limit: 50 });
+  } catch {
+    console.error('[account-deletion] daily purge retry unavailable');
+    accountDeletionPurge = { error: 'unavailable' };
+  }
+  let accountDeletionReceipts: DailyCleanupPart;
+  try {
+    // Review SF-2: batches until a short one, within a time budget, so unauthenticated probe rows cannot outgrow the sweep.
+    let deleted = 0;
+    const until = Date.now() + 10_000;
+    for (let i = 0; i < 40 && Date.now() < until; i++) {
+      const n = await cleanupExpiredReceipts(500);
+      deleted += n;
+      if (n < 500) break;
+    }
+    accountDeletionReceipts = { deleted };
+  } catch {
+    console.error('[account-deletion] daily receipt cleanup unavailable');
+    accountDeletionReceipts = { error: 'unavailable' };
+  }
+  return { authSessionCleanup, mcpConsentCleanup, mcpStoreCleanup, accountDeletionPurge, accountDeletionReceipts };
 }

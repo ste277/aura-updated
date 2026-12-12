@@ -30,6 +30,7 @@ export const ROUTE_RULES: Rule[] = [
   { match: prefix('/api/guest/'), cls: 'exempt', reason: 'Guest discovery: no account involved.' },
   { match: exact('/api/health'), cls: 'exempt', reason: 'Liveness probe; no data.' },
   { match: exact('/api/push/public-key'), cls: 'exempt', reason: 'Public VAPID key; no account data.' },
+  { match: (p, m) => m === 'POST' && p === '/api/account-deletion/status', cls: 'exempt', reason: 'ACCOUNT-01 deletion receipt probe: no session (the deleted account has none); the 256-bit requestId is the credential; returns only deleted / not_deleted.' },
   { match: prefix('/api/internal/'), cls: 'exempt', reason: 'Server-to-server (cron/dispatch) with shared-secret authentication; never a browser request.' },
   { match: exact('/api/mcp'), cls: 'exempt', reason: 'MCP protocol endpoint: its own bearer/OAuth authentication; disabled (404) in production. Status preserved.' },
   { match: prefix('/api/location/'), cls: 'exempt', reason: 'Geocoding search/reverse: requires a session but returns only public place data, never account data.' },

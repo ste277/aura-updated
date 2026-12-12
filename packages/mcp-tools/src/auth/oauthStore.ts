@@ -77,6 +77,15 @@ export interface OAuthStore {
   listUserGrants(userId: string): Promise<UserGrantSummary[]>;
   /** Revokes every grant (and its codes and tokens) a user holds for a client. Returns the number of grants revoked. */
   revokeUserClientGrants(userId: string, clientId: string): Promise<number>;
+  /**
+   * AURA-ACCOUNT-01-I1 (3.4 / 3.4a): removes EVERY entry of a deleted account:
+   * rows whose `accountId` is the user (grants, access and refresh tokens,
+   * codes, provider sessions -- including tokens whose grant row is already
+   * gone) and every row whose `grantId` belongs to one of the user's grants.
+   * Idempotent. Returns the number of entries removed. Interactions carry no
+   * account and are not attributable (they expire within the hour).
+   */
+  deleteAccount(userId: string): Promise<number>;
   /** Deletes expired entries (bounded batch; REL-01: `batch` overrides the store default). Returns rows removed. */
   cleanupExpired(batch?: number): Promise<number>;
   /** Live entries per model (diagnostics/tests; may be approximate for durable stores). */
