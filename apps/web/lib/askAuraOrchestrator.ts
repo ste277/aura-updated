@@ -24,7 +24,7 @@ import {
   parseFollowUpChange,
 } from '../../../packages/recommendation/src/askAuraIntent';
 import { DailyAssistantContext, localDateForContext, profileFromActivity, resolveHorizonDayOffsets } from '../../../packages/recommendation/src/dailyAssistant';
-import { labelForRawScore, nearbyCheckInstants, runTimingSearch, timingLabelStrength, TimingCandidate, TimingSearchRequest, TimingSearchResponse, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
+import { labelForRawScore, nearbyCheckInstants, runTimingSearch, STRONGER_START_TOP_PICK_NOTE, timingLabelBand, timingLabelStrength, topPickBasis, TimingCandidate, TimingSearchRequest, TimingSearchResponse, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
 import { evaluateEverydaySharedCandidate, findEverydaySharedTiming } from '../../../packages/recommendation/src/everydayTimingFit';
 import { getActionCards, getActivityDiscoveryCards } from '../../../packages/recommendation/src/actionCards';
 import { describeCautionOverlaps, formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
@@ -387,13 +387,15 @@ function formatClock(iso: string, timezone: string): string {
 }
 
 // AURA-ASK-FIX-02 (F3) -- `strongerOptionShown`: this card sits beside a
-// stronger one (a shown candidate with a higher score -- the shared score
-// for SHARED results -- or a CHECK with a better nearby time), the only
-// case in which the summary may say "not the strongest". Judged by score,
-// not list position: the FIND order can differ from it (O-4, investigation
-// only).
+// stronger one (a shown candidate in a higher rating band -- the shared
+// score for SHARED results -- or a CHECK with a better nearby time), the
+// only case in which the summary may say "not the strongest".
+// AURA-O4-I1: judged by rating band, the same primary key as the shared
+// FIND order, so the first option is never called "not the strongest"
+// because a same-band option scores a little higher over the whole session
+// (it is first for its stronger start -- see STRONGER_START_TOP_PICK_NOTE).
 function shownStrongerThan(candidate: TimingCandidate, shown: readonly TimingCandidate[]): boolean {
-  return shown.some((other) => other !== candidate && other.label !== 'CAUTION' && other.score > candidate.score);
+  return shown.some((other) => other !== candidate && timingLabelBand(other.label) > timingLabelBand(candidate.label));
 }
 function candidateCard(candidate: TimingCandidate, timezone: string, strongerOptionShown = false) {
   const plainReason = summarizeReasonsPlainly(candidate.reasons, { strength: timingLabelStrength(candidate.label), strongerOptionShown });
@@ -1335,7 +1337,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
   const message = result.unavailable
     ? `Timing recommendations are unavailable for this date and location because the required solar timing could not be determined${activityTitle !== 'this' ? ` for ${activityTitle}` : ''}.`
     : best
-      ? `I'd choose ${formatClock(best.start, deps.context.timezone)}.`
+      ? `I'd choose ${formatClock(best.start, deps.context.timezone)}.${topPickBasis(result.candidates.slice(result.candidates.indexOf(best)).filter(isSuitableOpportunity)) === 'STRONGER_START' ? ` ${STRONGER_START_TOP_PICK_NOTE}` : ''}`
       : onlyUnsuitable
         ? `I couldn't find a genuinely suitable time${activityTitle !== 'this' ? ` for ${activityTitle.toLowerCase()}` : ''} in that range -- none of the options is a good fit.`
         : "I couldn't find a strong time in that range.";

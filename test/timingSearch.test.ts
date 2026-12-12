@@ -1,4 +1,4 @@
-import { runTimingSearch, evaluateTimingCandidate } from '../packages/recommendation/src/timingSearch';
+import { runTimingSearch, evaluateTimingCandidate, compareTimingRecommendations } from '../packages/recommendation/src/timingSearch';
 import { findOptimalTaskTimes } from '../packages/recommendation/src/dailyAssistant';
 import { evaluateActivityFit } from '../packages/recommendation/src/auraFitEngine';
 import { findActivityIntent } from '../packages/recommendation/src/personalizedTasks';
@@ -31,7 +31,9 @@ const findWeekend = runTimingSearch({
   limit: 3,
 });
 check('FIND returns ranked candidates', findWeekend.candidates.length > 0 && findWeekend.candidates.length <= 3);
-check('FIND scores are descending', findWeekend.candidates.every((c, i) => i === 0 || findWeekend.candidates[i - 1].score >= c.score));
+// AURA-O4-I1 -- FIND is in the shared recommendation order (band, then start
+// suitability, then score); scores alone may rise within a band.
+check('FIND is in the shared recommendation order', findWeekend.candidates.every((c, i) => i === 0 || compareTimingRecommendations(findWeekend.candidates[i - 1], c) <= 0));
 check('FIND respects requested duration', findWeekend.candidates.every((c) => new Date(c.end).getTime() - new Date(c.start).getTime() === 120 * 60000));
 check('FIND (WEEKEND horizon) only returns Saturday/Sunday candidates', findWeekend.candidates.every((c) => c.metadata.dateLabel === 'Sat, Aug 22' || c.metadata.dateLabel === 'Sun, Aug 23'));
 check('FIND respects the EVENING time preference (17:00-21:00 IST)', findWeekend.candidates.every((c) => {
@@ -393,18 +395,11 @@ check('searchWindow: filtering happens before the result limit is applied (limit
 // to the unbounded engine's own existing rules, never "first available
 // minute."
 check('searchWindow: bounded FIND still respects the requested duration exactly', boundedFind.candidates.every((c) => new Date(c.end).getTime() - new Date(c.start).getTime() === 30 * 60000));
-// Ranking metric, not the separate presentation `.score` (scoreContinuousBlock-
-// based, not guaranteed monotonic with the ranking metric even in the
-// pre-existing unbounded engine -- a real, independent characteristic
-// this PR does not touch): the engine's own final sort key is exactly
-// `auraFitScore ?? muhurtaScore * 5 + 55` (runFind's own `toRanked` call,
-// timingSearch.ts), reproduced verbatim here rather than asserting on a
-// field the engine never promised to keep monotonic.
-check('searchWindow: bounded FIND is still ranked by the engine\'s own real ranking metric (auraFitScore, unmodified)', boundedFind.candidates.every((c, i) => {
-  if (i === 0) return true;
-  const rank = (x: typeof c) => x.auraFitScore ?? x.muhurtaScore * 5 + 55;
-  return rank(boundedFind.candidates[i - 1]) >= rank(c);
-}));
+// AURA-O4-I1 -- the engine's final order is the shared recommendation order
+// (whole-duration label band, then commencement suitability
+// `auraFitScore ?? muhurtaScore * 5 + 55`, then score, then start);
+// `searchWindow` must not disturb it.
+check('searchWindow: bounded FIND is still in the engine\'s shared recommendation order', boundedFind.candidates.every((c, i) => i === 0 || compareTimingRecommendations(boundedFind.candidates[i - 1], c) <= 0));
 
 // Full-day / unbounded callers (every EXISTING caller in the repository)
 // omit `searchWindow` entirely -- proves omitting it is completely inert:

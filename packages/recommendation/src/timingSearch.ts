@@ -50,6 +50,11 @@ import {
 import { evaluateActivityFit } from './auraFitEngine';
 import { FULL_ACTIVITY_CATALOG } from './personalizedTasks';
 import { getActivityDefinition } from './activityDefinitions';
+import { commencementSuitability, compareTimingRecommendations } from './timingRecommendationOrder';
+
+// AURA-O4-I1 -- the shared recommendation order lives in its own
+// dependency-free module so client components can use it too.
+export { commencementSuitability, compareTimingRecommendations, timingLabelBand, topPickBasis, STRONGER_START_TOP_PICK_NOTE, type TimingTopPickBasis } from './timingRecommendationOrder';
 
 export type TimingSearchMode = 'FIND' | 'CHECK' | 'COMPARE';
 
@@ -596,7 +601,7 @@ function runFind(request: TimingSearchRequest): TimingSearchResponse {
         throw err;
       }
       if (candidate.conflicts?.some((conflict) => conflict.type === 'FRICTION_WINDOW_BLOCKED')) continue;
-      ranked.push(toRanked(candidate, startMinute, candidate.auraFitScore ?? candidate.muhurtaScore * 5 + 55));
+      ranked.push(toRanked(candidate, startMinute, commencementSuitability(candidate)));
     }
   }
 
@@ -608,11 +613,15 @@ function runFind(request: TimingSearchRequest): TimingSearchResponse {
     return { mode: 'FIND', candidates: [], unavailableDayCount, unavailable: { reason: 'SOLAR_NO_EVENT' } };
   }
 
+  // AURA-O4-I1 -- the per-day pick, the diversity pass and the final order
+  // all use the one shared recommendation order (label band, then
+  // commencement, then score, then start), so diversification can drop a
+  // candidate for spacing but can never list a lower band above a higher one.
   const diversified = dayOffsets.length >= MULTI_DAY_DIVERSITY_THRESHOLD_DAYS
-    ? selectDailyBestPlanningOptions(ranked, Math.min(limit, dayOffsets.length))
-    : selectDiversePlanningOptions(ranked, limit);
+    ? selectDailyBestPlanningOptions(ranked, Math.min(limit, dayOffsets.length), compareTimingRecommendations)
+    : selectDiversePlanningOptions(ranked, limit, compareTimingRecommendations);
   const finalCandidates = diversified
-    .sort((a, b) => b.rawScore - a.rawScore)
+    .sort(compareTimingRecommendations)
     .slice(0, limit)
     .map(stripRankingFields);
 
@@ -679,6 +688,9 @@ function runCheck(request: TimingSearchRequest): TimingSearchResponse {
   let betterNearby: TimingCandidate | undefined;
   if (nearbyWindow > 0) {
     const { dayContext, minutes } = nearbyCheckMinutes(request.candidateStart, request.durationMinutes, request.context, nearbyWindow);
+    // AURA-O4-I1 -- "better" must agree with the shared recommendation
+    // order: a nearby time is offered only if that order ranks it above the
+    // requested one AND it keeps the existing half-point score margin.
     let best: TimingCandidate | undefined;
     for (const minute of minutes) {
       const candidateStart = localInstantForMinute(dayContext, minute);
@@ -689,11 +701,12 @@ function runCheck(request: TimingSearchRequest): TimingSearchResponse {
         if (err instanceof SolarNoEventError) break;
         throw err;
       }
-      if (!best || candidate.score > best.score) best = candidate;
+      // "Strictly better" -- a half-point (out of 10) margin so a same-quality
+      // slot 15 minutes away doesn't get flagged as an "improvement".
+      if (candidate.score < requested.score + 0.5 || compareTimingRecommendations(candidate, requested) >= 0) continue;
+      if (!best || compareTimingRecommendations(candidate, best) < 0) best = candidate;
     }
-    // "Strictly better" -- a half-point (out of 10) margin so a same-quality
-    // slot 15 minutes away doesn't get flagged as an "improvement".
-    if (best && best.score >= requested.score + 0.5) betterNearby = best;
+    if (best) betterNearby = best;
   }
 
   return { mode: 'CHECK', candidates: [requested], requestedCandidate: requested, betterNearby };
@@ -746,7 +759,8 @@ function runCompare(request: TimingSearchRequest): TimingSearchResponse {
   if (starts.length > 0 && unavailableDayCount === starts.length) {
     return { mode: 'COMPARE', candidates: [], unavailableDayCount, unavailable: { reason: 'SOLAR_NO_EVENT' } };
   }
-  const ranked = [...evaluated].sort((a, b) => b.score - a.score);
+  // AURA-O4-I1 -- the same shared recommendation order as FIND.
+  const ranked = [...evaluated].sort(compareTimingRecommendations);
   return { mode: 'COMPARE', candidates: ranked, unavailableDayCount };
 }
 

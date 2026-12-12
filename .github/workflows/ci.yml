@@ -442,6 +442,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node test/homeFix02OverlapSurfaces.test.ts
+      - name: Run AURA-O4-I1 recommendation order test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node test/o4I1RecommendationOrder.test.ts
       - name: Run HOME-FIX-02 mounted Home guidance (jsdom) test
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/homeFix02HomeGuidanceJsdom.test.ts
       # AURA-MCP-REL-01-I1 (O-7) -- the mounted You screen's sign-out area: the

@@ -5,7 +5,7 @@ import type { DailyRhythmPreferencesInput } from '../../../apps/web/lib/dailyRhy
 import { resolveTzOffsetMinutes } from '../../../apps/web/lib/timezone';
 import type { DailyAssistantContext } from '../../recommendation/src/dailyAssistant';
 import type { TimingCandidate } from '../../recommendation/src/timingSearch';
-import { findBestTimeInputSchema, PERSONALIZATION_NOTE, type FindBestTimeInput } from './findBestTimeSchema';
+import { findBestTimeInputSchema, ORDERING_NOTE, PERSONALIZATION_NOTE, type FindBestTimeInput } from './findBestTimeSchema';
 
 /**
  * `find_best_time` adapter. A thin translation layer only:
@@ -36,6 +36,9 @@ export interface RankedCandidate extends TimingCandidate {
 export interface FindBestTimeResult {
   personalized: false;
   personalizationNote: string;
+  /** AURA-O4-I1 -- how `candidates` are ordered (label band, then start
+   * suitability, then score, then the earlier start). */
+  orderingNote: string;
   query: {
     activityId?: string;
     taskTitle?: string;
@@ -139,6 +142,7 @@ export function executeFindBestTime(rawArgs: unknown, now: () => Date = () => ne
   const result: FindBestTimeResult = {
     personalized: false,
     personalizationNote: PERSONALIZATION_NOTE,
+    orderingNote: ORDERING_NOTE,
     query: {
       ...(input.activityId !== undefined ? { activityId: input.activityId } : { taskTitle: input.taskTitle }),
       durationMinutes: input.durationMinutes,
