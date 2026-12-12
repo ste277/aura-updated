@@ -701,7 +701,7 @@ export function personSlotMissResponse(parsed: ParsedAskAuraRequest): AskAuraRes
  * kept only when well-formed, so a malformed value can never fail a request. */
 export function sanitizeAskAuraPreviousContext(value: unknown): ParsedAskAuraRequest | undefined {
   if (!value || typeof value !== 'object' || typeof (value as { intent?: unknown }).intent !== 'string') return undefined;
-  const { personChoices, awaiting, slotMiss, ...rest } = value as ParsedAskAuraRequest;
+  const { personChoices, awaiting, slotMiss, declinedPersonName, ...rest } = value as ParsedAskAuraRequest;
   const validChoices = Array.isArray(personChoices) && personChoices.every((c) => typeof c === 'string') ? personChoices : undefined;
   const validAwaiting = awaiting === 'ACTIVITY' || awaiting === 'WHEN' || awaiting === 'PERSON' ? awaiting : undefined;
   return {
@@ -709,6 +709,8 @@ export function sanitizeAskAuraPreviousContext(value: unknown): ParsedAskAuraReq
     ...(validAwaiting ? { awaiting: validAwaiting } : {}),
     ...(validAwaiting && slotMiss === true ? { slotMiss: true } : {}),
     ...(validAwaiting === 'PERSON' && validChoices ? { personChoices: validChoices } : {}),
+    // AURA-ASK-FIX-03 -- only while the activity is still awaited.
+    ...(validAwaiting === 'ACTIVITY' && typeof declinedPersonName === 'string' && declinedPersonName.length <= 80 ? { declinedPersonName } : {}),
   };
 }
 
