@@ -2300,7 +2300,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
               isSharingMoment={sharingMomentKey === findCandidateKey(findResult.candidates[0])}
               shareFeedback={momentShareFeedback?.key === findCandidateKey(findResult.candidates[0]) ? momentShareFeedback.text : null}
               dailyRhythmNote={findResult.dailyRhythmNotes?.[findResult.candidates[0].start]}
-              rankingNote={topPickBasis(findResult.candidates) === 'STRONGER_START' ? STRONGER_START_TOP_PICK_NOTE : undefined}
+              rankingNote={findResult.candidates[0].label !== 'CAUTION' && topPickBasis(findResult.candidates) === 'STRONGER_START' ? STRONGER_START_TOP_PICK_NOTE : undefined}
             />
           )}
           {findResult.candidates[0] && renderPlanOverlapPanel(findCandidateKey(findResult.candidates[0]))}

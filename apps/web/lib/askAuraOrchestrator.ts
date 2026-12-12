@@ -395,7 +395,7 @@ function formatClock(iso: string, timezone: string): string {
 // because a same-band option scores a little higher over the whole session
 // (it is first for its stronger start -- see STRONGER_START_TOP_PICK_NOTE).
 function shownStrongerThan(candidate: TimingCandidate, shown: readonly TimingCandidate[]): boolean {
-  return shown.some((other) => other !== candidate && other.label !== 'CAUTION' && timingLabelBand(other.label) > timingLabelBand(candidate.label));
+  return shown.some((other) => other !== candidate && timingLabelBand(other.label) > timingLabelBand(candidate.label));
 }
 function candidateCard(candidate: TimingCandidate, timezone: string, strongerOptionShown = false) {
   const plainReason = summarizeReasonsPlainly(candidate.reasons, { strength: timingLabelStrength(candidate.label), strongerOptionShown });

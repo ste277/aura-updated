@@ -31,7 +31,9 @@ const findWeekend = runTimingSearch({
   limit: 3,
 });
 check('FIND returns ranked candidates', findWeekend.candidates.length > 0 && findWeekend.candidates.length <= 3);
-check('FIND scores are descending', findWeekend.candidates.every((c, i) => i === 0 || findWeekend.candidates[i - 1].score >= c.score));
+// AURA-O4-I1 -- FIND is in the shared recommendation order (band, then start
+// suitability, then score); scores alone may rise within a band.
+check('FIND is in the shared recommendation order', findWeekend.candidates.every((c, i) => i === 0 || compareTimingRecommendations(findWeekend.candidates[i - 1], c) <= 0));
 check('FIND respects requested duration', findWeekend.candidates.every((c) => new Date(c.end).getTime() - new Date(c.start).getTime() === 120 * 60000));
 check('FIND (WEEKEND horizon) only returns Saturday/Sunday candidates', findWeekend.candidates.every((c) => c.metadata.dateLabel === 'Sat, Aug 22' || c.metadata.dateLabel === 'Sun, Aug 23'));
 check('FIND respects the EVENING time preference (17:00-21:00 IST)', findWeekend.candidates.every((c) => {

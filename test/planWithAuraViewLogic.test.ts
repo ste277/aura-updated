@@ -13,7 +13,7 @@ import {
   RESULT_LABEL_TEXT,
   toTimingPreference,
 } from '../apps/web/components/PlanWithAuraView';
-import { runTimingSearch } from '../packages/recommendation/src/timingSearch';
+import { runTimingSearch, compareTimingRecommendations } from '../packages/recommendation/src/timingSearch';
 import type { TimingCandidate } from '../packages/recommendation/src/timingSearch';
 import { summarizeReasonsPlainly } from '../packages/muhurta/src/muhurtaPlainLanguage';
 import { timingLabelStrength } from '../packages/recommendation/src/timingSearch';
@@ -119,7 +119,8 @@ const findResponse = runTimingSearch({
   limit: 3,
 });
 check('FIND returns multiple ranked candidates for the component to render as BEST MATCH + OTHER GOOD OPTIONS', findResponse.candidates.length > 1);
-check('FIND candidates are pre-sorted descending, matching the component\'s "candidates[0] is best" assumption', findResponse.candidates.every((c, i) => i === 0 || findResponse.candidates[i - 1].score >= c.score));
+// AURA-O4-I1 -- pre-sorted in the shared recommendation order (band first).
+check('FIND candidates are pre-sorted in the shared recommendation order, matching the component\'s "candidates[0] is best" assumption', findResponse.candidates.every((c, i) => i === 0 || compareTimingRecommendations(findResponse.candidates[i - 1], c) <= 0));
 
 const compareResponse = runTimingSearch({
   mode: 'COMPARE',
