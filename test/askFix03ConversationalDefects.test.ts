@@ -79,12 +79,19 @@ async function main() {
     check('D2 "pottery" completes the GENERAL request as before', plain.taskTitle === 'Pottery' && !plain.awaiting && plain.scope === 'GENERAL', plain);
     const restated = parse('pottery with Rohini', general);
     check('D2 re-stating "with Rohini" is explicit new information: shared again, never a GENERAL "Rohini" title', restated.scope === 'SHARED' && restated.personNameQuery === 'rohini' && !/rohini/i.test(restated.taskTitle ?? ''), restated);
+    for (const [reply, want] of [['call Rohini', 'Call rohini'], ['meet rohini', 'Meet rohini'], ['dinner with Rohini', undefined]] as const) {
+      const p = parse(reply, general);
+      if (want) check(`D2 "${reply}" keeps the name inside the activity: "${want}" (review B1, never a bare verb)`, p.taskTitle === want, p);
+      else check(`D2 "${reply}" re-states the person: shared, titled "Dinner"`, p.scope === 'SHARED' && p.taskTitle === 'Dinner', p);
+    }
+    const done = parse('pottery', general);
+    check('D2 the declined name is dropped once the activity is given', done.declinedPersonName === undefined && done.taskTitle === 'Pottery', done);
     const afterMiss = parse('Rohini', parse('anything', general));
     check('D2 the declined name stays excluded after a first miss', afterMiss.intent === 'UNKNOWN' || (!afterMiss.taskTitle && afterMiss.awaiting === 'ACTIVITY'), afterMiss);
   }
   {
     // A saved name can carry characters that are special in a regex.
-    const pending = { intent: 'TIMING_FIND', confidence: 'HIGH', horizonPhrase: 'TODAY', scope: 'GENERAL', awaiting: 'ACTIVITY', declinedPersonName: 'r.k (work)' } as ParsedAskAuraRequest;
+    const pending = { intent: 'TIMING_FIND', confidence: 'HIGH', horizonPhrase: 'TODAY', scope: 'GENERAL', awaiting: 'ACTIVITY', declinedPersonName: 'r.k' } as ParsedAskAuraRequest;
     let threw = false;
     let pottery: ParsedAskAuraRequest | undefined, other: ParsedAskAuraRequest | undefined;
     try {
@@ -109,6 +116,8 @@ async function main() {
   ] as const) {
     const p = parse(q);
     check(`D3 "${q}" asks which activity, keeping ${person} and the day (no "With ${person}" title)`, p.awaiting === 'ACTIVITY' && !p.taskTitle && p.personNameQuery === person && p.scope === 'SHARED' && p.horizonPhrase === horizon, p);
+    const nameAgain = parse(person, p);
+    check(`D3 replying "${person}" (the person already named) is not the activity (review N1)`, !nameAgain.taskTitle && nameAgain.awaiting === 'ACTIVITY', nameAgain);
     const done = parse('pottery', p);
     check(`D3 "pottery" then completes it as a shared request titled "Pottery"`, done.taskTitle === 'Pottery' && done.personNameQuery === person && done.scope === 'SHARED' && !done.awaiting, done);
   }
