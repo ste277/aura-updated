@@ -387,9 +387,18 @@ const SESSION_TRANSACTION_MODULE = 'apps/web/lib/session.ts';
 // consent-finalization transactions on the SESSION pool with SET LOCAL timeouts. It never
 // touches the schedule-write lock and takes no NOWAIT / SKIP LOCKED (asserted below).
 const MCP_CONSENT_FINALIZATION_MODULE = 'apps/web/lib/mcpConsentFinalization.ts';
-const I1_TIMEOUT_EXEMPT = [SESSION_STORE_TIMEOUT_MODULE, SESSION_ERROR_LABELS_MODULE, SESSION_TRANSACTION_MODULE, MCP_CONSENT_FINALIZATION_MODULE];
+// AURA-ACCOUNT-01-I1: lib/accountDeletion.ts bounds its own deletion transaction on the SESSION pool with SET
+// LOCAL timeouts. It never touches the schedule-write lock; its only SKIP LOCKED is the exclusive claim of due
+// "AccountDeletion" purge rows (asserted below).
+const ACCOUNT_DELETION_MODULE = 'apps/web/lib/accountDeletion.ts';
+const I1_TIMEOUT_EXEMPT = [SESSION_STORE_TIMEOUT_MODULE, SESSION_ERROR_LABELS_MODULE, SESSION_TRANSACTION_MODULE, MCP_CONSENT_FINALIZATION_MODULE, ACCOUNT_DELETION_MODULE];
+{
+  const del = production.find((x) => x.f === ACCOUNT_DELETION_MODULE);
+  const skipLocked = del ? del.src.split(/SKIP LOCKED/i).length - 1 : -1;
+  check('ACCOUNT-01-I1: the account-deletion module exists, never touches the schedule-write lock or NOWAIT, and its one SKIP LOCKED is the "AccountDeletion" purge claim', !!del && !/pg_advisory|day-constructor-accept:|NOWAIT/i.test(del.src) && skipLocked === 1 && /SELECT "receiptHash" FROM "AccountDeletion"[\s\S]{0,600}FOR UPDATE SKIP LOCKED/.test(del.src));
+}
 check('I2-R2: the MCP consent finalization module exists, never touches the schedule-write lock and takes no NOWAIT / SKIP LOCKED', production.some((x) => x.f === MCP_CONSENT_FINALIZATION_MODULE) && !production.some((x) => x.f === MCP_CONSENT_FINALIZATION_MODULE && /pg_advisory|day-constructor-accept:|NOWAIT|SKIP LOCKED/i.test(x.src)));
-check('no NOWAIT, lock_timeout or statement_timeout was introduced (the lock waits under the existing timeout semantics; re-baselined by AURA-AUTH-SESSION-01-I1: only lib/authSessionDb.ts may set timeouts, for session queries; lib/sessionErrors.ts only names the reasons; re-baselined by AURA-AUTH-SESSION-01-I2: lib/session.ts for its own session transactions; by I2-R2: lib/mcpConsentFinalization.ts for consent finalization)', !production.some((x) => !I1_TIMEOUT_EXEMPT.includes(x.f) && /NOWAIT|lock_timeout|statement_timeout|SKIP LOCKED/i.test(x.src)) && !production.some((x) => (x.f === SESSION_STORE_TIMEOUT_MODULE || x.f === SESSION_TRANSACTION_MODULE) && /NOWAIT|SKIP LOCKED/i.test(x.src)));
+check('no NOWAIT, lock_timeout or statement_timeout was introduced (the lock waits under the existing timeout semantics; re-baselined by AURA-AUTH-SESSION-01-I1: only lib/authSessionDb.ts may set timeouts, for session queries; lib/sessionErrors.ts only names the reasons; re-baselined by AURA-AUTH-SESSION-01-I2: lib/session.ts for its own session transactions; by I2-R2: lib/mcpConsentFinalization.ts for consent finalization; by ACCOUNT-01-I1: lib/accountDeletion.ts for the deletion transaction)', !production.some((x) => !I1_TIMEOUT_EXEMPT.includes(x.f) && /NOWAIT|lock_timeout|statement_timeout|SKIP LOCKED/i.test(x.src)) && !production.some((x) => (x.f === SESSION_STORE_TIMEOUT_MODULE || x.f === SESSION_TRANSACTION_MODULE) && /NOWAIT|SKIP LOCKED/i.test(x.src)));
 check('I2: the session transaction module never touches the schedule-write lock (no advisory lock, no "day-constructor-accept:" key)', production.some((x) => x.f === SESSION_TRANSACTION_MODULE) && !production.some((x) => x.f === SESSION_TRANSACTION_MODULE && /pg_advisory|day-constructor-accept:/.test(x.src)));
 check('the session-store timeout module never touches the schedule-write lock (no advisory lock, no "day-constructor-accept:" key)', !production.some((x) => x.f === SESSION_STORE_TIMEOUT_MODULE && /pg_advisory|day-constructor-accept:/.test(x.src)));
 check('the session error-label module contains no SQL at all (it cannot set a timeout)', !production.some((x) => x.f === SESSION_ERROR_LABELS_MODULE && /SET\s+LOCAL|\.query\s*\(|SELECT\s|UPDATE\s|INSERT\s|DELETE\s/i.test(x.src)));
