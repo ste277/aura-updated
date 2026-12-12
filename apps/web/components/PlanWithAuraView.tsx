@@ -2300,7 +2300,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
               isSharingMoment={sharingMomentKey === findCandidateKey(findResult.candidates[0])}
               shareFeedback={momentShareFeedback?.key === findCandidateKey(findResult.candidates[0]) ? momentShareFeedback.text : null}
               dailyRhythmNote={findResult.dailyRhythmNotes?.[findResult.candidates[0].start]}
-              rankingNote={[findResult.candidates[0].label !== 'CAUTION' ? topPickNote(findResult.candidates) : undefined, rahuYamaStartNote(findResult.candidates[0], true)].filter(Boolean).join(' ') || undefined}
+              rankingNote={[findResult.candidates[0].label !== 'CAUTION' ? topPickNote(findResult.candidates) : undefined, rahuYamaStartNote(findResult.candidates[0])].filter(Boolean).join(' ') || undefined}
             />
           )}
           {findResult.candidates[0] && renderPlanOverlapPanel(findCandidateKey(findResult.candidates[0]))}
@@ -2544,6 +2544,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 isPlanned={plannedOpportunityKeys.has(findCandidateKey(compareResult.candidates[0]))}
                 onPlan={() => saveOpportunity(findCandidateKey(compareResult.candidates[0]), planPayloadFromCandidate(compareResult.candidates[0], compareDurationMinutes, undefined, undefined, compareTaskTitle), resolveActivitySelection(compareTaskTitle).activityId)}
                 dailyRhythmNote={compareResult.dailyRhythmNotes?.[compareResult.candidates[0].start]}
+                rankingNote={[compareResult.candidates[0].label !== 'CAUTION' ? topPickNote(compareResult.candidates) : undefined, rahuYamaStartNote(compareResult.candidates[0])].filter(Boolean).join(' ') || undefined}
               />
               <SectionHeader label="Compared With" />
               {compareResult.candidates.slice(1).map((candidate) => (

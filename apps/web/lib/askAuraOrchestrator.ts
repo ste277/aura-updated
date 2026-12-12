@@ -1342,7 +1342,7 @@ async function handleTimingFind(parsed: ParsedAskAuraRequest, deps: AskAuraOrche
           `I'd choose ${formatClock(best.start, deps.context.timezone)}.`,
           // AURA-O4-I1 -- why it is first, and any caution it still carries.
           topPickNote(result.candidates.slice(result.candidates.indexOf(best)).filter(isSuitableOpportunity)),
-          rahuYamaStartNote(best, true),
+          rahuYamaStartNote(best),
         ].filter(Boolean).join(' ')
       : onlyUnsuitable
         ? `I couldn't find a genuinely suitable time${activityTitle !== 'this' ? ` for ${activityTitle.toLowerCase()}` : ''} in that range -- none of the options is a good fit.`

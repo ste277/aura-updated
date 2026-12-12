@@ -52,8 +52,9 @@ export type RahuYamaStartWindow = 'RAHU_KALAM' | 'YAMA';
 export function rahuYamaStartWindow(candidate: Pick<TimingCandidate, 'start'> & { metadata?: Pick<TimingCandidate['metadata'], 'windowType'>; cautionOverlaps?: TimingCandidate['cautionOverlaps'] }): RahuYamaStartWindow | undefined {
   const type = candidate.metadata?.windowType as string | undefined;
   if (type === 'RAHU_KALAM' || type === 'YAMA') return type;
-  const start = Date.parse(candidate.start);
-  const overlap = candidate.cautionOverlaps?.find((o) => ((o.windowType as string) === 'RAHU_KALAM' || (o.windowType as string) === 'YAMA') && Date.parse(o.overlapStart) === start);
+  // Minute precision: overlaps are on the engine's minute axis.
+  const startMinute = Math.floor(Date.parse(candidate.start) / 60000);
+  const overlap = candidate.cautionOverlaps?.find((o) => ((o.windowType as string) === 'RAHU_KALAM' || (o.windowType as string) === 'YAMA') && Math.floor(Date.parse(o.overlapStart) / 60000) === startMinute);
   return overlap ? (overlap.windowType as RahuYamaStartWindow) : undefined;
 }
 
@@ -88,7 +89,8 @@ export function topPickBasis(ordered: readonly Orderable[]): TimingTopPickBasis 
   if (higherScoredSameBand.length === 0) return 'HIGHEST_RATED';
   // First ahead of a higher-scored option because that option begins in Rahu
   // Kalam / Yamagandam and this one does not; otherwise for its stronger start.
-  return !rahuYamaStartWindow(top) && higherScoredSameBand.some((other) => rahuYamaStartWindow(other)) ? 'OUTSIDE_RAHU_YAMA' : 'STRONGER_START';
+  // Only when that is the whole reason: every higher-scored same-band option starts in them.
+  return !rahuYamaStartWindow(top) && higherScoredSameBand.every((other) => rahuYamaStartWindow(other)) ? 'OUTSIDE_RAHU_YAMA' : 'STRONGER_START';
 }
 
 export const STRONGER_START_TOP_PICK_NOTE = 'Ranked first for its stronger start. Options with the same rating can score higher over the whole session.';
@@ -104,14 +106,11 @@ export function topPickNote(ordered: readonly Orderable[]): string | undefined {
  * AURA-O4-I1 (approved mitigation) -- the remaining caution, stated plainly,
  * when a recommended time still begins in Rahu Kalam or Yamagandam. The
  * shared order puts every same-rating start outside them first, so for the
- * first option this means none of the times searched with that rating starts
- * outside them.
+ * first option none of the times found with that rating starts outside them.
  */
-export function rahuYamaStartNote(candidate: Parameters<typeof rahuYamaStartWindow>[0], isFirst: boolean): string | undefined {
+export function rahuYamaStartNote(candidate: Parameters<typeof rahuYamaStartWindow>[0]): string | undefined {
   const window = rahuYamaStartWindow(candidate);
   if (!window) return undefined;
   const name = window === 'RAHU_KALAM' ? 'Rahu Kalam' : 'Yamagandam';
-  return isFirst
-    ? `Starts during ${name}. No time with this rating in your search starts outside Rahu Kalam and Yamagandam.`
-    : `Starts during ${name}.`;
+  return `Starts during ${name}. None of the times found with this rating starts outside Rahu Kalam and Yamagandam.`;
 }

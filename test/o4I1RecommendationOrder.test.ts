@@ -277,10 +277,10 @@ async function main() {
     const ask = await orchestrateAskAura(parsed, { userId: 'o4', user, context: { ...CHENNAI, now }, activeWindow: 'NEUTRAL', constrainedTimingSearch: async () => ({ mode: 'FIND', candidates: onlyRahu }) } as AskAuraOrchestratorDeps);
     const askBest = ((ask.cards ?? [])[0] as unknown as { best?: { start: string } } | undefined)?.best?.start;
     check('7g. no alternative in the band: the Rahu Kalam start is still recommended (no exclusion)', askBest === rahuStrong.start, ask.message);
-    check('7h. ...and Ask says so plainly', ask.message.includes('Starts during Rahu Kalam. No time with this rating in your search starts outside Rahu Kalam and Yamagandam.'), ask.message);
+    check('7h. ...and Ask says so plainly', ask.message.includes('Starts during Rahu Kalam. None of the times found with this rating starts outside Rahu Kalam and Yamagandam.'), ask.message);
     const outside = await orchestrateAskAura(parsed, { userId: 'o4', user, context: { ...CHENNAI, now }, activeWindow: 'NEUTRAL', constrainedTimingSearch: async () => ({ mode: 'FIND', candidates: [neutralWeak, rahuStrong] }) } as AskAuraOrchestratorDeps);
     check('7i. Ask explains a top pick chosen for starting outside Rahu Kalam/Yamagandam, with no caution line', outside.message.includes(OUTSIDE_RAHU_YAMA_TOP_PICK_NOTE) && !outside.message.includes('Starts during'), outside.message);
-    const card = renderToStaticMarkup(React.createElement(TimingResultCard, { kicker: 'BEST MATCH', candidate: rahuStrong, activityTitle: 'Deep Work', durationMinutes: 60, timezone: 'Asia/Kolkata', isSaving: false, isPlanned: false, onPlan: () => {}, rankingNote: rahuYamaStartNote(rahuStrong, true) }));
+    const card = renderToStaticMarkup(React.createElement(TimingResultCard, { kicker: 'BEST MATCH', candidate: rahuStrong, activityTitle: 'Deep Work', durationMinutes: 60, timezone: 'Asia/Kolkata', isSaving: false, isPlanned: false, onPlan: () => {}, rankingNote: rahuYamaStartNote(rahuStrong) }));
     check('7j. Find a Time: the best match states its remaining Rahu Kalam start', card.includes('Starts during Rahu Kalam.'));
 
     const fp = (o: Partial<ForwardPlannerRankInput>): ForwardPlannerRankInput => ({ localDate: 'x', start: '2026-12-10T04:00:00.000Z', end: '2026-12-10T05:00:00.000Z', personalRelevance: 'RELEVANT', relevantThemes: [], timingLabel: 'GOOD', timingScore: 7.5, ...o });
@@ -299,7 +299,15 @@ async function main() {
         if (pool.some((c) => c.label === top.label && !rahuYamaStartWindow(c))) consistent = false;
       }
     }
-    check(`7l. every remaining Rahu/Yama top pick (${rahuTops} in this sweep) has no same-band start outside them in the eligible pool`, consistent);
+    check(`7l. every remaining Rahu/Yama top pick (${rahuTops} in this sweep) has no same-band start outside them in the eligible pool`, rahuTops > 0 && consistent);
+    // Pinned real case from the validation corpus: Chennai, 11 Dec 2026, workout, 60 min. The only GOOD
+    // time starts in the last 3 minutes of Rahu Kalam; every time outside it is USABLE (a lower band).
+    const pinned = runTimingSearch({ mode: 'FIND', activityId: 'workout', durationMinutes: 60, horizon: 'TODAY', limit: 3, context: { ...CHENNAI, now: new Date(Date.UTC(2026, 11, 11, 0, 30)) } }).candidates;
+    check('7m. pinned no-alternative case: the GOOD Rahu Kalam start stays first (no cross-band demotion, no exclusion)', pinned[0]?.label === 'GOOD' && rahuYamaStartWindow(pinned[0]) === 'RAHU_KALAM' && pinned.slice(1).every((c) => timingLabelBand(c.label) < timingLabelBand('GOOD')), pinned.map((c) => `${c.start} ${c.label}`));
+    const mixed = [synthetic('2026-12-09T05:00:00.000Z', 'GOOD', 7.1, 90), synthetic('2026-12-09T07:00:00.000Z', 'GOOD', 7.5, 60), rahuStrong];
+    check('7n. the "outside Rahu Kalam" reason is given only when it is the whole reason', topPickNote(mixed) === STRONGER_START_TOP_PICK_NOTE);
+    const secondsStart = { ...synthetic('2026-12-09T04:00:30.000Z', 'GOOD', 7.0, 80, 'GULIKA'), cautionOverlaps: [{ windowType: 'YAMA' as never, label: 'Yamagandam', overlapStart: '2026-12-09T04:00:00.000Z', overlapEnd: '2026-12-09T04:30:00.000Z', overlapMinutes: 30, coverage: 'PARTIAL' as never }] };
+    check('7o. a start given with seconds still matches a caution overlap beginning in that minute', rahuYamaStartWindow(secondsStart) === 'YAMA');
   }
 
   console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
