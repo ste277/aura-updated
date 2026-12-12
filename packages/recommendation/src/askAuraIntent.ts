@@ -1049,17 +1049,27 @@ function freeTextActivityAnswer(text: string, fresh: ParsedAskAuraRequest, perso
   return extractTaskTitle(reply);
 }
 
-/** AURA-ASK-FIX-03 -- a title with the person the user just declined
- * ("Try General instead") taken out: "Rohini" is no activity at all, and
- * "Rohini pottery" is "Pottery". */
-function withoutDeclinedPerson(title: string | undefined, declined: string | undefined): string | undefined {
-  if (!title || !declined) return title;
-  const name = declined.trim().toLowerCase();
-  if (!name) return title;
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const rest = title.toLowerCase().replace(new RegExp(`(^|\\s)(?:with\\s+)?${escaped}(?=\\s|$)`, 'g'), ' ').replace(/\s+/g, ' ').trim();
-  if (rest === title.toLowerCase()) return title;
-  return rest ? extractTaskTitle(rest) : undefined;
+/** AURA-ASK-FIX-03 -- a free-text answer to "which activity?" that is only
+ * a person already in this conversation is not an activity:
+ *  - the person just declined with "Try General instead": "Rohini" or
+ *    "with Rohini" is no activity, and a leading name is taken out
+ *    ("Rohini pottery" -> "Pottery"). A name later in the phrase is part of
+ *    the activity and is kept ("call Rohini" stays "Call rohini").
+ *  - the person the request is already shared with: only the bare name is
+ *    rejected.
+ * Names are matched literally (never as a pattern). */
+function withoutNamedPerson(title: string | undefined, declined: string | undefined, sharedWith: string | undefined): string | undefined {
+  if (!title) return title;
+  const t = title.toLowerCase();
+  const isOnly = (name: string | undefined) => Boolean(name) && (t === name!.trim().toLowerCase() || t === `with ${name!.trim().toLowerCase()}`);
+  if (isOnly(declined) || isOnly(sharedWith)) return undefined;
+  if (declined) {
+    const name = declined.trim().toLowerCase();
+    for (const lead of [`with ${name} `, `${name} `]) {
+      if (name && t.startsWith(lead)) return extractTaskTitle(t.slice(lead.length));
+    }
+  }
+  return title;
 }
 
 /** Whether a reply names its own day (relative or calendar). */
@@ -1075,7 +1085,7 @@ function isCompleteFreshRequest(fresh: ParsedAskAuraRequest): boolean {
 }
 
 function withoutTransientFields(previous: ParsedAskAuraRequest): ParsedAskAuraRequest {
-  const { awaiting: _awaiting, slotMiss: _slotMiss, followUp: _followUp, personChoices: _personChoices, ...rest } = previous;
+  const { awaiting: _awaiting, slotMiss: _slotMiss, followUp: _followUp, personChoices: _personChoices, declinedPersonName: _declined, ...rest } = previous;
   return rest;
 }
 
@@ -1128,8 +1138,10 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
 
   // A second reply that does not answer the pending question ends the
   // workflow (UNKNOWN -> the recoverable fallback), so no question repeats forever.
+  // AURA-ASK-FIX-03 -- the declined name stays only while the activity is still awaited.
+  const keepDeclined = (awaiting: AskAwaitingSlot | undefined) => (awaiting === 'ACTIVITY' && previous.declinedPersonName ? { declinedPersonName: previous.declinedPersonName } : {});
   const endIfRepeatedMiss = (partial: ParsedAskAuraRequest, awaiting: AskAwaitingSlot | undefined = previous.awaiting): ParsedAskAuraRequest =>
-    previous.slotMiss && previous.awaiting === awaiting ? { intent: 'UNKNOWN', confidence: 'LOW' } : { ...partial, awaiting, slotMiss: true };
+    previous.slotMiss && previous.awaiting === awaiting ? { intent: 'UNKNOWN', confidence: 'LOW' } : { ...partial, awaiting, slotMiss: true, ...keepDeclined(awaiting) };
 
   if (previous.awaiting === 'PERSON') {
     if (reply === ASK_AURA_TRY_GENERAL.toLowerCase() || reply === 'general') {
@@ -1175,7 +1187,8 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
   // information too (review B2): it is carried, never silently dropped.
   const replyScope = previous.awaiting === 'ACTIVITY' ? parseScope(text) : {};
   const freshPerson = replyScope.scope === 'SHARED' && replyScope.personNameQuery && !NOT_A_PERSON_NAME.has(replyScope.personNameQuery) ? replyScope.personNameQuery : undefined;
-  const freeTextActivity = previous.awaiting === 'ACTIVITY' && !activity ? withoutDeclinedPerson(freeTextActivityAnswer(text, fresh, freshPerson), previous.declinedPersonName) : undefined;
+  const freeTextActivity =
+    previous.awaiting === 'ACTIVITY' && !activity ? withoutNamedPerson(freeTextActivityAnswer(text, fresh, freshPerson), previous.declinedPersonName, previous.personNameQuery) : undefined;
 
   // AURA-ASK-FIX-01 review -- a location stated in a slot reply ("tomorrow
   // 9 AM in Chennai") is carried, so the orchestrator's event-location gate
@@ -1223,7 +1236,7 @@ function continueAwaitedWorkflow(rawText: string, text: string, previous: Parsed
     return endIfRepeatedMiss(partial);
   }
 
-  if (!merged.activityId && !merged.taskTitle) return { ...merged, awaiting: 'ACTIVITY' };
+  if (!merged.activityId && !merged.taskTitle) return { ...merged, awaiting: 'ACTIVITY', ...keepDeclined('ACTIVITY') };
 
   if (isCheck) {
     if (merged.horizonPhrase === 'NOW') return { ...merged, intent: 'TIMING_CHECK', confidence: 'HIGH', exactTime: undefined };
