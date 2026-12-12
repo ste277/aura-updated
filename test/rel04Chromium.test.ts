@@ -605,8 +605,17 @@ async function main() {
       await context.addInitScript(() => {
         const proto = ServiceWorker.prototype;
         const send = proto.postMessage;
+        // CI-DEBT CH15 (isolation): the 150 ms acknowledgement delay is the PROBE's condition, so it applies only once
+        // the probe starts (__ch15DelayAcks); delayed acknowledgements still in flight are counted, so the setup can
+        // prove none of them reaches the worker after its state was wiped (see the precondition below).
+        (window as any).__ch15PendingAcks = 0;
+        (window as any).__ch15DelayAcks = false;
         proto.postMessage = function (message: any, ...options: any[]) {
-          if (message?.type === 'AURA_ACCOUNT_BOUNDARY') { Reflect.apply(setTimeout, window, [() => Reflect.apply(send, this, [message, ...options]), 150]); return; }
+          if (message?.type === 'AURA_ACCOUNT_BOUNDARY' && (window as any).__ch15DelayAcks) {
+            (window as any).__ch15PendingAcks++;
+            Reflect.apply(setTimeout, window, [() => { (window as any).__ch15PendingAcks--; Reflect.apply(send, this, [message, ...options]); }, 150]);
+            return;
+          }
           Reflect.apply(send, this, [message, ...options]);
         };
       });
@@ -614,19 +623,42 @@ async function main() {
       await cur.goto(origin + '/app');
       await cur.waitForFunction(() => Boolean(navigator.serviceWorker.controller) && (window as any).auraReady, null, { timeout: 15000 });
       await signIn('alicesynth@example.invalid');
-      await cur.evaluate(async () => { await caches.delete('aura-sw-state-v1'); });
       const cdp = await context.newCDPSession(cur);
       const diag: Array<Record<string, unknown>> = [];
       const wall = () => Date.now();
-      cdp.on('ServiceWorker.workerVersionUpdated', (e: any) => { for (const v of e.versions ?? []) diag.push({ t: wall(), ev: 'worker-version', versionId: v.versionId, runningStatus: v.runningStatus, status: v.status, controlledClients: (v.controlledClients ?? []).length }); });
+      let workerRunning: string | null = null;
+      cdp.on('ServiceWorker.workerVersionUpdated', (e: any) => { for (const v of e.versions ?? []) { workerRunning = v.runningStatus ?? workerRunning; diag.push({ t: wall(), ev: 'worker-version', versionId: v.versionId, runningStatus: v.runningStatus, status: v.status, controlledClients: (v.controlledClients ?? []).length }); } });
       cdp.on('ServiceWorker.workerErrorReported', (e: any) => diag.push({ t: wall(), ev: 'worker-error', message: e.errorMessage?.errorMessage }));
       cdp.on('Network.requestWillBeSent', (e: any) => { if (/\/api\/goals|\/app$/.test(e.request?.url ?? '')) diag.push({ t: wall(), ev: 'request', id: e.requestId, url: new URL(e.request.url).pathname, type: e.type }); });
       cdp.on('Network.responseReceived', (e: any) => { if (/\/api\/goals|\/app$/.test(e.response?.url ?? '')) diag.push({ t: wall(), ev: 'response', id: e.requestId, status: e.response.status, fromServiceWorker: Boolean(e.response.fromServiceWorker) }); });
       await cdp.send('Network.enable').catch(() => undefined);
       await cdp.send('ServiceWorker.enable');
       const controllerBefore = await cur.evaluate(() => navigator.serviceWorker.controller?.state ?? null);
-      await cdp.send('ServiceWorker.stopAllWorkers');
-      diag.push({ t: wall(), ev: 'stopAllWorkers' });
+      // CI-DEBT CH15 root cause (hosted runs 48931634553 att. 1-2, and earlier; reproduced locally on demand): the probe
+      // needs a worker restarted with its state WIPED. The state used to be deleted while the page's delayed (150 ms)
+      // acknowledgements of the OLD worker's earlier queries -- or a query the old worker sent just before the stop --
+      // were still in flight; the old worker then saved the page as known-current AFTER the delete, and the restarted
+      // worker legitimately never asked the page (reloaded:false). Setup now reaches a QUIET state before the probe:
+      // no delayed acknowledgement pending (the delay is off until the probe), the worker stopped (CDP), and its state
+      // absent and staying absent. A bounded number of stop-and-wipe rounds; it waits for work already in flight
+      // and adds no timeout to the probe itself, whose conditions and assertions are unchanged.
+      let quiet = false;
+      let rounds = 0;
+      for (; rounds < 5 && !quiet; rounds++) {
+        await cur.waitForFunction(() => (window as any).__ch15PendingAcks === 0, null, { timeout: 5000 }).catch(() => undefined);
+        await cdp.send('ServiceWorker.stopAllWorkers');
+        diag.push({ t: wall(), ev: 'stopAllWorkers', round: rounds });
+        await cur.waitForTimeout(100);
+        const wiped = await cur.evaluate(async () => {
+          await caches.delete('aura-sw-state-v1');
+          await new Promise((r) => setTimeout(r, 100));
+          return !(await caches.has('aura-sw-state-v1')) && (window as any).__ch15PendingAcks === 0;
+        });
+        quiet = wiped && workerRunning === 'stopped';
+        diag.push({ t: wall(), ev: 'quiet-check', round: rounds, wiped, workerRunning, quiet });
+      }
+      check(`CH15 precondition (${label}): no acknowledgement in flight, worker stopped, then its state wiped (${rounds} round(s))`, quiet);
+      await cur.evaluate(() => { (window as any).__ch15DelayAcks = true; });
       const before = cur.url();
       let domNavigations = 0;
       cur.on('framenavigated', (f: any) => { if (f === cur.mainFrame()) { domNavigations++; diag.push({ t: wall(), ev: 'navigation', url: f.url() }); } });
