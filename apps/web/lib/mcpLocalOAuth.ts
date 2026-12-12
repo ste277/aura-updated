@@ -313,12 +313,14 @@ export function getLocalMcpAuth(config: RemoteMcpConfig): LocalState {
  * database, the trusted proxy address header, non-loopback peers, static
  * and/or allowlisted CIMD clients, refresh tokens only when
  * AURA_MCP_OAUTH_REFRESH_DAYS is set (D3: off for staging acceptance).
+ * PROD-OPTIN: the same instance serves production_remote, once the gate has
+ * granted it (pinned Production project, origin, database and keys).
  */
 const stagingRef = globalThis as typeof globalThis & { __auraMcpStagingOAuth?: LocalState };
 
 export function getStagingRemoteMcpAuth(config: RemoteMcpConfig): LocalState {
   const gate = resolveRuntimeMcpAuthMode(config);
-  if (gate.mode !== 'staging_remote') throw new Error(`staging remote MCP auth refused (${gate.mode === 'reject_all' ? gate.reason : gate.mode})`);
+  if (gate.mode !== 'staging_remote' && gate.mode !== 'production_remote') throw new Error(`remote MCP auth refused (${gate.mode === 'reject_all' ? gate.reason : gate.mode})`);
   const env = process.env;
   const key = `${config.authorizationServer} ${config.resourceUrl} postgres`;
   if (stagingRef.__auraMcpStagingOAuth?.key === key) return stagingRef.__auraMcpStagingOAuth;
@@ -332,7 +334,7 @@ export function getStagingRemoteMcpAuth(config: RemoteMcpConfig): LocalState {
   const refreshDays = env.AURA_MCP_OAUTH_REFRESH_DAYS === undefined ? undefined : Number(env.AURA_MCP_OAUTH_REFRESH_DAYS);
   if (refreshDays !== undefined && !(Number.isInteger(refreshDays) && refreshDays >= 1 && refreshDays <= 90)) throw new Error('AURA_MCP_OAUTH_REFRESH_DAYS must be an integer 1-90');
 
-  // The gate verified that this URL is the staging database (resolveStagingRemote S6).
+  // The gate verified that this URL is the pinned staging (S6) or Production (P6) database.
   const connectionString = (env.AURA_MCP_OAUTH_DATABASE_URL || env.AURA_DATABASE_URL || env.DATABASE_URL) as string;
   const storePool = boundedPool(connectionString, 'store');
   const limiterPool = boundedPool(connectionString, 'limiter');
@@ -385,7 +387,7 @@ export function getStagingRemoteMcpAuth(config: RemoteMcpConfig): LocalState {
 /** The instance for whichever mode the gate granted (callers checked isMcpAuthEnabled first). */
 export function getMcpAuthState(config: RemoteMcpConfig): LocalState {
   const gate = resolveRuntimeMcpAuthMode(config);
-  if (gate.mode === 'staging_remote') return getStagingRemoteMcpAuth(config);
+  if (gate.mode === 'staging_remote' || gate.mode === 'production_remote') return getStagingRemoteMcpAuth(config);
   return getLocalMcpAuth(config);
 }
 

@@ -25,8 +25,8 @@ async function handle(req: Request): Promise<Response> {
   // import -- is dead code that webpack drops: the local authorization
   // server, oidc-provider and Koa are not emitted into the server bundle.
   // The runtime gate below still applies on its own.
-  // STG-01: ...or a staging-remote build (AURA_MCP_REMOTE_BUILD is inlined too; '' in every other build).
-  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote') {
+  // STG-01 / PROD-OPTIN: ...or a remote build (AURA_MCP_REMOTE_BUILD is inlined too; '' in every other build).
+  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote' || process.env.AURA_MCP_REMOTE_BUILD === 'production-remote') {
     const gate = resolveRuntimeMcpAuthMode(config);
     if (config && isMcpAuthEnabled(gate)) {
       const { getMcpAuthState, localMcpClientAddress, localMcpPreAuthDeps } = await import('../../../lib/mcpLocalOAuth');

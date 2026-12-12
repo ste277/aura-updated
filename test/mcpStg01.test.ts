@@ -185,13 +185,14 @@ function buildTests(): void {
   ].every((e) => f(e as Record<string, string>) === ''));
   const nextConfig = read('apps/web/next.config.js');
   check('B4 next.config inlines AURA_MCP_REMOTE_BUILD from the marker function', /env:\s*\{\s*AURA_MCP_REMOTE_BUILD:\s*mcpRemoteBuildFlag\(process\.env\)\s*\}/.test(nextConfig));
-  const guard = "if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote') {";
+  // PROD-OPTIN: the same literal guard also admits the (separately gated, disabled-by-default) production-remote build.
+  const guard = "if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote' || process.env.AURA_MCP_REMOTE_BUILD === 'production-remote') {";
   for (const rel of ['apps/web/app/api/mcp/route.ts', 'apps/web/pages/api/oauth/[...oidc].ts', 'apps/web/app/api/mcp/connections/route.ts']) {
     const src = read(rel);
     check(`B5 ${rel}: AS import only inside the literal build guard`, src.includes(guard) && src.indexOf(guard) < src.indexOf("await import(") && !/^import[^\n]*mcpLocalOAuth/m.test(src));
   }
   for (const rel of ['apps/web/app/connect/apps/page.tsx', 'apps/web/app/connect/sign-in/page.tsx']) {
-    check(`B6 ${rel}: 404 in production builds that are not staging-remote builds`, read(rel).includes("if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote') notFound();"));
+    check(`B6 ${rel}: 404 in production builds that are not remote (staging- or production-remote) builds`, read(rel).includes("if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote' && process.env.AURA_MCP_REMOTE_BUILD !== 'production-remote') notFound();"));
   }
 }
 

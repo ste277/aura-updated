@@ -12,8 +12,8 @@ import { ConnectedAppsClient } from './ConnectedAppsClient';
 export const dynamic = 'force-dynamic';
 
 export default function ConnectedAppsPage() {
-  // STG-01: production builds serve this only when built as a staging-remote build (literal, inlined).
-  if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote') notFound();
+  // STG-01 / PROD-OPTIN: production builds serve this only when built as a remote build (literal, inlined).
+  if (process.env.NODE_ENV === 'production' && process.env.AURA_MCP_REMOTE_BUILD !== 'staging-remote' && process.env.AURA_MCP_REMOTE_BUILD !== 'production-remote') notFound();
   if (!isMcpAuthEnabled(resolveRuntimeMcpAuthMode(remoteMcpConfigFromEnv()))) notFound();
   // AURA-ANDROID-REL-04 (R3): client-fetched account data -> remount on account change.
   return <AccountScoped><ConnectedAppsClient /></AccountScoped>;

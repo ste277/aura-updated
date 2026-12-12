@@ -126,6 +126,10 @@ jobs:
       # pinned HTTPS transport (local TLS, openssl), RFC 9207 iss. Loopback only, no DB.
       - name: Run STG-01 staging-remote gate and CIMD test
         run: npx ts-node test/mcpStg01.test.ts
+      # AURA-MCP-PROD-OPTIN: Production MCP opt-in, disabled by default: build marker, gate P1-P7 positive and
+      # negative matrix, empty reviewed activation pins, runtime wrapper, operator pin tool, guard wiring. No DB.
+      - name: Run Production MCP opt-in gate test
+        run: npx ts-node test/mcpProdOptin.test.ts
       # AURA-MCP-STG-03-FIX-01 (F-1/F-3): signing keys must include RS256 (key validation, readiness and server
       # construction), consent Origin rules (missing / null / foreign refused). No DB.
       - name: Run STG-03-FIX-01 offline key and consent-origin test
@@ -1795,6 +1799,32 @@ jobs:
             exit 1
           fi
           echo "negative control OK: the staging check fails on the F-4 minified build"
+      # AURA-MCP-PROD-OPTIN: the production-remote variant (pinned Production project id + explicit opt-in --
+      # public ids, no secrets; synthetic placeholders; nothing is deployed or contacted). It must compile the
+      # authorization server with oidc-provider class names kept and accept /oauth-issued tokens, exactly like
+      # the staging variant. Its runtime gate still refuses everything (empty activation pins:
+      # test/mcpProdOptin.test.ts); ordinary Production exclusion stays covered by check-standalone-oauth.js.
+      - name: Build the production-remote variant (synthetic placeholders, not deployed)
+        working-directory: apps/web
+        env:
+          DATABASE_URL: postgresql://user:pass@localhost:5432/placeholder
+          AUTH_SECRET: ci-placeholder-secret-not-for-production
+          AURA_MCP_AUTH_MODE: production-remote
+          VERCEL_PROJECT_ID: prj_iY4xteQOWUNsV85NnbyIylBAba6t
+          VERCEL_ENV: production
+        run: npm run build
+      - name: "Production-remote build: compiled /api/mcp keeps oidc-provider class names and accepts /oauth-issued tokens"
+        run: npx ts-node test/mcpStagingBuildCheck.ts staging apps/web/.next/server
+      # Unminified like the staging variant, so every unrelated Production feature exclusion is re-checked on it.
+      - name: "Production-remote build: every unrelated feature exclusion still holds"
+        working-directory: apps/web
+        run: |
+          node scripts/check-palmistry-bundle.js
+          node scripts/check-palm-engine-bundle.js
+          node scripts/check-numerology-bundle.js
+          node ../../packages/wisdom-engine/scripts/check-wisdom-bundle.js .
+          node scripts/check-style-bundle.js
+          node scripts/check-palm-e1-bundle.js
   mcp-server:
     # AURA-MCP-01-M1 -- local stdio MCP server (apps/mcp). Runs its protocol,
     # validation, Timing Search parity and isolation suites. Deliberately no
