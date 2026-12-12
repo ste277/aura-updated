@@ -17,6 +17,8 @@ import { React, mount, click, act, typeInto } from './jsdomReactHarness';
 import { verifyClientSessionForTests } from './clientSessionTestSupport';
 
 verifyClientSessionForTests();
+// CI runs Node 24, which has no global Web Storage: the components' bare `sessionStorage` is jsdom's window one.
+(global as any).sessionStorage = window.sessionStorage;
 const WEB = path.join(__dirname, '..', 'apps', 'web');
 
 let allPassed = true;
