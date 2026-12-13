@@ -463,6 +463,9 @@ jobs:
       # done / re-authentication / check-again / signed-out views, public page.
       - name: Run account deletion screens (jsdom) test (ACCOUNT-01-I1)
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/accountDeletionUiJsdom.test.ts
+      # AURA-ACCOUNT-01 B6 -- no Server Component passes a function child to AccountScoped (with negative controls).
+      - name: Run AccountScoped server-boundary guard (B6)
+        run: npx ts-node test/accountScopedServerBoundary.test.ts
       # AURA-MR3 -- mounted RhythmSettingsEditor: minimal PATCH bodies,
       # cancel, validation, failed/duplicate saves, pause/resume.
       - name: Run MR3 My Rhythm preferences editor (jsdom) test
@@ -1769,6 +1772,12 @@ jobs:
       - name: Verify disabled OAuth routes return 404 in the standalone server
         working-directory: apps/web
         run: node scripts/check-standalone-oauth.js
+      # AURA-ACCOUNT-01 B6 -- pages whose failure only exists in a production build (a Server Component passing a
+      # function to a Client Component builds, then answers 500 at request time): the compiled standalone server must
+      # render /account/delete, /delete-account and two account-scoped controls with 200. Synthetic secret, no DB.
+      - name: Verify account pages render in the standalone production server
+        working-directory: apps/web
+        run: node scripts/check-standalone-pages.js
       # AURA-MCP-STG-03 (F-4) -- staging-build regression protection. Every step above checks the
       # Production-like build; these run AFTER them and rebuild .next as the staging-remote variant
       # (mcpRemoteBuild.js marker: pinned aura-staging project id + explicit opt-in -- public ids, no
