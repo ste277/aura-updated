@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import type { SolarWindowType } from '../../../packages/panchang/src/windows';
-import type { NotificationPrefs } from '../lib/windowNotifications';
+import type { NotificationPrefs, AlertPermission } from '../lib/windowNotifications';
 import { colors, spacing, typography, radius } from './theme';
 
 const WINDOW_OPTIONS: { type: SolarWindowType; label: string; hint: string }[] = [
@@ -20,15 +20,27 @@ const WINDOW_OPTIONS: { type: SolarWindowType; label: string; hint: string }[] =
  * enabled ›") expands into the exact same 5 toggles on tap -- no
  * functionality removed, just not shown until asked for.
  */
+/** AURA-B5 -- what the device permission means for window alerts (native shells only). */
+export const ALERTS_OFF_TEXT = 'Window alerts are off on this device. Turn them on to get notified before a window starts.';
+export const ALERTS_BLOCKED_TEXT = "Notifications are blocked for Aura in your device settings, so window alerts won't appear. Everything else works as usual.";
+
 export function NotificationSettings({
   prefs,
   onChange,
+  permission = 'unsupported',
+  onRequestPermission,
 }: {
   prefs: NotificationPrefs;
   onChange: (next: NotificationPrefs) => void;
+  /** 'unsupported' on the web (alerts are native-only); otherwise the device permission, never prompted for. */
+  permission?: AlertPermission;
+  /** The ONLY place a permission request starts: an explicit tap. */
+  onRequestPermission?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const enabledCount = WINDOW_OPTIONS.filter((opt) => prefs[opt.type]).length;
+  const native = permission !== 'unsupported';
+  const granted = permission === 'granted';
 
   return (
     <div
@@ -60,7 +72,7 @@ export function NotificationSettings({
           <span style={typography.sectionEyebrow}>Window Alerts</span>
           {!expanded && (
             <p style={{ fontSize: 12, color: colors.textFaint, margin: '6px 0 0', lineHeight: 1.4 }}>
-              {enabledCount} enabled
+              {native && !granted ? 'Off on this device' : `${enabledCount} enabled`}
             </p>
           )}
         </div>
@@ -74,6 +86,22 @@ export function NotificationSettings({
           <p style={{ fontSize: 12, color: colors.textFaint, margin: `${spacing.sm}px 0 ${spacing.md}px`, lineHeight: 1.4 }}>
             Get notified 10 minutes before a window starts. Alerts fire on this device.
           </p>
+          {native && !granted && (
+            <div data-window-alert-permission={permission} style={{ marginBottom: spacing.md }}>
+              <p style={{ fontSize: 12, color: colors.textSecondary, margin: `0 0 ${spacing.sm}px`, lineHeight: 1.4 }}>
+                {permission === 'denied' ? ALERTS_BLOCKED_TEXT : ALERTS_OFF_TEXT}
+              </p>
+              {permission !== 'denied' && onRequestPermission && (
+                <button
+                  type="button"
+                  onClick={onRequestPermission}
+                  style={{ minHeight: 44, padding: `0 ${spacing.lg}px`, borderRadius: radius.pill, border: `1px solid ${colors.positive}`, background: 'transparent', color: colors.positive, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Turn on window alerts
+                </button>
+              )}
+            </div>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
             {WINDOW_OPTIONS.map((opt) => {

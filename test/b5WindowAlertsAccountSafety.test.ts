@@ -1,0 +1,230 @@
+/**
+ * AURA-B5 (NOTIFY-01) -- local window alerts are account-safe and never
+ * prompted for automatically.
+ *
+ * Run with: TS_NODE_COMPILER_OPTIONS='{"jsx":"react-jsx"}' npx ts-node test/b5WindowAlertsAccountSafety.test.ts
+ * (renders components/NotificationSettings.tsx with react-dom/server).
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const React = require('../apps/web/node_modules/react');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { renderToStaticMarkup } = require('../apps/web/node_modules/react-dom/server');
+import { createWindowAlertScheduler, type AlertPermission, type NativeAlerts, ALERT_PREFS_KEY_PREFIX, LEGACY_ALERT_PREFS_KEY } from '../apps/web/lib/windowAlertScheduler';
+import { removeAccountLocalStorage } from '../apps/web/lib/accountDeletionLocalCleanup';
+import { NotificationSettings, ALERTS_OFF_TEXT, ALERTS_BLOCKED_TEXT } from '../apps/web/components/NotificationSettings';
+import { DEFAULT_NOTIFICATION_PREFS } from '../apps/web/lib/windowNotificationPlanner';
+
+let failures = 0;
+function check(label: string, ok: boolean, note: unknown = '') {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}${!ok && note !== '' ? ' -- ' + JSON.stringify(note).slice(0, 400) : ''}`);
+  if (!ok) failures++;
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+interface Deferred<T> { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void }
+function deferred<T>(): Deferred<T> {
+  let resolve!: (v: T) => void, reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+/** A fake device: pending alerts, a permission state, and optional hooks to delay or fail each call. */
+function fakeDevice(init: { native?: boolean; permission?: AlertPermission; askAnswer?: AlertPermission } = {}) {
+  const state = {
+    native: init.native ?? true,
+    permission: init.permission ?? ('prompt' as AlertPermission),
+    askAnswer: init.askAnswer ?? ('granted' as AlertPermission),
+    pending: new Map<number, { account: string; title: string }>(),
+    requests: 0,
+    scheduleCalls: 0,
+    hooks: {} as Partial<Record<'check' | 'pending' | 'cancel' | 'schedule', () => Promise<void>>>,
+  };
+  const hook = async (k: keyof typeof state.hooks) => { const h = state.hooks[k]; if (h) await h(); };
+  const native: NativeAlerts = {
+    isNative: () => state.native,
+    checkPermission: async () => { await hook('check'); return state.permission; },
+    requestPermission: async () => { state.requests++; state.permission = state.askAnswer; return state.permission; },
+    pendingIds: async () => { await hook('pending'); return [...state.pending.keys()]; },
+    cancel: async (ids) => { await hook('cancel'); for (const id of ids) state.pending.delete(id); },
+    schedule: async (alerts) => { state.scheduleCalls++; await hook('schedule'); for (const a of alerts) state.pending.set(a.id, { account: a.account, title: a.title }); },
+  };
+  return { state, native };
+}
+const SPECS = [{ title: 'Abhijit starts soon', body: 'in 10 min', minutesFromNow: 30 }, { title: 'Rahu Kalam starts soon', body: 'in 10 min', minutesFromNow: 90 }];
+const accountsOf = (s: ReturnType<typeof fakeDevice>['state']) => [...new Set([...s.pending.values()].map((p) => p.account))];
+
+async function main() {
+  // ---------------- Permission ----------------
+  {
+    const d = fakeDevice({ permission: 'prompt' });
+    d.state.pending.set(7, { account: 'legacy', title: 'old alert' });
+    const s = createWindowAlertScheduler(d.native);
+    const r = await s.sync('A', SPECS, () => true);
+    check('P1 sync never asks for permission (no automatic prompt from Home or launch)', d.state.requests === 0 && r === 'not-permitted', { r, requests: d.state.requests });
+    check('P2 without permission nothing is scheduled, and leftover alerts (incl. pre-B5 untagged ones) are removed', d.state.scheduleCalls === 0 && d.state.pending.size === 0);
+    check('P3 reading the permission never prompts', (await s.permission()) === 'prompt' && d.state.requests === 0);
+    const asked = await s.requestPermission();
+    check('P4 permission is requested only through the explicit request call', asked === 'granted' && d.state.requests === 1);
+    check('P5 after the explicit grant, sync schedules this account\'s alerts', (await s.sync('A', SPECS, () => true)) === 'scheduled' && d.state.pending.size === 2 && accountsOf(d.state).join() === 'A');
+  }
+  {
+    const d = fakeDevice({ permission: 'prompt', askAnswer: 'denied' });
+    const s = createWindowAlertScheduler(d.native);
+    const asked = await s.requestPermission();
+    const r = await s.sync('A', SPECS, () => true);
+    check('P6 a denial is reported, never thrown, and later syncs schedule nothing without re-prompting', asked === 'denied' && r === 'not-permitted' && d.state.requests === 1 && d.state.pending.size === 0);
+    const d2 = fakeDevice({ permission: 'granted' });
+    d2.native.requestPermission = async () => { throw new Error('plugin crashed'); };
+    d2.state.permission = 'prompt';
+    check('P7 a failing permission request resolves to "denied" (the app carries on)', (await createWindowAlertScheduler(d2.native).requestPermission()) === 'denied');
+    const d3 = fakeDevice({ permission: 'granted' });
+    let asks = 0;
+    d3.native.requestPermission = async () => { asks++; return 'granted'; };
+    check('P8 an already-granted permission is not asked again', (await createWindowAlertScheduler(d3.native).requestPermission()) === 'granted' && asks === 0);
+  }
+  {
+    const d = fakeDevice({ native: false });
+    const s = createWindowAlertScheduler(d.native);
+    check('P9 web build: nothing is scheduled, nothing is asked, clear is a no-op success', (await s.sync('A', SPECS, () => true)) === 'unsupported' && (await s.requestPermission()) === 'unsupported' && (await s.clear()) === true && d.state.requests === 0);
+  }
+
+  // ---------------- Replacement and cancellation ----------------
+  {
+    const d = fakeDevice({ permission: 'granted' });
+    const s = createWindowAlertScheduler(d.native);
+    await s.sync('A', SPECS, () => true);
+    await s.sync('A', SPECS.slice(0, 1), () => true);
+    check('C1 a re-sync replaces, never doubles, the pending alerts', d.state.pending.size === 1);
+    check('C2 clear() cancels every pending alert', (await s.clear()) === true && d.state.pending.size === 0);
+    d.state.hooks.cancel = async () => { throw new Error('native cancel failed'); };
+    await (async () => { d.state.hooks.cancel = undefined; await s.sync('A', SPECS, () => true); d.state.hooks.cancel = async () => { throw new Error('native cancel failed'); }; })();
+    const ok = await s.clear();
+    check('C3 a failing cancellation resolves false and never throws (fail safe)', ok === false);
+    d.state.hooks.cancel = undefined;
+    check('C4 the next clear retries and succeeds', (await s.clear()) === true && d.state.pending.size === 0);
+  }
+  {
+    const d = fakeDevice({ permission: 'granted' });
+    const s = createWindowAlertScheduler(d.native, { timeoutMs: 30 });
+    d.state.hooks.pending = () => new Promise(() => undefined); // the device never answers
+    const t0 = Date.now();
+    const ok = await s.clear();
+    check('C5 a hung device call is bounded: clear resolves false within the timeout', ok === false && Date.now() - t0 < 1000);
+    d.state.hooks.pending = undefined;
+    check('C6 the queue is not blocked afterwards: the next operation runs', (await s.sync('A', SPECS, () => true)) === 'scheduled');
+  }
+
+  // ---------------- Account isolation and concurrency ----------------
+  {
+    // A sync in flight when the user signs out: the clear waits for it, then nothing of A remains.
+    const d = fakeDevice({ permission: 'granted' });
+    const s = createWindowAlertScheduler(d.native);
+    const gate = deferred<void>();
+    d.state.hooks.schedule = () => gate.promise;
+    const syncA = s.sync('A', SPECS, () => true);
+    await tick(); await tick();
+    const cleared = s.clear(); // sign-out while A's schedule is still running
+    gate.resolve();
+    const [ra, rc] = await Promise.all([syncA, cleared]);
+    check('I1 sign-out during an in-flight schedule: nothing of the old account remains', ra === 'stale' && rc === true && d.state.pending.size === 0, { ra, rc, pending: [...d.state.pending.values()] });
+  }
+  {
+    // A sync queued behind other work when the account changes: it never schedules.
+    const d = fakeDevice({ permission: 'granted' });
+    const s = createWindowAlertScheduler(d.native);
+    const gate = deferred<void>();
+    d.state.hooks.check = () => gate.promise;
+    const first = s.sync('A', SPECS, () => true);
+    const second = s.sync('A', SPECS, () => true); // superseded by the clear below
+    s.clear();
+    d.state.hooks.check = undefined;
+    gate.resolve();
+    const [r1, r2] = await Promise.all([first, second]);
+    await tick();
+    check('I2 syncs started before a clear are stale and schedule nothing', r1 === 'stale' && r2 === 'stale' && d.state.scheduleCalls === 0 && d.state.pending.size === 0, { r1, r2, calls: d.state.scheduleCalls });
+  }
+  {
+    // Account switch A -> B: A's sync (isCurrent false by the time it runs) leaves nothing; B's alerts only.
+    const d = fakeDevice({ permission: 'granted' });
+    const s = createWindowAlertScheduler(d.native);
+    let current = 'A';
+    const gate = deferred<void>();
+    d.state.hooks.schedule = () => gate.promise;
+    const syncA = s.sync('A', SPECS, () => current === 'A');
+    await tick(); await tick();
+    current = 'B'; // the account changed while A was scheduling
+    gate.resolve();
+    const ra = await syncA;
+    d.state.hooks.schedule = undefined;
+    const rb = await s.sync('B', SPECS.slice(0, 1), () => current === 'B');
+    check('I3 account switch mid-schedule: A\'s alerts are taken back out', ra === 'stale');
+    check('I4 only the current account\'s alerts are pending afterwards', rb === 'scheduled' && accountsOf(d.state).join() === 'B' && d.state.pending.size === 1, accountsOf(d.state));
+  }
+  {
+    // Two rapid syncs (preference toggles): only the latest schedules.
+    const d = fakeDevice({ permission: 'granted' });
+    const s = createWindowAlertScheduler(d.native);
+    const r = await Promise.all([s.sync('A', SPECS, () => true), s.sync('A', SPECS.slice(0, 1), () => true)]);
+    check('I5 overlapping syncs: the earlier one is superseded, the latest one wins', r[0] === 'stale' && r[1] === 'scheduled' && d.state.pending.size === 1 && d.state.scheduleCalls === 1, r);
+  }
+  {
+    // A schedule that only lands after its timeout is cleared by the next account change.
+    const d = fakeDevice({ permission: 'granted' });
+    const s = createWindowAlertScheduler(d.native, { timeoutMs: 30 });
+    const gate = deferred<void>();
+    d.state.hooks.schedule = () => gate.promise;
+    const r = await s.sync('A', SPECS, () => true);
+    gate.resolve(); // the device finishes late
+    await tick(); await tick();
+    d.state.hooks.schedule = undefined;
+    const ok = await s.clear();
+    check('I6 a late-landing schedule (after its timeout) is removed by the next clear', r === 'failed' && ok === true && d.state.pending.size === 0, { r, pending: d.state.pending.size });
+  }
+
+  // ---------------- Account deletion and stored choices ----------------
+  {
+    const store = new Map<string, string>([[ALERT_PREFS_KEY_PREFIX + 'A', '{}'], [ALERT_PREFS_KEY_PREFIX + 'B', '{}'], [LEGACY_ALERT_PREFS_KEY, '{}']]);
+    const ok = removeAccountLocalStorage('A', { removeItem: (k: string) => { store.delete(k); } });
+    check('D1 account deletion removes that account\'s alert choices and the pre-B5 device-wide key, not another account\'s', ok && !store.has(ALERT_PREFS_KEY_PREFIX + 'A') && !store.has(LEGACY_ALERT_PREFS_KEY) && store.has(ALERT_PREFS_KEY_PREFIX + 'B'));
+  }
+
+  // ---------------- UI: the explicit action and honest states ----------------
+  {
+    const html = (permission?: AlertPermission, withHandler = true) => {
+      // Rendered expanded by mounting with the summary open is not possible statically; check the collapsed summary and the expanded body separately.
+      return renderToStaticMarkup(React.createElement(NotificationSettings, { prefs: DEFAULT_NOTIFICATION_PREFS, onChange: () => {}, permission, onRequestPermission: withHandler ? () => {} : undefined }));
+    };
+    check('U1 collapsed summary says alerts are off on a device without permission', html('prompt').includes('Off on this device') && html('denied').includes('Off on this device'));
+    check('U2 with permission, the summary shows the enabled count', html('granted').includes('2 enabled'));
+    check('U3 the web build is unchanged (no device-permission wording)', html('unsupported').includes('2 enabled') && !html('unsupported').includes('Off on this device'));
+    check('U4 the permission copy is specific and says the app keeps working when blocked', /Turn them on/.test(ALERTS_OFF_TEXT) && /Everything else works as usual/.test(ALERTS_BLOCKED_TEXT));
+  }
+
+  // ---------------- Source guards: where permission can be requested and alerts cleared ----------------
+  {
+    const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+    const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const appFiles = ['apps/web/app/page.tsx', 'apps/web/components/YouView.tsx', 'apps/web/components/NotificationSettings.tsx', 'apps/web/lib/windowNotifications.ts', 'apps/web/lib/accountDeletionLocalCleanup.ts'];
+    const requestSites = appFiles.flatMap((f) => (strip(read(f)).match(/LocalNotifications\.requestPermissions\(/g) ?? []).map(() => f));
+    check('G1 LocalNotifications.requestPermissions is called only inside the adapter in lib/windowNotifications.ts', requestSites.length === 1 && requestSites[0] === 'apps/web/lib/windowNotifications.ts', requestSites);
+    const page = strip(read('apps/web/app/page.tsx'));
+    const requestCalls = page.match(/requestWindowAlertPermission\(/g) ?? [];
+    check('G2 Home calls requestWindowAlertPermission only from the explicit "Turn on" handler', requestCalls.length === 1 && /onRequestAlertPermission=\{async \(\) => \{[\s\S]{0,200}requestWindowAlertPermission\(\)/.test(page));
+    check('G3 sign-out clears alerts only when the account actually changed', /result\.outcome === 'signed-out' \|\| result\.outcome === 'signed-out-unconfirmed' \|\| result\.outcome === 'account-changed'\) clearWindowNotifications\(\)/.test(page));
+    check('G4 Home syncs per account, bound to the account and the session generation', /syncWindowNotifications\(owner, [\s\S]{0,120}accountIdRef\.current === owner && getAccountEpoch\(\) === epoch/.test(page));
+    check('G5 a confirmed signed-out state clears alerts', /if \(user === null\) clearWindowNotifications\(\)/.test(page));
+    check('G6 another tab or window changing the account clears alerts', /subscribeAccount\(\(\) => \{[\s\S]{0,400}clearWindowNotifications\(\)/.test(page));
+    check('G7 preferences are stored per account (no carry-over between accounts)', /loadNotificationPrefs\(user\.id\)/.test(page) && /saveNotificationPrefs\(user\.id, next\)/.test(page));
+    check('G8 account deletion clears alerts through the shared scheduler queue', /clearWindowNotifications/.test(strip(read('apps/web/lib/accountDeletionLocalCleanup.ts'))));
+  }
+
+  console.log(failures === 0 ? '\nALL B5 CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
+  if (failures > 0) process.exit(1);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

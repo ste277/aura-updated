@@ -10,7 +10,7 @@ import { ActivityDurationPreferences } from './ActivityDurationPreferences';
 import { AvailabilitySettings } from './AvailabilitySettings';
 import { DailyRhythmSettings } from './DailyRhythmSettings';
 import { PREFERENCE_SECTION_IDS, preferenceSectionIdFromSearch } from '../lib/preferenceLinks';
-import type { NotificationPrefs } from '../lib/windowNotifications';
+import type { NotificationPrefs, AlertPermission } from '../lib/windowNotifications';
 import * as theme from './theme';
 import { colors, spacing, typography, radius } from './theme';
 import { PageHeader, SectionHeader, SurfaceCard, DestructiveButton } from './ui';
@@ -41,6 +41,9 @@ interface YouViewProps {
   initialOpenPanel?: 'location';
   notificationPrefs: NotificationPrefs;
   onNotificationPrefsChange: (next: NotificationPrefs) => void;
+  /** AURA-B5 -- device permission for window alerts ('unsupported' on the web), and the explicit request. */
+  alertPermission?: AlertPermission;
+  onRequestAlertPermission?: () => void;
   /** Aura Reminders V1 (brief section 14/15). */
   remindersEnabled: boolean;
   onRemindersEnabledChange: (next: boolean) => void;
@@ -95,6 +98,8 @@ export function YouView({
   initialOpenPanel,
   notificationPrefs,
   onNotificationPrefsChange,
+  alertPermission,
+  onRequestAlertPermission,
   remindersEnabled,
   onRemindersEnabledChange,
   dayBuilderEnabled,
@@ -318,7 +323,7 @@ export function YouView({
       <div style={{ scrollMarginTop: 18 }}>
         <SectionHeader label="Notifications" />
         <ReminderSettings enabled={remindersEnabled} onChange={onRemindersEnabledChange} />
-        <NotificationSettings prefs={notificationPrefs} onChange={onNotificationPrefsChange} />
+        <NotificationSettings prefs={notificationPrefs} onChange={onNotificationPrefsChange} permission={alertPermission} onRequestPermission={onRequestAlertPermission} />
       </div>
 
       {/* Data & Support (brief section 61) -- deliberately lower visual
