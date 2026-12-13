@@ -8,8 +8,8 @@ import {
 } from './windowNotificationPlanner';
 import {
   ALERT_PREFS_KEY_PREFIX,
-  LEGACY_ALERT_PREFS_KEY,
   createWindowAlertScheduler,
+  resolveAccountAlertPrefs,
   normalizePermission,
   type AlertPermission,
   type NativeAlerts,
@@ -21,17 +21,15 @@ export type { NotificationPrefs } from './windowNotificationPlanner';
 export type { AlertPermission, SyncOutcome } from './windowAlertScheduler';
 
 // AURA-B5 (NOTIFY-01): an account's alert choices are stored under its own
-// key, so they never apply to another account on this device. The pre-B5
-// device-wide key is not read (it may hold another account's choices).
+// key, so they never apply to another account on this device. B5.1: the
+// pre-B5 device-wide choices are migrated conservatively, never re-enabling
+// an alert that was switched off (lib/windowAlertScheduler.ts).
 export function loadNotificationPrefs(account: string): NotificationPrefs {
   try {
-    localStorage.removeItem(LEGACY_ALERT_PREFS_KEY);
-    const raw = localStorage.getItem(ALERT_PREFS_KEY_PREFIX + account);
-    if (raw) return { ...DEFAULT_NOTIFICATION_PREFS, ...JSON.parse(raw) };
+    return resolveAccountAlertPrefs(localStorage, account, DEFAULT_NOTIFICATION_PREFS);
   } catch {
-    // fall through to defaults
+    return { ...DEFAULT_NOTIFICATION_PREFS };
   }
-  return { ...DEFAULT_NOTIFICATION_PREFS };
 }
 
 export function saveNotificationPrefs(account: string, prefs: NotificationPrefs): void {

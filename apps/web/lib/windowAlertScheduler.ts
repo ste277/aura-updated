@@ -191,5 +191,42 @@ export type WindowAlertScheduler = ReturnType<typeof createWindowAlertScheduler>
 
 /** Per-account preference key (an account's choices never carry over to another account). */
 export const ALERT_PREFS_KEY_PREFIX = 'window_notification_prefs_';
-/** Pre-B5 device-wide key: no longer read; removed when found. */
+/** Pre-B5 device-wide key: read once (see resolveAccountAlertPrefs), then removed. */
 export const LEGACY_ALERT_PREFS_KEY = 'window_notification_prefs';
+
+/**
+ * AURA-B5.1 -- an account's alert choices. Stored per account. The first
+ * account to load after the B5 update inherits the pre-B5 device-wide
+ * choices CONSERVATIVELY: an alert stays on only if it is on by default AND
+ * was not turned off before, so the update never silently re-enables an
+ * alert someone switched off (and never enables one the defaults keep off).
+ * An unreadable pre-B5 value counts as "everything off". The device-wide key
+ * is then removed. Storage failures fall back to the defaults.
+ */
+export function resolveAccountAlertPrefs<P extends Record<string, boolean>>(
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+  account: string,
+  defaults: P
+): P {
+  try {
+    const own = storage.getItem(ALERT_PREFS_KEY_PREFIX + account);
+    if (own) return { ...defaults, ...JSON.parse(own) };
+    const legacyRaw = storage.getItem(LEGACY_ALERT_PREFS_KEY);
+    if (legacyRaw === null) return { ...defaults };
+    let legacy: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(legacyRaw);
+      legacy = parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      legacy = null;
+    }
+    const migrated = Object.fromEntries(
+      Object.entries(defaults).map(([k, on]) => [k, Boolean(on) && legacy !== null && legacy[k] !== false])
+    ) as P;
+    storage.setItem(ALERT_PREFS_KEY_PREFIX + account, JSON.stringify(migrated));
+    storage.removeItem(LEGACY_ALERT_PREFS_KEY);
+    return migrated;
+  } catch {
+    return { ...defaults };
+  }
+}

@@ -11,7 +11,7 @@ import * as path from 'path';
 const React = require('../apps/web/node_modules/react');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { renderToStaticMarkup } = require('../apps/web/node_modules/react-dom/server');
-import { createWindowAlertScheduler, type AlertPermission, type NativeAlerts, ALERT_PREFS_KEY_PREFIX, LEGACY_ALERT_PREFS_KEY } from '../apps/web/lib/windowAlertScheduler';
+import { createWindowAlertScheduler, resolveAccountAlertPrefs, type AlertPermission, type NativeAlerts, ALERT_PREFS_KEY_PREFIX, LEGACY_ALERT_PREFS_KEY } from '../apps/web/lib/windowAlertScheduler';
 import { removeAccountLocalStorage, cleanupAccountLocalState } from '../apps/web/lib/accountDeletionLocalCleanup';
 import { NotificationSettings, ALERTS_OFF_TEXT, ALERTS_BLOCKED_TEXT } from '../apps/web/components/NotificationSettings';
 import { DEFAULT_NOTIFICATION_PREFS } from '../apps/web/lib/windowNotificationPlanner';
@@ -231,6 +231,31 @@ async function main() {
     const store = new Map<string, string>([[ALERT_PREFS_KEY_PREFIX + 'A', '{}'], [ALERT_PREFS_KEY_PREFIX + 'B', '{}'], [LEGACY_ALERT_PREFS_KEY, '{}']]);
     const ok = removeAccountLocalStorage('A', { removeItem: (k: string) => { store.delete(k); } });
     check('D1 account deletion removes that account\'s alert choices and the pre-B5 device-wide key, not another account\'s', ok && !store.has(ALERT_PREFS_KEY_PREFIX + 'A') && !store.has(LEGACY_ALERT_PREFS_KEY) && store.has(ALERT_PREFS_KEY_PREFIX + 'B'));
+  }
+
+  // ---------------- B5.1: preference migration never re-enables a disabled alert ----------------
+  {
+    const mem = (init: Record<string, string>) => {
+      const m = new Map(Object.entries(init));
+      return { m, s: { getItem: (k: string) => (m.has(k) ? m.get(k)! : null), setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } } };
+    };
+    const D = DEFAULT_NOTIFICATION_PREFS;
+    const offBefore = mem({ [LEGACY_ALERT_PREFS_KEY]: JSON.stringify({ ...D, ABHIJIT: false, RAHU_KALAM: false }) });
+    const a = resolveAccountAlertPrefs(offBefore.s, 'A', D);
+    check('M1 alerts switched off before the update stay off after it (no silent re-enable)', a.ABHIJIT === false && a.RAHU_KALAM === false, a);
+    check('M2 the migrated choices are saved for this account and the device-wide key is removed', offBefore.m.has(ALERT_PREFS_KEY_PREFIX + 'A') && !offBefore.m.has(LEGACY_ALERT_PREFS_KEY));
+    const extraBefore = mem({ [LEGACY_ALERT_PREFS_KEY]: JSON.stringify({ ...D, BRAHMA: true, GULIKA: true }) });
+    const b = resolveAccountAlertPrefs(extraBefore.s, 'A', D);
+    check('M3 migration never enables an alert the defaults keep off (a device-wide choice may be another account\'s)', b.BRAHMA === false && b.GULIKA === false && b.ABHIJIT === true, b);
+    const junk = mem({ [LEGACY_ALERT_PREFS_KEY]: '{not json' });
+    const c = resolveAccountAlertPrefs(junk.s, 'A', D);
+    check('M4 an unreadable pre-B5 value migrates to everything off', Object.values(c).every((v) => v === false), c);
+    const fresh = mem({});
+    check('M5 a new account with no pre-B5 value gets the defaults', JSON.stringify(resolveAccountAlertPrefs(fresh.s, 'A', D)) === JSON.stringify(D));
+    const own = mem({ [ALERT_PREFS_KEY_PREFIX + 'A']: JSON.stringify({ ...D, ABHIJIT: false }), [LEGACY_ALERT_PREFS_KEY]: JSON.stringify(D) });
+    check('M6 an account\'s own saved choices win over anything else', resolveAccountAlertPrefs(own.s, 'A', D).ABHIJIT === false);
+    const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => {}, removeItem: () => {} };
+    check('M7 blocked storage falls back to the defaults (never throws)', JSON.stringify(resolveAccountAlertPrefs(broken, 'A', D)) === JSON.stringify(D));
   }
 
   // ---------------- UI: the explicit action and honest states ----------------
