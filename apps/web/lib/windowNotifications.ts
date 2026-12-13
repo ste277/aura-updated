@@ -48,7 +48,11 @@ const capacitorAlerts: NativeAlerts = {
   isNative: () => Capacitor.isNativePlatform(),
   checkPermission: async () => normalizePermission((await LocalNotifications.checkPermissions()).display),
   requestPermission: async () => normalizePermission((await LocalNotifications.requestPermissions()).display),
-  pendingIds: async () => (await LocalNotifications.getPending()).notifications.map((n) => n.id),
+  pending: async () =>
+    (await LocalNotifications.getPending()).notifications.map((n) => ({
+      id: n.id,
+      account: typeof (n.extra as { account?: unknown } | undefined)?.account === 'string' ? ((n.extra as { account: string }).account) : undefined,
+    })),
   cancel: async (ids) => {
     await LocalNotifications.cancel({ notifications: ids.map((id) => ({ id })) });
   },

@@ -42,11 +42,17 @@ export function removeAccountLocalStorage(owner: string, storage: Pick<Storage, 
   }
 }
 
-async function cancelNativeNotifications(): Promise<boolean> {
+async function clearAlertsThroughScheduler(): Promise<boolean> {
   // AURA-B5: the shared window-alert scheduler -- the same queue as every sync,
   // so a sync still in flight for the deleted account cannot schedule again.
   const { clearWindowNotifications } = await import('./windowNotifications');
   return clearWindowNotifications();
+}
+
+/** A clear that did not confirm (resolved false) is a failed cleanup step, never "complete". */
+export async function cancelNativeNotifications(clear: () => Promise<boolean> = clearAlertsThroughScheduler): Promise<boolean> {
+  if (!(await clear())) throw new Error('window alerts were not confirmed cancelled');
+  return true;
 }
 
 /** The browser's push subscription only: the server row was deleted with the account. */
@@ -58,9 +64,9 @@ async function unsubscribeWebPush(): Promise<boolean> {
   return true;
 }
 
-export async function cleanupAccountLocalState(owner: string): Promise<boolean> {
+export async function cleanupAccountLocalState(owner: string, deps: { clearAlerts?: () => Promise<boolean> } = {}): Promise<boolean> {
   const storageOk = removeAccountLocalStorage(owner);
-  const notificationsOk = await bounded(cancelNativeNotifications());
+  const notificationsOk = await bounded(cancelNativeNotifications(deps.clearAlerts));
   const pushOk = await bounded(unsubscribeWebPush());
   return storageOk && notificationsOk && pushOk;
 }

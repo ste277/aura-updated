@@ -1473,10 +1473,16 @@ function HomeApp() {
       return;
     }
     setNotificationPrefs(loadNotificationPrefs(user.id));
-    getWindowAlertPermission().then(setAlertPermission, () => setAlertPermission('prompt'));
+    getWindowAlertPermission().then(setAlertPermission);
+    // The user may allow notifications in the device settings and come back: re-check on return (never prompts).
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') getWindowAlertPermission().then(setAlertPermission);
+    };
+    document.addEventListener('visibilitychange', onVisible);
     const owner = user.id;
     return () => {
-      // This account's view is going away (sign-out, account change, remount): its alerts go with it.
+      document.removeEventListener('visibilitychange', onVisible);
+      // Belt and braces: the subscribeAccount listener below and the signed-out mount are the primary clears.
       if (accountIdRef.current !== owner) clearWindowNotifications();
     };
   }, [user?.id, user === null]);
@@ -1493,7 +1499,8 @@ function HomeApp() {
     if (!user || windows.length === 0) return;
     const owner = user.id;
     const epoch = getAccountEpoch();
-    syncWindowNotifications(owner, windows, minuteRef.current, notificationPrefs, () => accountIdRef.current === owner && getAccountEpoch() === epoch).catch((err) => {
+    // Bound to THIS tree's session generation (refused while signing out or after any account change).
+    syncWindowNotifications(owner, windows, minuteRef.current, notificationPrefs, () => accountIdRef.current === owner && getAccountEpoch() === epoch && authFenceRef.current.isUsableIn(sessionGeneration)).catch((err) => {
       console.warn('Could not sync window notifications:', err);
     });
   }, [user?.id, windows, notificationPrefs, alertPermission]);

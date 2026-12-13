@@ -32,7 +32,8 @@ export interface NativeAlerts {
   isNative(): boolean;
   checkPermission(): Promise<AlertPermission>;
   requestPermission(): Promise<AlertPermission>;
-  pendingIds(): Promise<number[]>;
+  /** Pending local notifications; `account` is the tag Aura scheduled them with (absent on pre-B5 ones). */
+  pending(): Promise<Array<{ id: number; account?: string }>>;
   cancel(ids: number[]): Promise<void>;
   schedule(alerts: Array<{ id: number; title: string; body: string; at: Date; account: string }>): Promise<void>;
 }
@@ -73,10 +74,13 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
     return run;
   }
 
-  async function cancelAll(): Promise<void> {
-    const ids = await withTimeout(native.pendingIds(), timeoutMs);
+  async function cancelWhere(match: (p: { id: number; account?: string }) => boolean): Promise<void> {
+    const ids = (await withTimeout(native.pending(), timeoutMs)).filter(match).map((p) => p.id);
     if (ids.length > 0) await withTimeout(native.cancel(ids), timeoutMs);
   }
+  const cancelAll = () => cancelWhere(() => true);
+  // Ids are unique per sync, so a late-landing older schedule never replaces a newer one's alerts.
+  let idBase = 0;
 
   return {
     /** Current permission, without ever prompting. */
@@ -98,7 +102,8 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
         // The OS dialog waits for the user: no timeout on the request itself.
         return await native.requestPermission();
       } catch {
-        return 'denied';
+        // A plugin error is not a user's denial: report "not yet allowed", never "blocked in settings".
+        return 'prompt';
       }
     },
 
@@ -122,14 +127,31 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
           if (permission !== 'granted') return 'not-permitted';
           if (specs.length === 0) return 'nothing-to-schedule';
           const base = now();
+          idBase = (idBase + 1) % 20000;
+          const firstId = idBase * 100 + 1;
           const alerts = specs.map((spec, i) => ({
-            id: i + 1,
+            id: firstId + i,
             title: spec.title,
             body: spec.body,
             at: new Date(base + spec.minutesFromNow * 60_000),
             account,
           }));
-          await withTimeout(native.schedule(alerts), timeoutMs);
+          const scheduling = native.schedule(alerts);
+          try {
+            await withTimeout(scheduling, timeoutMs);
+          } catch (err) {
+            if (err instanceof OpTimeout) {
+              // The device may still finish later: if this sync is stale by then, take exactly its alerts back out.
+              const mineIds = new Set(alerts.map((a) => a.id));
+              scheduling.then(
+                () => {
+                  if (!live()) void enqueue(() => cancelWhere((p) => mineIds.has(p.id)).catch(() => undefined));
+                },
+                () => undefined
+              );
+            }
+            throw err;
+          }
           if (!live()) {
             // Went stale while scheduling: take this call's alerts back out.
             await cancelAll().catch(() => undefined);
