@@ -70,7 +70,7 @@ function freePort() {
     for (;;) {
       if (child.exitCode !== null) throw new Error(`server exited early (code ${child.exitCode}): ${logs.join('').slice(-800)}`);
       try {
-        await fetch(`${origin}/delete-account`);
+        await fetch(`${origin}/delete-account`, { signal: AbortSignal.timeout(5000) });
         break;
       } catch {
         if (Date.now() > deadline) throw new Error('server did not start within 60s');
@@ -90,6 +90,7 @@ function freePort() {
       const type = res.headers.get('content-type') ?? '';
       const marker = ERROR_MARKERS.find((m) => body.includes(m));
       if (res.status !== 200 || !type.startsWith('text/html') || marker) failures.push(`${p} -> ${res.status} ${type}${marker ? ` (body: "${marker}")` : ''}`);
+      else if (p === '/account/delete' && !body.includes('data-account-gate="checking"')) failures.push(`${p} -> 200 but not the "checking your account" shell (the server HTML must hold no account data)`);
       else console.log(`OK   ${p} -> 200 text/html`);
     }
   } finally {

@@ -4,8 +4,10 @@
  * `<AccountScoped verified>{(account) => ...}</AccountScoped>` takes a render function. A function cannot cross the
  * React Server Components boundary: a page that renders it from a Server Component builds fine and then answers
  * HTTP 500 at request time in a production build (B6, /account/delete). Every file under apps/web/app that renders
- * a function child of AccountScoped must therefore be a Client Component ('use client'). The production-build
- * request check is scripts/check-standalone-pages.js; this guard names the rule for every page, present and future.
+ * a function child of AccountScoped must therefore be a Client Component ('use client'). SCOPE: this guard only
+ * detects a literal inline function child of AccountScoped in files under apps/web/app (not a render function held
+ * in a variable, passed as a prop, or any other function prop to any other client component). The general
+ * protection is the production-build request check, scripts/check-standalone-pages.js.
  */
 import * as fs from 'fs';
 import * as path from 'path';
