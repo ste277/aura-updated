@@ -82,8 +82,12 @@ import {
   loadNotificationPrefs,
   saveNotificationPrefs,
   syncWindowNotifications,
+  clearWindowNotifications,
+  getWindowAlertPermission,
+  requestWindowAlertPermission,
   DEFAULT_NOTIFICATION_PREFS,
   NotificationPrefs,
+  type AlertPermission,
 } from '../lib/windowNotifications';
 
 interface SessionUser {
@@ -513,7 +517,6 @@ function HomeApp() {
 
   useEffect(() => {
     setMounted(true);
-    setNotificationPrefs(loadNotificationPrefs());
 
     // AURA-REM-01: no permission prompt on page load. An unprompted request
     // on every visit is quieted or auto-blocked by browsers, and a denial
@@ -1456,12 +1459,51 @@ function HomeApp() {
   // ref so the per-minute clock tick doesn't cancel/reschedule every minute.
   const minuteRef = React.useRef(currentMinuteOfDay);
   minuteRef.current = currentMinuteOfDay;
+  // AURA-B5 (NOTIFY-01): alerts belong to the signed-in account. They are
+  // scheduled only with permission the user granted through an explicit
+  // action (You -> Window Alerts -> Turn on), never prompted here; a sync is
+  // bound to this account and session generation, and every account change
+  // (sign-out, another account, deletion) clears them first.
+  const [alertPermission, setAlertPermission] = useSessionState<AlertPermission>('unsupported');
+  useEffect(() => {
+    if (!user) {
+      // Signed out (confirmed) or not yet known: no account's alerts may stay scheduled.
+      if (user === null) clearWindowNotifications();
+      setNotificationPrefs(DEFAULT_NOTIFICATION_PREFS);
+      return;
+    }
+    setNotificationPrefs(loadNotificationPrefs(user.id));
+    getWindowAlertPermission().then(setAlertPermission);
+    // The user may allow notifications in the device settings and come back: re-check on return (never prompts).
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') getWindowAlertPermission().then(setAlertPermission);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const owner = user.id;
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      // Belt and braces: the subscribeAccount listener below and the signed-out mount are the primary clears.
+      if (accountIdRef.current !== owner) clearWindowNotifications();
+    };
+  }, [user?.id, user === null]);
+  useEffect(() => {
+    // Another tab or window changed the verified account: clear at once, before any reload.
+    return subscribeAccount(() => {
+      const shown = accountIdRef.current;
+      if (typeof shown !== 'string') return; // no account shown yet: nothing of ours is scheduled for it
+      const verified = getVerifiedAccount();
+      if (verified === null || (typeof verified === 'string' && verified !== shown)) clearWindowNotifications();
+    });
+  }, []);
   useEffect(() => {
     if (!user || windows.length === 0) return;
-    syncWindowNotifications(windows, minuteRef.current, notificationPrefs).catch((err) => {
+    const owner = user.id;
+    const epoch = getAccountEpoch();
+    // Bound to THIS tree's session generation (refused while signing out or after any account change).
+    syncWindowNotifications(owner, windows, minuteRef.current, notificationPrefs, () => accountIdRef.current === owner && getAccountEpoch() === epoch && authFenceRef.current.isUsableIn(sessionGeneration)).catch((err) => {
       console.warn('Could not sync window notifications:', err);
     });
-  }, [user?.id, windows, notificationPrefs]);
+  }, [user?.id, windows, notificationPrefs, alertPermission]);
 
   // Active window type lookup
   // PA-3C-C1B-01: `solar` is null exactly when C1A's containment caught a
@@ -1897,6 +1939,8 @@ function HomeApp() {
       loadUserDataAndLogs();
       return;
     }
+    // AURA-B5: signed out, unconfirmed or another account -- this account's alerts are cleared (never blocks sign-out).
+    if (result.outcome === 'signed-out' || result.outcome === 'signed-out-unconfirmed' || result.outcome === 'account-changed') clearWindowNotifications();
     // R4: every other outcome states whether sign-out completed (lib/signOut.ts signOutOutcomeMessage).
     if (note) window.alert(note);
   }, [loadUserDataAndLogs]);
@@ -2525,7 +2569,13 @@ function HomeApp() {
             notificationPrefs={notificationPrefs}
             onNotificationPrefsChange={(next) => {
               setNotificationPrefs(next);
-              saveNotificationPrefs(next);
+              saveNotificationPrefs(user.id, next);
+            }}
+            alertPermission={alertPermission}
+            onRequestAlertPermission={async () => {
+              // Explicit user action only (AURA-B5). A denial leaves the app fully usable.
+              const next = await requestWindowAlertPermission();
+              setAlertPermission(next);
             }}
             onLocationChanged={handleLocationChanged}
             onOpenHome={() => setActiveTab('home')}

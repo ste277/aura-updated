@@ -1,0 +1,195 @@
+/**
+ * AURA-B5 (NOTIFY-01) -- the device's local Panchang window alerts, made
+ * account-safe. No Capacitor or browser import: lib/windowNotifications.ts
+ * supplies the native adapter, tests supply a fake one.
+ *
+ * Rules:
+ *  - Permission is never requested here except through
+ *    requestPermission(), which only an explicit user action calls. sync()
+ *    only CHECKS it; without it nothing is scheduled and the app carries on.
+ *  - Every native operation runs one at a time (a single queue), each bounded
+ *    by a timeout, so a clear can never be overtaken by an older sync.
+ *  - sync() belongs to one account: it re-checks `isCurrent()` after every
+ *    await, and a clear() (sign-out, account change, deletion) makes every
+ *    sync started before it stale, so a pending sync can never recreate the
+ *    previous account's alerts. A schedule that completes after it went
+ *    stale is cancelled again at once.
+ *  - Aura schedules no other local notifications, so "Aura's alerts" are all
+ *    pending local notifications (this also removes alerts scheduled by older
+ *    app versions, which carried no account tag).
+ *  - Failures never throw into the UI: each call reports what happened.
+ */
+
+export type AlertPermission = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
+export interface AlertSpec {
+  title: string;
+  body: string;
+  minutesFromNow: number;
+}
+
+export interface NativeAlerts {
+  isNative(): boolean;
+  checkPermission(): Promise<AlertPermission>;
+  requestPermission(): Promise<AlertPermission>;
+  /** Pending local notifications; `account` is the tag Aura scheduled them with (absent on pre-B5 ones). */
+  pending(): Promise<Array<{ id: number; account?: string }>>;
+  cancel(ids: number[]): Promise<void>;
+  schedule(alerts: Array<{ id: number; title: string; body: string; at: Date; account: string }>): Promise<void>;
+}
+
+export type SyncOutcome = 'scheduled' | 'nothing-to-schedule' | 'not-permitted' | 'stale' | 'unsupported' | 'failed';
+
+export const ALERT_OP_TIMEOUT_MS = 5000;
+
+class OpTimeout extends Error {}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new OpTimeout('window alert operation timed out')), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/** Maps a native permission answer onto the four states the UI shows. */
+export function normalizePermission(display: string | undefined): AlertPermission {
+  if (display === 'granted') return 'granted';
+  if (display === 'denied') return 'denied';
+  return 'prompt';
+}
+
+export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeoutMs?: number; now?: () => number } = {}) {
+  const timeoutMs = opts.timeoutMs ?? ALERT_OP_TIMEOUT_MS;
+  const now = opts.now ?? (() => Date.now());
+  // Bumped by every clear() and every new sync(): an operation started under an older value is stale.
+  let generation = 0;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  function enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const run = queue.then(work, work);
+    queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  async function cancelWhere(match: (p: { id: number; account?: string }) => boolean): Promise<void> {
+    const ids = (await withTimeout(native.pending(), timeoutMs)).filter(match).map((p) => p.id);
+    if (ids.length > 0) await withTimeout(native.cancel(ids), timeoutMs);
+  }
+  const cancelAll = () => cancelWhere(() => true);
+  // Ids are unique per sync, so a late-landing older schedule never replaces a newer one's alerts.
+  let idBase = 0;
+
+  return {
+    /** Current permission, without ever prompting. */
+    async permission(): Promise<AlertPermission> {
+      if (!native.isNative()) return 'unsupported';
+      try {
+        return await withTimeout(native.checkPermission(), timeoutMs);
+      } catch {
+        return 'prompt';
+      }
+    },
+
+    /** ONLY for an explicit user action (e.g. "Turn on window alerts"). A denial is reported, never thrown. */
+    async requestPermission(): Promise<AlertPermission> {
+      if (!native.isNative()) return 'unsupported';
+      try {
+        const current = await withTimeout(native.checkPermission(), timeoutMs);
+        if (current === 'granted') return current;
+        // The OS dialog waits for the user: no timeout on the request itself.
+        return await native.requestPermission();
+      } catch {
+        // A plugin error is not a user's denial: report "not yet allowed", never "blocked in settings".
+        return 'prompt';
+      }
+    },
+
+    /**
+     * Replaces the pending alerts with this account's alerts for the rest of today.
+     * Never prompts. Stale (another sync or a clear started since, or the
+     * account is no longer current) -> nothing is left scheduled by this call.
+     */
+    sync(account: string, specs: readonly AlertSpec[], isCurrent: () => boolean): Promise<SyncOutcome> {
+      if (!native.isNative()) return Promise.resolve('unsupported');
+      const mine = ++generation;
+      const live = () => mine === generation && isCurrent();
+      return enqueue(async (): Promise<SyncOutcome> => {
+        if (!live()) return 'stale';
+        try {
+          const permission = await withTimeout(native.checkPermission(), timeoutMs);
+          if (!live()) return 'stale';
+          // Without permission nothing can display: remove any leftovers, schedule nothing.
+          await cancelAll();
+          if (!live()) return 'stale';
+          if (permission !== 'granted') return 'not-permitted';
+          if (specs.length === 0) return 'nothing-to-schedule';
+          const base = now();
+          idBase = (idBase + 1) % 20000;
+          const firstId = idBase * 100 + 1;
+          const alerts = specs.map((spec, i) => ({
+            id: firstId + i,
+            title: spec.title,
+            body: spec.body,
+            at: new Date(base + spec.minutesFromNow * 60_000),
+            account,
+          }));
+          const scheduling = native.schedule(alerts);
+          try {
+            await withTimeout(scheduling, timeoutMs);
+          } catch (err) {
+            if (err instanceof OpTimeout) {
+              // The device may still finish later: if this sync is stale by then, take exactly its alerts back out.
+              const mineIds = new Set(alerts.map((a) => a.id));
+              scheduling.then(
+                () => {
+                  if (!live()) void enqueue(() => cancelWhere((p) => mineIds.has(p.id)).catch(() => undefined));
+                },
+                () => undefined
+              );
+            }
+            throw err;
+          }
+          if (!live()) {
+            // Went stale while scheduling: take this call's alerts back out.
+            await cancelAll().catch(() => undefined);
+            return 'stale';
+          }
+          return 'scheduled';
+        } catch {
+          return 'failed';
+        }
+      });
+    },
+
+    /**
+     * Sign-out, account change or deletion: every earlier sync becomes stale,
+     * then all pending alerts are cancelled. Resolves false (never throws) if
+     * the device could not confirm it; the next sync or clear tries again.
+     */
+    clear(): Promise<boolean> {
+      generation++;
+      if (!native.isNative()) return Promise.resolve(true);
+      return enqueue(async () => {
+        try {
+          await cancelAll();
+          return true;
+        } catch {
+          return false;
+        }
+      });
+    },
+
+    /** Test-only: the current generation. */
+    __generation: () => generation,
+  };
+}
+
+export type WindowAlertScheduler = ReturnType<typeof createWindowAlertScheduler>;
+
+/** Per-account preference key (an account's choices never carry over to another account). */
+export const ALERT_PREFS_KEY_PREFIX = 'window_notification_prefs_';
+/** Pre-B5 device-wide key: no longer read; removed when found. */
+export const LEGACY_ALERT_PREFS_KEY = 'window_notification_prefs';

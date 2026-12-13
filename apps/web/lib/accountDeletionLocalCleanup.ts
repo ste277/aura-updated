@@ -12,10 +12,11 @@ export const ACCOUNT_LOCAL_STORAGE_PREFIXES = Object.freeze([
   'aura_daily_briefing_last_expanded_date_', // lib/dailyBriefingViewState.ts
   'aura_style_line_dismissed_date_', // lib/styleLineViewState.ts
   'aura_style_line_hidden_', // lib/styleLineViewState.ts
+  'window_notification_prefs_', // lib/windowNotifications.ts (AURA-B5: per account)
 ]);
 /** Device-wide keys that hold the signed-in account's choices. */
 export const ACCOUNT_LOCAL_STORAGE_KEYS = Object.freeze([
-  'window_notification_prefs', // lib/windowNotifications.ts
+  'window_notification_prefs', // lib/windowNotifications.ts (pre-B5 device-wide key)
 ]);
 
 const STEP_TIMEOUT_MS = 5000;
@@ -41,12 +42,16 @@ export function removeAccountLocalStorage(owner: string, storage: Pick<Storage, 
   }
 }
 
-async function cancelNativeNotifications(): Promise<boolean> {
-  const { Capacitor } = await import('@capacitor/core');
-  if (!Capacitor.isNativePlatform()) return true;
-  const { LocalNotifications } = await import('@capacitor/local-notifications');
-  const pending = await LocalNotifications.getPending();
-  if (pending.notifications.length) await LocalNotifications.cancel({ notifications: pending.notifications.map((n) => ({ id: n.id })) });
+async function clearAlertsThroughScheduler(): Promise<boolean> {
+  // AURA-B5: the shared window-alert scheduler -- the same queue as every sync,
+  // so a sync still in flight for the deleted account cannot schedule again.
+  const { clearWindowNotifications } = await import('./windowNotifications');
+  return clearWindowNotifications();
+}
+
+/** A clear that did not confirm (resolved false) is a failed cleanup step, never "complete". */
+export async function cancelNativeNotifications(clear: () => Promise<boolean> = clearAlertsThroughScheduler): Promise<boolean> {
+  if (!(await clear())) throw new Error('window alerts were not confirmed cancelled');
   return true;
 }
 
@@ -59,9 +64,9 @@ async function unsubscribeWebPush(): Promise<boolean> {
   return true;
 }
 
-export async function cleanupAccountLocalState(owner: string): Promise<boolean> {
+export async function cleanupAccountLocalState(owner: string, deps: { clearAlerts?: () => Promise<boolean> } = {}): Promise<boolean> {
   const storageOk = removeAccountLocalStorage(owner);
-  const notificationsOk = await bounded(cancelNativeNotifications());
+  const notificationsOk = await bounded(cancelNativeNotifications(deps.clearAlerts));
   const pushOk = await bounded(unsubscribeWebPush());
   return storageOk && notificationsOk && pushOk;
 }
