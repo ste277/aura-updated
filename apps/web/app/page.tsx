@@ -1475,6 +1475,20 @@ function HomeApp() {
   const [alertConsent, setAlertConsent] = useSessionState(false);
   // AURA-B5.1: a cancellation could not be confirmed -- say so until a later retry succeeds.
   const alertCancelFailed = React.useSyncExternalStore(subscribeAlertCancelFailed, getAlertCancelFailed, () => false);
+  // B5.1: while a cancellation is unconfirmed, retry it on return to the app and every minute
+  // (signed out: clear again; signed in: re-run this account's sync, which cancels first).
+  const [alertRetryTick, setAlertRetryTick] = useSessionState(0);
+  useEffect(() => {
+    if (!alertCancelFailed) return;
+    const retry = () => {
+      if (accountIdRef.current === null) clearWindowNotifications();
+      else setAlertRetryTick((n) => n + 1);
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') retry(); };
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = setInterval(retry, 60_000);
+    return () => { document.removeEventListener('visibilitychange', onVisible); clearInterval(timer); };
+  }, [alertCancelFailed]);
   useEffect(() => {
     if (!user) {
       // Signed out (confirmed) or not yet known: no account's alerts may stay scheduled.
@@ -1515,7 +1529,7 @@ function HomeApp() {
     syncWindowNotifications(owner, windows, minuteRef.current, notificationPrefs, () => accountIdRef.current === owner && getAccountEpoch() === epoch && authFenceRef.current.isUsableIn(sessionGeneration), alertConsent).catch((err) => {
       console.warn('Could not sync window notifications:', err);
     });
-  }, [user?.id, windows, notificationPrefs, alertPermission, alertConsent]);
+  }, [user?.id, windows, notificationPrefs, alertPermission, alertConsent, alertRetryTick]);
 
   // Active window type lookup
   // PA-3C-C1B-01: `solar` is null exactly when C1A's containment caught a
@@ -2605,7 +2619,7 @@ function HomeApp() {
               const next = await requestWindowAlertPermission();
               setAlertPermission(next);
               // B5.1: the tap IS the consent, recorded only when the device allows alerts, for this account only.
-              if (next === 'granted' && accountIdRef.current === owner) {
+              if (next === 'granted' && accountIdRef.current === owner && authFenceRef.current.isUsableIn(sessionGeneration)) {
                 saveAlertConsent(owner, true);
                 setAlertConsent(true);
               }
@@ -2613,6 +2627,8 @@ function HomeApp() {
             onTurnOffAlerts={() => {
               saveAlertConsent(user.id, false);
               setAlertConsent(false);
+              // Cancel now (the sync effect does not run when there are no windows).
+              clearWindowNotifications();
             }}
             onLocationChanged={handleLocationChanged}
             onOpenHome={() => setActiveTab('home')}

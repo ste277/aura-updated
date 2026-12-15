@@ -265,7 +265,20 @@ async function main() {
     d.state.hooks.cancel = undefined;
     const rb2 = await s.sync('B', SPECS, () => true, true);
     check('W3 the existing retry (next sync) removes the old alerts, schedules only B and clears the warning', rb2 === 'scheduled' && accountsOf(d.state).join() === 'B' && s.cancelFailed() === false && notified === 2, { rb2, acc: accountsOf(d.state) });
-    check('W4 the warning text is concise and says alerts may still appear today', ALERT_CANCEL_FAILED_TEXT.length < 160 && /may still appear on this device today/.test(ALERT_CANCEL_FAILED_TEXT));
+    {
+      // A late-landing stale schedule whose own cleanup cancel fails also raises the warning.
+      const d3 = fakeDevice({ permission: 'granted' });
+      const s3 = createWindowAlertScheduler(d3.native, { timeoutMs: 30 });
+      const gate = deferred<void>();
+      d3.state.hooks.schedule = () => gate.promise;
+      await s3.sync('A', SPECS, () => true, true);
+      await s3.clear();
+      d3.state.hooks.cancel = async () => { throw new Error('native cancel failed'); };
+      gate.resolve();
+      for (let i = 0; i < 8; i++) await tick();
+      check('W5 a failed cleanup of a late-landing stale schedule raises the warning (never silent)', s3.cancelFailed() === true);
+    }
+    check('W4 the warning text is concise and says alerts may still appear today', ALERT_CANCEL_FAILED_TEXT.length < 160 && /may still appear on this device today/.test(ALERT_CANCEL_FAILED_TEXT) && !/previous sign-in/.test(ALERT_CANCEL_FAILED_TEXT));
   }
   {
     // Repeated sign-ins and existing account preferences.
@@ -313,6 +326,19 @@ async function main() {
     check('M6 an account\'s own saved choices win over anything else', resolveAccountAlertPrefs(own.s, 'A', D).ABHIJIT === false);
     const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => {}, removeItem: () => {} };
     check('M7 blocked storage falls back to the defaults (never throws)', JSON.stringify(resolveAccountAlertPrefs(broken, 'A', D)) === JSON.stringify(D));
+    const failWrite = mem({ [LEGACY_ALERT_PREFS_KEY]: JSON.stringify({ ...D, ABHIJIT: false }) });
+    failWrite.s.setItem = () => { throw new Error('quota'); };
+    check('M8 a storage failure while saving the migration still returns the conservative result (no re-enable this session)', resolveAccountAlertPrefs(failWrite.s, 'A', D).ABHIJIT === false);
+    const failRemove = mem({ [LEGACY_ALERT_PREFS_KEY]: JSON.stringify({ ...D, ABHIJIT: false }) });
+    failRemove.s.removeItem = () => { throw new Error('blocked'); };
+    const fa = resolveAccountAlertPrefs(failRemove.s, 'A', D);
+    const fb = resolveAccountAlertPrefs(failRemove.s, 'B', D);
+    check('M9 if the device-wide key cannot be removed, every account that migrates it still gets the conservative result', fa.ABHIJIT === false && fb.ABHIJIT === false);
+    const odd = mem({ [LEGACY_ALERT_PREFS_KEY]: JSON.stringify({ ABHIJIT: 0, RAHU_KALAM: 'false' }) });
+    const o1 = resolveAccountAlertPrefs(odd.s, 'A', D);
+    const arr = mem({ [LEGACY_ALERT_PREFS_KEY]: JSON.stringify([]) });
+    const o2 = resolveAccountAlertPrefs(arr.s, 'A', D);
+    check('M10 non-boolean legacy values count as off, and a non-object legacy value as unreadable (all off)', o1.ABHIJIT === false && o1.RAHU_KALAM === false && Object.values(o2).every((v) => v === false), { o1, o2 });
   }
 
   // ---------------- UI: the explicit action and honest states ----------------
@@ -331,7 +357,8 @@ async function main() {
   // ---------------- Source guards: where permission can be requested and alerts cleared ----------------
   {
     const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
-    const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    // Whole-line comments only: a '/*' inside a line comment (e.g. '/api/x/*') must never swallow code.
+    const strip = (src: string) => src.split('\n').filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join('\n');
     const appFiles = ['apps/web/app/page.tsx', 'apps/web/components/YouView.tsx', 'apps/web/components/NotificationSettings.tsx', 'apps/web/lib/windowNotifications.ts', 'apps/web/lib/accountDeletionLocalCleanup.ts'];
     const requestSites = appFiles.flatMap((f) => (strip(read(f)).match(/LocalNotifications\.requestPermissions\(/g) ?? []).map(() => f));
     check('G1 LocalNotifications.requestPermissions is called only inside the adapter in lib/windowNotifications.ts', requestSites.length === 1 && requestSites[0] === 'apps/web/lib/windowNotifications.ts', requestSites);
@@ -345,8 +372,11 @@ async function main() {
     check('G6 another tab or window changing the account clears alerts', /subscribeAccount\(\(\) => \{[\s\S]{0,400}clearWindowNotifications\(\)/.test(page));
     check('G7 preferences are stored per account (no carry-over between accounts)', /loadNotificationPrefs\(user\.id\)/.test(page) && /saveNotificationPrefs\(user\.id, next\)/.test(page));
     check('G10 B5.1: Home schedules only with this account\'s explicit consent', /syncWindowNotifications\([\s\S]{0,260}, alertConsent\)/.test(page));
-    check('G11 B5.1: consent is saved only after an explicit request that the device granted, for the same account', /const next = await requestWindowAlertPermission\(\);[\s\S]{0,260}if \(next === 'granted' && accountIdRef\.current === owner\) \{\s*saveAlertConsent\(owner, true\)/.test(page) && (page.match(/saveAlertConsent\([^)]*true\)/g) ?? []).length === 1);
-    check('G12 B5.1: the cancellation-failure warning is shown signed in and signed out', (read('apps/web/app/page.tsx').match(/alertCancelFailed && \(/g) ?? []).length === 2);
+    check('G11 B5.1: consent is saved only after an explicit request that the device granted, for the same account', /const next = await requestWindowAlertPermission\(\);[\s\S]{0,260}if \(next === 'granted' && accountIdRef\.current === owner[^)]*\)\) \{\s*saveAlertConsent\(owner, true\)/.test(page) && (page.match(/saveAlertConsent\([^)]*true\)/g) ?? []).length === 1);
+    check('G12 B5.1: the cancellation-failure warning is shown signed in and signed out', (page.match(/alertCancelFailed && \(/g) ?? []).length === 2);
+    check('G13 B5.1: "Turn off" cancels at once (not only via the sync effect)', /onTurnOffAlerts=\{\(\) => \{[\s\S]{0,240}clearWindowNotifications\(\)/.test(page));
+    check('G14 B5.1: while a cancellation is unconfirmed it is retried on return and every minute', /if \(!alertCancelFailed\) return;[\s\S]{0,500}visibilitychange[\s\S]{0,200}setInterval\(retry, 60_000\)/.test(page) && /alertConsent, alertRetryTick\]/.test(page));
+    check('G15 B5.1: consent is written only while this tree\'s session is still usable', /next === 'granted' && accountIdRef\.current === owner && authFenceRef\.current\.isUsableIn\(sessionGeneration\)/.test(page));
     check('G8 account deletion clears alerts through the shared scheduler queue', /clearWindowNotifications/.test(strip(read('apps/web/lib/accountDeletionLocalCleanup.ts'))));
   }
 

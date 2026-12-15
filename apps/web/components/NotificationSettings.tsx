@@ -91,7 +91,7 @@ export function NotificationSettings({
           <p style={{ fontSize: 12, color: colors.textFaint, margin: `${spacing.sm}px 0 ${spacing.md}px`, lineHeight: 1.4 }}>
             Get notified 10 minutes before a window starts. Alerts fire on this device.
           </p>
-          {native && granted && onTurnOff && (
+          {native && enabled && onTurnOff && (
             <div style={{ marginBottom: spacing.md }}>
               <button
                 type="button"

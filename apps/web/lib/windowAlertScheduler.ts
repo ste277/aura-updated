@@ -164,7 +164,7 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
               const mineIds = new Set(alerts.map((a) => a.id));
               scheduling.then(
                 () => {
-                  if (!live()) void enqueue(() => cancelWhere((p) => mineIds.has(p.id)).catch(() => undefined));
+                  if (!live()) void enqueue(() => cancelWhere((p) => mineIds.has(p.id)).catch(() => setCancelFailed(true)));
                 },
                 () => undefined
               );
@@ -173,7 +173,7 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
           }
           if (!live()) {
             // Went stale while scheduling: take this call's alerts back out.
-            await cancelAll().catch(() => undefined);
+            await cancelAll().catch(() => setCancelFailed(true));
             return 'stale';
           }
           return 'scheduled';
@@ -241,7 +241,7 @@ export function writeAlertConsent(storage: Pick<Storage, 'setItem' | 'removeItem
   }
 }
 
-export const ALERT_CANCEL_FAILED_TEXT = "Some window alerts from a previous sign-in may still appear on this device today. Aura will keep trying to remove them.";
+export const ALERT_CANCEL_FAILED_TEXT = "Some window alerts may still appear on this device today because Aura couldn't remove them. It will try again.";
 /** Pre-B5 device-wide key: read once (see resolveAccountAlertPrefs), then removed. */
 export const LEGACY_ALERT_PREFS_KEY = 'window_notification_prefs';
 
@@ -267,15 +267,22 @@ export function resolveAccountAlertPrefs<P extends Record<string, boolean>>(
     let legacy: Record<string, unknown> | null = null;
     try {
       const parsed = JSON.parse(legacyRaw);
-      legacy = parsed && typeof parsed === 'object' ? parsed : null;
+      // Only a plain object is a readable pre-B5 value; anything else counts as unreadable (all off).
+      legacy = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
     } catch {
       legacy = null;
     }
+    // On only if on by default AND the pre-B5 value was absent or exactly true (pre-B5 wrote booleans).
     const migrated = Object.fromEntries(
-      Object.entries(defaults).map(([k, on]) => [k, Boolean(on) && legacy !== null && legacy[k] !== false])
+      Object.entries(defaults).map(([k, on]) => [k, Boolean(on) && legacy !== null && (legacy[k] === undefined || legacy[k] === true)])
     ) as P;
-    storage.setItem(ALERT_PREFS_KEY_PREFIX + account, JSON.stringify(migrated));
-    storage.removeItem(LEGACY_ALERT_PREFS_KEY);
+    // Storage failures never undo the migration for this session: the conservative result is returned regardless.
+    try {
+      storage.setItem(ALERT_PREFS_KEY_PREFIX + account, JSON.stringify(migrated));
+      storage.removeItem(LEGACY_ALERT_PREFS_KEY);
+    } catch {
+      // The device-wide key may survive; a later account migrates it again -- conservatively (it can only turn alerts off).
+    }
     return migrated;
   } catch {
     return { ...defaults };
