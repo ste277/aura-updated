@@ -23,15 +23,13 @@
  */
 import { listPlannedActivitiesForDay } from './db';
 import { localDayBoundsUTC, buildMyDay } from './myDayOrchestrator';
-import { buildIntentionalDaySuggestions, discoverDayBuilderIntentionCandidates } from './dayBuilderOrchestrator';
+import { buildIntentionalDaySuggestions, discoverDayBuilderIntentionCandidates, type IntentionalDaySuggestionDeps } from './dayBuilderOrchestrator';
 import { resolveTzOffsetMinutes, getDatePartsInTimezone, getMinuteOfDayInTimezone } from './timezone';
 import { buildPersonalMuhurtaContextForUser } from './natalContext';
 import { getActivityProfileById } from '../../../packages/recommendation/src/personalizedTasks';
 import { familyForActivityProfile } from '../../../packages/recommendation/src/auraFitEngine';
 import { runTimingSearch } from '../../../packages/recommendation/src/timingSearch';
-import { applyDailyRhythmPreference, type DailyRhythmPreferencesInput, type DailyRhythmFilterContext } from './dailyRhythmScheduling';
-import { PRIMARY_TIMING_LABELS, RELAXED_TIMING_LABELS } from '../../../packages/daily-guidance/src/constants';
-import type { TimingCandidate } from '../../../packages/recommendation/src/timingSearch';
+import type { DailyRhythmPreferencesInput } from './dailyRhythmScheduling';
 import type { User, PlannedActivity } from './db';
 import type { DailyAgenda } from './dailyAgenda';
 import type { ConcreteGuidanceCandidate } from './dailyGuidanceTypes';
@@ -181,42 +179,26 @@ export async function resolveDayBuilderCandidates(
   now: Date,
   discovery: Pick<DayBuilderDiscovery, 'agenda' | 'minuteOfDay'>,
   preferredDurationByActivityId?: Readonly<Record<string, number>>,
-  behavioralDurationByActivityId?: Readonly<Record<string, number>>
+  behavioralDurationByActivityId?: Readonly<Record<string, number>>,
+  /** AURA-HOME-FIX-02 (H2) -- injectable reads/evaluation (tests only). */
+  deps?: Partial<IntentionalDaySuggestionDeps>
 ): Promise<ConcreteGuidanceCandidate[]> {
-  const suggestions = await buildIntentionalDaySuggestions({ user, agenda: discovery.agenda, minuteOfDay: discovery.minuteOfDay, now, preferredDurationByActivityId, behavioralDurationByActivityId });
+  const suggestions = await buildIntentionalDaySuggestions({ user, agenda: discovery.agenda, minuteOfDay: discovery.minuteOfDay, now, preferredDurationByActivityId, behavioralDurationByActivityId, deps });
 
-  // Home Recommendations: Daily Rhythm Alignment -- a SOLO suggestion is
-  // not yet committed to any specific instant (unlike a PLAN candidate,
-  // which is an explicit user commitment and is never second-guessed
-  // here -- see collectPlanCandidates, untouched). Applying the SAME
-  // soft-preference filter-with-fallback `dayConstructorOrchestrator.ts`
-  // already uses for Day Constructor -- never a second classification
-  // system -- reorders `timingCandidates` so a PERSONAL activity's
-  // outside-work window becomes rank 1 (`timingCandidates[0]`) when one
-  // exists in this batch, falling back to the original, unfiltered set
-  // otherwise. `targetDate`/`dailyRhythmPrefs` are resolved once per call
-  // (not per suggestion) since every suggestion in one request shares the
-  // same user/day. Applied BEFORE selectOneCandidatePerFamily/
-  // buildWindowRankingContexts consume `timingCandidates`, so the exact
-  // same reordered array is what both same-family ranking and the final
-  // displayed/committed instant derive from -- there is no separate
-  // selection step that could pick a different candidate for display
-  // than what `handlePlanOpportunity`'s commit (`candidateStart: item.start`)
-  // re-verifies, by construction, not by a second consistency check.
-  const targetDate = getDatePartsInTimezone(user.timezone, now).dateStr;
-  const dailyRhythmPrefs = dailyRhythmPrefsFromUser(user);
-
+  // AURA-HOME-FIX-02 (H2) -- a SOLO suggestion's timing now comes from the
+  // ONE shared constrained search (buildIntentionalDaySuggestions ->
+  // runConstrainedTimingSearch), which already applies saved availability,
+  // existing plans and the work-hours preference. Its order is used as-is:
+  // no second, guidance-only work-hours re-order. The SAME array feeds
+  // same-family ranking and the displayed/committed instant, so the time a
+  // user plans is exactly the time that was evaluated.
   const candidates: ConcreteGuidanceCandidate[] = [];
   for (const suggestion of suggestions) {
     if (suggestion.candidate.kind !== 'SOLO') continue; // SHARED excluded from V1, see this function's own doc comment
     const profile = getActivityProfileById(suggestion.activityId);
     if (!profile) continue;
 
-    const timingCandidates = preferOutsideWorkForGuidance(suggestion.candidate.candidates, suggestion.activityId, {
-      targetDate,
-      timezone: user.timezone,
-      prefs: dailyRhythmPrefs,
-    });
+    const timingCandidates = suggestion.candidate.candidates;
 
     candidates.push({
       source: 'DAY_BUILDER_INTENTION',
@@ -264,31 +246,9 @@ export function dedupeCandidates(candidates: ConcreteGuidanceCandidate[]): Concr
   return candidates.filter((c) => c.source === 'PLAN' || !planActivityIds.has(c.activityId));
 }
 
-/**
- * Timing labels Daily Guidance can ever recommend: the union of every
- * selection stage's own label set (packages/daily-guidance/src/eligibility.ts).
- * CAUTION is in none of them, so a CAUTION window is never recommended.
- */
-const GUIDANCE_ELIGIBLE_TIMING_LABELS: ReadonlySet<string> = new Set<string>([...PRIMARY_TIMING_LABELS, ...RELAXED_TIMING_LABELS]);
-
-/**
- * AURA-CI-06 (#349) -- Home's Daily Rhythm preference, made aware of Daily
- * Guidance eligibility.
- *
- * `applyDailyRhythmPreference` keeps ONLY the outside-work candidates whenever
- * any exist. On Home those candidates then go through Daily Guidance's
- * eligibility floor, which never recommends a CAUTION window. If every
- * outside-work candidate was CAUTION, the filter had already discarded the
- * eligible in-work window, so the activity got no recommendation at all:
- * the soft preference became a hard exclusion.
- *
- * The preference is now kept only when the narrowed list still contains a
- * guidance-eligible window. Otherwise the original ranked list is used, the
- * same fallback Daily Rhythm already applies when no outside-work candidate
- * exists. Panchang ranking and labels are untouched: this never reorders, and
- * never promotes a CAUTION window over an eligible one.
- */
-export function preferOutsideWorkForGuidance(ranked: readonly TimingCandidate[], activityId: string | undefined, context: DailyRhythmFilterContext): TimingCandidate[] {
-  const preferred = applyDailyRhythmPreference(ranked, activityId, context);
-  return preferred.some((candidate) => GUIDANCE_ELIGIBLE_TIMING_LABELS.has(candidate.label)) ? preferred : [...ranked];
-}
+/* AURA-HOME-FIX-02 (H2): preferOutsideWorkForGuidance -- a guidance-only
+ * second copy of the work-hours preference (AURA-CI-06) -- was removed. Day
+ * Builder candidates come from the shared constrained search, which applies
+ * the work-hours preference itself. When every outside-work option today is
+ * CAUTION, the activity is not recommended for today (Daily Guidance states
+ * that nothing suitable is left) rather than being pushed into work hours. */

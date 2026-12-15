@@ -1,6 +1,6 @@
 import { buildGoogleCalendarUrl } from '../../../packages/recommendation/src/dailyAssistant';
 import { summarizeReasonsPlainly } from '../../../packages/muhurta/src/muhurtaPlainLanguage';
-import type { TimingCandidate, TimingCandidateLabel } from '../../../packages/recommendation/src/timingSearch';
+import { timingLabelStrength, type TimingCandidate, type TimingCandidateLabel } from '../../../packages/recommendation/src/timingSearch';
 // DR4-E1 -- Time-Aware Upcoming Plans. timeBasedStatus is the SAME function
 // Home's own agenda (dailyAgenda.ts's planToAgendaItem) already uses to
 // derive MISSED/CURRENT/STARTING_SOON for an UPCOMING plan -- reused here
@@ -403,7 +403,7 @@ export function planPayloadFromCandidate(candidate: TimingCandidate, durationMin
   const start = new Date(candidate.start);
   const end = new Date(candidate.end);
   const title = resolveCandidatePlanTitle(candidate, userTitle);
-  const reasonDetails = summarizeReasonsPlainly(candidate.reasons) ?? 'Aura found this as a good moment for this activity.';
+  const reasonDetails = summarizeReasonsPlainly(candidate.reasons, { strength: timingLabelStrength(candidate.label) }) ?? 'Aura found this as a good moment for this activity.';
   return {
     id: `aura-${findCandidateKey(candidate)}`.replace(/[^a-z0-9]+/g, '-'),
     title,

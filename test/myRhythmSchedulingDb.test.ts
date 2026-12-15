@@ -28,6 +28,7 @@ import { resolveAutomaticGoalDemand, resolveGoalActivityHandoff } from '../apps/
 import { createRealGoalDemandCandidatesDeps } from '../apps/web/lib/goalDemandCandidates';
 import { loadGoalActivityRhythmFacts } from '../apps/web/lib/db';
 import { runTimingSearchWithDailyRhythm } from '../apps/web/lib/timingSearchDailyRhythm';
+import { compareTimingRecommendations } from '../packages/recommendation/src/timingSearch';
 import { buildPersonalMuhurtaContextForUser } from '../apps/web/lib/natalContext';
 import { handleDayConstructorPreviewRequest } from '../apps/web/lib/dayConstructorPreviewRequest';
 import { createRealDayConstructorOrchestratorDeps } from '../apps/web/lib/dayConstructorOrchestrator';
@@ -121,16 +122,21 @@ async function checkPanchangRanking(userId: string, tok: string, goalId: string,
         context: { now, latitude: user.latitude, longitude: user.longitude, timezone: IST, tzOffsetMinutes: resolveTzOffsetMinutes(IST, now), personalContext },
       }, IST, { workStart: null, workEnd: null, workDays: [] });
 
-      // Both FIND paths put the highest engine rank first (earliest start on
-      // a tie). The displayed score summarizes the entire session separately.
+      // Both FIND paths put the highest engine rank first: the shared
+      // recommendation order (AURA-O4-I1 -- whole-duration label band, then
+      // start suitability, then score, then the earlier start).
       const best = candidates[0];
       check(`S7. ${session.localDate} ${timePreference}: proposal ${session.start} (${session.score}) matches FIND winner ${best?.start} (${best?.score})`,
         !!best && session.start === best.start && session.end === best.end && session.score === best.score);
 
       if (session.localDate === '2026-12-09') {
+        // AURA-O4-I1 -- before, the 06:30 IST slot won on its start alone while
+        // the 05:00 IST slot displayed the higher score (the O-4 inversion).
+        // Now the higher-rated 05:00 IST slot is the FIND winner and the proposal.
         const early = candidates.find((candidate) => candidate.start === '2026-12-08T23:30:00.000Z');
-        check('S7. December 9: eligible 05:00 IST displays a higher score than the 06:30 IST FIND winner',
-          !!early && best?.start === '2026-12-09T01:00:00.000Z' && early.score > best.score);
+        const late = candidates.find((candidate) => candidate.start === '2026-12-09T01:00:00.000Z');
+        check('S7. December 9: the higher-rated 05:00 IST slot is now the FIND winner, ahead of the 06:30 IST slot (no displayed-score inversion)',
+          !!early && best?.start === early.start && (!late || compareTimingRecommendations(early, late) < 0));
       }
     }
   }

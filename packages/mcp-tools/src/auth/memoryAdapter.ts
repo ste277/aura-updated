@@ -127,6 +127,22 @@ export function createMemoryAdapterStore(now: () => number = Date.now): MemoryAd
       for (const g of matching) revokeGrant(g.grantId);
       return matching.length;
     },
+    async deleteAccount(userId) {
+      let removed = 0;
+      const userGrantIds = new Set<string>();
+      for (const [grantId, entry] of models.get('Grant') ?? []) if (entry.payload.accountId === userId) userGrantIds.add(grantId);
+      for (const m of models.values()) {
+        for (const [id, entry] of m) {
+          const p = entry.payload;
+          if (p.accountId === userId || (typeof p.grantId === 'string' && userGrantIds.has(p.grantId))) {
+            m.delete(id);
+            removed += 1;
+          }
+        }
+      }
+      for (const grantId of userGrantIds) grants.delete(grantId);
+      return removed;
+    },
     async cleanupExpired() {
       let removed = 0;
       for (const m of models.values()) {

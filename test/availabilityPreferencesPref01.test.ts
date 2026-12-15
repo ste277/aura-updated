@@ -8,7 +8,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { runTimingSearch, type TimingCandidate, type TimingSearchRequest } from '../packages/recommendation/src/timingSearch';
+import { runTimingSearch, compareTimingRecommendations, type TimingCandidate, type TimingSearchRequest } from '../packages/recommendation/src/timingSearch';
 import { buildWorkHoursPreferenceExclusions, runTimingSearchWithDailyRhythm } from '../apps/web/lib/timingSearchDailyRhythm';
 import { applyDailyRhythmPreference, resolveDailyRhythmSearchLimit, explainDailyRhythmPlacement } from '../apps/web/lib/dailyRhythmScheduling';
 import { describeFindATimePreferenceHint, preferenceSectionIdFromSearch, preferenceSettingsHref, PREFERENCE_SECTION_IDS } from '../apps/web/lib/preferenceLinks';
@@ -87,8 +87,8 @@ const starts = (list: readonly TimingCandidate[]) => list.map((c) => c.start).jo
   const engineOutsideWork = runTimingSearch({ ...find('workout'), excludedIntervals: exclusions });
   const result = runTimingSearchWithDailyRhythm(find('workout'), TZ, MON_FRI_9_18);
   check('3a. Suggestions are exactly the engine\'s own per-day best outside working hours (no re-scoring)', starts([...engineOutsideWork.candidates].sort((a, b) => a.start.localeCompare(b.start))) === starts([...result.candidates].sort((a, b) => a.start.localeCompare(b.start))));
-  const keys = result.candidates.map((c) => c.auraFitScore ?? c.muhurtaScore * 5 + 55);
-  check('3b. Order follows the engine\'s own ranking key (best first)', keys.every((k, i) => i === 0 || keys[i - 1] >= k));
+  // AURA-O4-I1 -- the engine's shared recommendation order.
+  check('3b. Order follows the engine\'s own recommendation order (best first)', result.candidates.every((c, i, list) => i === 0 || compareTimingRecommendations(list[i - 1], c) <= 0));
   check('3c. Panchang friction windows are still never suggested', result.candidates.every((c) => !(c.conflicts ?? []).some((x) => x.type === 'FRICTION_WINDOW_BLOCKED')));
 }
 
@@ -217,7 +217,7 @@ const starts = (list: readonly TimingCandidate[]) => list.map((c) => c.start).jo
   check('11l. Plan My Day links straight to the Availability card and says today works without it', (planDay.match(/preferenceSettingsHref\('availability'\)/g) ?? []).length === 3 && /You can still plan today without it\./.test(planDay));
   check('11m. Find a Time shows the hint only when results exist', /findResult\.candidates\.length > 0 && \(\(\) => \{[\s\S]{0,400}describeFindATimePreferenceHint/.test(findView));
   check('11n. No mandatory onboarding step was added', !/work hours|availability/i.test(read('apps/web/components/OnboardingJourney.tsx').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')));
-  check('11o. No new migration (re-baselined by AURA-AUTH-SESSION-01-I1 for its additive, dormant 0055 and by AURA-MP-1 for its additive 0056, AURA-AUTH-SESSION-01-I2-R2 for its additive 0057 and AURA-MP-4 for its additive 0058 and AURA-MG-01-I1 for its additive 0059 and AURA-MG-03-I1 for its additive 0060)', !fs.readdirSync(path.join(__dirname, '../apps/web/prisma/migrations')).some((d) => !['0055_auth_session', '0056_my_people_foundation', '0057_mcp_consent_finalization', '0058_my_people_relationship_rhythms', '0059_people_groups', '0060_planned_moments'].includes(d) && /^005[5-9]_|^00[6-9]\d_/.test(d)));
+  check('11o. No new migration (re-baselined by AURA-AUTH-SESSION-01-I1 for its additive, dormant 0055 and by AURA-MP-1 for its additive 0056, AURA-AUTH-SESSION-01-I2-R2 for its additive 0057 and AURA-MP-4 for its additive 0058 and AURA-MG-01-I1 for its additive 0059 and AURA-MG-03-I1 for its additive 0060 and AURA-MCP-REL-01-I1 for its additive 0061 and AURA-ACCOUNT-01-I1 for its 0062)', !fs.readdirSync(path.join(__dirname, '../apps/web/prisma/migrations')).some((d) => !['0055_auth_session', '0056_my_people_foundation', '0057_mcp_consent_finalization', '0058_my_people_relationship_rhythms', '0059_people_groups', '0060_planned_moments', '0061_mcp_audit_event', '0062_account_deletion'].includes(d) && /^005[5-9]_|^00[6-9]\d_/.test(d)));
 }
 
 console.log(allPassed ? '\nALL PREF-01 AVAILABILITY PREFERENCE CHECKS PASSED' : '\nSOME PREF-01 AVAILABILITY PREFERENCE CHECKS FAILED');

@@ -229,9 +229,24 @@ export function AskAuraView({
   // message sat at the bottom of the viewport, pushing the composer below
   // the fold (behind the fixed navigation dock) on mobile. Only the
   // transcript's own scroll position moves now.
+  //
+  // AURA-ASK-FIX-02 (F1) -- on phones and short landscape screens the
+  // transcript is NOT a second scroll area (tokens.css): the page is the one
+  // scroll, the composer stays sticky above the dock, and the newest entry
+  // is brought into view above it (an answer from its top, so it reads from
+  // the start; the user's own message or "thinking" from its end). Wider
+  // screens keep the bounded transcript that scrolls itself.
   useEffect(() => {
     const el = transcriptRef.current;
-    if (el && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (askUsesSinglePageScroll()) {
+      if (messages.length === 0 && !loading) return;
+      const latest = el.lastElementChild as HTMLElement | null;
+      const answerShown = !loading && messages[messages.length - 1]?.sender === 'aura';
+      latest?.scrollIntoView?.({ block: answerShown ? 'start' : 'end' });
+      return;
+    }
+    if (el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
   }, [messages, loading]);
 
   /**
@@ -454,7 +469,12 @@ export function AskAuraView({
         className={hasConversationStarted ? 'as-ask-transcript' : undefined}
         style={
           hasConversationStarted
-            ? { background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg, overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: spacing.md }
+            ? {
+                background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg, overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: spacing.md,
+                // AURA-ASK-FIX-02 (review N8) -- with the keyboard open the composer sits just above it, so a
+                // scrolled-in entry must clear the keyboard plus the composer (tokens.css scroll-margin-bottom).
+                ...(keyboardInset > 0 ? ({ '--ask-bottom-clear': `${keyboardInset + 8 + 76}px` } as React.CSSProperties) : {}),
+              }
             : { display: 'flex', flexDirection: 'column', gap: spacing.md }
         }
       >
@@ -679,6 +699,14 @@ export function AskAuraView({
   );
 }
 
+/** AURA-ASK-FIX-02 (F1) -- must match the media query in tokens.css that
+ * turns the bounded transcript into part of the page. */
+export const ASK_SINGLE_PAGE_SCROLL_QUERY = '(max-width: 767px), (max-height: 500px)';
+
+function askUsesSinglePageScroll(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(ASK_SINGLE_PAGE_SCROLL_QUERY).matches;
+}
+
 /** AURA-ASK-FIX-01 -- how far the on-screen keyboard covers the layout
  * viewport (iOS Safari/Chrome keep the layout viewport full height and
  * overlay the keyboard). 0 when closed or when visualViewport is absent. */
@@ -766,7 +794,7 @@ function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQ
   }
 
   if (card.type === 'TIMING_RESULT') {
-    const requested = card.requested as { startLabel: string; endLabel: string; score: number; label: string; windowLabel: string; reasons: string[] } | undefined;
+    const requested = card.requested as { startLabel: string; endLabel: string; score: number; label: string; windowLabel: string; reasons: string[]; overlapNote?: string } | undefined;
     const best = card.best as typeof requested;
     const betterNearby = card.betterNearby as typeof requested;
     const results = card.results as Array<{ startLabel: string; endLabel: string; sharedScore?: number; rating?: string }> | undefined;
@@ -783,6 +811,8 @@ function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQ
           </div>
         )}
         {primary?.reasons?.[0] && <div style={{ marginTop: 4, fontSize: 11, color: colors.textFaint }}>{primary.reasons[0]}</div>}
+        {/* AURA-HOME-FIX-02 (D3) -- the same overlap wording as Find a Time and Home. */}
+        {primary?.overlapNote && <div data-ask-aura-overlap style={{ marginTop: 4, fontSize: 11, color: colors.caution }}>⚠ {primary.overlapNote}</div>}
         {betterNearby && (
           <div style={{ marginTop: 6, fontSize: 11, color: colors.textFaint }}>
             Better nearby: {betterNearby.startLabel}

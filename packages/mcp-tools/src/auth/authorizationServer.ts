@@ -223,6 +223,14 @@ export interface AuraOAuthServerOptions {
   /** Access token lifetime in seconds (default 600). */
   accessTokenTtlSeconds?: number;
   audit?: McpAuditSink;
+  /**
+   * REL-01 (O-5): the platform's `waitUntil` (Vercel request context). The
+   * code-activation COMMIT runs after the response is handed off; registering
+   * it keeps a serverless instance from being frozen before the COMMIT and its
+   * acknowledgement complete. Absent (local, tests): handle() still awaits it.
+   * Must not throw; a throwing hook is ignored.
+   */
+  waitUntil?: (promise: Promise<unknown>) => void;
   /** Defaults to a fresh in-memory store (local/test only). */
   adapterStore?: OAuthStore;
   /** Defaults to fresh ephemeral keys (local/test only). */
@@ -744,9 +752,8 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
         const status = ctx.status;
         // The exact redirect validated above: the hand-off must match it byte for byte.
         const validatedLocation = location;
-        issuance.set(
-          res,
-          new Promise<void>((resolve) => {
+        const issuedCode = code;
+        const pending = new Promise<void>((resolve) => {
             let done = false;
             const settle = () => {
               if (done) return;
@@ -768,16 +775,36 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
               const intact = res.statusCode === status && String(res.getHeader('location') ?? '') === validatedLocation;
               if (!intact) return abandon(); // replaced (e.g. Koa error handler): never committed
               // The request budget does not apply: the response is already out.
-              outsideRequestBudget(() => held.commit()).then((outcome) => {
-                if (outcome !== 'committed') audit({ event: 'oauth.error', outcome: 'store_unavailable', errorCode: outcome === 'unknown' ? 'CodeActivationUnconfirmed' : 'CodeActivationNotCommitted' });
-                settle();
-              }, settle);
+              outsideRequestBudget(async () => {
+                const outcome = await held.commit();
+                if (outcome === 'committed') return;
+                if (outcome === 'unknown' && adapterStore.confirmIssuedActivation) {
+                  // REL-01 (O-5): the acknowledgement was not confirmed in time (e.g. the instance was
+                  // frozen across it). Read the row back: only a CONFIRMED active or redeemed code is
+                  // reported as a delayed acknowledgement; anything else stays a genuine failure.
+                  const state = await adapterStore.confirmIssuedActivation('AuthorizationCode', issuedCode).catch(() => 'unreadable' as const);
+                  if (state === 'active' || state === 'consumed') {
+                    audit({ event: 'oauth.code_activation', outcome: 'ack_delayed_confirmed', errorCode: 'CodeActivationAckDelayed' });
+                    return;
+                  }
+                }
+                audit({ event: 'oauth.error', outcome: 'store_unavailable', errorCode: outcome === 'unknown' ? 'CodeActivationUnconfirmed' : 'CodeActivationNotCommitted' });
+              }).then(settle, settle);
             });
             res.once('close', () => {
               if (!res.writableFinished) abandon(); // disconnect / partial write: never committed
             });
-          }),
-        );
+          });
+        issuance.set(res, pending);
+        // REL-01 (O-5): registered BEFORE the response is written, so the platform keeps the
+        // instance alive until the activation is committed or abandoned (bounded by the store).
+        if (options.waitUntil) {
+          try {
+            options.waitUntil(pending);
+          } catch {
+            // A platform hook failure never changes the response; handle() still awaits it.
+          }
+        }
       }
     }
     if (ctx.status >= 400) ctx.remove('Location');
@@ -938,17 +965,23 @@ export function createAuraOAuthServer(options: AuraOAuthServerOptions): AuraOAut
       const csrf = csrfFor(uid, user.userId);
       const base = `${INTERACTION_PREFIX}${encodeURIComponent(uid)}`;
       const stays = String(details.params.scope ?? '').split(' ').includes('offline_access') && refreshAllowed(client.client_id);
+      // REL-01 (O-7): say how long access lasts, when the assistant asks again, and that signing
+      // out of Aura does not disconnect it (only Disconnect does). No behaviour change.
       const duration = stays
         ? `<p>It will stay connected for up to ${Math.round(refreshAbsolute / 86400)} days, unless you disconnect it sooner.</p>`
-        : '<p>Access lasts a short time; the assistant will ask again later.</p>';
-      const manage = options.connectionsUrl ? `<p>You can disconnect it at any time in <a href="${escapeHtml(options.connectionsUrl)}">Connected assistants</a>.</p>` : '';
+        : `<p>Each access lasts up to ${Math.max(1, Math.round(ttl / 60))} minutes. After that, the assistant asks you to connect again: sign in to Aura and approve, as now.</p>`;
+      const semantics =
+        '<p>Signing out of Aura does <strong>not</strong> disconnect it. If a different Aura account later connects an assistant in this browser, this connection ends and the assistant will ask you to connect again.</p>';
+      const manage = options.connectionsUrl
+        ? `<p>To stop access immediately, disconnect it in <a href="${escapeHtml(options.connectionsUrl)}">Connected assistants</a>.</p>`
+        : '';
       return sendPage(
         res,
         200,
         'Connect to Aura',
         `<h1>Connect ${escapeHtml(client.label)} to Aura?</h1>
 <p>It will be able to <strong>find suitable times for activities</strong> using Aura's timing search (read-only). It cannot change anything in your Aura account.</p>
-${duration}${manage}
+${duration}${semantics}${manage}
 <form method="post" action="${base}/confirm"><input type="hidden" name="csrf" value="${csrf}"><button type="submit">Allow</button></form>
 <form method="post" action="${base}/abort"><input type="hidden" name="csrf" value="${csrf}"><button type="submit">Deny</button></form>`,
       );

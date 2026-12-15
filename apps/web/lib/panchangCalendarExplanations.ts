@@ -60,7 +60,7 @@ export const PANCHANG_EXPLANATIONS: Readonly<Record<PanchangExplanationKey, stri
     'Brahma Muhurta is traditionally associated with quiet mental work. Aura uses a fixed window from 96 to 48 minutes before this date’s sunrise. Some Panchangs instead use the second-to-last of 15 equal parts of the night, which changes with the season and latitude. Your Daily Rhythm and Find a Time use the same fixed window shown here.',
   ABHIJIT: 'Abhijit Muhurta is traditionally regarded as broadly favorable. It is the 8th of 15 equal parts of daylight, centred on the daylight midpoint.',
   RAHU_KALAM: 'Rahu Kalam is traditionally associated with friction. It is one of eight equal parts of daylight, and the weekday decides which part.',
-  YAMA: 'Yamagandam is traditionally associated with friction. It is one of eight equal parts of daylight, and the weekday decides which part.',
+  YAMA: 'Yama Gandam is traditionally associated with friction. It is one of eight equal parts of daylight, and the weekday decides which part.',
   GULIKA:
     'One of eight equal parts of daylight, and the weekday decides which part. It is traditionally treated with care for significant beginnings, and Aura’s searches do the same.',
   KHARMAS: 'The Sun is in Dhanu or Meena. Aura’s Marriage Muhurtham search avoids this period (Dharma Sindhu).',

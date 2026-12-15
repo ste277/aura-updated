@@ -2,7 +2,7 @@ const { applyPalmistryExclusion } = require('./palmistry-build-exclusion');
 const { applyPalmImageInputExclusion } = require('./palm-image-input-build-exclusion');
 const { applyNumerologyExclusion } = require('./numerology-build-exclusion');
 const { applyStyleExclusion } = require('./style-build-exclusion');
-const { mcpRemoteBuildFlag, STAGING_REMOTE } = require('./mcpRemoteBuild');
+const { mcpRemoteBuildFlag } = require('./mcpRemoteBuild');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -23,11 +23,12 @@ const nextConfig = {
     // model CLASS NAME. Server minification of the App Router bundle (/api/mcp)
     // made those classes anonymous, so that copy looked tokens up under the
     // wrong model name and refused every token the Pages /oauth route had
-    // issued. Only a staging-remote build runs the authorization server, so
-    // only that build skips server minification; every other build (Production
+    // issued. Only a remote build (staging-remote, or the opted-in
+    // production-remote) runs the authorization server, so only those builds
+    // skip server minification; every other build (ordinary Production
     // included) keeps Next's default (true) and is unchanged.
     // authorizationServer.ts also refuses to start if the names were altered.
-    serverMinification: mcpRemoteBuildFlag(process.env) !== STAGING_REMOTE,
+    serverMinification: mcpRemoteBuildFlag(process.env) === '',
     // AURA-MCP-02-I2a-R1 F15: the local OAuth module is only reachable behind
     // a literal NODE_ENV !== 'production' block, so no production chunk
     // contains it; this also keeps the file tracer from copying its source

@@ -24,7 +24,7 @@ import {
   presentPlanOverlap,
   presentFindATimeEmptyReason,
 } from '../apps/web/lib/schedulingEligibilityPresentation';
-import { runTimingSearch, type TimingSearchRequest, type TimingCandidate } from '../packages/recommendation/src/timingSearch';
+import { runTimingSearch, compareTimingRecommendations, type TimingSearchRequest, type TimingCandidate } from '../packages/recommendation/src/timingSearch';
 import { DEFAULT_FIND_TIME_PREFERENCE, activityDefaultTimePreference, describeTodayOnlySearch, findATimeClock, preferenceHasTimeLeftToday, resolveAutomaticTimePreference, searchIsTodayOnly } from '../apps/web/lib/findATimeDefaults';
 import { getActivityDefinition } from '../packages/recommendation/src/activityDefinitions';
 import { runTimingSearchWithDailyRhythm } from '../apps/web/lib/timingSearchDailyRhythm';
@@ -173,8 +173,10 @@ check('dates: CUSTOM horizon uses custom dates', JSON.stringify(resolveFindATime
   check('T8 adjacent allowed: a slot starting exactly at 08:00 is eligible', res.candidates.some((x) => localHHMM(x.start) === `${WED} 08:00`));
   check('T8 adjacent allowed: a slot starting exactly when Running ends (18:45) is eligible', res.candidates.some((x) => localHHMM(x.start) === `${WED} 18:45`));
   check('T9 both plans counted as blockers', c.blockingPlanCount === 2);
-  const sorted = res.candidates.every((x, i, list) => i === 0 || (list[i - 1].auraFitScore ?? 0) >= (x.auraFitScore ?? 0));
-  check('T9 remaining candidates keep descending score order', sorted);
+  // AURA-O4-I1 -- the engine's shared recommendation order (label band,
+  // then commencement suitability, then score, then start).
+  const sorted = res.candidates.every((x, i, list) => i === 0 || compareTimingRecommendations(list[i - 1], x) <= 0);
+  check('T9 remaining candidates keep the shared recommendation order', sorted);
 }
 
 // ============================================================

@@ -390,6 +390,14 @@ export function labelForScore(score: number): AuraFitLabel {
   return 'AVOID';
 }
 
+/** AURA-ASK-FIX-02 (F3) -- the fit label as the plain-language summary's
+ * verdict (muhurtaPlainLanguage.ts PlainReasonContext). */
+export function fitLabelStrength(label: AuraFitLabel): 'STRONG' | 'MODERATE' | 'WEAK' {
+  if (label === 'EXCEPTIONAL' || label === 'BEST') return 'STRONG';
+  if (label === 'USE_LIGHTLY' || label === 'AVOID') return 'WEAK';
+  return 'MODERATE';
+}
+
 export function labelText(label: AuraFitLabel): string {
   if (label === 'EXCEPTIONAL') return 'Exceptional fit';
   if (label === 'BEST') return 'Best fit';

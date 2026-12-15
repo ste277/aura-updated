@@ -358,7 +358,9 @@ async function main() {
     }
     {
       const r = await runCase('I2 COMMIT acknowledgement lost after hand-off', { ackLost: true });
-      check('I2 ack lost after hand-off: the response was already out (303); audited CodeActivationUnconfirmed; the COMMIT did land, so the code is issued and redeems once', r.row.status === 303 && (r.row.audits as string[]).includes('CodeActivationUnconfirmed') && r.row.stateBeforeRedeem === 'active' && r.row.redeemOtherInstance === 200, r.row);
+      // AURA-MCP-REL-01 (O-5): the lost ack is read back; the code is confirmed active, so it is audited as a delayed
+      // acknowledgement (an unconfirmable read-back still audits Unconfirmed: mcpOAuthCodeS6Db case 4, mcpStg04PhaseADb L).
+      check('I2 ack lost after hand-off: the response was already out (303); audited CodeActivationAckDelayed after the read-back confirmed it; the COMMIT did land, so the code is issued and redeems once', r.row.status === 303 && (r.row.audits as string[]).includes('CodeActivationAckDelayed') && !(r.row.audits as string[]).includes('CodeActivationUnconfirmed') && r.row.stateBeforeRedeem === 'active' && r.row.redeemOtherInstance === 200, r.row);
     }
     {
       const sockets: (() => void)[] = [];

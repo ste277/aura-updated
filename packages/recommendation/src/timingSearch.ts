@@ -19,6 +19,7 @@
  */
 
 import type { SolarWindowType } from '../../panchang/src/windows';
+import { describeCautionOverlaps, type CautionOverlapCoverage } from '../../panchang/src/windowOverlap';
 import type { MuhurtaReason } from '../../muhurta/src/activityOntology';
 import type { ActionPhase } from '../../muhurta/src/actionPhase';
 import { SolarNoEventError } from '../../astronomy/src/errors';
@@ -49,6 +50,11 @@ import {
 import { evaluateActivityFit } from './auraFitEngine';
 import { FULL_ACTIVITY_CATALOG } from './personalizedTasks';
 import { getActivityDefinition } from './activityDefinitions';
+import { commencementSuitability, compareTimingRecommendations } from './timingRecommendationOrder';
+
+// AURA-O4-I1 -- the shared recommendation order lives in its own
+// dependency-free module so client components can use it too.
+export { commencementSuitability, compareTimingRecommendations, timingLabelBand, topPickBasis, topPickNote, rahuYamaStartWindow, rahuYamaStartNote, STRONGER_START_TOP_PICK_NOTE, OUTSIDE_RAHU_YAMA_TOP_PICK_NOTE, type TimingTopPickBasis } from './timingRecommendationOrder';
 
 export type TimingSearchMode = 'FIND' | 'CHECK' | 'COMPARE';
 
@@ -189,9 +195,29 @@ export interface TimingSearchRequest {
 
 export type TimingCandidateLabel = 'EXCELLENT' | 'VERY_GOOD' | 'GOOD' | 'USABLE' | 'CAUTION';
 
+/** AURA-ASK-FIX-02 (F3) -- the candidate's own label as the plain-language
+ * summary's verdict (muhurtaPlainLanguage.ts PlainReasonContext). */
+export function timingLabelStrength(label: TimingCandidateLabel): 'STRONG' | 'MODERATE' | 'WEAK' {
+  if (label === 'EXCELLENT' || label === 'VERY_GOOD') return 'STRONG';
+  if (label === 'CAUTION') return 'WEAK';
+  return 'MODERATE';
+}
+
 export interface TimingConflict {
   type: 'FRICTION_WINDOW_BLOCKED' | 'DURATION_EXCEEDS_DAY';
   message: string;
+}
+
+/** AURA-HOME-FIX-02 (D3) -- one caution overlap of a timing candidate, as
+ * absolute instants (ISO) so every surface renders it in the user's zone. */
+export interface TimingCautionOverlap {
+  windowType: SolarWindowType;
+  label: string;
+  overlapStart: string;
+  overlapEnd: string;
+  overlapMinutes: number;
+  /** FULL: the whole candidate lies inside the caution window. */
+  coverage: CautionOverlapCoverage;
 }
 
 export interface TimingCandidate {
@@ -219,6 +245,13 @@ export interface TimingCandidate {
   reasons: MuhurtaReason[];
 
   conflicts?: TimingConflict[];
+
+  /** AURA-HOME-FIX-02 (D3) -- every commencement-caution window (Rahu
+   * Kalam, Yamaganda, Gulika) this candidate's own [start, end) shares time
+   * with, from the shared describeCautionOverlaps() helper. Purely
+   * descriptive: it never changes `score`/`label`/`conflicts`, which keep
+   * their existing engine semantics. Empty when nothing overlaps. */
+  cautionOverlaps?: TimingCautionOverlap[];
 
   metadata: {
     windowType: SolarWindowType;
@@ -407,6 +440,21 @@ export function evaluateTimingCandidate(params: {
 
   const end = new Date(start.getTime() + durationMinutes * 60000);
   const localDay = localDateForContext(dayContext);
+  // AURA-HOME-FIX-02 (D3) -- descriptive overlap facts on the SAME minute
+  // axis and the SAME day's windows the score above was computed from
+  // (clamped to the remainder of the day, exactly like the score).
+  const cautionOverlaps: TimingCautionOverlap[] = describeCautionOverlaps(
+    startMinute,
+    Math.min(endMinute, 1440),
+    windows.map((w) => ({ type: w.type, label: w.label, start: w.startMinutes, end: w.endMinutes }))
+  ).map((o) => ({
+    windowType: o.type,
+    label: o.label,
+    overlapStart: localInstantForMinute(dayContext, o.overlapStart).toISOString(),
+    overlapEnd: localInstantForMinute(dayContext, o.overlapEnd).toISOString(),
+    overlapMinutes: o.overlapLength,
+    coverage: o.coverage,
+  }));
 
   return {
     start: start.toISOString(),
@@ -417,6 +465,7 @@ export function evaluateTimingCandidate(params: {
     auraFitScore: auraFit?.score,
     reasons: auraFit?.reasons ?? muhurta.reasons,
     conflicts: conflicts.length > 0 ? conflicts : undefined,
+    cautionOverlaps,
     metadata: {
       windowType: primaryCandidate.type,
       windowLabel: formatWindowLabel(primaryCandidate.type),
@@ -552,7 +601,7 @@ function runFind(request: TimingSearchRequest): TimingSearchResponse {
         throw err;
       }
       if (candidate.conflicts?.some((conflict) => conflict.type === 'FRICTION_WINDOW_BLOCKED')) continue;
-      ranked.push(toRanked(candidate, startMinute, candidate.auraFitScore ?? candidate.muhurtaScore * 5 + 55));
+      ranked.push(toRanked(candidate, startMinute, commencementSuitability(candidate)));
     }
   }
 
@@ -564,11 +613,15 @@ function runFind(request: TimingSearchRequest): TimingSearchResponse {
     return { mode: 'FIND', candidates: [], unavailableDayCount, unavailable: { reason: 'SOLAR_NO_EVENT' } };
   }
 
+  // AURA-O4-I1 -- the per-day pick, the diversity pass and the final order
+  // all use the one shared recommendation order (label band, then
+  // commencement, then score, then start), so diversification can drop a
+  // candidate for spacing but can never list a lower band above a higher one.
   const diversified = dayOffsets.length >= MULTI_DAY_DIVERSITY_THRESHOLD_DAYS
-    ? selectDailyBestPlanningOptions(ranked, Math.min(limit, dayOffsets.length))
-    : selectDiversePlanningOptions(ranked, limit);
+    ? selectDailyBestPlanningOptions(ranked, Math.min(limit, dayOffsets.length), compareTimingRecommendations)
+    : selectDiversePlanningOptions(ranked, limit, compareTimingRecommendations);
   const finalCandidates = diversified
-    .sort((a, b) => b.rawScore - a.rawScore)
+    .sort(compareTimingRecommendations)
     .slice(0, limit)
     .map(stripRankingFields);
 
@@ -635,6 +688,9 @@ function runCheck(request: TimingSearchRequest): TimingSearchResponse {
   let betterNearby: TimingCandidate | undefined;
   if (nearbyWindow > 0) {
     const { dayContext, minutes } = nearbyCheckMinutes(request.candidateStart, request.durationMinutes, request.context, nearbyWindow);
+    // AURA-O4-I1 -- "better" must agree with the shared recommendation
+    // order: a nearby time is offered only if that order ranks it above the
+    // requested one AND it keeps the existing half-point score margin.
     let best: TimingCandidate | undefined;
     for (const minute of minutes) {
       const candidateStart = localInstantForMinute(dayContext, minute);
@@ -645,11 +701,12 @@ function runCheck(request: TimingSearchRequest): TimingSearchResponse {
         if (err instanceof SolarNoEventError) break;
         throw err;
       }
-      if (!best || candidate.score > best.score) best = candidate;
+      // "Strictly better" -- a half-point (out of 10) margin so a same-quality
+      // slot 15 minutes away doesn't get flagged as an "improvement".
+      if (candidate.score < requested.score + 0.5 || compareTimingRecommendations(candidate, requested) >= 0) continue;
+      if (!best || compareTimingRecommendations(candidate, best) < 0) best = candidate;
     }
-    // "Strictly better" -- a half-point (out of 10) margin so a same-quality
-    // slot 15 minutes away doesn't get flagged as an "improvement".
-    if (best && best.score >= requested.score + 0.5) betterNearby = best;
+    if (best) betterNearby = best;
   }
 
   return { mode: 'CHECK', candidates: [requested], requestedCandidate: requested, betterNearby };
@@ -702,7 +759,8 @@ function runCompare(request: TimingSearchRequest): TimingSearchResponse {
   if (starts.length > 0 && unavailableDayCount === starts.length) {
     return { mode: 'COMPARE', candidates: [], unavailableDayCount, unavailable: { reason: 'SOLAR_NO_EVENT' } };
   }
-  const ranked = [...evaluated].sort((a, b) => b.score - a.score);
+  // AURA-O4-I1 -- the same shared recommendation order as FIND.
+  const ranked = [...evaluated].sort(compareTimingRecommendations);
   return { mode: 'COMPARE', candidates: ranked, unavailableDayCount };
 }
 

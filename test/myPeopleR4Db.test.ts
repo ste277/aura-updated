@@ -26,6 +26,7 @@ const peopleRoute = require('../apps/web/app/api/people/route');
 const personRoute = require('../apps/web/app/api/people/[personId]/route');
 const { PeopleView } = require('../apps/web/components/PeopleView');
 import { verifyClientSessionForTests } from './clientSessionTestSupport';
+import { createWriteCapture } from './peopleEditorWriteCapture';
 // I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
 verifyClientSessionForTests();
 
@@ -34,6 +35,8 @@ let count = 0;
 function check(label: string, condition: boolean, detail?: unknown) {
   count++;
   console.log(`${condition ? 'OK  ' : 'FAIL'} ${label}${!condition && detail !== undefined ? ` -- ${JSON.stringify(detail).slice(0, 500)}` : ''}`);
+  // AURA-CI-DEBT-14: a failing check also says what happened to the most recent save.
+  if (!condition) console.log(`     ${capture.diagnosis()}`);
   if (!condition) allPassed = false;
 }
 
@@ -41,35 +44,24 @@ const CUSTOM_CITY = { cityName: 'Evanston (custom)', latitude: 42.0451, longitud
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 let token = '';
 let ownerId = '';
-const sent: Array<{ method: string; url: string; body: any; status: number }> = [];
 const routeReq = (body: unknown, url: string): any => ({
   cookies: { get: (n: string) => (n === TEST_SESSION_COOKIE ? { value: token } : undefined) },
   json: async () => body,
   headers: new Headers(),
   nextUrl: new URL(`http://localhost${url}`),
 });
-// AURA-MP-R4-01: requests dispatched by the view and not yet answered (a save is settled only when this is 0).
-let inFlight = 0;
-(global as any).fetch = async (url: string, init: any = {}) => {
-  const method = init.method ?? 'GET';
-  const body = init.body ? JSON.parse(init.body) : undefined;
-  inFlight++;
-  try {
-    let res: Response;
-    if (url === '/api/cities/custom') res = new Response(JSON.stringify([CUSTOM_CITY]), { status: 200 });
-    else if (url === '/api/people') res = await (method === 'POST' ? peopleRoute.POST(routeReq(body, url)) : peopleRoute.GET(routeReq(body, url)));
-    else {
-      const m = /^\/api\/people\/([^/]+)$/.exec(url);
-      if (!m) throw new Error(`unrouted ${method} ${url}`);
-      const ctx = { params: { personId: m[1] } };
-      res = await (method === 'PATCH' ? personRoute.PATCH(routeReq(body, url), ctx) : personRoute.GET(routeReq(body, url), ctx));
-    }
-    if (method !== 'GET') sent.push({ method, url, body, status: res.status });
-    return res;
-  } finally {
-    inFlight--;
-  }
-};
+// AURA-CI-DEBT-14: writes are recorded when DISPATCHED (status filled in when the route answers); the capture also
+// counts requests still unanswered (AURA-MP-R4-01: a save is settled only when that is 0).
+const capture = createWriteCapture(async (method, url, body) => {
+  if (url === '/api/cities/custom') return new Response(JSON.stringify([CUSTOM_CITY]), { status: 200 });
+  if (url === '/api/people') return method === 'POST' ? peopleRoute.POST(routeReq(body, url)) : peopleRoute.GET(routeReq(body, url));
+  const m = /^\/api\/people\/([^/]+)$/.exec(url);
+  if (!m) throw new Error(`unrouted ${method} ${url}`);
+  const ctx = { params: { personId: m[1] } };
+  return method === 'PATCH' ? personRoute.PATCH(routeReq(body, url), ctx) : personRoute.GET(routeReq(body, url), ctx);
+});
+const sent = capture.writes;
+(global as any).fetch = capture.fetch;
 const apiCreate = async (body: Record<string, unknown>) => {
   const res: Response = await peopleRoute.POST(routeReq(body, '/api/people'));
   return { status: res.status, id: (await res.json().catch(() => ({})))?.id as string };
@@ -78,7 +70,8 @@ const apiCreate = async (body: Record<string, unknown>) => {
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 const settle = async () => { for (let i = 0; i < 5; i++) await flush(); };
 const buttons = (root: HTMLElement) => Array.from(root.querySelectorAll('button')) as HTMLButtonElement[];
-const submit = (form: HTMLFormElement) => act(async () => { form.dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 30)); });
+// AURA-CI-DEBT-14: dispatch only; run() then waits explicitly for the save (settleSave) instead of a fixed delay.
+const submit = (form: HTMLFormElement) => act(async () => { form.dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); });
 const selectValue = async (el: HTMLSelectElement, value: string) => {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!;
   await act(async () => { setter.call(el, value); el.dispatchEvent(new (window as any).Event('change', { bubbles: true })); });
@@ -138,24 +131,24 @@ async function openForm(mode: 'ADD' | 'EDIT', cardName?: string) {
  * The old fixed settle window raced slow PATCHes on loaded runners: the step asserted before its write committed and
  * the write landed during the NEXT step (runs 46414115061 and 47282423482 att.1). Bounded; fails explicitly.
  */
-async function settleSave(root: HTMLElement) {
-  for (let i = 0; i < 400 && (inFlight > 0 || /Saving…/.test(root.textContent ?? '')); i++) await flush();
-  if (inFlight > 0 || /Saving…/.test(root.textContent ?? '')) throw new Error(`run(): the save did not settle (inFlight=${inFlight})`);
+async function settleSave(n: number) {
+  // AURA-CI-DEBT-14: the shared bounded wait (answered + no longer "Saving…"); it throws explicitly at the bound.
+  await capture.awaitWrites(n, 'run() save');
 }
 async function run(mode: 'ADD' | 'EDIT', steps: Step[], cardName?: string) {
   // AURA-MP-R4-01: nothing from a previous step may still be in flight when a step starts.
-  if (inFlight !== 0) throw new Error(`run(): ${inFlight} request(s) from a previous step still in flight`);
+  await capture.assertQuiet('run(): start'); // nothing from a previous step may still be in flight
   const { h, root } = await openForm(mode, cardName);
   const before = view(root);
   await fill(root, steps);
   const n = sent.length;
   await submit(root.querySelector('form') as HTMLFormElement);
-  await settleSave(root);
+  await settleSave(n);
   await settle();
   const text = root.textContent ?? '';
   await h.unmount();
   // AURA-MP-R4-01: the step's requests are complete; nothing may be appended after this point.
-  if (inFlight !== 0) throw new Error(`run(): ${inFlight} request(s) still in flight after the save settled`);
+  await capture.assertQuiet('run(): after the save settled'); // nothing may be appended after this point
   return { requests: sent.slice(n), text, before };
 }
 const COLS = `name, "relationshipType", "birthDate"::date::text AS "birthDate", "birthTime", "birthTimezone", "birthCityName", "birthLatitude", "birthLongitude", notes, interests`;
@@ -334,6 +327,7 @@ async function main() {
   check('No implicit PARTNER: only explicitly chosen people are PARTNER', rows.filter((r: any) => r.relationshipType === 'PARTNER').every((r: any) => /Rel PARTNER/.test(r.name)), rows.filter((r: any) => r.relationshipType === 'PARTNER'));
   check('No implicit Chennai location anywhere', !rows.some((r: any) => r.birthCityName === 'Chennai'));
   console.log(`(R4 suite: ${count} checks)`);
+  await capture.assertQuiet('end of suite');
   await pool.query(`DELETE FROM "SavedPerson" WHERE "ownerUserId" = $1`, [ownerId]);
 }
 

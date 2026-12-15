@@ -10,10 +10,11 @@ import { ActivityDurationPreferences } from './ActivityDurationPreferences';
 import { AvailabilitySettings } from './AvailabilitySettings';
 import { DailyRhythmSettings } from './DailyRhythmSettings';
 import { PREFERENCE_SECTION_IDS, preferenceSectionIdFromSearch } from '../lib/preferenceLinks';
-import type { NotificationPrefs } from '../lib/windowNotifications';
+import type { NotificationPrefs, AlertPermission } from '../lib/windowNotifications';
 import * as theme from './theme';
 import { colors, spacing, typography, radius } from './theme';
 import { PageHeader, SectionHeader, SurfaceCard, DestructiveButton } from './ui';
+import { AssistantSignOutNotice } from './AssistantSignOutNotice';
 import { downloadBound, downloadResultMessage } from '../lib/boundDownload';
 import { isMyPeoplePresentationEnabled } from '../lib/myPeopleGate';
 
@@ -40,6 +41,9 @@ interface YouViewProps {
   initialOpenPanel?: 'location';
   notificationPrefs: NotificationPrefs;
   onNotificationPrefsChange: (next: NotificationPrefs) => void;
+  /** AURA-B5 -- device permission for window alerts ('unsupported' on the web), and the explicit request. */
+  alertPermission?: AlertPermission;
+  onRequestAlertPermission?: () => void;
   /** Aura Reminders V1 (brief section 14/15). */
   remindersEnabled: boolean;
   onRemindersEnabledChange: (next: boolean) => void;
@@ -94,6 +98,8 @@ export function YouView({
   initialOpenPanel,
   notificationPrefs,
   onNotificationPrefsChange,
+  alertPermission,
+  onRequestAlertPermission,
   remindersEnabled,
   onRemindersEnabledChange,
   dayBuilderEnabled,
@@ -317,7 +323,7 @@ export function YouView({
       <div style={{ scrollMarginTop: 18 }}>
         <SectionHeader label="Notifications" />
         <ReminderSettings enabled={remindersEnabled} onChange={onRemindersEnabledChange} />
-        <NotificationSettings prefs={notificationPrefs} onChange={onNotificationPrefsChange} />
+        <NotificationSettings prefs={notificationPrefs} onChange={onNotificationPrefsChange} permission={alertPermission} onRequestPermission={onRequestAlertPermission} />
       </div>
 
       {/* Data & Support (brief section 61) -- deliberately lower visual
@@ -371,6 +377,11 @@ export function YouView({
       </fieldset>
       </div>
 
+      {/* AURA-MCP-REL-01-I1 (O-7): only a build that can serve MCP (the same inlined literal as
+       * /api/mcp/connections; false in Production). It asks only while the session is verified and
+       * stays visible through the sign-out itself. */}
+      {(process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote' || process.env.AURA_MCP_REMOTE_BUILD === 'production-remote') && <AssistantSignOutNotice active={!sessionLocked} />}
+
       {signOutError && (
         <div role="alert" style={{ color: colors.textPrimary, fontSize: 13, marginBottom: spacing.sm, textAlign: 'center' }}>
           {signOutError}
@@ -379,6 +390,13 @@ export function YouView({
       <DestructiveButton onClick={signingOut ? undefined : onSignOut} disabled={signingOut} style={{ width: '100%' }}>
         {signingOut ? 'Signing out…' : 'Sign out'}
       </DestructiveButton>
+      {/* AURA-ACCOUNT-01-I1 (D1): You -> Settings -> Delete account, below Sign out. */}
+      <a
+        href="/account/delete"
+        style={{ display: 'block', textAlign: 'center', minHeight: 44, lineHeight: '44px', marginTop: spacing.sm, color: colors.danger, fontSize: 14, fontWeight: 600 }}
+      >
+        Delete account
+      </a>
     </div>
   );
 }

@@ -17,6 +17,8 @@ import * as theme from './theme';
 import { colors, spacing, typography } from './theme';
 import { PageHeader, SegmentedControl, SecondaryButton, EmptyState, TextButton } from './ui';
 import type { TimingCandidate, TimingCandidateLabel, TimingSearchDateRange, TimingSearchMode, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
+import { rahuYamaStartNote, topPickNote } from '../../../packages/recommendation/src/timingRecommendationOrder';
+import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
 import type { TimingSearchResponseWithDailyRhythm } from '../lib/timingSearchDailyRhythm';
 import type { MuhurtaReason } from '../../../packages/muhurta/src/activityOntology';
 import { formatMuhurtaReason } from '../../../packages/muhurta/src/muhurtaReasonFormat';
@@ -2298,6 +2300,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
               isSharingMoment={sharingMomentKey === findCandidateKey(findResult.candidates[0])}
               shareFeedback={momentShareFeedback?.key === findCandidateKey(findResult.candidates[0]) ? momentShareFeedback.text : null}
               dailyRhythmNote={findResult.dailyRhythmNotes?.[findResult.candidates[0].start]}
+              rankingNote={[findResult.candidates[0].label !== 'CAUTION' ? topPickNote(findResult.candidates) : undefined, rahuYamaStartNote(findResult.candidates[0])].filter(Boolean).join(' ') || undefined}
             />
           )}
           {findResult.candidates[0] && renderPlanOverlapPanel(findCandidateKey(findResult.candidates[0]))}
@@ -2541,6 +2544,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 isPlanned={plannedOpportunityKeys.has(findCandidateKey(compareResult.candidates[0]))}
                 onPlan={() => saveOpportunity(findCandidateKey(compareResult.candidates[0]), planPayloadFromCandidate(compareResult.candidates[0], compareDurationMinutes, undefined, undefined, compareTaskTitle), resolveActivitySelection(compareTaskTitle).activityId)}
                 dailyRhythmNote={compareResult.dailyRhythmNotes?.[compareResult.candidates[0].start]}
+                rankingNote={[compareResult.candidates[0].label !== 'CAUTION' ? topPickNote(compareResult.candidates) : undefined, rahuYamaStartNote(compareResult.candidates[0])].filter(Boolean).join(' ') || undefined}
               />
               <SectionHeader label="Compared With" />
               {compareResult.candidates.slice(1).map((candidate) => (
@@ -3122,7 +3126,7 @@ function PlanGlyph({ type, color }: { type: PlanIcon; color: string }) {
  * reasons inline; "Why this time?" progressively discloses the full
  * structured breakdown grouped by factor.
  */
-function TimingResultCard({
+export function TimingResultCard({
   kicker,
   candidate,
   activityTitle,
@@ -3139,6 +3143,7 @@ function TimingResultCard({
   isSharingMoment,
   shareFeedback,
   dailyRhythmNote,
+  rankingNote,
 }: {
   kicker: string;
   candidate: TimingCandidate;
@@ -3174,6 +3179,9 @@ function TimingResultCard({
    * say about this specific candidate (unconfigured, non-workday, a WORK
    * activity, etc.) -- never invented here. */
   dailyRhythmNote?: string;
+  /** AURA-O4-I1 -- why this option is listed first, when that is its
+   * stronger start rather than its whole-duration score. */
+  rankingNote?: string;
 }) {
   const [showAllReasons, setShowAllReasons] = useSessionState(false);
   const start = new Date(candidate.start);
@@ -3205,6 +3213,11 @@ function TimingResultCard({
               {dailyRhythmNote}
             </div>
           )}
+          {rankingNote && (
+            <div data-timing-ranking-note style={{ color: '#aab7d2', fontSize: 12, marginTop: 7, lineHeight: 1.4 }}>
+              {rankingNote}
+            </div>
+          )}
         </div>
         <div style={{ width: 58, height: 58, borderRadius: 29, border: `1px solid ${labelColor}99`, background: `${labelColor}14`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column' }}>
           <span style={{ color: '#f8fafc', fontSize: 19, fontWeight: 900 }}>{candidate.score.toFixed(1)}</span>
@@ -3226,6 +3239,13 @@ function TimingResultCard({
       {candidate.conflicts && candidate.conflicts.length > 0 && (
         <div style={{ marginTop: 10, color: '#fb7185', fontSize: 12, lineHeight: 1.4 }}>
           {candidate.conflicts.map((conflict, index) => <div key={index}>⚠ {conflict.message}</div>)}
+        </div>
+      )}
+      {/* AURA-HOME-FIX-02 (D3) -- every caution window this time overlaps
+       * (shared helper wording), whether or not it affected the label. */}
+      {candidate.cautionOverlaps && candidate.cautionOverlaps.length > 0 && (
+        <div data-timing-caution-overlap style={{ marginTop: 6, color: '#facc15', fontSize: 12, lineHeight: 1.4 }}>
+          ⚠ Overlaps {formatCautionOverlapList(candidate.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}
         </div>
       )}
 

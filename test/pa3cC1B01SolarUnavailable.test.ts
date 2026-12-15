@@ -55,7 +55,10 @@ check('Empty string is NOT a valid SolarWindowType', !isSolarWindowType(''));
   check('F1: UNAVAILABLE active type\'s nextShift fallback also carries a null score (no windows exist to find an upcoming one)', unavailable.nextShift.score === null);
 
   const neutral = computeDailyEnergyInsight([], 'NEUTRAL', 600);
-  check('F1: existing NEUTRAL behavior with no windows is completely unchanged (regression)', neutral.score === 7.8 && neutral.nextShift.score === 7.8);
+  // AURA-HOME-FIX-02 (owner-approved): the no-upcoming-window nextShift no
+  // longer fabricates NEUTRAL's 7.8 / "Soon" / "--:--"; the CURRENT window's
+  // NEUTRAL score is unchanged.
+  check('F1: NEUTRAL current score unchanged; no-window nextShift carries no fabricated score/time (FIX-02)', neutral.score === 7.8 && neutral.nextShift.score === null && neutral.nextShift.startTime === null && neutral.nextShift.startsIn === null);
 
   const rahu = computeDailyEnergyInsight([], 'RAHU_KALAM', 600);
   check('F1: existing RAHU_KALAM scoring is unchanged', rahu.score === 3.5);

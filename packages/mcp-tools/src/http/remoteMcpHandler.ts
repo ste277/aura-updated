@@ -116,6 +116,12 @@ export interface RemoteMcpDeps {
   /** I2b-S8 (S3-6): keyed hash for the address part of limiter keys (shared by every instance). */
   preAuthBucketHasher?: (bucket: string) => string;
   preAuthLimits?: PreAuthLimits;
+  /**
+   * REL-01 (D6): maps the pre-auth address rule key to a daily-rotating tag
+   * (security/audit.ts auditAddressTag) recorded on AUTHENTICATED requests
+   * only, for the per-client distinct-bucket aggregate. Optional.
+   */
+  addressTag?: (addressRuleKey: string) => string;
   /** Test hook: global shard selection (default: crypto random). */
   pickShard?: (shards: number) => number;
   /** Redacted audit sink. */
@@ -245,6 +251,7 @@ export async function handleRemoteMcpRequest(req: Request, deps: RemoteMcpDeps):
   const clock = deps.clockMs ?? Date.now;
   const started = clock();
   const audit: Partial<McpAuditEvent> = {};
+  let addressRuleKey: string | undefined;
   const done = (res: Response, outcome: string): Response => {
     deps.audit?.({ ...audit, event: 'mcp.request', outcome, status: res.status, latencyMs: clock() - started });
     return res;
@@ -270,6 +277,7 @@ export async function handleRemoteMcpRequest(req: Request, deps: RemoteMcpDeps):
     const problem: AddressUnresolvedReason | undefined = address ? undefined : deps.clientAddress ? 'invalid' : deps.clientAddressProblem;
     if (problem && problem !== 'no_source') deps.audit?.({ event: 'mcp.address_unresolved', outcome: 'unresolved', errorCode: problem });
     const rules: RateLimitRule[] = buildPreAuthRules('preauth-mcp', address, pre, deps.pickShard, deps.preAuthBucketHasher);
+    addressRuleKey = rules.find((r) => r.key.startsWith('preauth-mcp:addr:'))?.key;
     const decision = await deps.preAuthRateLimiter.check(rules);
     if (!decision.allowed) {
       audit.limitedBy = decision.limitedBy;
@@ -305,6 +313,13 @@ export async function handleRemoteMcpRequest(req: Request, deps: RemoteMcpDeps):
   }
   audit.userId = access.userId;
   audit.clientId = access.clientId;
+  if (deps.addressTag && addressRuleKey) {
+    try {
+      audit.addressTag = deps.addressTag(addressRuleKey);
+    } catch {
+      // Measurement only: never affects the request.
+    }
+  }
   if (!access.scopes.includes(MCP_SCOPE)) {
     return done(
       jsonResponse(

@@ -6,6 +6,8 @@ import {
   spendAuthCodeAttempt,
   consumeAuthCodeInTransaction,
   getOrCreateUserForAuth,
+  findUserIdByEmail,
+  consumeAuthCode,
 } from '../../../../lib/db';
 import { createSignInSession, setSessionCookie } from '../../../../lib/session';
 import { readJsonObject } from '../../../../lib/request';
@@ -26,7 +28,10 @@ export async function POST(req: NextRequest) {
   const body = parsed.body;
   if (!body) return NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 });
 
-  const { email: rawEmail, code: rawCode } = body;
+  const { email: rawEmail, code: rawCode, intent } = body;
+  // AURA-ACCOUNT-01-I1 (R2): the public /delete-account page verifies the email
+  // with intent=delete. That path NEVER creates an account.
+  const forDeletion = intent === 'delete';
   if (!rawEmail || typeof rawEmail !== 'string' || !rawCode || typeof rawCode !== 'string') {
     return NextResponse.json({ error: 'Email and code are required.' }, { status: 400 });
   }
@@ -59,10 +64,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(REJECTED, { status: 401 });
     }
 
+    let deletionAccountId: string | null = null;
+    if (forDeletion) {
+      const existing = await findUserIdByEmail(email);
+      if (!existing) {
+        // Verified, but there is no account: the code is spent and no session or user is created.
+        if (!(await consumeAuthCode(row.id))) return NextResponse.json(REJECTED, { status: 401 });
+        const none = NextResponse.json({ ok: true, account: false });
+        none.headers.set('Cache-Control', 'no-store');
+        return none;
+      }
+      deletionAccountId = existing;
+    }
+
     // Create/find the user BEFORE consuming the code: if user creation fails,
     // the code stays valid and the user can simply retry, instead of being
     // told to request a new one they may be rate-limited from getting.
-    const user = await getOrCreateUserForAuth(email);
+    // (intent=delete reaches here only when the account exists, so nothing is created.)
+    // Review SF-4: intent=delete never upserts. If the account was deleted meanwhile, the session INSERT's
+    // foreign key fails and the answer is 503 -- no account is (re)created.
+    const user = deletionAccountId ? { id: deletionAccountId } : await getOrCreateUserForAuth(email);
 
     // Single-use: only the request that flips consumedAt gets a session. A
     // concurrent duplicate submission loses the race and is rejected here.
@@ -86,7 +107,7 @@ export async function POST(req: NextRequest) {
     // AURA-ANDROID-REL-04 IR-01 (R2) -- the account this code signed in, so
     // the client can correlate a pending action (the /find save) with THIS
     // verification instead of whatever session happens to be ambient later.
-    const response = NextResponse.json({ ok: true, userId: user.id });
+    const response = NextResponse.json(forDeletion ? { ok: true, account: true, userId: user.id } : { ok: true, userId: user.id });
     response.headers.set('Cache-Control', 'no-store');
     setSessionCookie(response, signIn.session);
     return response;

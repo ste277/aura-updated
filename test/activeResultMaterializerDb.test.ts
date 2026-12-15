@@ -98,20 +98,21 @@ async function main() {
     const rhythm = { kind: 'N_PER_WEEK' as const, targetPerWeek: 3 };
     const activities: Array<{ id: string }> = [];
     for (const catalog of FULL_ACTIVITY_CATALOG.slice(0, 11)) activities.push((await addGoalActivity(u.id, goal.id, { title: `GA ${catalog.id}`, activityId: catalog.id, rhythm }))!);
-    const eligible = await loadEligibleGoalDemand(createRealGoalDemandCandidatesDeps(), u.id, FRIDAY, TZ);
-    const baseRows: PlanDayIntentRow[] = activities.map((ga) => {
-      const c = (eligible as any).candidates.find((x: any) => x.goalActivityId === ga.id);
-      return createIntentRowFromAutoGoalSuggestion({ title: c.title, activityId: c.activityId, goalActivityId: c.goalActivityId }, encodeGoalDemandIntentId(FRIDAY, ga.id));
-    });
-    const now = localDateTimeToUTC(FRIDAY, '09:00', TZ);
-    // The acceptance boundary clock for the directed fixture: before the first proposed instant (a candidate may start exactly at the 09:00 window start), on the anchored planning day -- a
-    // stated fixture instant, never a wall-clock read. (The real route reads the wall clock once; the planning day is always in its future.)
-    const acceptanceNow = localDateTimeToUTC(FRIDAY, '08:30', TZ);
+    // The eligible Goal-demand rows for a planning day (the real-data scenarios use FRIDAY; the directed fixture may walk later anchored Fridays, see below).
+    const goalRowsFor = async (planningDate: string): Promise<PlanDayIntentRow[]> => {
+      const eligible = await loadEligibleGoalDemand(createRealGoalDemandCandidatesDeps(), u.id, planningDate, TZ);
+      return activities.map((ga) => {
+        const c = (eligible as any).candidates.find((x: any) => x.goalActivityId === ga.id);
+        return createIntentRowFromAutoGoalSuggestion({ title: c.title, activityId: c.activityId, goalActivityId: c.goalActivityId }, encodeGoalDemandIntentId(planningDate, ga.id));
+      });
+    };
+    const baseRows = await goalRowsFor(FRIDAY);
     const counts = async () => JSON.stringify((await sql(`SELECT (SELECT count(*)::int FROM "PlannedActivity" WHERE "userId" = $1) AS plans, (SELECT count(*)::int FROM "GoalActivityOccurrence" WHERE "userId" = $1) AS occ, (SELECT count(*)::int FROM "GoalActivity" WHERE "userId" = $1) AS ga, (SELECT count(*)::int FROM "HabitLog" WHERE "userId" = $1) AS logs`, [u.id]))[0]);
     type Observed = Awaited<ReturnType<typeof observeShadowPolicy>>;
     interface Captured { observed?: Observed; request?: ConstructDayRequest; metrics?: ShadowPolicyMetrics[] }
-    const boundary = (rows: PlanDayIntentRow[], captured?: Captured): DayConstructorPreviewBoundaryDeps => ({
-      getSession: () => ({ userId: u.id }), getUser: (id) => getUserById(id), getBody: async () => ({ intents: buildRequestedIntentsForSubmission(rows, TZ, FRIDAY) }), now: () => now,
+    // The preview boundary for a planning day: the request body and the preview clock (09:00 local on that day) both follow `planningDate` (default FRIDAY).
+    const boundary = (rows: PlanDayIntentRow[], captured?: Captured, planningDate: string = FRIDAY): DayConstructorPreviewBoundaryDeps => ({
+      getSession: () => ({ userId: u.id }), getUser: (id) => getUserById(id), getBody: async () => ({ intents: buildRequestedIntentsForSubmission(rows, TZ, planningDate) }), now: () => localDateTimeToUTC(planningDate, '09:00', TZ),
       createOrchestratorDeps: createRealDayConstructorOrchestratorDeps,
       loadSchedulingContext: (usr, request) => loadDecisionSchedulingContext({ userId: usr.id, planningDate: request.targetDate, timezone: request.timezone }),
       loadDecisionFactsFromContext: (usr, request, context) => loadGoalDecisionFacts(usr, request, createGoalDemandDepsFromSchedulingContext(context)),
@@ -213,40 +214,58 @@ async function main() {
     // anchored Fridays across 15 months a single combination ACCEPTs on only ~70-90% of dates, but the ordered family below contained an ACCEPT on 64 of 64 (and every date had several).
     // The fixture walks the family IN ORDER (a pure function of the anchored date and the pinned context -- no randomness, no time) and takes the first combination whose run has exactly
     // one ACCEPT. If none does, the probe FAILS with the full trace: no policy is weakened and no assertion is made non-fatal.
+    //
+    // WHY A SHORT WALK OF PLANNING DATES TOO. ACCEPT incidence is date-dependent at the family level as well: under the shared recommendation order (whole-duration label band first,
+    // then commencement -- AURA-O4-I1) the owner may already hold the day's BEST band in the morning window, and then the P4b3 owner floor CORRECTLY refuses every relocation into the
+    // afternoon window, so a whole date can have zero ACCEPTs in all combinations (observed: 0 of 220 on one anchored Friday, 146 and 154 of 220 on the next two). The fixture therefore
+    // walks a small ordered set of anchored planning Fridays -- FRIDAY, +7, +14, +21 (a pure function of the anchor: no randomness, no further clock read) -- and for each date the family
+    // IN ORDER, taking the first (date, combination) with exactly one ACCEPT. Every assertion below then runs against THAT planning date (rows, request body, preview clock, acceptance
+    // clock, window regions). Previews write nothing (asserted above and below), so nothing needs cleaning between attempts; Plans / occurrences are created only by the single
+    // acceptance at the end. The Goal activities carry no occurrences before that, so a later week's Goal demand is simply re-derived for each date (goalRowsFor).
     const CURATED: Array<[number, number, number, number]> = [
       [5, 6, 60, 240], [4, 10, 120, 240], [0, 1, 60, 240], [10, 6, 60, 240], [7, 10, 60, 240], [6, 1, 60, 240], [4, 6, 60, 240], [5, 1, 120, 240],
       [0, 2, 60, 240], [10, 1, 60, 240], [7, 2, 60, 240], [4, 1, 60, 240], [6, 5, 120, 240], [5, 3, 120, 240], [6, 9, 120, 240], [10, 9, 60, 240],
     ];
     // The curated prefix ACCEPTed on 64 of 64 measured dates (first hit within the first 3 on 63 of them); the exhaustive tail (every ordered activity pair x owner 60 / 120 min, candidate 240 min)
-    // is a deterministic safety margin: on every one of 9 sampled dates at least 40 of its 220 combinations ACCEPT.
+    // is a deterministic safety margin: on every one of 9 sampled dates at least 40 of its 220 combinations ACCEPT. (Those measurements predate the shared recommendation order of
+    // AURA-O4-I1, under which a whole date can have none -- hence the date walk below.)
     const DIRECTED_FAMILY: Array<[number, number, number, number]> = [...CURATED];
     for (const dOwner of [60, 120]) for (let i = 0; i < baseRows.length; i += 1) for (let j = 0; j < baseRows.length; j += 1) if (i !== j && !CURATED.some((c) => c[0] === i && c[1] === j && c[2] === dOwner && c[3] === 240)) DIRECTED_FAMILY.push([i, j, dOwner, 240]);
     await replaceUserAvailabilityConfiguration(u.id, [1, 2, 3, 4, 5].flatMap((weekday) => [{ weekday, startTime: '09:00', endTime: '13:00' }, { weekday, startTime: '15:00', endTime: '17:00' }]));
+    const DIRECTED_DATES = [0, 7, 14, 21].map((days) => addCivilDays(FRIDAY, days));
     const directedTrace: string[] = [];
-    let directed: { rows: PlanDayIntentRow[]; combo: string; captured: Captured } | undefined;
-    for (const [i, j, dOwner, dCandidate] of DIRECTED_FAMILY) {
-      const rows = [baseRows[i], baseRows[j]].map((row, k) => ({ ...row, durationMinutes: k === 0 ? dOwner : dCandidate }));
-      const captured: Captured = {};
-      const response = await handleDayConstructorPreviewRequest(boundary(rows, captured));
-      const run = captured.observed?.shadowPolicy;
-      const accepts = run && run.status === 'READY' ? run.observations.filter((o) => o.outcome === 'ACCEPT').length : -1;
-      directedTrace.push(`${i}-${j}-${dOwner}-${dCandidate}:${response.httpStatus}:${accepts}`);
-      if (response.httpStatus === 200 && accepts === 1) { directed = { rows, combo: `${i}-${j}-${dOwner}-${dCandidate}`, captured }; break; }
+    let directed: { planningDate: string; rows: PlanDayIntentRow[]; combo: string; captured: Captured } | undefined;
+    for (const planningDate of DIRECTED_DATES) {
+      const dateRows = planningDate === FRIDAY ? baseRows : await goalRowsFor(planningDate);
+      for (const [i, j, dOwner, dCandidate] of DIRECTED_FAMILY) {
+        const rows = [dateRows[i], dateRows[j]].map((row, k) => ({ ...row, durationMinutes: k === 0 ? dOwner : dCandidate }));
+        const captured: Captured = {};
+        const response = await handleDayConstructorPreviewRequest(boundary(rows, captured, planningDate));
+        const run = captured.observed?.shadowPolicy;
+        const accepts = run && run.status === 'READY' ? run.observations.filter((o) => o.outcome === 'ACCEPT').length : -1;
+        directedTrace.push(`${planningDate}/${i}-${j}-${dOwner}-${dCandidate}:${response.httpStatus}:${accepts}`);
+        if (response.httpStatus === 200 && accepts === 1) { directed = { planningDate, rows, combo: `${planningDate} ${i}-${j}-${dOwner}-${dCandidate}`, captured }; break; }
+      }
+      if (directed) break;
     }
-    console.log(`     directed family trace (combo:http:ACCEPTs): ${directedTrace.join(' ')}`);
-    check(`A DETERMINISTIC REAL ACCEPT: the directed real-pipeline fixture (availability-constrained contention, ordered family, first combination with exactly one real P4b3 ACCEPT) found one after ${directedTrace.length} of ${DIRECTED_FAMILY.length} combinations${directed ? ` (${directed.combo})` : ''}`, directed !== undefined);
+    console.log(`     directed family trace (date/combo:http:ACCEPTs): ${directedTrace.join(' ')}`);
+    check(`A DETERMINISTIC REAL ACCEPT: the directed real-pipeline fixture (availability-constrained contention, ordered anchored dates x ordered family, first (date, combination) with exactly one real P4b3 ACCEPT) found one after ${directedTrace.length} of ${DIRECTED_DATES.length * DIRECTED_FAMILY.length} attempts${directed ? ` (${directed.combo})` : ''}`, directed !== undefined);
     if (directed) {
+      const directedDate = directed.planningDate;
+      // The acceptance boundary clock for the directed fixture: before the first proposed instant (a candidate may start exactly at the 09:00 window start), on the chosen planning day -- a
+      // stated fixture instant, never a wall-clock read. (The real route reads the wall clock once; the planning day is always in its future.)
+      const acceptanceNow = localDateTimeToUTC(directedDate, '08:30', TZ);
       const observed = directed.captured.observed!;
       const baseline = observed.result as Extract<OrchestrateConstructDayResult, { status: 'READY' }>;
       const day = baseline.preview.constructedDay;
       const ownerIntent = directed.rows[0]; const candidateIntent = directed.rows[1];
       const idOf = (row: PlanDayIntentRow) => row.id;
-      const regionTwoStart = localDateTimeToUTC(FRIDAY, '15:00', TZ).getTime();
-      const regionOneEnd = localDateTimeToUTC(FRIDAY, '13:00', TZ).getTime();
+      const regionTwoStart = localDateTimeToUTC(directedDate, '15:00', TZ).getTime();
+      const regionOneEnd = localDateTimeToUTC(directedDate, '13:00', TZ).getTime();
       check('DIRECTED BASELINE: the owner is placed and the pressured candidate is the ONLY Deferred item (NO_CANDIDATES) -- real contention, nothing else to explain', day.proposedItems.length === 1 && day.proposedItems[0].intentId === idOf(ownerIntent) && day.deferredItems.length === 1 && day.deferredItems[0].intentId === idOf(candidateIntent) && day.deferredItems[0].primaryReason === 'NO_CANDIDATES');
-      const plainDirected = await handleDayConstructorPreviewRequest(boundary(directed.rows));
+      const plainDirected = await handleDayConstructorPreviewRequest(boundary(directed.rows, undefined, directedDate));
       const secondRun: Captured = {};
-      const shadowDirected = await handleDayConstructorPreviewRequest(boundary(directed.rows, secondRun));
+      const shadowDirected = await handleDayConstructorPreviewRequest(boundary(directed.rows, secondRun, directedDate));
       const beforeCounts = await counts();
       const selected = await capturing(() => {
         const selection = selectActiveCounterfactual(observed.shadowPolicy);
@@ -266,9 +285,9 @@ async function main() {
       {
         const evidenceRun: Captured = {};
         const countsBefore = await counts();
-        const withEvidence = await capturing(() => handleDayConstructorPreviewRequest(boundary(directed!.rows, evidenceRun)));
+        const withEvidence = await capturing(() => handleDayConstructorPreviewRequest(boundary(directed!.rows, evidenceRun, directedDate)));
         const countsAfter = await counts();
-        const plainRun = await capturing(() => handleDayConstructorPreviewRequest(boundary(directed!.rows)));
+        const plainRun = await capturing(() => handleDayConstructorPreviewRequest(boundary(directed!.rows, undefined, directedDate)));
         const line = evidenceRun.metrics?.[0];
         console.log(`     directed SHADOW evidence line (real data): ${JSON.stringify(line)}`);
         check('DIRECTED FUNNEL (real data, one aggregate line): positive pressure on at least one intent, the candidate lost real contention, one promotion input prepared and ONE real P4b3 ACCEPT', evidenceRun.metrics?.length === 1 && line!.run === 'READY' && line!.pressured !== 'ZERO' && line!.pressuredContested === 'ONE' && line!.observations === 1 && line!.generationReady === 1 && line!.accepted === 1);
@@ -299,13 +318,13 @@ async function main() {
         const acceptedItems = signedItems.map((i) => ({ intentId: i.intentId, activityId: i.activityId, title: i.title, start: i.start, end: i.end, placementSource: i.placementSource }));
         const tokens = new Map(signedItems.map((i) => [i.intentId as string, i.acceptanceToken]));
         check('SIGNING: every item of the directed materialized result carries a token that the acceptance-side gate verifies', signedItems.every((i) => typeof i.acceptanceToken === 'string') && verifyAcceptanceItems(u.id, signed.preview.constructionWindow, acceptedItems as any, tokens).length === 0);
-        const fakeAcceptance = await evaluateAcceptance({ clientRequestId: `p4c3-fake-${ANCHOR_MONDAY}`, constructionWindow: signed.preview.constructionWindow, proposedItems: acceptedItems as any }, { loadFreshBlockers: async () => [], validateActivity: () => true, checkTiming: (r) => ({ start: r.candidateStart.toISOString(), end: new Date(r.candidateStart.getTime() + r.durationMinutes * 60000).toISOString(), score: 7, label: 'GOOD', muhurtaScore: 0, reasons: [], metadata: { windowType: 'NEUTRAL' as never, windowLabel: '', activityType: '', dateLabel: '' } }) }, acceptanceNow);
+        const fakeAcceptance = await evaluateAcceptance({ clientRequestId: `p4c3-fake-${directedDate}`, constructionWindow: signed.preview.constructionWindow, proposedItems: acceptedItems as any }, { loadFreshBlockers: async () => [], validateActivity: () => true, checkTiming: (r) => ({ start: r.candidateStart.toISOString(), end: new Date(r.candidateStart.getTime() + r.durationMinutes * 60000).toISOString(), score: 7, label: 'GOOD', muhurtaScore: 0, reasons: [], metadata: { windowType: 'NEUTRAL' as never, windowLabel: '', activityType: '', dateLabel: '' } }) }, acceptanceNow);
         if (fakeAcceptance.status !== 'ACCEPTABLE') console.log('     acceptance diagnostics:', JSON.stringify(fakeAcceptance));
         check(`EXISTING ACCEPTANCE VALIDATION (pure evaluator, injected dependencies): ACCEPTABLE with ${fakeAcceptance.status === 'ACCEPTABLE' ? fakeAcceptance.writeIntents.length : fakeAcceptance.status} write intents`, fakeAcceptance.status === 'ACCEPTABLE' && fakeAcceptance.writeIntents.length === 2);
         // The REAL acceptance path, exactly the route's tail: token gate -> verified automatic Goal provenance -> persistAcceptedConstructedDay (real blockers, real timing CHECK, one atomic transaction).
         const rawLinks = new Map(acceptedItems.map((i) => [i.intentId as string, directed!.rows.find((r) => idOf(r) === i.intentId)!.goalActivityId as string]));
         const authorization = authorizeGoalActivityLinks(acceptedItems as any, signed.preview.constructionWindow.date, rawLinks);
-        const saved = authorization.status === 'REJECTED' ? undefined : await persistAcceptedConstructedDay(u.id, { clientRequestId: `p4c3-accept-${ANCHOR_MONDAY}`, constructionWindow: signed.preview.constructionWindow, proposedItems: acceptedItems as any }, acceptanceNow, authorization.goalActivityLinks);
+        const saved = authorization.status === 'REJECTED' ? undefined : await persistAcceptedConstructedDay(u.id, { clientRequestId: `p4c3-accept-${directedDate}`, constructionWindow: signed.preview.constructionWindow, proposedItems: acceptedItems as any }, acceptanceNow, authorization.goalActivityLinks);
         if (saved && saved.status !== 'SAVED') console.log('     persistence result:', JSON.stringify(saved));
         check(`REAL ACCEPTANCE PERSISTENCE: the verified Goal provenance is authorized and the REAL persistAcceptedConstructedDay SAVES the materialized day (${saved ? saved.status : authorization.status})`, saved !== undefined && saved.status === 'SAVED');
         const persisted = await sql(`SELECT o."goalActivityId" AS ga, p."plannedStartAt" AS s, p."plannedEndAt" AS e, p.status AS st FROM "GoalActivityOccurrence" o JOIN "PlannedActivity" p ON p.id = o."plannedActivityId" WHERE o."userId" = $1 ORDER BY p."plannedStartAt"`, [u.id]);

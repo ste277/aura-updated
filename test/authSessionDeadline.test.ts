@@ -8,7 +8,7 @@
  *
  * Real-PostgreSQL behaviour of the same paths is in authSessionStoreDb.test.ts.
  */
-import { boundedSessionQuery, SESSION_CLEANUP_BOUNDS, SESSION_LOOKUP_BOUNDS, SESSION_POOL_BOUNDS, SESSION_WRITE_BOUNDS, type SessionClock } from '../apps/web/lib/authSessionDb';
+import { boundedSessionQuery, SESSION_ACQUIRE_TIMEOUT_MS, SESSION_COLD_CONNECT_MS, SESSION_CLEANUP_BOUNDS, SESSION_LOOKUP_BOUNDS, SESSION_POOL_BOUNDS, SESSION_WRITE_BOUNDS, type SessionClock } from '../apps/web/lib/authSessionDb';
 import { lookupAuthSession, revokeAuthSession, SESSION_MIN_RETRY_BUDGET_MS, type SessionAttemptEvent } from '../apps/web/lib/authSessionStore';
 import { SessionVerificationUnavailableError } from '../apps/web/lib/sessionErrors';
 
@@ -142,7 +142,7 @@ async function main() {
   check('budgets: lookup acquire 500 / lock 250 / statement 1000 / deadline 2000', JSON.stringify(SESSION_LOOKUP_BOUNDS) === JSON.stringify({ acquireTimeoutMs: 500, lockTimeoutMs: 250, statementTimeoutMs: 1000, deadlineMs: 2000 }));
   check('budgets: write acquire 500 / lock 1000 / statement 1500 / deadline 2000', JSON.stringify(SESSION_WRITE_BOUNDS) === JSON.stringify({ acquireTimeoutMs: 500, lockTimeoutMs: 1000, statementTimeoutMs: 1500, deadlineMs: 2000 }));
   check('budgets: cleanup acquire 500 / lock 1000 / statement 5000 / deadline 6000', JSON.stringify(SESSION_CLEANUP_BOUNDS) === JSON.stringify({ acquireTimeoutMs: 500, lockTimeoutMs: 1000, statementTimeoutMs: 5000, deadlineMs: 6000 }));
-  check('pool: dedicated five connections, 500 ms acquisition', SESSION_POOL_BOUNDS.max === 5 && SESSION_POOL_BOUNDS.connectionTimeoutMillis === 500);
+  check('pool: dedicated five connections, 500 ms acquisition (REL-01: the 3000 ms first-connection allowance applies per cold checkout only)', SESSION_POOL_BOUNDS.max === 5 && SESSION_POOL_BOUNDS.connectionTimeoutMillis === 500 && SESSION_ACQUIRE_TIMEOUT_MS === 500 && SESSION_COLD_CONNECT_MS === 3000);
 
   // 1. Successful first attempt.
   {

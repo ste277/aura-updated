@@ -93,7 +93,9 @@ check('E: only OPPORTUNITY still uses "is a strong option right now."', /\$\{spo
 // rightNowSelection.test.ts's own coverage).
 // ============================================================
 
-check('E: HomeDashboard imports and calls the real selectRightNowState, not a local reimplementation', /import \{ selectRightNowState \} from '\.\.\/lib\/rightNowSelection';/.test(source) && /const rightNowState = useMemo\(\(\) => selectRightNowState\(homeTimeline, new Date\(\)\), \[homeTimeline, currentMinuteOfDay\]\);/.test(source));
+// AURA-HOME-FIX-02 (H2): the real selector, fed through the shared, pure
+// withoutStaleOpportunities pre-filter (same module) -- still no local reimplementation.
+check('E: HomeDashboard imports and calls the real selectRightNowState (via the shared stale-opportunity pre-filter), not a local reimplementation', /import \{ selectRightNowState, withoutStaleOpportunities, isStaleOpportunity \} from '\.\.\/lib\/rightNowSelection';/.test(source) && /const rightNowState = useMemo\(\(\) => selectRightNowState\(withoutStaleOpportunities\(homeTimeline, new Date\(\)\), new Date\(\)\), \[homeTimeline, currentMinuteOfDay\]\);/.test(source));
 
 // ============================================================
 // Composer boundary (ticket §6) -- this fix must never touch

@@ -102,3 +102,27 @@ export function selectRightNowState(homeTimeline: HomeTimelineItem[], now: Date)
 
   return { kind: 'CONTEXT_OPEN' };
 }
+
+/**
+ * AURA-HOME-FIX-02 (H2) -- an Opportunity was evaluated (constrained Timing
+ * Search: its whole duration against availability, plans, work hours and
+ * cautions) for ITS OWN start. Once that start is more than this grace in the
+ * past, "do it now" no longer matches what was evaluated (most of a 90-minute
+ * activity may already have elapsed), so Home stops offering it as Right Now
+ * and asks for fresh guidance, which re-searches from now. A presentation
+ * pre-filter applied by the caller; selectRightNowState's own semantics are
+ * unchanged, and the item stays on the full-day timeline.
+ */
+export const RIGHT_NOW_OPPORTUNITY_GRACE_MINUTES = 5;
+
+export function isStaleOpportunity(item: HomeTimelineItem, now: Date): boolean {
+  if (item.kind !== 'OPPORTUNITY') return false;
+  const startMs = Date.parse(item.start);
+  return Number.isFinite(startMs) && now.getTime() - startMs > RIGHT_NOW_OPPORTUNITY_GRACE_MINUTES * 60_000;
+}
+
+/** The timeline Right Now may choose from: everything except Opportunities
+ * whose evaluated start is past the grace (see above). Pure. */
+export function withoutStaleOpportunities(homeTimeline: readonly HomeTimelineItem[], now: Date): HomeTimelineItem[] {
+  return homeTimeline.filter((item) => !isStaleOpportunity(item, now));
+}

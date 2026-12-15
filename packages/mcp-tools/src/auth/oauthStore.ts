@@ -60,12 +60,34 @@ export interface OAuthStore {
    * already active.
    */
   beginIssuedActivation?(model: string, id: string): Promise<IssuedActivation | null>;
+  /**
+   * REL-01 (O-5), optional: a bounded read of one issued code's state after
+   * an UNKNOWN commit outcome -- 'active' (redeemable), 'consumed' (already
+   * redeemed, so its activation committed), 'pending' (not activated) or
+   * 'absent'. Throws when the store cannot answer. Read-only.
+   */
+  confirmIssuedActivation?(model: string, id: string): Promise<'active' | 'consumed' | 'pending' | 'absent'>;
+  /**
+   * REL-01 (O-6), optional: deletes (bounded batch) tokens and codes whose
+   * grant no longer exists and that are older than `minAgeSeconds` (in-flight
+   * writes are never touched). Such rows are already unusable (`grant_missing`).
+   */
+  cleanupOrphanedTokens?(batch?: number, minAgeSeconds?: number): Promise<number>;
   /** Grants a user currently holds (connected assistants). */
   listUserGrants(userId: string): Promise<UserGrantSummary[]>;
   /** Revokes every grant (and its codes and tokens) a user holds for a client. Returns the number of grants revoked. */
   revokeUserClientGrants(userId: string, clientId: string): Promise<number>;
-  /** Deletes expired entries (bounded batch). Returns rows removed. */
-  cleanupExpired(): Promise<number>;
+  /**
+   * AURA-ACCOUNT-01-I1 (3.4 / 3.4a): removes EVERY entry of a deleted account:
+   * rows whose `accountId` is the user (grants, access and refresh tokens,
+   * codes, provider sessions -- including tokens whose grant row is already
+   * gone) and every row whose `grantId` belongs to one of the user's grants.
+   * Idempotent. Returns the number of entries removed. Interactions carry no
+   * account and are not attributable (they expire within the hour).
+   */
+  deleteAccount(userId: string): Promise<number>;
+  /** Deletes expired entries (bounded batch; REL-01: `batch` overrides the store default). Returns rows removed. */
+  cleanupExpired(batch?: number): Promise<number>;
   /** Live entries per model (diagnostics/tests; may be approximate for durable stores). */
   size(model?: string): Promise<number> | number;
 }

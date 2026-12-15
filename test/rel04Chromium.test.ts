@@ -605,8 +605,17 @@ async function main() {
       await context.addInitScript(() => {
         const proto = ServiceWorker.prototype;
         const send = proto.postMessage;
+        // CI-DEBT CH15 (isolation): the 150 ms acknowledgement delay is the PROBE's condition, so it applies only once
+        // the probe starts (__ch15DelayAcks); delayed acknowledgements still in flight are counted, so the setup can
+        // prove none of them reaches the worker after its state was wiped (see the precondition below).
+        (window as any).__ch15PendingAcks = 0;
+        (window as any).__ch15DelayAcks = false;
         proto.postMessage = function (message: any, ...options: any[]) {
-          if (message?.type === 'AURA_ACCOUNT_BOUNDARY') { Reflect.apply(setTimeout, window, [() => Reflect.apply(send, this, [message, ...options]), 150]); return; }
+          if (message?.type === 'AURA_ACCOUNT_BOUNDARY' && (window as any).__ch15DelayAcks) {
+            (window as any).__ch15PendingAcks++;
+            Reflect.apply(setTimeout, window, [() => { (window as any).__ch15PendingAcks--; Reflect.apply(send, this, [message, ...options]); }, 150]);
+            return;
+          }
           Reflect.apply(send, this, [message, ...options]);
         };
       });
@@ -614,26 +623,54 @@ async function main() {
       await cur.goto(origin + '/app');
       await cur.waitForFunction(() => Boolean(navigator.serviceWorker.controller) && (window as any).auraReady, null, { timeout: 15000 });
       await signIn('alicesynth@example.invalid');
-      await cur.evaluate(async () => { await caches.delete('aura-sw-state-v1'); });
       const cdp = await context.newCDPSession(cur);
       const diag: Array<Record<string, unknown>> = [];
       const wall = () => Date.now();
-      cdp.on('ServiceWorker.workerVersionUpdated', (e: any) => { for (const v of e.versions ?? []) diag.push({ t: wall(), ev: 'worker-version', versionId: v.versionId, runningStatus: v.runningStatus, status: v.status, controlledClients: (v.controlledClients ?? []).length }); });
+      const versionStatus = new Map<string, string>(); // every worker version's last CDP runningStatus
+      cdp.on('ServiceWorker.workerVersionUpdated', (e: any) => { for (const v of e.versions ?? []) { if (v.versionId !== undefined && v.runningStatus) versionStatus.set(String(v.versionId), v.runningStatus); diag.push({ t: wall(), ev: 'worker-version', versionId: v.versionId, runningStatus: v.runningStatus, status: v.status, controlledClients: (v.controlledClients ?? []).length }); } });
       cdp.on('ServiceWorker.workerErrorReported', (e: any) => diag.push({ t: wall(), ev: 'worker-error', message: e.errorMessage?.errorMessage }));
       cdp.on('Network.requestWillBeSent', (e: any) => { if (/\/api\/goals|\/app$/.test(e.request?.url ?? '')) diag.push({ t: wall(), ev: 'request', id: e.requestId, url: new URL(e.request.url).pathname, type: e.type }); });
       cdp.on('Network.responseReceived', (e: any) => { if (/\/api\/goals|\/app$/.test(e.response?.url ?? '')) diag.push({ t: wall(), ev: 'response', id: e.requestId, status: e.response.status, fromServiceWorker: Boolean(e.response.fromServiceWorker) }); });
       await cdp.send('Network.enable').catch(() => undefined);
       await cdp.send('ServiceWorker.enable');
       const controllerBefore = await cur.evaluate(() => navigator.serviceWorker.controller?.state ?? null);
-      await cdp.send('ServiceWorker.stopAllWorkers');
-      diag.push({ t: wall(), ev: 'stopAllWorkers' });
+      // CI-DEBT CH15 root cause (hosted runs 48931634553 att. 1-2, and earlier; reproduced locally on demand): the probe
+      // needs a worker restarted with its state WIPED. The state used to be deleted while the page's delayed (150 ms)
+      // acknowledgements of the OLD worker's earlier queries -- or a query the old worker sent just before the stop --
+      // were still in flight; the old worker then saved the page as known-current AFTER the delete, and the restarted
+      // worker legitimately never asked the page (reloaded:false). Hosted timelines (48931634553 att. 1 and 2): two
+      // acknowledgements reached the old worker 4 ms before the stop, then the restarted worker sent only its startup
+      // query and no per-refusal query. Reproduced locally by posting one acknowledgement after the wipe (same
+      // signature). Setup now reaches a QUIET state before the probe: the delay is OFF until the probe (so no setup
+      // acknowledgement can still be pending -- the counter check below is a guard on that), EVERY worker version
+      // stopped (CDP), and the state absent and still absent after a short heuristic settle (100 ms; a state write is
+      // one cache open + put). A bounded number of stop-and-wipe rounds; it adds no timeout to the probe itself, whose
+      // conditions and assertions are unchanged.
+      let quiet = false;
+      let rounds = 0;
+      for (; rounds < 5 && !quiet; rounds++) {
+        await cur.waitForFunction(() => (window as any).__ch15PendingAcks === 0, null, { timeout: 5000 }).catch(() => undefined);
+        await cdp.send('ServiceWorker.stopAllWorkers');
+        diag.push({ t: wall(), ev: 'stopAllWorkers', round: rounds });
+        await cur.waitForTimeout(100);
+        const wiped = await cur.evaluate(async () => {
+          await caches.delete('aura-sw-state-v1');
+          await new Promise((r) => setTimeout(r, 100));
+          return !(await caches.has('aura-sw-state-v1')) && (window as any).__ch15PendingAcks === 0;
+        });
+        const statuses = [...versionStatus.values()];
+        quiet = wiped && statuses.length > 0 && statuses.every((x) => x === 'stopped');
+        diag.push({ t: wall(), ev: 'quiet-check', round: rounds, wiped, versions: Object.fromEntries(versionStatus), quiet });
+      }
+      check(`CH15 precondition (${label}): acknowledgement delay off until the probe, every worker version stopped, then its state wiped and still absent (${rounds} round(s))`, quiet);
+      await cur.evaluate(() => { (window as any).__ch15DelayAcks = true; });
       const before = cur.url();
       let domNavigations = 0;
       cur.on('framenavigated', (f: any) => { if (f === cur.mainFrame()) { domNavigations++; diag.push({ t: wall(), ev: 'navigation', url: f.url() }); } });
       const statuses: number[] = await cur.evaluate(async () => Promise.all(Array.from({ length: 8 }, async () => (await (window as any).__nativeFetch('/api/goals')).status))).catch(() => []);
       await cur.waitForTimeout(1600);
       const reloaded = cur.url() !== before;
-      console.log(`CH15 ${label}:`, JSON.stringify({ statuses, reloaded, domNavigations }));
+      console.log(`CH15 ${label}:`, JSON.stringify({ statuses, reloaded, domNavigations, quietRounds: rounds }));
       const pageTrace = await cur.evaluate(() => (window as any).__ch15trace ?? []).catch(() => 'unavailable (page navigated)');
       const controllerAfter = await cur.evaluate(() => navigator.serviceWorker.controller?.state ?? null).catch(() => 'unavailable');
       console.log(`CH15-diag ${label}:`, JSON.stringify({ chromium: ver, node: process.version, playwright: require('@playwright/test/package.json').version, platform: `${process.platform}-${process.arch}`, controllerBefore, controllerAfter, cdp: diag, page: pageTrace }));

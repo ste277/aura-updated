@@ -194,9 +194,11 @@ async function main() {
   // ============================================================
   {
     const ask = await turn('Find a time');
-    const miss1 = await turn('banana phone', ctx(ask));
+    // AURA-ASK-FIX-02 (F2): an uncataloged activity ("banana phone") is now a valid answer with its own
+    // title, as for catalog activities; a miss is a reply that names no activity at all.
+    const miss1 = await turn('anything', ctx(ask));
     check('5. a first miss re-asks the same question (not the generic fallback)', ctx(miss1).awaiting === 'ACTIVITY' && /didn't catch that/.test(miss1.message) && options(miss1).length > 0);
-    const miss2 = await turn('banana phone', ctx(miss1));
+    const miss2 = await turn('anything', ctx(miss1));
     check('5. a second miss ends the workflow with the recoverable fallback', miss2.intent === 'UNKNOWN' && options(miss2).length === 3);
     const restart = await turn(ASK_AURA_STARTERS.CHECK, ctx(miss2));
     check('5. a starter after the fallback starts a fresh workflow', restart.intent === 'TIMING_CHECK' && ctx(restart).awaiting === 'ACTIVITY');
@@ -351,7 +353,11 @@ async function main() {
     const general = parseTurn(ASK_AURA_TRY_GENERAL, catalogQuestion);
     check('11. F1: Try General re-runs the catalog request without the person', general.intent === sharedCatalog.intent && general.activityId === 'dinner-date' && general.scope === 'GENERAL' && !general.personNameQuery && !general.taskTitle);
     const generalRun = await orchestrateAskAura(general, deps);
-    check('11. F1: ...and any Plan it offers is titled with the catalog activity', planTitles(generalRun).length > 0 && planTitles(generalRun).every((t) => t === 'Dinner Date'));
+    // AURA-HOME-FIX-02 (D2): on this fixture day every dinner-date slot is
+    // CAUTION, so Ask Aura now says no suitable time exists instead of
+    // offering one. The F1 intent is unchanged: the catalog activity (not the
+    // person-scoped request) is what it answers about and plans.
+    check('11. F1: ...and any Plan it offers is titled with the catalog activity', planTitles(generalRun).every((t) => t === 'Dinner Date') && (planTitles(generalRun).length > 0 || /dinner date/i.test(generalRun.message)));
     const generalFree = parseTurn(ASK_AURA_TRY_GENERAL, freeQuestion);
     check('11. F1: for a free-text request it asks for the activity instead of searching the sentence', generalFree.awaiting === 'ACTIVITY' && !generalFree.taskTitle && !generalFree.personNameQuery && generalFree.scope === 'GENERAL' && generalFree.horizonPhrase === 'TODAY');
     const generalFreeRun = await orchestrateAskAura(generalFree, deps);

@@ -31,8 +31,8 @@ const isUnavailable = (err: unknown) => isStoreUnavailableError(err) || err inst
 const MAX_BODY = 1024;
 
 async function handle(req: Request): Promise<Response> {
-  // STG-01: ...or a staging-remote build (AURA_MCP_REMOTE_BUILD is inlined too; '' in every other build).
-  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote') {
+  // STG-01 / PROD-OPTIN: ...or a remote build (AURA_MCP_REMOTE_BUILD is inlined too; '' in every other build).
+  if (process.env.NODE_ENV !== 'production' || process.env.AURA_MCP_REMOTE_BUILD === 'staging-remote' || process.env.AURA_MCP_REMOTE_BUILD === 'production-remote') {
     const config = remoteMcpConfigFromEnv();
     const gate = resolveRuntimeMcpAuthMode(config);
     if (config && isMcpAuthEnabled(gate)) {

@@ -192,6 +192,13 @@ export interface ForwardPlannerRankInput {
   relevantThemes: DailyPersonalFitRelevantTheme[];
   timingLabel: TimingCandidateLabel;
   timingScore: number;
+  /** AURA-O4-I1 -- the candidate's commencement suitability
+   * (timingSearch.ts commencementSuitability), the shared within-band
+   * signal. Internal ranking input only, like `timingScore`. */
+  commencementScore?: number;
+  /** AURA-O4-I1 (approved mitigation) -- the start falls in Rahu Kalam or
+   * Yamagandam; such a start ranks after same-band starts outside them. */
+  startsInRahuOrYama?: boolean;
 }
 
 /**
@@ -200,8 +207,11 @@ export interface ForwardPlannerRankInput {
  * `personalScore * X + timingScore * Y` anywhere in this file):
  *   1. personal relevance tier (HIGHLY_RELEVANT > RELEVANT > BASELINE)
  *   2. timing label tier (EXCELLENT > VERY_GOOD > GOOD > USABLE)
- *   3. timing score, descending
- *   4. start time, ascending (earlier wins a genuine tie)
+ *   3. a start outside Rahu Kalam / Yamagandam first (AURA-O4-I1 mitigation),
+ *      then commencement suitability, descending (AURA-O4-I1: the same
+ *      within-band signal as timingSearch.ts compareTimingRecommendations)
+ *   4. timing score, descending
+ *   5. start time, ascending (earlier wins a genuine tie)
  * This is a NEW policy Forward Planner owns outright -- not a reuse of
  * #104's own DailyGuidanceSelectionReason (PRIMARY_FLOOR_MET/etc), which
  * answers a structurally different question (cross-FAMILY selection for
@@ -213,6 +223,10 @@ export function rankForwardPlannerCandidates(items: readonly ForwardPlannerRankI
     if (relevanceDiff !== 0) return relevanceDiff;
     const labelDiff = TIMING_LABEL_RANK[a.timingLabel] - TIMING_LABEL_RANK[b.timingLabel];
     if (labelDiff !== 0) return labelDiff;
+    const cautionStartDiff = Number(Boolean(a.startsInRahuOrYama)) - Number(Boolean(b.startsInRahuOrYama));
+    if (cautionStartDiff !== 0) return cautionStartDiff;
+    const commencementDiff = (b.commencementScore ?? 0) - (a.commencementScore ?? 0);
+    if (commencementDiff !== 0) return commencementDiff;
     if (a.timingScore !== b.timingScore) return b.timingScore - a.timingScore;
     return new Date(a.start).getTime() - new Date(b.start).getTime();
   });
