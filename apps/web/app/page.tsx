@@ -1481,8 +1481,10 @@ function HomeApp() {
   useEffect(() => {
     if (!alertCancelFailed) return;
     const retry = () => {
-      if (accountIdRef.current === null) clearWindowNotifications();
-      else setAlertRetryTick((n) => n + 1);
+      // Always retry the cancellation itself (also when there are no windows to sync);
+      // signed in, the next sync then reschedules for the consented account.
+      clearWindowNotifications();
+      if (accountIdRef.current !== null) setAlertRetryTick((n) => n + 1);
     };
     const onVisible = () => { if (document.visibilityState === 'visible') retry(); };
     document.addEventListener('visibilitychange', onVisible);

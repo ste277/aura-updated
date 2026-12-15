@@ -22,6 +22,7 @@ const WINDOW_OPTIONS: { type: SolarWindowType; label: string; hint: string }[] =
  */
 /** AURA-B5 -- what the device permission means for window alerts (native shells only). */
 export const ALERTS_OFF_TEXT = 'Window alerts are off on this device. Turn them on to get notified before a window starts.';
+export const ALERTS_ALLOW_AGAIN_TEXT = 'Window alerts are on for this account, but this device needs notification permission again.';
 export const ALERTS_BLOCKED_TEXT = "Notifications are blocked for Aura in your device settings, so window alerts won't appear. Everything else works as usual.";
 
 export function NotificationSettings({
@@ -105,7 +106,7 @@ export function NotificationSettings({
           {native && !granted && (
             <div data-window-alert-permission={permission} style={{ marginBottom: spacing.md }}>
               <p style={{ fontSize: 12, color: colors.textSecondary, margin: `0 0 ${spacing.sm}px`, lineHeight: 1.4 }}>
-                {permission === 'denied' ? ALERTS_BLOCKED_TEXT : ALERTS_OFF_TEXT}
+                {permission === 'denied' ? ALERTS_BLOCKED_TEXT : enabled ? ALERTS_ALLOW_AGAIN_TEXT : ALERTS_OFF_TEXT}
               </p>
               {permission !== 'denied' && onRequestPermission && (
                 <button
@@ -113,7 +114,7 @@ export function NotificationSettings({
                   onClick={onRequestPermission}
                   style={{ minHeight: 44, padding: `0 ${spacing.lg}px`, borderRadius: radius.pill, border: `1px solid ${colors.positive}`, background: 'transparent', color: colors.positive, fontWeight: 700, cursor: 'pointer' }}
                 >
-                  Turn on window alerts
+                  {enabled ? 'Allow notifications' : 'Turn on window alerts'}
                 </button>
               )}
             </div>

@@ -13,7 +13,7 @@ const React = require('../apps/web/node_modules/react');
 const { renderToStaticMarkup } = require('../apps/web/node_modules/react-dom/server');
 import { createWindowAlertScheduler, resolveAccountAlertPrefs, readAlertConsent, writeAlertConsent, type AlertPermission, type NativeAlerts, ALERT_PREFS_KEY_PREFIX, ALERT_CONSENT_KEY_PREFIX, LEGACY_ALERT_PREFS_KEY, ALERT_CANCEL_FAILED_TEXT } from '../apps/web/lib/windowAlertScheduler';
 import { removeAccountLocalStorage, cleanupAccountLocalState } from '../apps/web/lib/accountDeletionLocalCleanup';
-import { NotificationSettings, ALERTS_OFF_TEXT, ALERTS_BLOCKED_TEXT } from '../apps/web/components/NotificationSettings';
+import { NotificationSettings, ALERTS_OFF_TEXT, ALERTS_BLOCKED_TEXT, ALERTS_ALLOW_AGAIN_TEXT } from '../apps/web/components/NotificationSettings';
 import { DEFAULT_NOTIFICATION_PREFS } from '../apps/web/lib/windowNotificationPlanner';
 
 let failures = 0;
@@ -351,6 +351,7 @@ async function main() {
     check('U1 collapsed summary says alerts are off on a device without permission', html('prompt').includes('Off on this device') && html('denied').includes('Off on this device'));
     check('U2 with permission, the summary shows the enabled count', html('granted').includes('2 enabled'));
     check('U3 the web build is unchanged (no device-permission wording)', html('unsupported').includes('2 enabled') && !html('unsupported').includes('Off on this device'));
+    check('U6 B5.1: a consented account whose device permission reset is asked to allow again, not to "turn on"', /needs notification permission again/.test(ALERTS_ALLOW_AGAIN_TEXT) && /setting|permission/.test(ALERTS_ALLOW_AGAIN_TEXT));
     check('U4 the permission copy is specific and says the app keeps working when blocked', /Turn them on/.test(ALERTS_OFF_TEXT) && /Everything else works as usual/.test(ALERTS_BLOCKED_TEXT));
   }
 
@@ -374,6 +375,7 @@ async function main() {
     check('G10 B5.1: Home schedules only with this account\'s explicit consent', /syncWindowNotifications\([\s\S]{0,260}, alertConsent\)/.test(page));
     check('G11 B5.1: consent is saved only after an explicit request that the device granted, for the same account', /const next = await requestWindowAlertPermission\(\);[\s\S]{0,260}if \(next === 'granted' && accountIdRef\.current === owner[^)]*\)\) \{\s*saveAlertConsent\(owner, true\)/.test(page) && (page.match(/saveAlertConsent\([^)]*true\)/g) ?? []).length === 1);
     check('G12 B5.1: the cancellation-failure warning is shown signed in and signed out', (page.match(/alertCancelFailed && \(/g) ?? []).length === 2);
+    check('G16 B5.1: each retry cancels first (also with no windows), then re-syncs when signed in', /const retry = \(\) => \{\s*clearWindowNotifications\(\);\s*if \(accountIdRef\.current !== null\) setAlertRetryTick/.test(page));
     check('G13 B5.1: "Turn off" cancels at once (not only via the sync effect)', /onTurnOffAlerts=\{\(\) => \{[\s\S]{0,240}clearWindowNotifications\(\)/.test(page));
     check('G14 B5.1: while a cancellation is unconfirmed it is retried on return and every minute', /if \(!alertCancelFailed\) return;[\s\S]{0,500}visibilitychange[\s\S]{0,200}setInterval\(retry, 60_000\)/.test(page) && /alertConsent, alertRetryTick\]/.test(page));
     check('G15 B5.1: consent is written only while this tree\'s session is still usable', /next === 'granted' && accountIdRef\.current === owner && authFenceRef\.current\.isUsableIn\(sessionGeneration\)/.test(page));
