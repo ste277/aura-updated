@@ -84,6 +84,11 @@ import {
   syncWindowNotifications,
   clearWindowNotifications,
   getWindowAlertPermission,
+  loadAlertConsent,
+  saveAlertConsent,
+  getAlertCancelFailed,
+  subscribeAlertCancelFailed,
+  ALERT_CANCEL_FAILED_TEXT,
   requestWindowAlertPermission,
   DEFAULT_NOTIFICATION_PREFS,
   NotificationPrefs,
@@ -1465,14 +1470,21 @@ function HomeApp() {
   // bound to this account and session generation, and every account change
   // (sign-out, another account, deletion) clears them first.
   const [alertPermission, setAlertPermission] = useSessionState<AlertPermission>('unsupported');
+  // AURA-B5.1: this account's explicit "Turn on window alerts" choice. An OS permission alone
+  // (e.g. granted to the pre-B5 automatic prompt) is never treated as consent.
+  const [alertConsent, setAlertConsent] = useSessionState(false);
+  // AURA-B5.1: a cancellation could not be confirmed -- say so until a later retry succeeds.
+  const alertCancelFailed = React.useSyncExternalStore(subscribeAlertCancelFailed, getAlertCancelFailed, () => false);
   useEffect(() => {
     if (!user) {
       // Signed out (confirmed) or not yet known: no account's alerts may stay scheduled.
       if (user === null) clearWindowNotifications();
       setNotificationPrefs(DEFAULT_NOTIFICATION_PREFS);
+      setAlertConsent(false);
       return;
     }
     setNotificationPrefs(loadNotificationPrefs(user.id));
+    setAlertConsent(loadAlertConsent(user.id));
     getWindowAlertPermission().then(setAlertPermission);
     // The user may allow notifications in the device settings and come back: re-check on return (never prompts).
     const onVisible = () => {
@@ -1500,10 +1512,10 @@ function HomeApp() {
     const owner = user.id;
     const epoch = getAccountEpoch();
     // Bound to THIS tree's session generation (refused while signing out or after any account change).
-    syncWindowNotifications(owner, windows, minuteRef.current, notificationPrefs, () => accountIdRef.current === owner && getAccountEpoch() === epoch && authFenceRef.current.isUsableIn(sessionGeneration)).catch((err) => {
+    syncWindowNotifications(owner, windows, minuteRef.current, notificationPrefs, () => accountIdRef.current === owner && getAccountEpoch() === epoch && authFenceRef.current.isUsableIn(sessionGeneration), alertConsent).catch((err) => {
       console.warn('Could not sync window notifications:', err);
     });
-  }, [user?.id, windows, notificationPrefs, alertPermission]);
+  }, [user?.id, windows, notificationPrefs, alertPermission, alertConsent]);
 
   // Active window type lookup
   // PA-3C-C1B-01: `solar` is null exactly when C1A's containment caught a
@@ -2239,7 +2251,16 @@ function HomeApp() {
   }
 
   if (user === null) {
-    return <LoginScreen onLoggedInCheck={loadUserDataAndLogs} />;
+    return (
+      <>
+        {alertCancelFailed && (
+          <div role="status" data-window-alert-cancel-failed style={{ margin: '12px auto 0', maxWidth: 560, padding: 12, borderRadius: 10, border: '1px solid var(--as-border)', background: 'var(--as-surface)', fontSize: 13 }}>
+            {ALERT_CANCEL_FAILED_TEXT}
+          </div>
+        )}
+        <LoginScreen onLoggedInCheck={loadUserDataAndLogs} />
+      </>
+    );
   }
 
   const userNameDisplay = formatDisplayName(user.email);
@@ -2284,6 +2305,11 @@ function HomeApp() {
         boxSizing: 'border-box',
       }}
     >
+      {alertCancelFailed && (
+        <div role="status" data-window-alert-cancel-failed style={{ width: '100%', maxWidth: 560, marginBottom: 12, padding: 12, borderRadius: 10, border: '1px solid var(--as-border)', background: 'var(--as-surface)', fontSize: 13 }}>
+          {ALERT_CANCEL_FAILED_TEXT}
+        </div>
+      )}
       {queueUnavailable && (
         <div role="status" data-queue-state="unavailable" style={{ width: '100%', maxWidth: 560, marginBottom: 12, padding: 12, borderRadius: 10, border: '1px solid var(--as-border)', background: 'var(--as-surface)', fontSize: 13 }}>
           Aura couldn&apos;t read this device&apos;s unsynced activity, so it may not be shown here. Nothing was removed and nothing is sent automatically; it will appear again once the device storage can be read.
@@ -2572,10 +2598,21 @@ function HomeApp() {
               saveNotificationPrefs(user.id, next);
             }}
             alertPermission={alertPermission}
+            alertsEnabled={alertConsent}
             onRequestAlertPermission={async () => {
               // Explicit user action only (AURA-B5). A denial leaves the app fully usable.
+              const owner = user.id;
               const next = await requestWindowAlertPermission();
               setAlertPermission(next);
+              // B5.1: the tap IS the consent, recorded only when the device allows alerts, for this account only.
+              if (next === 'granted' && accountIdRef.current === owner) {
+                saveAlertConsent(owner, true);
+                setAlertConsent(true);
+              }
+            }}
+            onTurnOffAlerts={() => {
+              saveAlertConsent(user.id, false);
+              setAlertConsent(false);
             }}
             onLocationChanged={handleLocationChanged}
             onOpenHome={() => setActiveTab('home')}

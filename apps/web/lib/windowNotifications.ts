@@ -10,6 +10,8 @@ import {
   ALERT_PREFS_KEY_PREFIX,
   createWindowAlertScheduler,
   resolveAccountAlertPrefs,
+  readAlertConsent,
+  writeAlertConsent,
   normalizePermission,
   type AlertPermission,
   type NativeAlerts,
@@ -19,6 +21,7 @@ import {
 export { DEFAULT_NOTIFICATION_PREFS } from './windowNotificationPlanner';
 export type { NotificationPrefs } from './windowNotificationPlanner';
 export type { AlertPermission, SyncOutcome } from './windowAlertScheduler';
+export { ALERT_CANCEL_FAILED_TEXT } from './windowAlertScheduler';
 
 // AURA-B5 (NOTIFY-01): an account's alert choices are stored under its own
 // key, so they never apply to another account on this device. B5.1: the
@@ -30,6 +33,21 @@ export function loadNotificationPrefs(account: string): NotificationPrefs {
   } catch {
     return { ...DEFAULT_NOTIFICATION_PREFS };
   }
+}
+
+const safeLocalStorage = (): Storage | null => {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+};
+/** AURA-B5.1: the account's explicit "Turn on window alerts" choice (default off). */
+export function loadAlertConsent(account: string): boolean {
+  return readAlertConsent(safeLocalStorage(), account);
+}
+export function saveAlertConsent(account: string, on: boolean): void {
+  writeAlertConsent(safeLocalStorage(), account, on);
 }
 
 export function saveNotificationPrefs(account: string, prefs: NotificationPrefs): void {
@@ -90,11 +108,16 @@ export function syncWindowNotifications(
   windows: WindowSpan[],
   currentMinuteOfDay: number,
   prefs: NotificationPrefs,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  enabled: boolean
 ): Promise<SyncOutcome> {
   const specs = computeWindowNotificationSpecs(windows, currentMinuteOfDay, prefs);
-  return scheduler.sync(account, specs, isCurrent);
+  return scheduler.sync(account, specs, isCurrent, enabled);
 }
+
+/** AURA-B5.1: whether alerts may still be on the device because a cancellation failed. */
+export const getAlertCancelFailed = (): boolean => scheduler.cancelFailed();
+export const subscribeAlertCancelFailed = (listener: () => void): (() => void) => scheduler.subscribeCancelFailed(listener);
 
 /** Sign-out, account change, deletion: cancels every pending alert and makes earlier syncs stale. Never throws. */
 export function clearWindowNotifications(): Promise<boolean> {

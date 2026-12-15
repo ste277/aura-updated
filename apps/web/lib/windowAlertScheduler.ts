@@ -38,7 +38,7 @@ export interface NativeAlerts {
   schedule(alerts: Array<{ id: number; title: string; body: string; at: Date; account: string }>): Promise<void>;
 }
 
-export type SyncOutcome = 'scheduled' | 'nothing-to-schedule' | 'not-permitted' | 'stale' | 'unsupported' | 'failed';
+export type SyncOutcome = 'scheduled' | 'nothing-to-schedule' | 'not-enabled' | 'not-permitted' | 'stale' | 'unsupported' | 'failed';
 
 export const ALERT_OP_TIMEOUT_MS = 5000;
 
@@ -66,6 +66,15 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
   const now = opts.now ?? (() => Date.now());
   // Bumped by every clear() and every new sync(): an operation started under an older value is stale.
   let generation = 0;
+  // AURA-B5.1: true while a cancellation could not be confirmed (alerts may still be on the device).
+  // Cleared by the next confirmed cancellation -- every sync and clear retries it.
+  let cancelFailed = false;
+  const listeners = new Set<() => void>();
+  const setCancelFailed = (value: boolean) => {
+    if (cancelFailed === value) return;
+    cancelFailed = value;
+    for (const l of [...listeners]) l();
+  };
   let queue: Promise<unknown> = Promise.resolve();
 
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -111,8 +120,11 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
      * Replaces the pending alerts with this account's alerts for the rest of today.
      * Never prompts. Stale (another sync or a clear started since, or the
      * account is no longer current) -> nothing is left scheduled by this call.
+     * B5.1: `enabled` is the account's own explicit "Turn on window alerts"
+     * choice; an OS permission alone (e.g. from the pre-B5 automatic prompt)
+     * is never treated as consent, so without it nothing is scheduled.
      */
-    sync(account: string, specs: readonly AlertSpec[], isCurrent: () => boolean): Promise<SyncOutcome> {
+    sync(account: string, specs: readonly AlertSpec[], isCurrent: () => boolean, enabled = false): Promise<SyncOutcome> {
       if (!native.isNative()) return Promise.resolve('unsupported');
       const mine = ++generation;
       const live = () => mine === generation && isCurrent();
@@ -121,9 +133,16 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
         try {
           const permission = await withTimeout(native.checkPermission(), timeoutMs);
           if (!live()) return 'stale';
-          // Without permission nothing can display: remove any leftovers, schedule nothing.
-          await cancelAll();
+          // Remove any leftovers first (this also retries a cancellation that failed earlier).
+          try {
+            await cancelAll();
+            setCancelFailed(false);
+          } catch (err) {
+            setCancelFailed(true);
+            throw err;
+          }
           if (!live()) return 'stale';
+          if (!enabled) return 'not-enabled';
           if (permission !== 'granted') return 'not-permitted';
           if (specs.length === 0) return 'nothing-to-schedule';
           const base = now();
@@ -175,11 +194,20 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
       return enqueue(async () => {
         try {
           await cancelAll();
+          setCancelFailed(false);
           return true;
         } catch {
+          setCancelFailed(true);
           return false;
         }
       });
+    },
+
+    /** AURA-B5.1: whether alerts may still be on the device because a cancellation failed. */
+    cancelFailed: () => cancelFailed,
+    subscribeCancelFailed(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
 
     /** Test-only: the current generation. */
@@ -191,6 +219,29 @@ export type WindowAlertScheduler = ReturnType<typeof createWindowAlertScheduler>
 
 /** Per-account preference key (an account's choices never carry over to another account). */
 export const ALERT_PREFS_KEY_PREFIX = 'window_notification_prefs_';
+/** AURA-B5.1: per-account explicit consent ("Turn on window alerts"). Absent = off. */
+export const ALERT_CONSENT_KEY_PREFIX = 'window_alerts_on_';
+
+/** Never inferred from OS permission or pre-B5 settings: only an explicit "Turn on" stores it. */
+export function readAlertConsent(storage: Pick<Storage, 'getItem'> | null, account: string): boolean {
+  try {
+    return storage?.getItem(ALERT_CONSENT_KEY_PREFIX + account) === '1';
+  } catch {
+    return false;
+  }
+}
+export function writeAlertConsent(storage: Pick<Storage, 'setItem' | 'removeItem'> | null, account: string, on: boolean): boolean {
+  try {
+    if (!storage) return false;
+    if (on) storage.setItem(ALERT_CONSENT_KEY_PREFIX + account, '1');
+    else storage.removeItem(ALERT_CONSENT_KEY_PREFIX + account);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const ALERT_CANCEL_FAILED_TEXT = "Some window alerts from a previous sign-in may still appear on this device today. Aura will keep trying to remove them.";
 /** Pre-B5 device-wide key: read once (see resolveAccountAlertPrefs), then removed. */
 export const LEGACY_ALERT_PREFS_KEY = 'window_notification_prefs';
 

@@ -13,6 +13,7 @@ export const ACCOUNT_LOCAL_STORAGE_PREFIXES = Object.freeze([
   'aura_style_line_dismissed_date_', // lib/styleLineViewState.ts
   'aura_style_line_hidden_', // lib/styleLineViewState.ts
   'window_notification_prefs_', // lib/windowNotifications.ts (AURA-B5: per account)
+  'window_alerts_on_', // lib/windowNotifications.ts (AURA-B5.1: per-account explicit consent)
 ]);
 /** Device-wide keys that hold the signed-in account's choices. */
 export const ACCOUNT_LOCAL_STORAGE_KEYS = Object.freeze([
