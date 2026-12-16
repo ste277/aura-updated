@@ -1,9 +1,11 @@
 /**
  * AURA-PALM-D6-I1 -- in a real Chrome, synthetic inputs only (bundled in memory, no server, no network):
  *   L   browser vs Node catalogue-loading parity (same digests, same validated-library fingerprint);
- *   J   the mobile-first journey Photo -> Trace -> Review and Confirm -> Personalised Reading, desktop (mouse) and phone
- *       (touch), through the real upload flow: frame first, five topics, tentative E1 items, not-assessed list,
- *       withdrawal on edit and Start over, privacy spies;
+ *   J   the mobile-first journey Photo -> Trace -> Review and Confirm -> Reading, desktop (mouse) and phone (touch),
+ *       through the real upload flow. SCAN-03: the reading is V1R's -- publication first ("Content not yet approved",
+ *       no interpretation), then the explicit research preview: frame first, the three V1R sections (empty ones say
+ *       so), unapproved research items, not-assessed and not-covered lists; withdrawal on edit and Start over, privacy
+ *       spies;
  *   T   DR-1 with real MediaStreams: a preview that never yields a frame is stopped at the limit (retryable, upload kept);
  *       a working preview is never timed out.
  *
@@ -97,12 +99,26 @@ async function journey(browser: any, png: Buffer, L: { name: string; vw: number;
   await press('palm-review-open');
   await press('palm-review-hand-left'); await press('palm-review-dominant-right');
   if (await has('palm-review-ack')) await press('palm-review-ack');
+  // SCAN-03: publication first (the default) -- "Content not yet approved", no interpretation
+  await press('palm-review-confirm');
+  await press('palm-review-see-result');
+  const pub = await pg.evaluate(() => {
+    const root = document.querySelector('[data-testid="palm-reading"]');
+    if (!root) return null;
+    return { mode: root.getAttribute('data-mode'), frameFirst: root.firstElementChild === root.querySelector('[data-testid="palm-reading-frame"]'), blocked: root.querySelector('[data-testid="palm-reading-not-approved"] h4')?.textContent ?? '', items: root.querySelectorAll('[data-testid="palm-reading-item"]').length, sections: root.querySelectorAll('[data-testid^="palm-reading-section-"]').length, notCovered: Array.from(root.querySelectorAll('[data-testid="palm-reading-not-covered"] li')).map((l) => l.getAttribute('data-area')) };
+  });
+  check(`J0 ${T} publication (the default): the frame first, then "Content not yet approved"; no item and no section`, !!pub && pub.mode === 'publication' && pub.frameFirst && pub.blocked === 'Content not yet approved' && pub.items === 0 && pub.sections === 0 && pub.notCovered.join() === 'career,life-direction', pub);
+  await shot('publication-blocked');
+  // then the explicit research preview (development harness): ticking it withdraws the confirmation; confirm again
+  await press('palm-result-edit');
+  await press('palm-review-research-preview');
+  check(`J0b ${T} ticking the research option withdraws the publication confirmation`, !(await has('palm-review-see-result')));
   await press('palm-review-confirm');
   await press('palm-review-see-result');
   const r = await pg.evaluate(() => {
     const root = document.querySelector('[data-testid="palm-reading"]');
     if (!root) return null;
-    const topics = Array.from(root.querySelectorAll('section[data-testid^="palm-reading-topic-"]')).filter((s) => s.getAttribute('data-testid') !== 'palm-reading-topic-other');
+    const topics = Array.from(root.querySelectorAll('section[data-testid^="palm-reading-section-"]')).filter((s) => s.getAttribute('data-testid') !== 'palm-reading-section-empty');
     const items = Array.from(root.querySelectorAll('[data-testid="palm-reading-item"]'));
     const frame = root.querySelector('[data-testid="palm-reading-frame"]');
     const firstItem = items[0];
@@ -111,20 +127,22 @@ async function journey(browser: any, png: Buffer, L: { name: string; vw: number;
       frameBeforeItems: !!frame && (!firstItem || !!(frame.compareDocumentPosition(firstItem) & Node.DOCUMENT_POSITION_FOLLOWING)),
       frameText: frame?.querySelector('p')?.textContent ?? '',
       topics: topics.map((t) => ({ label: t.querySelector('h4')?.textContent, state: t.getAttribute('data-state'), n: t.querySelectorAll('[data-testid="palm-reading-item"]').length })),
-      items: items.map((i) => ({ tier: i.getAttribute('data-tier'), reflection: Array.from(i.querySelectorAll('p')).map((p) => p.textContent ?? '').find((t) => t.startsWith('To reflect on: ')) ?? '' })),
+      mode: root.getAttribute('data-mode'),
+      items: items.map((i) => ({ status: i.getAttribute('data-content-status'), tag: i.querySelector('[data-testid="palm-reading-item-tradition"]')?.textContent ?? '', reflection: i.querySelector('[data-testid="palm-reading-item-reflection"]')?.textContent ?? '' })),
+      notCovered: Array.from(root.querySelectorAll('[data-testid="palm-reading-not-covered"] li')).map((l) => l.getAttribute('data-area')),
       notAssessed: Array.from(root.querySelectorAll('[data-testid="palm-reading-not-assessed"] li')).map((l) => l.getAttribute('data-feature')),
       width: (root as HTMLElement).getBoundingClientRect().width,
       scrollW: document.documentElement.scrollWidth,
       viewW: window.innerWidth,
     };
   });
-  check(`J1 ${T} confirming leads to the personalised reading (step 4)`, !!r && (await pg.$eval('[data-testid="palm-scanner-steps"]', (e: Element) => e.getAttribute('data-current')).catch(() => '')) === '4');
+  check(`J1 ${T} confirming with the research option leads to the research-preview reading (step 4)`, !!r && r.mode === 'research-preview' && (await pg.$eval('[data-testid="palm-scanner-steps"]', (e: Element) => e.getAttribute('data-current')).catch(() => '')) === '4');
   check(`J2 ${T} the disclaimer frame is shown first, before every interpretation`, !!r && r.frameFirst && r.frameBeforeItems && /not a prediction/.test(r.frameText));
-  check(`J3 ${T} five topics in order, each shown with items or explicitly not assessed`, !!r && JSON.stringify(r.topics.map((t: any) => t.label)) === JSON.stringify(['Personality', 'Personal strengths', 'Relationships', 'Career and work', 'Life direction']) && r.topics.every((t: any) => (t.state === 'shown') === (t.n > 0)), r?.topics);
-  check(`J4 ${T} at least one tentative E1 item; every reflection is a question`, !!r && r.items.length > 0 && r.items.every((i: any) => i.tier === 'tentative' && /\?\s*$/.test(i.reflection)));
-  check(`J5 ${T} skipped and not-visible lines are listed as not assessed; the confirmed heart line is not`, !!r && r.notAssessed.includes('lines.head') && r.notAssessed.includes('lines.life') && !r.notAssessed.includes('lines.heart'));
+  check(`J3 ${T} the three V1R sections in order, each shown with items or explicitly empty (How you think and work is empty: the head line was skipped)`, !!r && JSON.stringify(r.topics.map((t: any) => t.label)) === JSON.stringify(['How you think and work', 'How you care', 'What you bring']) && r.topics.every((t: any) => (t.state === 'shown') === (t.n > 0)) && r.topics[0].state === 'empty', r?.topics);
+  check(`J4 ${T} at least one tentative, unapproved research item; every reflection is a question`, !!r && r.items.length > 0 && r.items.every((i: any) => i.status === 'UNAPPROVED_RESEARCH_CONTENT' && / · tentative$/.test(i.tag) && /\?\s*$/.test(i.reflection)));
+  check(`J5 ${T} the features that need the skipped head line are not assessed; the confirmed heart line is read; career and life direction are not covered`, !!r && r.notAssessed.includes('head-slope') && r.notAssessed.includes('head-life-origin') && !r.notAssessed.includes('heart-ending') && r.notCovered.join() === 'career,life-direction');
   check(`J6 ${T} mobile-first layout: no horizontal overflow`, !!r && r.scrollW <= r.viewW + 1, r && { scrollW: r.scrollW, viewW: r.viewW });
-  await shot('reading');
+  await shot('reading-research-preview');
   await press('palm-result-edit');
   await press('palm-review-dominant-left');
   check(`J7 ${T} changing an answer after confirming withdraws the reading`, !(await has('palm-reading')) && !(await has('palm-review-see-result')));

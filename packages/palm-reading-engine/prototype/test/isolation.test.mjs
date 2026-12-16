@@ -45,13 +45,14 @@ test('runtime: generating every sample performs no network or filesystem writes'
   assert.deepEqual(calls, []);
 });
 
-// AURA-PALM-D6-I1 (owner-approved, ticket 50368) -- ONE exact exception: the development-gated scanner may import the
-// E1 reading interface (NOT the G6-D0 prototype) with exactly this one line. Only that line is removed from only that
-// file before the unchanged pattern is applied, so any other reading-engine reference in it -- and every reference in
-// any other file, and every G6-D0 / palm-g6 reference anywhere -- is still a violation. The file is not exempt.
+// AURA-PALM-D6-I1 (owner-approved, ticket 50368), amended by AURA-PALM-SCAN-03 (owner-approved Option A, 2026-12-10)
+// -- ONE exact exception: the development-gated scanner may import the V1R reading entry point (NOT E1, NOT the G6-D0
+// prototype) with exactly this one line. Only that line is removed from only that file before the unchanged pattern is
+// applied, so any other reading-engine reference in it (E1 included) -- and every reference in any other file, and
+// every G6-D0 / palm-g6 reference anywhere -- is still a violation. The file is not exempt.
 const APPROVED_E1_IMPORT = Object.freeze({
   file: 'apps/web/components/palm-scan/PalmImageInput.tsx',
-  line: "import { generateConfirmedScannerReading } from '../../../../packages/palm-reading-engine/e1/src/reading';",
+  line: "import { generateV1RReading as readV1R } from '../../../../packages/palm-reading-engine/v1r/src/reading.mjs';",
 });
 const ISOLATION_PATTERN = /AURA_PALM_G6_D0|palm-g6|reading-engine|g6d0/i;
 // AURA-PALM-D6-I1-R3 (50374 F2): the pattern is applied to the raw text AND to the same text with every JavaScript

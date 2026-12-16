@@ -11,7 +11,7 @@ import { parseSnapshot } from './canonical.mjs';
 import { validateCatalogue, validateParameters } from './library.mjs';
 
 export const PINNED_DIGESTS = Object.freeze({
-  catalogue: 'a750279a3a0157f546c9f17814608fbd139acb472a51d1fcd952ddc4162e8742',
+  catalogue: 'b4c9bb888bd231a6e2c21cc0b2caabcd869d1660b516755272a9c87438a47188',
   register: '18fd6729d5d4e26d1970f6f6b528ca1a4f7edd84fe81acf9b5acff1f55bb7422',
   parameters: 'ef18af37a44d0c9ddc09942db86959655cd69bcf865bf201e003b224a0990059',
 });

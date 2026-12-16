@@ -5,7 +5,8 @@
  *       for every fixture and mode;
  *   A6  the confirmed-scanner entry refuses outside development / with the gate closed / without its own declaration /
  *       with a synthetic declaration / unknown options / invalid input; the synthetic entry is unchanged;
- *   A3  the scanner keeps only E1's output (source rules); loader fingerprint for the browser parity check.
+ *   loader fingerprint for the browser parity check. (SCAN-03: the scanner no longer imports E1; its source rules and
+ *   the reading-view bundle control moved to test/palmScan03Reading.test.ts as V1R equivalents.)
  * This file is one of the two explicitly listed E1 reading consumers (privacy gate B2b).
  *
  *   npx ts-node test/palmD6I1Reading.test.ts
@@ -73,11 +74,9 @@ async function run() {
   check('A6. invalid input is refused by the same pipeline (not an object; malformed lines)', refusedWith(() => generateConfirmedScannerReading(null as any, { confirmedScanner: true }), 'invalid-input') && refusedWith(() => generateConfirmedScannerReading({ ...I, lines: undefined } as any, { confirmedScanner: true }), 'invalid-input'));
   check('A6. a construction-relevant input change gives a reading of the CHANGED input (no cached result)', JSON.stringify(generateConfirmedScannerReading({ ...I, lines: (I.lines as any[]).slice(1) }, { confirmedScanner: true })) !== JSON.stringify(sample));
 
-  // ---------------------------------------------------------------- A3 / B: source rules for the scanner
-  const ui = fs.readFileSync(path.join(ROOT, 'apps/web/components/palm-scan/PalmImageInput.tsx'), 'utf8');
-  check('A3. the reading is made once, at confirmation, from the confirmed tracing input, and only E1 output + the I1 feature set are kept', /const out = generateConfirmedScannerReading\(m\.toFeatureSetInput\(\{ hand, dominantHand: dominant \}\), \{ confirmedScanner: true \}\);/.test(ui) && /setConfirmed\(Object\.freeze\(\{ key: reviewKey, featureSet: deepFreeze\(JSON\.parse\(JSON\.stringify\(r\.featureSet\)\)\), reading, at: Date\.now\(\) \}\)\);/.test(ui) && (ui.match(/generateConfirmedScannerReading\(/g) ?? []).length === 1 && (ui.match(/toFeatureSetInput\(/g) ?? []).length === 1);
-  check('A3b. the confirmed record type holds only key, featureSet, reading and at', /type ConfirmedFeatures = \{ readonly key: string; readonly featureSet: unknown; readonly reading: E1Reading \| null; readonly at: number \};/.test(ui));
-  check('A3c. the reading view renders only E1 text fields for interpretations', /\{it\.text\.observation\}/.test(ui) && /\{it\.text\.reading\}/.test(ui) && /\{it\.text\.reflection\}/.test(ui) && /\{reading\.frame\}/.test(ui));
+  // ---------------------------------------------------------------- A3 / B (SCAN-03): the scanner no longer imports E1. Its source
+  // rules (reading made once at confirmation, only the engine output + I1 feature set kept, view renders only engine text)
+  // are now V1R rules: test/palmScan03Reading.test.ts (S1-S4).
 
   // ---------------------------------------------------------------- A8 production inclusion is still detected (negative controls)
   {
@@ -91,17 +90,15 @@ async function run() {
       fs.mkdirSync(path.join(tmp, '.next/static/chunks'), { recursive: true });
       fs.writeFileSync(path.join(tmp, '.next/static/chunks/clean.js'), 'console.log("clean")');
       const clean = imageScanner.scanImageInput(tmp);
-      const contentPath = path.join(ROOT, 'packages/palm-reading-engine/e1/library/packaged-content.mjs');
-      fs.writeFileSync(path.join(tmp, '.next/static/chunks/leak.js'), `var v={version:"palm-d6-reading-ui@0.1.0"};${fs.readFileSync(contentPath, 'utf8').slice(0, 4000)}`);
-      const leak = imageScanner.scanImageInput(tmp);
-      check('A8. the image-input bundle scanner flags a build containing the reading view, and passes a clean one', clean.length === 0 && leak.some((x: any) => x.sentinel === 'palm-d6-reading-ui@0.1.0'), { clean, leak: leak.slice(0, 3) });
+      // SCAN-03: the reading view is now V1R's (its version sentinel changed); A8 moved to test/palmScan03Reading.test.ts (S6)
+      check('A8. (setup) the image-input bundle scanner passes a clean build', clean.length === 0, { clean });
       const e1Dir = path.join(ROOT, 'packages/palm-reading-engine/e1');
       const shipped = ['src', 'library'].flatMap((d) => fs.readdirSync(path.join(e1Dir, d)).filter((f) => /\.(m?[jt]s|json)$/.test(f)).map((f) => fs.readFileSync(path.join(e1Dir, d, f), 'utf8'))).join('\n');
       const e1Hits = e1Guard.SENTINELS.filter((sv: string) => shipped.includes(sv));
       check('A8b. the unconditional E1 bundle guard\'s sentinels are still carried by the shipped E1 code (an E1 leak through the app import would be flagged)', e1Hits.length === e1Guard.SENTINELS.length, { missing: e1Guard.SENTINELS.filter((x: string) => !e1Hits.includes(x)) });
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     const exclusion = fs.readFileSync(path.join(ROOT, 'apps/web/palm-image-input-build-exclusion.js'), 'utf8');
-    check('A8c. the production build still swaps the scanner (the only E1 importer) for its stub, unconditionally', /NormalModuleReplacementPlugin\(IMAGE_INPUT_REQUEST, IMAGE_INPUT_STUB_PATH\)/.test(exclusion) && /if \(dev\) return config;/.test(exclusion) && !/palm-reading-engine|e1\/src/.test(fs.readFileSync(path.join(ROOT, 'apps/web/components/palm-scan/PalmImageInput.excluded.tsx'), 'utf8')));
+    check('A8c. the production build still swaps the scanner (SCAN-03: the only engine importer, through V1R) for its stub, unconditionally', /NormalModuleReplacementPlugin\(IMAGE_INPUT_REQUEST, IMAGE_INPUT_STUB_PATH\)/.test(exclusion) && /if \(dev\) return config;/.test(exclusion) && !/palm-reading-engine|e1\/src/.test(fs.readFileSync(path.join(ROOT, 'apps/web/components/palm-scan/PalmImageInput.excluded.tsx'), 'utf8')));
   }
 
   // ---------------------------------------------------------------- loader fingerprint (compared in Chrome by the browser test)

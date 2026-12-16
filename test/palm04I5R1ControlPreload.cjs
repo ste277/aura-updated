@@ -89,10 +89,21 @@ const CONTROLS = {
   // D6-I1-R1 control (50369 F1), unchanged
   'd6r1-retain-landmarks': [UI, 'return d ? Object.freeze({ width: d.imageWidth, height: d.imageHeight }) : null;', 'return d ? (Object.freeze({ width: d.imageWidth, height: d.imageHeight, landmarks: d.landmarks }) as PanelImageSize) : null;'],
   // D6-I1 controls
-  'd6-app-interpretation': [UI, '<strong>What the tradition says: </strong>{it.text.reading}</p>', '<strong>What the tradition says: </strong>{it.text.reading} This shows you will succeed.</p>'],
+  // SCAN-03: retargeted to the V1R reading view (same intent: app-authored interpretation text in an item)
+  'd6-app-interpretation': [UI, '<strong>What the tradition says: </strong>{it.tradition.text}</p>', '<strong>What the tradition says: </strong>{it.tradition.text} This shows you will succeed.</p>'],
   'd6-stale-reading': [UI, 'const confirmedValid = !!confirmed && confirmed.key === reviewKey && !cleared;', 'const confirmedValid = !!confirmed && !cleared;'],
   'd6-keep-input': [UI, 'featureSet: deepFreeze(JSON.parse(JSON.stringify(r.featureSet))), reading, at: Date.now() }));', 'featureSet: deepFreeze(JSON.parse(JSON.stringify(r.featureSet))), reading, input: m.toFeatureSetInput({ hand, dominantHand: dominant }), at: Date.now() } as ConfirmedFeatures));'],
   'd6-gate-bypass': [READING, "  if (!confirmedScannerGateOpen()) throw new E1ErrorClass('development-only', 'confirmed-scanner readings exist only in development with the image-input gate open');\n", ''],
+  // AURA-PALM-SCAN-03 controls
+  // research preview on by default: the initial value AND the per-photo reset (a new photo otherwise resets it to false)
+  's03-research-default': [
+    [UI, 'const [researchPreview, setResearchPreview] = useState(false);', 'const [researchPreview, setResearchPreview] = useState(true);'],
+    [UI, 'setConfirmed(null); setResearchPreview(false);', 'setConfirmed(null); setResearchPreview(true);'],
+  ],
+  's03-dev-gate-dropped': [UI, 'const options = researchPreview && isDevelopmentBuild() ? ', 'const options = researchPreview ? '],
+  's03-research-fallback': [UI, ": { mode: 'publication' };", ": { mode: 'research-preview', researchPreview: true };"],
+  's03-option-not-in-key': [UI, "|${researchPreview ? 'research-preview' : 'publication'}`;", '`;'],
+  's03-blocked-ignored': [UI, "const blocked = reading.mode === 'publication' && !reading.publicationApproved;", 'const blocked = false;'],
   'd6-synthetic-provenance': [READING, 'return readingFor(input, opts.mode, false);', 'return readingFor(input, opts.mode, true);'],
   'dr1-timeout-removed': [CAMERA, '      previewTimer = timer;\n', ''],
   'dr1-timeout-unguarded': [CAMERA, "        if (previewTimer !== timer) return; // superseded\n        previewTimer = null;\n        if (stream === s && state.epoch === epoch && state.phase === 'live' && !usableFrame(video)) release('error', 'camera-preview-timeout');", "        previewTimer = null;\n        if (state.phase === 'live' && !usableFrame(video)) release('error', 'camera-preview-timeout');"],

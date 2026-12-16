@@ -33,13 +33,13 @@ const SENTINELS = [
   'C1-IN-PITR-KNOWLEDGE', // catalogue record id (Indian)
   'C1-WE-HEART-JUPITER', // catalogue record id (Western)
 ];
-// AURA-PALM-V1R-I1 -- the V1R engine (development-only, no app consumer) and its unapproved research catalogue are
+// AURA-PALM-V1R-I1 -- the V1R engine (development-only; SCAN-03: one dev-gated app consumer) and its unapproved research catalogue are
 // excluded from every release artifact the same way, in the same scan. Its package tests verify that every
 // V1R_SENTINELS entry occurs in the V1R source or library and nowhere else under apps/ or packages/.
 const V1R_SENTINELS = [
   'aura.palm.v1r-reading', // V1R engine identity
   'v1r-descriptors@', // V1R descriptor algorithm version
-  'v1r-research-catalogue@0.1.0', // research catalogue version
+  'v1r-research-catalogue@', // research catalogue version (any revision; SCAN-03 revised it to 0.2.0)
   'v1r-approval-register@', // approval register version
   'V1R-WE-HEART-JUPITER', // research record id
 ];
