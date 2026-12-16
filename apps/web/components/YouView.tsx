@@ -43,7 +43,10 @@ interface YouViewProps {
   onNotificationPrefsChange: (next: NotificationPrefs) => void;
   /** AURA-B5 -- device permission for window alerts ('unsupported' on the web), and the explicit request. */
   alertPermission?: AlertPermission;
+  /** AURA-B5.1: this account's explicit "Turn on window alerts" choice. */
+  alertsEnabled?: boolean;
   onRequestAlertPermission?: () => void;
+  onTurnOffAlerts?: () => void;
   /** Aura Reminders V1 (brief section 14/15). */
   remindersEnabled: boolean;
   onRemindersEnabledChange: (next: boolean) => void;
@@ -99,7 +102,9 @@ export function YouView({
   notificationPrefs,
   onNotificationPrefsChange,
   alertPermission,
+  alertsEnabled,
   onRequestAlertPermission,
+  onTurnOffAlerts,
   remindersEnabled,
   onRemindersEnabledChange,
   dayBuilderEnabled,
@@ -323,7 +328,7 @@ export function YouView({
       <div style={{ scrollMarginTop: 18 }}>
         <SectionHeader label="Notifications" />
         <ReminderSettings enabled={remindersEnabled} onChange={onRemindersEnabledChange} />
-        <NotificationSettings prefs={notificationPrefs} onChange={onNotificationPrefsChange} permission={alertPermission} onRequestPermission={onRequestAlertPermission} />
+        <NotificationSettings prefs={notificationPrefs} onChange={onNotificationPrefsChange} permission={alertPermission} enabled={alertsEnabled} onRequestPermission={onRequestAlertPermission} onTurnOff={onTurnOffAlerts} />
       </div>
 
       {/* Data & Support (brief section 61) -- deliberately lower visual

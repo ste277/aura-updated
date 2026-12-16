@@ -38,7 +38,7 @@ export interface NativeAlerts {
   schedule(alerts: Array<{ id: number; title: string; body: string; at: Date; account: string }>): Promise<void>;
 }
 
-export type SyncOutcome = 'scheduled' | 'nothing-to-schedule' | 'not-permitted' | 'stale' | 'unsupported' | 'failed';
+export type SyncOutcome = 'scheduled' | 'nothing-to-schedule' | 'not-enabled' | 'not-permitted' | 'stale' | 'unsupported' | 'failed';
 
 export const ALERT_OP_TIMEOUT_MS = 5000;
 
@@ -66,6 +66,15 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
   const now = opts.now ?? (() => Date.now());
   // Bumped by every clear() and every new sync(): an operation started under an older value is stale.
   let generation = 0;
+  // AURA-B5.1: true while a cancellation could not be confirmed (alerts may still be on the device).
+  // Cleared by the next confirmed cancellation -- every sync and clear retries it.
+  let cancelFailed = false;
+  const listeners = new Set<() => void>();
+  const setCancelFailed = (value: boolean) => {
+    if (cancelFailed === value) return;
+    cancelFailed = value;
+    for (const l of [...listeners]) l();
+  };
   let queue: Promise<unknown> = Promise.resolve();
 
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -111,8 +120,11 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
      * Replaces the pending alerts with this account's alerts for the rest of today.
      * Never prompts. Stale (another sync or a clear started since, or the
      * account is no longer current) -> nothing is left scheduled by this call.
+     * B5.1: `enabled` is the account's own explicit "Turn on window alerts"
+     * choice; an OS permission alone (e.g. from the pre-B5 automatic prompt)
+     * is never treated as consent, so without it nothing is scheduled.
      */
-    sync(account: string, specs: readonly AlertSpec[], isCurrent: () => boolean): Promise<SyncOutcome> {
+    sync(account: string, specs: readonly AlertSpec[], isCurrent: () => boolean, enabled = false): Promise<SyncOutcome> {
       if (!native.isNative()) return Promise.resolve('unsupported');
       const mine = ++generation;
       const live = () => mine === generation && isCurrent();
@@ -121,9 +133,16 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
         try {
           const permission = await withTimeout(native.checkPermission(), timeoutMs);
           if (!live()) return 'stale';
-          // Without permission nothing can display: remove any leftovers, schedule nothing.
-          await cancelAll();
+          // Remove any leftovers first (this also retries a cancellation that failed earlier).
+          try {
+            await cancelAll();
+            setCancelFailed(false);
+          } catch (err) {
+            setCancelFailed(true);
+            throw err;
+          }
           if (!live()) return 'stale';
+          if (!enabled) return 'not-enabled';
           if (permission !== 'granted') return 'not-permitted';
           if (specs.length === 0) return 'nothing-to-schedule';
           const base = now();
@@ -145,7 +164,7 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
               const mineIds = new Set(alerts.map((a) => a.id));
               scheduling.then(
                 () => {
-                  if (!live()) void enqueue(() => cancelWhere((p) => mineIds.has(p.id)).catch(() => undefined));
+                  if (!live()) void enqueue(() => cancelWhere((p) => mineIds.has(p.id)).catch(() => setCancelFailed(true)));
                 },
                 () => undefined
               );
@@ -154,7 +173,7 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
           }
           if (!live()) {
             // Went stale while scheduling: take this call's alerts back out.
-            await cancelAll().catch(() => undefined);
+            await cancelAll().catch(() => setCancelFailed(true));
             return 'stale';
           }
           return 'scheduled';
@@ -175,11 +194,20 @@ export function createWindowAlertScheduler(native: NativeAlerts, opts: { timeout
       return enqueue(async () => {
         try {
           await cancelAll();
+          setCancelFailed(false);
           return true;
         } catch {
+          setCancelFailed(true);
           return false;
         }
       });
+    },
+
+    /** AURA-B5.1: whether alerts may still be on the device because a cancellation failed. */
+    cancelFailed: () => cancelFailed,
+    subscribeCancelFailed(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
 
     /** Test-only: the current generation. */
@@ -191,5 +219,72 @@ export type WindowAlertScheduler = ReturnType<typeof createWindowAlertScheduler>
 
 /** Per-account preference key (an account's choices never carry over to another account). */
 export const ALERT_PREFS_KEY_PREFIX = 'window_notification_prefs_';
-/** Pre-B5 device-wide key: no longer read; removed when found. */
+/** AURA-B5.1: per-account explicit consent ("Turn on window alerts"). Absent = off. */
+export const ALERT_CONSENT_KEY_PREFIX = 'window_alerts_on_';
+
+/** Never inferred from OS permission or pre-B5 settings: only an explicit "Turn on" stores it. */
+export function readAlertConsent(storage: Pick<Storage, 'getItem'> | null, account: string): boolean {
+  try {
+    return storage?.getItem(ALERT_CONSENT_KEY_PREFIX + account) === '1';
+  } catch {
+    return false;
+  }
+}
+export function writeAlertConsent(storage: Pick<Storage, 'setItem' | 'removeItem'> | null, account: string, on: boolean): boolean {
+  try {
+    if (!storage) return false;
+    if (on) storage.setItem(ALERT_CONSENT_KEY_PREFIX + account, '1');
+    else storage.removeItem(ALERT_CONSENT_KEY_PREFIX + account);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const ALERT_CANCEL_FAILED_TEXT = "Some window alerts may still appear on this device today because Aura couldn't remove them. It will try again.";
+/** Pre-B5 device-wide key: read once (see resolveAccountAlertPrefs), then removed. */
 export const LEGACY_ALERT_PREFS_KEY = 'window_notification_prefs';
+
+/**
+ * AURA-B5.1 -- an account's alert choices. Stored per account. The first
+ * account to load after the B5 update inherits the pre-B5 device-wide
+ * choices CONSERVATIVELY: an alert stays on only if it is on by default AND
+ * was not turned off before, so the update never silently re-enables an
+ * alert someone switched off (and never enables one the defaults keep off).
+ * An unreadable pre-B5 value counts as "everything off". The device-wide key
+ * is then removed. Storage failures fall back to the defaults.
+ */
+export function resolveAccountAlertPrefs<P extends Record<string, boolean>>(
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+  account: string,
+  defaults: P
+): P {
+  try {
+    const own = storage.getItem(ALERT_PREFS_KEY_PREFIX + account);
+    if (own) return { ...defaults, ...JSON.parse(own) };
+    const legacyRaw = storage.getItem(LEGACY_ALERT_PREFS_KEY);
+    if (legacyRaw === null) return { ...defaults };
+    let legacy: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(legacyRaw);
+      // Only a plain object is a readable pre-B5 value; anything else counts as unreadable (all off).
+      legacy = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      legacy = null;
+    }
+    // On only if on by default AND the pre-B5 value was absent or exactly true (pre-B5 wrote booleans).
+    const migrated = Object.fromEntries(
+      Object.entries(defaults).map(([k, on]) => [k, Boolean(on) && legacy !== null && (legacy[k] === undefined || legacy[k] === true)])
+    ) as P;
+    // Storage failures never undo the migration for this session: the conservative result is returned regardless.
+    try {
+      storage.setItem(ALERT_PREFS_KEY_PREFIX + account, JSON.stringify(migrated));
+      storage.removeItem(LEGACY_ALERT_PREFS_KEY);
+    } catch {
+      // The device-wide key may survive; a later account migrates it again -- conservatively (it can only turn alerts off).
+    }
+    return migrated;
+  } catch {
+    return { ...defaults };
+  }
+}

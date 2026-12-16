@@ -22,25 +22,31 @@ const WINDOW_OPTIONS: { type: SolarWindowType; label: string; hint: string }[] =
  */
 /** AURA-B5 -- what the device permission means for window alerts (native shells only). */
 export const ALERTS_OFF_TEXT = 'Window alerts are off on this device. Turn them on to get notified before a window starts.';
+export const ALERTS_ALLOW_AGAIN_TEXT = 'Window alerts are on for this account, but this device needs notification permission again.';
 export const ALERTS_BLOCKED_TEXT = "Notifications are blocked for Aura in your device settings, so window alerts won't appear. Everything else works as usual.";
 
 export function NotificationSettings({
   prefs,
   onChange,
   permission = 'unsupported',
+  enabled = false,
   onRequestPermission,
+  onTurnOff,
 }: {
   prefs: NotificationPrefs;
   onChange: (next: NotificationPrefs) => void;
   /** 'unsupported' on the web (alerts are native-only); otherwise the device permission, never prompted for. */
   permission?: AlertPermission;
-  /** The ONLY place a permission request starts: an explicit tap. */
+  /** AURA-B5.1: this account's explicit "Turn on window alerts" choice. An OS permission alone is not consent. */
+  enabled?: boolean;
+  /** The ONLY place alerts are turned on (and a permission request starts): an explicit tap. */
   onRequestPermission?: () => void;
+  onTurnOff?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const enabledCount = WINDOW_OPTIONS.filter((opt) => prefs[opt.type]).length;
   const native = permission !== 'unsupported';
-  const granted = permission === 'granted';
+  const granted = permission === 'granted' && enabled;
 
   return (
     <div
@@ -86,10 +92,21 @@ export function NotificationSettings({
           <p style={{ fontSize: 12, color: colors.textFaint, margin: `${spacing.sm}px 0 ${spacing.md}px`, lineHeight: 1.4 }}>
             Get notified 10 minutes before a window starts. Alerts fire on this device.
           </p>
+          {native && enabled && onTurnOff && (
+            <div style={{ marginBottom: spacing.md }}>
+              <button
+                type="button"
+                onClick={onTurnOff}
+                style={{ minHeight: 44, padding: `0 ${spacing.lg}px`, borderRadius: radius.pill, border: `1px solid ${colors.borderSubtle}`, background: 'transparent', color: colors.textSecondary, fontWeight: 700, cursor: 'pointer' }}
+              >
+                Turn off window alerts
+              </button>
+            </div>
+          )}
           {native && !granted && (
             <div data-window-alert-permission={permission} style={{ marginBottom: spacing.md }}>
               <p style={{ fontSize: 12, color: colors.textSecondary, margin: `0 0 ${spacing.sm}px`, lineHeight: 1.4 }}>
-                {permission === 'denied' ? ALERTS_BLOCKED_TEXT : ALERTS_OFF_TEXT}
+                {permission === 'denied' ? ALERTS_BLOCKED_TEXT : enabled ? ALERTS_ALLOW_AGAIN_TEXT : ALERTS_OFF_TEXT}
               </p>
               {permission !== 'denied' && onRequestPermission && (
                 <button
@@ -97,7 +114,7 @@ export function NotificationSettings({
                   onClick={onRequestPermission}
                   style={{ minHeight: 44, padding: `0 ${spacing.lg}px`, borderRadius: radius.pill, border: `1px solid ${colors.positive}`, background: 'transparent', color: colors.positive, fontWeight: 700, cursor: 'pointer' }}
                 >
-                  Turn on window alerts
+                  {enabled ? 'Allow notifications' : 'Turn on window alerts'}
                 </button>
               )}
             </div>
