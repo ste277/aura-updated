@@ -1,5 +1,6 @@
 /**
- * AURA-PALM-D6-I1 -- negative controls for the reading integration and DR-1 (in-memory source mutation through
+ * AURA-PALM-D6-I1 / SCAN-03 -- negative controls for the reading integration (SCAN-03: the V1R reading; the app-level
+ * controls run against the V1R suites that replaced the E1 ones) and DR-1 (in-memory source mutation through
  * test/palm04I5R1ControlPreload.cjs, real suites in subprocesses). A control is DETECTED only if the suite exits
  * non-zero AND the named checks fail (a crash is not a detection). Guard-amendment negatives (B2b one-module rule, F7
  * topic block) run inside test/palmG5I1PrivacyGate.test.ts (B2c / F7-neg).
@@ -32,17 +33,24 @@ function runSuite(control: string, suite: string, jsdom: boolean, nodeTest = fal
   return { code: r.status, failed };
 }
 const CASES: Array<{ control: string; suite: string; jsdom?: boolean; nodeTest?: boolean; expect: RegExp[]; why: string }> = [
-  { control: 'd6-app-interpretation', suite: 'test/palmD6I1ReadingJsdom.test.ts', jsdom: true, expect: [/^R7\./], why: 'app-authored interpretation text added to a reading item' },
-  { control: 'd6-stale-reading', suite: 'test/palmD6I1ReadingJsdom.test.ts', jsdom: true, expect: [/^R14\./], why: 'the reading outlives a changed confirmation' },
-  { control: 'd6-keep-input', suite: 'test/palmD6I1Reading.test.ts', expect: [/^A3\./], why: 'the E1 input (with landmarks) kept after confirmation' },
+  { control: 'd6-app-interpretation', suite: 'test/palmScan03ReadingJsdom.test.ts', jsdom: true, expect: [/^V6\./], why: 'app-authored interpretation text added to a V1R reading item' },
+  { control: 'd6-stale-reading', suite: 'test/palmScan03ReadingJsdom.test.ts', jsdom: true, expect: [/^W1\./], why: 'the reading outlives a changed confirmation' },
+  { control: 'd6-keep-input', suite: 'test/palmScan03Reading.test.ts', expect: [/^S1\./], why: 'the V1R input (with landmarks) kept after confirmation (source rule)' },
+  { control: 'd6-keep-input', suite: 'test/palmScan03RetentionJsdom.test.ts', jsdom: true, expect: [/^N1\./, /^N2\./], why: 'the V1R input (with landmarks) kept after confirmation (mounted state)' },
+  { control: 's03-research-default', suite: 'test/palmScan03ReadingJsdom.test.ts', jsdom: true, expect: [/^P1\./], why: 'SCAN-03: research preview on by default (not an explicit option)' },
+  { control: 's03-dev-gate-dropped', suite: 'test/palmScan03ReadingJsdom.test.ts', jsdom: true, expect: [/^S1\./], why: 'SCAN-03: the app asks for research preview outside a development build' },
+  { control: 's03-dev-gate-dropped', suite: 'test/palmScan03Reading.test.ts', expect: [/^S4\./], why: 'SCAN-03: the development-build condition dropped (source rule)' },
+  { control: 's03-research-fallback', suite: 'test/palmScan03ReadingJsdom.test.ts', jsdom: true, expect: [/^P1\./, /^P4\./], why: 'SCAN-03: publication falls back to research content' },
+  { control: 's03-option-not-in-key', suite: 'test/palmScan03ReadingJsdom.test.ts', jsdom: true, expect: [/^W1\./], why: 'SCAN-03: changing the research option does not withdraw the confirmation' },
+  { control: 's03-blocked-ignored', suite: 'test/palmScan03ReadingJsdom.test.ts', jsdom: true, expect: [/^P3\./], why: 'SCAN-03: publication without approval not shown as "Content not yet approved"' },
   { control: 'd6-gate-bypass', suite: 'test/palmD6I1Reading.test.ts', expect: [/^A6\. gate closed \(production build\)/], why: 'the confirmed-scanner entry without its development gate' },
   { control: 'd6-synthetic-provenance', suite: 'test/palmD6I1Reading.test.ts', expect: [/^A1\./], why: 'a confirmed-scanner reading mislabelled as synthetic' },
-  { control: 'd6r1-retain-landmarks', suite: 'test/palmD6I1R1RetentionJsdom.test.ts', jsdom: true, expect: [/^M5\./], why: 'R1 F1: the tracing panel keeps the 21 landmarks after confirmation' },
+  { control: 'd6r1-retain-landmarks', suite: 'test/palmScan03RetentionJsdom.test.ts', jsdom: true, expect: [/^M5\./], why: 'R1 F1: the tracing panel keeps the 21 landmarks after confirmation' },
   { control: 'd6r1-textual-only-scan', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^B2c\. negative: F2 bypass/], why: 'R1 F2: the B2b scan reverted to the textual pattern that missed side-effect imports' },
   { control: 'd6r2-no-decoded-strings', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^B2c\. negative: R2: the 50372 escaped-quote fixture/, /^B2c\. negative: R2: a \\u escape spelling/], why: 'R2 F2: decoded string-literal values no longer scanned (the 50372 bypass returns)' },
   { control: 'd6r3-consumer-skips-decoded', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^B2m\. matrix/], why: 'R3 F2: the authorized consumer bypasses decoded-string inspection (privacy gate)' },
   { control: 'r4-binding-ignores-role', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-I\. impersonation: W1: a fixed template literal/, /^R4-W\. 50376 witness W1 /], why: 'R4: the executable exception accepts a template holding the approved bytes (impersonation)' },
-  { control: 'r4-split-occurrence', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-S\. split occurrence: W2/, /^R4-W\. 50376 witness W2 /], why: 'R4: the raw approved bytes no longer have to be at the bound node (split occurrence)' },
+  { control: 'r4-split-occurrence', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-S\. split occurrence: W2/, /^R4-S\. split occurrence: the real assertion plus a second copy/], why: 'R4: the raw approved bytes no longer have to be at the bound node (split occurrence; SCAN-03: the W2 tree itself stays rejected by the V1R target as a second layer)' },
   { control: 'r4-nested-one-level', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-N\. nested decoding: a test module, depth 3/], why: 'R4: only one level of static literals is re-parsed (nested decoding)' },
   { control: 'r4-limits-fail-open', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-FC\. fail closed: static literal nesting deeper/, /^R4-FC\. fail closed: escape decoding/], why: 'R4: reaching the nesting or decode limit silently accepts (fail open)' },
   { control: 'r4-coverage-drops-target', suite: 'test/palmG5I1PrivacyGate.test.ts', expect: [/^R4-COV-b\./, /^R4-COV-d\. reference matrix/], why: 'R4: a G6 target token is missing from the authoritative targets (coverage)' },

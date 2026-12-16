@@ -1,5 +1,5 @@
 {
-  "catalogueVersion": "v1r-research-catalogue@0.1.0",
+  "catalogueVersion": "v1r-research-catalogue@0.2.0",
   "status": "UNAPPROVED_RESEARCH_CONTENT",
   "derivedFrom": {
     "artifact": "AURA-PALM-RELEASE-01 V1-R research catalogue (50380)",
@@ -215,7 +215,7 @@
       "id": "V1R-WE-FINGER-LONG",
       "status": "UNAPPROVED_RESEARCH_CONTENT",
       "researchOnly": false,
-      "section": "how-you-think-and-work",
+      "section": "what-you-bring",
       "requires": {
         "descriptor": "finger-proportion",
         "category": "long"
@@ -229,7 +229,7 @@
         "text": "Several 19th-century Western palmists read long fingers as an eye for detail and careful, patient work, along with a tendency to worry over small things.",
         "editorial": false
       },
-      "reflection": "Where does your attention to detail help most, and where does it cost you?",
+      "reflection": "Where does close attention to detail serve you, and when do you choose to let it go?",
       "sources": [
         {
           "sourceId": "benham",
@@ -297,7 +297,7 @@
       "id": "V1R-WE-FINGER-SHORT",
       "status": "UNAPPROVED_RESEARCH_CONTENT",
       "researchOnly": false,
-      "section": "how-you-think-and-work",
+      "section": "what-you-bring",
       "requires": {
         "descriptor": "finger-proportion",
         "category": "short"
@@ -311,7 +311,7 @@
         "text": "Several 19th-century Western palmists read shorter fingers as quick thinking that takes things as a whole and likes big plans, with a tendency to jump to conclusions too fast.",
         "editorial": false
       },
-      "reflection": "When does seeing the big picture help you, and when do details catch up with you?",
+      "reflection": "When does seeing the big picture help you, and how do you make room for the details that matter?",
       "sources": [
         {
           "sourceId": "benham",
@@ -637,7 +637,7 @@
         "text": "Nineteenth-century Western palmists read a heart line beginning between the index and middle fingers as a calm, practical way of caring: steady and sensible rather than showy, and sometimes quieter in showing feeling.",
         "editorial": false
       },
-      "reflection": "How do you show care when words are not enough, and do the people close to you always notice it?",
+      "reflection": "How do you show care when words are not enough, and how do the people close to you come to know it?",
       "sources": [
         {
           "sourceId": "cheiro-loth",
