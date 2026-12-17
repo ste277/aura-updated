@@ -19,6 +19,8 @@
  *       the requestId is kept and no outcome is recorded.
  *   R4  "Check again" answered deleted (16U): "Account deleted"; the requestId is cleared only now.
  *   R5  no leak: the recorded outcome is never shown to another signed-in account (B), and is dropped.
+ *   R6  it expires: a later signed-out visit past DELETION_DONE_TTL_MS gets the ordinary signed-out screen; and
+ *       clearing it works even when storage refuses removals (17's storage).
  */
 import * as path from 'path';
 import { React, mount, act, typeInto } from './jsdomReactHarness';
@@ -192,6 +194,31 @@ async function main() {
     check('R5 the recorded outcome was dropped', del.deletionDone(null) === null && sessionStorage.getItem(del.DELETION_DONE_KEY) === null);
     actEnv(true);
     await hb.unmount();
+  }
+
+  // R6 -- expiry, and clearing under storage that refuses removals
+  {
+    await fresh(null);
+    sessionStorage.setItem(del.DELETION_DONE_KEY, JSON.stringify({ owner: A, incomplete: false, at: Date.now() - del.DELETION_DONE_TTL_MS - 1000 }));
+    const h = await mount(React.createElement(AccountDeleteScreen));
+    await until(() => /Sign in to delete your account|Account deleted/.test(text(h.container)));
+    const t = text(h.container);
+    check('R6 an expired outcome is not shown: a later signed-out visit gets the ordinary sign-in path', /Sign in to delete your account/.test(t) && !/Account deleted/.test(t), t);
+    check('R6 the expired outcome was dropped', !sessionStorage.getItem(del.DELETION_DONE_KEY));
+    await h.unmount();
+
+    await fresh(null);
+    sessionStorage.setItem(del.DELETION_DONE_KEY, JSON.stringify({ owner: A, incomplete: true, at: Date.now() }));
+    check('R6 setup: a fresh outcome is shown to the signed-out tab', del.deletionDone(null)?.owner === A);
+    const proto = (window as any).Storage.prototype;
+    const realRemove = proto.removeItem;
+    proto.removeItem = function () { throw new DOMException('forced failure', 'SecurityError'); };
+    try {
+      del.clearDeletionDone();
+    } finally {
+      proto.removeItem = realRemove;
+    }
+    check('R6 "Go to Aura" clears it even when storage refuses removals', del.deletionDone(null) === null);
   }
 
   console.log(allPassed ? '\nALL B9 DELETION REMOUNT CHECKS PASSED' : '\nSome B9 deletion remount checks FAILED.');

@@ -43,7 +43,7 @@ require.cache[clientPath]!.exports = {
   // same so U3's remount finds it. The real transition and its real remount: test/accountDeletionRemountJsdom.test.ts.
   performAccountDeletion: async () => {
     fake.calls += 1;
-    if (fake.next.outcome === 'deleted') sessionStorage.setItem(real.DELETION_DONE_KEY, JSON.stringify({ owner: 'synthetic-test-user', incomplete: fake.next.localCleanup === 'incomplete' }));
+    if (fake.next.outcome === 'deleted') sessionStorage.setItem(real.DELETION_DONE_KEY, JSON.stringify({ owner: 'synthetic-test-user', incomplete: fake.next.localCleanup === 'incomplete', at: Date.now() }));
     return fake.next;
   },
   checkPendingDeletion: async () => fake.check,

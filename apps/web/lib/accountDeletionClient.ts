@@ -140,13 +140,16 @@ function writePending(storage: DeletionDeps['storage'], p: Pending): boolean {
  * makes AccountScoped remount the deletion screen for the signed-out account; the new mount must find the outcome
  * already recorded, so it is written BEFORE `transition.end(...)`. Bound to the deleted account: a tab that is signed in
  * to any account never shows it (and drops it). Kept in memory too, so storage that refuses writes still carries it
- * across the remount.
+ * across the remount. It is shown only for a short time (DELETION_DONE_TTL_MS): a later visit to the page in this tab
+ * gets the ordinary signed-out screen again.
  */
 export const DELETION_DONE_KEY = 'aura_account_deletion_done_v1';
-export interface DeletionDone { owner: string; incomplete: boolean }
+export const DELETION_DONE_TTL_MS = 15 * 60_000;
+export interface DeletionDone { owner: string; incomplete: boolean; at: number }
 let doneInMemory: DeletionDone | null = null;
 
-function recordDone(storage: DeletionDeps['storage'], d: DeletionDone): void {
+function recordDone(storage: DeletionDeps['storage'], done: Omit<DeletionDone, 'at'>): void {
+  const d: DeletionDone = { ...done, at: Date.now() };
   doneInMemory = d;
   try {
     storage?.setItem(DELETION_DONE_KEY, JSON.stringify(d));
@@ -159,7 +162,9 @@ function parseDone(raw: string | null | undefined): DeletionDone | null {
   if (!raw) return null;
   try {
     const v = JSON.parse(raw) as Partial<DeletionDone>;
-    return typeof v?.owner === 'string' && v.owner && typeof v.incomplete === 'boolean' ? { owner: v.owner, incomplete: v.incomplete } : null;
+    return typeof v?.owner === 'string' && v.owner && typeof v.incomplete === 'boolean' && typeof v.at === 'number' && Number.isFinite(v.at)
+      ? { owner: v.owner, incomplete: v.incomplete, at: v.at }
+      : null;
   } catch {
     return null;
   }
@@ -171,14 +176,19 @@ export function clearDeletionDone(storage: DeletionDeps['storage'] = defaultStor
   try {
     storage?.removeItem(DELETION_DONE_KEY);
   } catch {
-    /* ignore: deletionDone() still refuses it to any signed-in account */
+    // Storage that refuses removals (scenario 17): overwrite it with nothing, which reads as absent.
+    try {
+      storage?.setItem(DELETION_DONE_KEY, '');
+    } catch {
+      /* ignore: deletionDone() still refuses it to any signed-in account, and it expires */
+    }
   }
 }
 
 /**
  * The confirmed deletion this tab recorded, for the screen of `account`: only while signed out (null) or still the
- * deleted account itself -- never for another signed-in account, whose screen drops it. Undefined (not verified yet)
- * shows nothing.
+ * deleted account itself -- never for another signed-in account, whose screen drops it -- and only within
+ * DELETION_DONE_TTL_MS of the deletion. Undefined (not verified yet) shows nothing.
  */
 export function deletionDone(account: string | null | undefined, storage: DeletionDeps['storage'] = defaultStorage()): DeletionDone | null {
   let d = doneInMemory;
@@ -190,7 +200,8 @@ export function deletionDone(account: string | null | undefined, storage: Deleti
     }
   }
   if (!d || account === undefined) return null;
-  if (account !== null && account !== d.owner) {
+  const age = Date.now() - d.at;
+  if ((account !== null && account !== d.owner) || !(age >= -60_000 && age <= DELETION_DONE_TTL_MS)) {
     clearDeletionDone(storage);
     return null;
   }
