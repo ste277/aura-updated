@@ -115,7 +115,7 @@ async function main() {
         if (!db.objectStoreNames.contains('records')) { db.close(); resolve({ records: [], claims: [], tombstones: [] }); return; }
         const t = db.transaction(['records', 'claims', 'tombstones'], 'readonly');
         const pairs = ['records', 'claims', 'tombstones'].map((n) => [n, t.objectStore(n).getAll()] as const);
-        Promise.all(pairs.map(([, r]) => new Promise((ok) => { r.onsuccess = () => ok(r.result); }))).then(() => { const data = Object.fromEntries(pairs.map(([n, r]) => [n, r.result])); db.close(); resolve(data); });
+        Promise.all(pairs.map(([, r]) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }))).then(() => { const data = Object.fromEntries(pairs.map(([n, r]) => [n, r.result])); db.close(); resolve(data); }, (e) => { db.close(); reject(e); });
       };
     })) as Promise<{ records: any[]; claims: any[]; tombstones: any[] }>;
     const youNav = (p: any) => p.locator('nav').getByText('You', { exact: true }).last();
@@ -272,7 +272,7 @@ async function main() {
       await setKey(p, DAILY + A, '2026-12-12');
       await p.goto(`${origin}/account/delete`);
       await p.locator('#delete-confirm').waitFor({ timeout: 15000 });
-      // force every local cleanup step that touches storage to fail in this page (after the server deletion)
+      // force every local cleanup step that touches storage to fail in this page (installed before the delete click; the server deletion itself does not touch them)
       await p.evaluate(() => {
         const del = IDBObjectStore.prototype.delete;
         IDBObjectStore.prototype.delete = function (this: IDBObjectStore, k: IDBValidKey | IDBKeyRange) { if (this.name === 'records') throw new DOMException('forced failure', 'UnknownError'); return del.call(this, k); };

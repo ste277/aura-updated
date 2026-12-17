@@ -1697,6 +1697,7 @@ jobs:
           REL04_SKIP_BUILD: '1'
         run: npx ts-node test/rel04R22BoundedRecoveryChromiumDb.test.ts
       - name: Run AURA-ACCOUNT-01 scenarios 16-18 (production build, real Chromium, PostgreSQL; delete then other account, unknown outcome, failed local cleanup, second signed-in context)
+        timeout-minutes: 10
         env:
           REL04_SKIP_BUILD: '1'
         run: npx ts-node test/accountDeletionScenarios1618ChromiumDb.test.ts
