@@ -135,6 +135,68 @@ function writePending(storage: DeletionDeps['storage'], p: Pending): boolean {
   }
 }
 
+/**
+ * The confirmed outcome, kept for the page that renders after the transition ends. Ending the transition signed out
+ * makes AccountScoped remount the deletion screen for the signed-out account; the new mount must find the outcome
+ * already recorded, so it is written BEFORE `transition.end(...)`. Bound to the deleted account: a tab that is signed in
+ * to any account never shows it (and drops it). Kept in memory too, so storage that refuses writes still carries it
+ * across the remount.
+ */
+export const DELETION_DONE_KEY = 'aura_account_deletion_done_v1';
+export interface DeletionDone { owner: string; incomplete: boolean }
+let doneInMemory: DeletionDone | null = null;
+
+function recordDone(storage: DeletionDeps['storage'], d: DeletionDone): void {
+  doneInMemory = d;
+  try {
+    storage?.setItem(DELETION_DONE_KEY, JSON.stringify(d));
+  } catch {
+    /* the in-memory copy still carries it across the remount */
+  }
+}
+
+function parseDone(raw: string | null | undefined): DeletionDone | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<DeletionDone>;
+    return typeof v?.owner === 'string' && v.owner && typeof v.incomplete === 'boolean' ? { owner: v.owner, incomplete: v.incomplete } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Forget the recorded outcome (the user left the done screen, or another account is signed in). */
+export function clearDeletionDone(storage: DeletionDeps['storage'] = defaultStorage()): void {
+  doneInMemory = null;
+  try {
+    storage?.removeItem(DELETION_DONE_KEY);
+  } catch {
+    /* ignore: deletionDone() still refuses it to any signed-in account */
+  }
+}
+
+/**
+ * The confirmed deletion this tab recorded, for the screen of `account`: only while signed out (null) or still the
+ * deleted account itself -- never for another signed-in account, whose screen drops it. Undefined (not verified yet)
+ * shows nothing.
+ */
+export function deletionDone(account: string | null | undefined, storage: DeletionDeps['storage'] = defaultStorage()): DeletionDone | null {
+  let d = doneInMemory;
+  if (!d) {
+    try {
+      d = parseDone(storage?.getItem(DELETION_DONE_KEY));
+    } catch {
+      d = null;
+    }
+  }
+  if (!d || account === undefined) return null;
+  if (account !== null && account !== d.owner) {
+    clearDeletionDone(storage);
+    return null;
+  }
+  return d;
+}
+
 function clearPending(storage: DeletionDeps['storage']): void {
   try {
     storage?.removeItem(PENDING_DELETION_KEY);
@@ -292,6 +354,7 @@ async function run(deps: DeletionDeps): Promise<DeletionResult> {
   }
   if (answer === 'deleted') {
     const c = await cleanupConfirmed(owner, deps);
+    recordDone(storage, { owner, incomplete: !c.complete });
     clearPending(storage);
     transition.end('signed-out');
     return { outcome: 'deleted', localCleanup: c.complete ? 'complete' : 'incomplete', legacyKept: c.legacyKept };
@@ -334,6 +397,7 @@ export async function checkPendingDeletion(deps: DeletionDeps): Promise<Deletion
   const r = await withAuthLock(async () => {
     const transition = beginTransition('signing-out');
     const c = await cleanupConfirmed(pending.owner, deps);
+    recordDone(storage, { owner: pending.owner, incomplete: !c.complete });
     clearPending(storage);
     // Final review F5: this tab may have verified another account meanwhile -- reconcile, never assume.
     if (transition) await endUnconfirmed(transition, deps.fetch, pending.owner, deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS);
@@ -345,4 +409,5 @@ export async function checkPendingDeletion(deps: DeletionDeps): Promise<Deletion
 /** Test-only. */
 export function __resetAccountDeletionForTests() {
   inFlight = null;
+  doneInMemory = null;
 }

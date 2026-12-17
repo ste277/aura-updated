@@ -463,6 +463,10 @@ jobs:
       # done / re-authentication / check-again / signed-out views, public page.
       - name: Run account deletion screens (jsdom) test (ACCOUNT-01-I1)
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/accountDeletionUiJsdom.test.ts
+      # AURA-ACCOUNT-01 B9 -- the real /account/delete page through the real sign-out transition and AccountScoped
+      # remount: a confirmed deletion (and its cleanup status) is shown after the remount, never to another account.
+      - name: Run account deletion remount (jsdom) test (B9)
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/accountDeletionRemountJsdom.test.ts
       # AURA-ACCOUNT-01 B6 -- no Server Component passes a function child to AccountScoped (with negative controls).
       - name: Run AccountScoped server-boundary guard (B6)
         run: npx ts-node test/accountScopedServerBoundary.test.ts
