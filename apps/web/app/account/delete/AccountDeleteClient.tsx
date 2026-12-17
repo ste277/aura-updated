@@ -1,20 +1,20 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   DELETION_BUSY_MESSAGE,
   DELETION_DONE_MESSAGE,
   DELETION_NOT_DELETED_MESSAGE,
   DELETION_UNKNOWN_MESSAGE,
   checkPendingDeletion,
+  clearDeletionDone,
+  deletionDone,
   pendingDeletion,
   performAccountDeletion,
   type DeletionDeps,
 } from '../../../lib/accountDeletionClient';
 import { downloadBound, downloadResultMessage } from '../../../lib/boundDownload';
 
-/** Survives the remount that the end of the transition causes (the account changes to signed out). */
-const DONE_KEY = 'aura_account_deletion_done_v1';
 const RETENTION_LINE =
   'Copies may remain for a limited time in encrypted backups and service-provider logs, which are removed on their normal schedules and never used to restore your account.';
 
@@ -25,15 +25,6 @@ type View =
   | { kind: 'unknown' }
   | { kind: 'done'; incomplete: boolean };
 
-function readDone(): { incomplete: boolean } | null {
-  try {
-    const v = sessionStorage.getItem(DONE_KEY);
-    return v ? { incomplete: v === 'incomplete' } : null;
-  } catch {
-    return null;
-  }
-}
-
 const page: React.CSSProperties = { maxWidth: 520, margin: '32px auto', padding: '0 16px 48px', fontFamily: 'var(--as-font-body)', color: 'var(--as-text, #f8fafc)', lineHeight: 1.5 };
 const button: React.CSSProperties = { minHeight: 44, width: '100%', borderRadius: 12, border: 'none', fontSize: 16, fontWeight: 700, cursor: 'pointer' };
 const danger: React.CSSProperties = { ...button, background: '#fb6b6b', color: '#0b1020' };
@@ -42,26 +33,21 @@ const secondary: React.CSSProperties = { ...button, background: 'transparent', c
 const assignLocation = (url: string) => window.location.assign(url);
 
 export function AccountDeleteClient({ account, navigate = assignLocation }: { account: string | null; navigate?: (url: string) => void }) {
-  const [view, setView] = useState<View>({ kind: 'form' });
+  // The end of the deletion's transition remounts this screen for the signed-out account: the confirmed outcome was
+  // recorded before that (lib/accountDeletionClient.ts), so the first render of the new mount already shows it.
+  const [view, setView] = useState<View>(() => {
+    const done = deletionDone(account);
+    if (done) return { kind: 'done', incomplete: done.incomplete };
+    return pendingDeletion() ? { kind: 'unknown' } : { kind: 'form' };
+  });
   const [typed, setTyped] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
-
-  useEffect(() => {
-    const done = readDone();
-    if (done) setView({ kind: 'done', incomplete: done.incomplete });
-    else if (pendingDeletion()) setView({ kind: 'unknown' });
-  }, []);
 
   const deps: DeletionDeps = { fetch: (i, n) => fetch(i, n), confirm: (m) => window.confirm(m) };
 
   const finish = (r: Awaited<ReturnType<typeof performAccountDeletion>>) => {
     if (r.outcome === 'deleted') {
-      try {
-        sessionStorage.setItem(DONE_KEY, r.localCleanup === 'incomplete' ? 'incomplete' : 'complete');
-      } catch {
-        /* the done view below still shows in this mount */
-      }
       setView({ kind: 'done', incomplete: r.localCleanup === 'incomplete' });
       return;
     }
@@ -101,7 +87,7 @@ export function AccountDeleteClient({ account, navigate = assignLocation }: { ac
         <p>{RETENTION_LINE}</p>
         <p>Signing in again with this email creates a new, empty account.</p>
         {view.incomplete && <p>Some data on this device couldn&apos;t be removed automatically. It can&apos;t be sent to any account. You can clear it in your browser or app settings.</p>}
-        <a href="/" style={{ display: 'inline-block', minHeight: 44, lineHeight: '44px' }} onClick={() => { try { sessionStorage.removeItem(DONE_KEY); } catch { /* ignore */ } }}>
+        <a href="/" style={{ display: 'inline-block', minHeight: 44, lineHeight: '44px' }} onClick={() => clearDeletionDone()}>
           Go to Aura
         </a>
       </main>

@@ -4,7 +4,8 @@
  *   U2  /account/delete: the button stays disabled until DELETE is typed exactly (D2),
  *       and reads "Permanently delete my account"; Export is offered.
  *   U3  a proven deletion shows the done screen (3.8 copy + retention + re-registration line),
- *       and it survives the remount the end of the transition causes.
+ *       it survives the remount the end of the transition causes, and never reaches another account
+ *       (the real transition's remount: test/accountDeletionRemountJsdom.test.ts, B9).
  *   U4  reauth_required -> the sign-in path, with the 10-minute explanation (D3).
  *   U5  unknown -> "Check again"; a lost requestId routes to /delete-account (R1).
  *   U6  signed out -> the sign-in path and the /delete-account link.
@@ -38,7 +39,13 @@ const fake = {
 };
 require.cache[clientPath]!.exports = {
   ...real,
-  performAccountDeletion: async () => { fake.calls += 1; return fake.next; },
+  // B9: the real transition records a confirmed outcome (owner-bound) BEFORE it ends signed out; the fake does the
+  // same so U3's remount finds it. The real transition and its real remount: test/accountDeletionRemountJsdom.test.ts.
+  performAccountDeletion: async () => {
+    fake.calls += 1;
+    if (fake.next.outcome === 'deleted') sessionStorage.setItem(real.DELETION_DONE_KEY, JSON.stringify({ owner: 'synthetic-test-user', incomplete: fake.next.localCleanup === 'incomplete', at: Date.now() }));
+    return fake.next;
+  },
   checkPendingDeletion: async () => fake.check,
   pendingDeletion: () => fake.pending,
 };
@@ -95,6 +102,10 @@ async function main() {
     await settle();
     check('U3 the done screen survives the remount after the account becomes signed out', /Account deleted/.test(text(again.container)));
     await again.unmount();
+    const other = await mount(React.createElement(AccountDeleteClient, { account: 'synthetic-other-user', navigate }));
+    await settle();
+    check('U3 another signed-in account never sees the recorded outcome (and it is dropped)', /Delete your account/.test(text(other.container)) && !/Account deleted/.test(text(other.container)) && sessionStorage.getItem(real.DELETION_DONE_KEY) === null);
+    await other.unmount();
   }
 
   // U4
