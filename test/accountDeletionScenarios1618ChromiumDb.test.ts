@@ -22,6 +22,9 @@
  *        first context, the second context's session is dead (bound activity POST -> 401, session answer: signed out);
  *        its queue is never replayed (startup, offline->online, visibility, reload); signing in as B there sends
  *        nothing and does not reassign the record.
+ *   C    positive control for the zero-POST checks (the product sends no activity automatically: R18 online-first):
+ *        a replay attempt fired on the "online" trigger IS counted by the activity-POST detector, and so is the real
+ *        resend path (Retry on the recovery notice). Every trigger waits until the page has no request in flight.
  *
  * Requires DATABASE_URL. Builds apps/web unless REL04_SKIP_BUILD=1 and a build exists. Synthetic accounts; the server binds 127.0.0.1, the browser uses http://localhost:<port>.
  */
@@ -79,6 +82,17 @@ async function main() {
     console.log('versions', JSON.stringify({ chromium: browser.version(), node: process.version }));
 
     // ------------------------------------------------------------------ helpers
+    const inflight = new WeakMap<any, number>();
+    /** Waits until the page has had no request in flight for 500 ms (every request a trigger caused has completed). */
+    async function settle(p: any, label: string) {
+      let quietSince = 0;
+      for (let i = 0; i < 200; i++) {
+        if ((inflight.get(p) ?? 0) === 0) { if (!quietSince) quietSince = Date.now(); else if (Date.now() - quietSince >= 500) return; }
+        else quietSince = 0;
+        await p.waitForTimeout(50);
+      }
+      throw new Error(`${label}: requests still in flight after 10 s`);
+    }
     async function newUser(tag: string) {
       const email = `acct1618-${tag}-${Date.now()}@example.invalid`;
       const user = await prisma.user.create({ data: { email, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata', onboardingResolvedAt: new Date() } });
@@ -99,6 +113,9 @@ async function main() {
           posts.push(entry);
           r.response().then((res: any) => { entry.status = res?.status(); }).catch(() => undefined);
         });
+        inflight.set(p, 0);
+        p.on('request', () => inflight.set(p, (inflight.get(p) ?? 0) + 1));
+        for (const ev of ['requestfinished', 'requestfailed']) p.on(ev, () => inflight.set(p, Math.max(0, (inflight.get(p) ?? 1) - 1)));
         p.on('pageerror', (e: Error) => console.log(`[${tag}/${label}] page error`, e.message));
         p.on('dialog', (d: any) => { dialogs.push(d.message()); d.accept().catch(() => undefined); });
       };
@@ -160,9 +177,9 @@ async function main() {
     }
     /** Every automatic replay trigger the app listens for. */
     async function triggers(p: any) {
-      await p.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); }); await p.waitForTimeout(1200);
-      await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForTimeout(500);
-      await p.reload(); await p.waitForLoadState('load'); await p.waitForTimeout(2500); // signed out: no You nav
+      await p.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); }); await p.waitForTimeout(1200); await settle(p, 'online');
+      await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForTimeout(500); await settle(p, 'visibility');
+      await p.reload(); await p.waitForLoadState('load'); await p.waitForTimeout(2500); await settle(p, 'reload'); // signed out: no You nav
     }
     async function deleteOnScreen(p: any) {
       await p.goto(`${origin}/account/delete`);
@@ -186,6 +203,34 @@ async function main() {
     const getKey = (p: any, k: string) => p.evaluate((a: string) => localStorage.getItem(a), k);
     const sessionAnswer = async (p: any) => p.evaluate(async () => { const r = await fetch('/api/auth/session', { cache: 'no-store' }); return { status: r.status, body: await r.json().catch(() => null) }; });
     const ownersOf = (records: any[], names: Record<string, string>) => records.map((r) => names[r.ownerUserId] ?? r.ownerUserId);
+
+    // ================================================================== C -- positive control for the zero-POST checks
+    {
+      const C = await newUser('ctl');
+      const P = await profile('C');
+      await P.signIn(C);
+      const rec = await unsyncedRecord(P, C, 'Control C unsynced');
+      const p = await openApp(P, 'c');
+      // a replay attempt of the stored record, fired by the same "online" trigger the scenarios use
+      const body = Object.fromEntries(Object.entries(rec.item).filter(([k]) => !['tempId', 'ownerUserId', 'recordId', 'queuedAt'].includes(k)));
+      await p.evaluate(([bodyJson, a]: string[]) => { window.addEventListener('online', () => { void fetch('/api/habit-logs', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aura-Expected-Account': a }, body: bodyJson }); }, { once: true }); }, [JSON.stringify(body), C]);
+      const c0 = P.posts.length;
+      await triggers(p);
+      const caught = P.activity(c0);
+      console.log('CTL-trigger ' + JSON.stringify(caught.map((x) => [x.path, x.status, x.body?.clientRequestId === rec.clientRequestId, x.account === C])));
+      check('C positive control: a replay attempt fired on the "online" trigger is counted by the activity-POST detector (1 POST, the stored request id, bound to C, answered)', caught.length === 1 && caught[0].body?.clientRequestId === rec.clientRequestId && caught[0].account === C && typeof caught[0].status === 'number');
+      // the product's real resend path: Retry on the recovery notice, synchronized on the request itself
+      const item = p.locator(`[data-operation-id="${rec.clientRequestId}"]`);
+      const c1 = P.posts.length;
+      const sent = p.waitForRequest((r: any) => r.method() === 'POST' && ACTIVITY_POST.test(new URL(r.url()).pathname), { timeout: 15000 });
+      await item.getByRole('button', { name: 'Retry', exact: true }).click();
+      await sent; await settle(p, 'retry');
+      const retried = P.activity(c1);
+      const rows = (await pg.query('select "userId" from "HabitLog" where "clientRequestId" = $1', [rec.clientRequestId])).rows;
+      console.log('CTL-retry ' + JSON.stringify({ posts: retried.map((x) => [x.path, x.status, x.body?.clientRequestId === rec.clientRequestId, x.account === C]), rows: rows.length }));
+      check("C positive control: the real resend path (Retry on the notice) is counted (1 POST, the original request id, bound to C) and converges on exactly 1 row for C", retried.length === 1 && retried[0].body?.clientRequestId === rec.clientRequestId && retried[0].account === C && rows.length === 1 && rows[0].userId === C);
+      await P.ctx.close();
+    }
 
     // ================================================================== 16 -- account switch after a confirmed deletion
     {
@@ -294,7 +339,7 @@ async function main() {
       const auto = P.activity(p0);
       const stB = await inspect(b);
       console.log('ACCT17-b ' + JSON.stringify({ activityPosts: auto.length, allPosts: P.posts.slice(p0).map((x) => x.path), records: ownersOf(stB.records, { [A]: 'A', [B]: 'B' }), bRows: (await rowsOf(B)).length }));
-      check("17 B signs in: ZERO activity POSTs (no replay); B has 0 rows; A's leftover record is not reassigned", auto.length === 0 && (await rowsOf(B)).length === 0 && stB.records.every((r: any) => r.ownerUserId === A));
+      check("17 B signs in: ZERO activity POSTs (no replay); B has 0 rows; A's leftover record is kept and not reassigned", auto.length === 0 && (await rowsOf(B)).length === 0 && stB.records.length === 1 && stB.records[0].ownerUserId === A && stB.records[0].clientRequestId === rec.clientRequestId);
       // the server boundary: A's leftover body sent under B's session
       const item = stB.records[0]?.item ?? rec.item;
       const body = Object.fromEntries(Object.entries(item).filter(([k]) => !['tempId', 'ownerUserId', 'recordId', 'queuedAt'].includes(k)));
@@ -329,7 +374,7 @@ async function main() {
       console.log('ACCT18-device2 ' + JSON.stringify({ dead: [dead.status, dead.body?.code ?? dead.body?.error], session: [s2.status, s2.body?.user ?? null], activityPosts: auto2.length, records: ownersOf(st2.records, { [A]: 'A', [B]: 'B' }) }));
       check("18 device 2's session is dead: an account-bound activity POST gets 401; the session answer is signed out", dead.status === 401 && s2.status === 200 && (s2.body?.user ?? null) === null);
       check("18 device 2's queue is never replayed (startup, offline->online, visibility, reload: ZERO automatic activity POSTs)", auto2.length === 0 && (await pg.query('select 1 from "HabitLog" where "clientRequestId" = any($1)', [[rec2.clientRequestId, 'acct18-dead-session-probe']])).rowCount === 0);
-      check("18 device 2's record is never reassigned (any record left is still owned by A)", st2.records.every((r: any) => r.ownerUserId === A));
+      check("18 device 2's record is kept and never reassigned (exactly A's record, same request id)", st2.records.length === 1 && st2.records[0].ownerUserId === A && st2.records[0].clientRequestId === rec2.clientRequestId);
       // B signs in on device 2
       await P2.signIn(B);
       const q1 = P2.posts.length;
@@ -338,7 +383,7 @@ async function main() {
       const auto3 = P2.activity(q1);
       const st3 = await inspect(d2);
       console.log('ACCT18-device2-b ' + JSON.stringify({ activityPosts: auto3.length, allPosts: P2.posts.slice(q1).map((x) => x.path), records: ownersOf(st3.records, { [A]: 'A', [B]: 'B' }), bRows: (await rowsOf(B)).length }));
-      check("18 B signs in on device 2: ZERO activity POSTs; B has 0 rows; A's record is not reassigned to B", auto3.length === 0 && (await rowsOf(B)).length === 0 && st3.records.every((r: any) => r.ownerUserId === A));
+      check("18 B signs in on device 2: ZERO activity POSTs; B has 0 rows; A's record is kept and not reassigned to B", auto3.length === 0 && (await rowsOf(B)).length === 0 && st3.records.length === 1 && st3.records[0].ownerUserId === A && st3.records[0].clientRequestId === rec2.clientRequestId);
       await P1.ctx.close(); await P2.ctx.close();
     }
 
