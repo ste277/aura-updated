@@ -101,6 +101,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 504EC3161FED79650016851F /* Build configuration list for PBXNativeTarget "App" */;
 			buildPhases = (
+				A2C8FAA1DD0638A1E2B5E851 /* AURA: Release requires an HTTPS server URL */,
 				6634F4EFEBD30273BCE97C65 /* [CP] Check Pods Manifest.lock */,
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
@@ -200,6 +201,26 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-App/Pods-App-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		A2C8FAA1DD0638A1E2B5E851 /* AURA: Release requires an HTTPS server URL */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/App/capacitor.config.json",
+			);
+			name = "AURA: Release requires an HTTPS server URL";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# AURA-IOS-0: the iOS counterpart of Android's verifyReleaseServerConfig\n# (android/app/build.gradle). A Release build must load the app over HTTPS.\nif [ \"${CONFIGURATION}\" = \"Release\" ]; then\n  CFG=\"${SRCROOT}/App/capacitor.config.json\"\n  URL=$(/usr/bin/plutil -extract server.url raw -o - \"$CFG\" 2>/dev/null || true)\n  case \"$URL\" in\n    https://*) ;;\n    *) echo \"error: Release build requires an https:// server.url in App/capacitor.config.json (found: '${URL:-none}'). Run CAP_SERVER_URL=https://<host> npx cap sync ios first.\"; exit 1 ;;\n  esac\nfi\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */

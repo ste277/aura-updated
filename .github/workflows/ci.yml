@@ -454,6 +454,8 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node test/b5WindowAlertsAccountSafety.test.ts
+      - name: Run AURA-IOS-0 native iOS shell readiness test
+        run: npx ts-node test/ios0NativeShellReadiness.test.ts
       - name: Run HOME-FIX-02 mounted Home guidance (jsdom) test
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/homeFix02HomeGuidanceJsdom.test.ts
       # AURA-MCP-REL-01-I1 (O-7) -- the mounted You screen's sign-out area: the
