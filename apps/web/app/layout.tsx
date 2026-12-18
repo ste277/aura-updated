@@ -2,6 +2,7 @@ import { brandFontVariables } from './brandFonts';
 import type { Metadata, Viewport } from 'next';
 import './tokens.css';
 import { AccountBoundaryRoot } from './AccountBoundaryRoot';
+import { FIRST_PAINT_THEME_SCRIPT } from '../lib/uxThemeScope';
 
 export const metadata: Metadata = {
   title: 'Aura',
@@ -23,7 +24,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={brandFontVariables}>
+    <html lang="en" className={brandFontVariables} suppressHydrationWarning>
+      <head>
+        {/* AURA-UX-02-I2 -- apply the calm theme before first paint for a signed-in landing on Home (lib/uxThemeScope.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: FIRST_PAINT_THEME_SCRIPT }} />
+      </head>
       <body>
         {children}
         <AccountBoundaryRoot />

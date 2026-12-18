@@ -52,7 +52,8 @@ import { CalendarViewSection, LoggedEntryItem } from '../components/CalendarView
 import { InsightsView } from '../components/InsightsView';
 import { NavDock, navSectionForTab, type NavSection } from '../components/NavDock';
 import { useThemeScope } from '../components/useThemeScope';
-import { calmThemeForTab } from '../lib/uxThemeScope';
+import { calmThemeForTab, THEME_HINT_KEY } from '../lib/uxThemeScope';
+import { LoadingBlock } from '../components/Skeleton';
 import { WindowShiftToast } from '../components/WindowShiftToast';
 import { LocationTrustBanner } from '../components/LocationTrustBanner';
 import { OnboardingJourney } from '../components/OnboardingJourney';
@@ -424,6 +425,7 @@ function HomeApp() {
   });
   const [mounted, setMounted] = useSessionState(false);
   const [auraUpdates, setAuraUpdates] = useSessionState<AuraUpdatesResponse | null>(null);
+  const [myDayUnavailable, setMyDayUnavailable] = useSessionState(false);
   const [myDay, setMyDay] = useSessionState<{ agenda: DailyAgenda; story: DailyStory; reflection: DailyReflection | null; tomorrowPreview: TomorrowPreview | null } | null>(null);
   // New Aura Home V1 -- the "Best For You" section's own guidance fetch
   // state. Reset to 'loading' on every user?.id change (stricter than
@@ -515,7 +517,15 @@ function HomeApp() {
   const mainContentRef = useRef<HTMLDivElement>(null);
   // AURA-UX-02-I2 -- modernized screens render in the calm theme (scope on <html>, so banners,
   // sheets and modals opened from them match); every other tab keeps the legacy theme.
-  useThemeScope(user && calmThemeForTab(activeTab) ? 'calm' : 'legacy');
+  useThemeScope(user === undefined ? 'inherit' : user && calmThemeForTab(activeTab) ? 'calm' : 'legacy');
+  useEffect(() => {
+    if (user === undefined) return;
+    try {
+      window.localStorage.setItem(THEME_HINT_KEY, user ? 'calm' : 'legacy');
+    } catch {
+      // storage unavailable: the theme still applies after hydration
+    }
+  }, [user]);
   const handleNavSelect = useCallback((section: NavSection) => {
     if (!authFenceRef.current.usable) return;
     setActiveTab(section);
@@ -1136,9 +1146,13 @@ function HomeApp() {
         const data = await res.json();
         setMyDay({ agenda: data.agenda, story: data.story, reflection: data.reflection ?? null, tomorrowPreview: data.tomorrowPreview ?? null });
         lastLoadedMyDayDateKeyRef.current = data.agenda.localDate;
+        setMyDayUnavailable(false);
+      } else {
+        setMyDayUnavailable(true);
       }
     } catch {
-      // Best-effort -- Home already degrades gracefully with myDay null.
+      // Best-effort -- Home degrades with myDay null and offers a retry (AURA-UX-02-I2).
+      setMyDayUnavailable(true);
     }
   }, []);
 
@@ -2284,7 +2298,7 @@ function HomeApp() {
 
   if (user === undefined) {
     return (
-      <main style={{ minHeight: '100vh', background: 'var(--as-bg)', color: 'var(--as-text-muted)', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center' }}>
+      <main style={{ minHeight: '100vh', background: 'var(--as-bg)', color: 'var(--as-text-muted)', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: sessionUnavailable ? 'center' : 'flex-start', padding: 'calc(env(safe-area-inset-top, 0px) + 16px) 16px 16px', textAlign: 'center' }}>
         {sessionUnavailable ? (
           <>
             <span>Aura can&apos;t confirm your sign-in right now. Retrying…</span>
@@ -2293,7 +2307,15 @@ function HomeApp() {
             </button>
           </>
         ) : (
-          'Loading...'
+          <div style={{ width: '100%', maxWidth: 560, display: 'grid', gap: 20, alignSelf: 'stretch', margin: '0 auto', paddingTop: 8 }}>
+            <LoadingBlock label="Loading..." lines={1} />
+            <div aria-hidden="true" className="as-skeleton" style={{ height: 196, borderRadius: 16 }} />
+            <div aria-hidden="true" style={{ display: 'grid', gap: 10 }}>
+              <div className="as-skeleton" style={{ height: 56, borderRadius: 12 }} />
+              <div className="as-skeleton" style={{ height: 56, borderRadius: 12 }} />
+              <div className="as-skeleton" style={{ height: 56, borderRadius: 12 }} />
+            </div>
+          </div>
         )}
       </main>
     );
@@ -2517,6 +2539,8 @@ function HomeApp() {
             startingSoonReminders={auraUpdates?.upcoming}
             onOpenReminder={handleOpenReminder}
             myDayAgenda={myDay?.agenda}
+            myDayUnavailable={myDayUnavailable}
+            onRetryMyDay={() => { void loadMyDay(); }}
             myDayStory={myDay?.story}
             myDayReflection={myDay?.reflection}
             myDayTomorrowPreview={myDay?.tomorrowPreview}

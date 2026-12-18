@@ -69,19 +69,38 @@ function orderFor(part: string): string[] {
 for (const part of ['morning', 'afternoon', 'evening']) {
   const order = orderFor(part);
   check(`B1 ${part}: Home renders ${HOME_SECTION_ORDER[part].join(' > ')}`, JSON.stringify(order) === JSON.stringify(HOME_SECTION_ORDER[part]), order);
-  check(`B2 ${part}: every section is rendered exactly once (nothing hidden by time of day)`, new Set(order).size === 7 && order.length === 7);
+  const expected = part === 'morning' ? 7 : 6;
+  check(`B2 ${part}: each section renders once; nothing is lost (${expected} sections${part === 'morning' ? '' : ', Plan my day folded into the Ask card'})`, new Set(order).size === expected && order.length === expected);
 }
 check('B3 Right Now leads in every daypart; morning puts Plan my day before Your day; evening brings Daily Reflection to second', ['morning', 'afternoon', 'evening'].every((p) => HOME_SECTION_ORDER[p][0] === 'rightNow') && HOME_SECTION_ORDER.morning.indexOf('planDay') < HOME_SECTION_ORDER.morning.indexOf('yourDay') && HOME_SECTION_ORDER.evening[1] === 'reflection');
-check('B4 the page header (greeting + Updates) stays first, before the ordered sections', home.indexOf('<PageHeader\n        title={<>{greeting(') < retStart && /title=\{<>\{greeting\(new Date\(\), effectiveTimezone\)\}, \{userName\}<\/>\}/.test(home));
+check('B4 the page header (greeting + Updates) stays first, before the ordered sections', home.indexOf('<PageHeader\n        title={<>{greeting(') < retStart && /title=\{<>\{greeting\(new Date\(\), effectiveTimezone\)\}, \{firstName\(userName\)\}<\/>\}/.test(home));
+check('B6 after the morning Plan my day stays one tap away as a row inside the Ask card (same onPlanDay)', /\{onPlanDay && daypart !== 'morning' && \(\s*<button[\s\S]{0,120}data-home-plan-day-row[\s\S]{0,40}onClick=\{onPlanDay\}/.test(home) && /const askSection = \([\s\S]*data-home-plan-day-row[\s\S]*const planDaySection = \(/.test(home));
+check('B7 the "what matters most" prompt is shown in the morning only (editable in You > Day Builder)', /onDayBuilderPrefsChange && homeDaypart\(new Date\(\), effectiveTimezone\) === 'morning' && \(\s*<PersonalizationPromptCard/.test(home));
+check('B8 a failed My Day load shows a retry in place of the empty day (header and + Add something stay)', /const myDayUnavailableNotice = \(\s*<SurfaceCard role="alert">[\s\S]{0,400}Try again/.test(home) && /emptyStateOverride=\{myDayUnavailable && !myDayAgenda \? myDayUnavailableNotice : undefined\}/.test(home) && /\{emptyStateOverride \?\? \(/.test(read('components/HomeTimeline.tsx')) && /setMyDayUnavailable\(true\)/.test(fs.readFileSync(path.join(WEB, 'app/page.tsx'), 'utf8')));
+check('B9 the Right Now timing narrative (Next / Coming up) sits in a native <details> (still in the DOM); the actionable suggestion stays outside it', /<details data-home-right-now-details[\s\S]*Timing details[\s\S]*<\/details>\s*\)\}\s*\{suggestion && rightNowState\.kind === 'OPPORTUNITY'/.test(home));
+check('B10 Reorganize and Skip all missed share one action row under the Your Day header (inside the recomposition slot)', /const recompositionSlot = \([\s\S]{0,400}<div data-home-day-actions[\s\S]{0,300}id="home-recomposition-entry"[\s\S]{0,300}data-home-skip-all-row[\s\S]{0,400}Skip all missed[\s\S]{0,1600}<RecompositionCard/.test(home) && /quickCaptureSlot=\{\s*<>\s*\{recompositionSlot\}/.test(home));
+check('B11 missed-plan recovery is compact pills (group label keeps "What happened with …?"; no separate prompt line)', /aria-label=\{`What happened with "\$\{item\.title\}"\?`\}/.test(home) && !/>What happened\?<\/span>/.test(home) && /style=\{\{ \.\.\.RECOVERY_PILL_STYLE, minHeight: 44 \}\}/.test(home) && /const RECOVERY_PILL_STYLE: React\.CSSProperties = \{\s*minHeight: 44,/.test(home));
+check('B12 a timeline with only Panchang context bands is an empty day; the duplicate "Plan your day" link yields to Day Builder', /const hasOwnItems = items\.some\(\(item\) => item\.kind !== 'CONTEXT_WINDOW'\);\s*if \(!hasOwnItems && pendingActivities\.length === 0\)/.test(read('components/HomeTimeline.tsx')) && /const isTimelineEmpty = !homeTimeline\.some\(\(item\) => item\.kind !== 'CONTEXT_WINDOW'\);/.test(home) && /action=\{onAddSomething && !emptyStateExtra \?/.test(read('components/HomeTimeline.tsx')));
+check('B13 Right Now is compact: 64px ring, flat Good Right Now (no card-in-card), links in one wrapping row; greeting uses the first name', /width: 64, height: 64/.test(home) && /const goodRightNowCardStyle: React\.CSSProperties = \{[\s\S]{0,400}border: 'none',[\s\S]{0,80}background: 'transparent',/.test(home) && /View full day timeline →<\/TextButton>\s*\{onPanchangClick[\s\S]{0,400}Personalize your timing →/.test(home));
 check('B5 the sections keep their existing content: Ask Aura input, Plan my day, timeline, people, reflection', /const askSection = \([\s\S]*id="home-ask-aura-input"/.test(home) && /const planDaySection = \([\s\S]*onClick=\{onPlanDay\}/.test(home) && /const yourDaySection = \([\s\S]*<HomeTimeline/.test(home) && /const peopleSection = \([\s\S]*<MyPeopleHomeCard/.test(home) && /const reflectionSection = \([\s\S]*<SectionHeader label="Daily Reflection" \/>/.test(home));
 
 // ============================================================
 // C. Calm theme on Home, tokens everywhere Home renders
 // ============================================================
-check('C1 only Home is on the calm theme in this stage', calmThemeForTab('home') && [...CALM_THEME_TABS].length === 1 && !calmThemeForTab('plan') && !calmThemeForTab('you'));
+check('C1 Home and My Rhythm are on the calm theme in this stage; other tabs stay legacy', calmThemeForTab('home') && calmThemeForTab('rhythm') && [...CALM_THEME_TABS].length === 2 && !calmThemeForTab('plan') && !calmThemeForTab('you') && !calmThemeForTab('insights'));
 const page = read('app/page.tsx');
-check('C2 page.tsx applies the scope on <html> for the active tab, signed in only', /useThemeScope\(user && calmThemeForTab\(activeTab\) \? 'calm' : 'legacy'\);/.test(page));
-const HOME_COMPONENTS = ['HomeDashboard', 'HomeTimeline', 'DailyBriefingCard', 'DayBuilderCard', 'RecompositionCard', 'PersonalizationPromptCard', 'HomeQuickCapture', 'MyPeopleHomeCard', 'PlanOverlapConflictPanel', 'StyleDailyLine', 'WeeklyPlanReviewModal'];
+check('C2 page.tsx applies the scope on <html> for the active tab, signed in only (left as-is while the session is unknown)', /useThemeScope\(user === undefined \? 'inherit' : user && calmThemeForTab\(activeTab\) \? 'calm' : 'legacy'\);/.test(page));
+const { FIRST_PAINT_THEME_SCRIPT, THEME_HINT_KEY } = require('../apps/web/lib/uxThemeScope');
+function runHint(hint: string | null, search: string, pathname = '/') {
+  const attrs: Record<string, string> = {};
+  const fakeDoc = { documentElement: { setAttribute: (k: string, v: string) => { attrs[k] = v; } } };
+  const fakeStorage = { getItem: (k: string) => (k === THEME_HINT_KEY ? hint : null) };
+  new Function('localStorage', 'location', 'document', 'URLSearchParams', FIRST_PAINT_THEME_SCRIPT)(fakeStorage, { search, pathname }, fakeDoc, URLSearchParams);
+  return attrs['data-as-theme'] ?? null;
+}
+check('C2b first paint: a signed-in landing on Home paints calm; signed out, other tabs, other routes and storage errors do not', runHint('calm', '') === 'calm' && runHint('calm', '?tab=home') === 'calm' && runHint('legacy', '') === null && runHint(null, '') === null && runHint('calm', '?tab=plan') === null && runHint('calm', '', '/goals') === null && (() => { try { new Function('localStorage', 'location', 'document', 'URLSearchParams', FIRST_PAINT_THEME_SCRIPT)({ getItem: () => { throw new Error('denied'); } }, { search: '', pathname: '/' }, {}, URLSearchParams); return true; } catch { return false; } })());
+check('C2c the hint records only which palette to paint (calm when signed in), and the layout runs it in <head>', /window\.localStorage\.setItem\(THEME_HINT_KEY, user \? 'calm' : 'legacy'\)/.test(page) && /<head>\s*\{[\s\S]{0,200}<script dangerouslySetInnerHTML=\{\{ __html: FIRST_PAINT_THEME_SCRIPT \}\} \/>/.test(fs.readFileSync(path.join(WEB, 'app/layout.tsx'), 'utf8')));
+const HOME_COMPONENTS = ['HomeDashboard', 'HomeTimeline', 'DailyBriefingCard', 'DayBuilderCard', 'RecompositionCard', 'PersonalizationPromptCard', 'HomeQuickCapture', 'MyPeopleHomeCard', 'PlanOverlapConflictPanel', 'StyleDailyLine', 'WeeklyPlanReviewModal', 'MyRhythmView', 'GoalRhythmSuggestionsCard', 'PausedRhythmsNote'];
 const legacyUse: string[] = [];
 for (const name of HOME_COMPONENTS) {
   const src = read(`components/${name}.tsx`);
@@ -94,7 +113,7 @@ for (const name of HOME_COMPONENTS) {
     if (!toneLogic && !neutralShadow) legacyUse.push(`${name}: ${m[0]}`);
   }
 }
-check(`C3 the ${HOME_COMPONENTS.length} components Home renders use theme tokens only (tone hex values remain logic, rendered via toneToken)`, legacyUse.length === 0, legacyUse);
+check(`C3 the ${HOME_COMPONENTS.length} components Home and My Rhythm render use theme tokens only (tone hex values remain logic, rendered via toneToken)`, legacyUse.length === 0, legacyUse);
 check('C4 Right Now renders its tone through toneToken (accent, ring, remaining time)', (home.match(/toneToken\(tone\.color\)/g) ?? []).length === 3 && /toneToStatusTone\(tone\.color\)/.test(home));
 check('C5 toneToken maps the legacy semantic hex values to theme tokens and leaves others alone', toneToken('#4ade80') === 'var(--as-positive)' && toneToken('#FB6B6B') === 'var(--as-danger)' && toneToken('#94a3b8') === 'var(--as-text-subtle)' && toneToken('#123456') === '#123456');
 check('C6 accent borders never use color-mix(): hex keeps #rrggbbaa, tokens use their -border token', accentBorder('#4ade80', 0x45) === '#4ade8045' && accentBorder('var(--as-danger)', 0x45) === 'var(--as-danger-border)' && accentBorder('var(--as-brand-gold)', 0x45) === 'var(--as-card-border)');

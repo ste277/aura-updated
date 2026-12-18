@@ -110,6 +110,8 @@ export interface HomeTimelineProps {
    * reused unchanged) -- this component owns no intent-setting logic of
    * its own. */
   emptyStateExtra?: React.ReactNode;
+  /** AURA-UX-02-I2 -- replaces the "Your day is open" empty state (e.g. when My Day failed to load). */
+  emptyStateOverride?: React.ReactNode;
   /** The same canonical "what's next" id `DailyAgenda.nextItem` already
    * computes (`YourDayTimeline.tsx`'s own `nextItemId`, carried over
    * unchanged) -- never recomputed here, only used to flag which row gets
@@ -143,6 +145,7 @@ export function HomeTimeline({
   onQuickCapture,
   quickCaptureSlot,
   emptyStateExtra,
+  emptyStateOverride,
   pendingActivities = [],
   nextItemId,
   recoverySlot,
@@ -156,16 +159,21 @@ export function HomeTimeline({
     <TextButton onClick={onAddSomething}>+ Add something</TextButton>
   ) : undefined;
 
-  if (items.length === 0 && pendingActivities.length === 0) {
+  // AURA-UX-02-I2 -- Panchang context bands alone (no plans) read as an empty day, not a
+  // list of dividers; the windows themselves stay on Right Now and Explore.
+  const hasOwnItems = items.some((item) => item.kind !== 'CONTEXT_WINDOW');
+  if (!hasOwnItems && pendingActivities.length === 0) {
     return (
       <section data-home-timeline-region tabIndex={-1} style={{ outline: 'none' }}>
         <SectionHeader label="Your Day" right={addSomethingAction} />
         {quickCaptureSlot}
+        {emptyStateOverride ?? (
         <EmptyState
           title="Your day is open"
           description="Aura can help you make room for something meaningful."
-          action={onAddSomething ? <TextButton onClick={onAddSomething}>Plan your day →</TextButton> : undefined}
+          action={onAddSomething && !emptyStateExtra ? <TextButton onClick={onAddSomething}>Plan your day →</TextButton> : undefined}
         />
+        )}
         {emptyStateExtra}
       </section>
     );
@@ -175,7 +183,7 @@ export function HomeTimeline({
     <section data-home-timeline-region tabIndex={-1} style={{ outline: 'none' }}>
       <SectionHeader label="Your Day" right={addSomethingAction} />
       {quickCaptureSlot}
-      <div style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px` }}>
+      <div style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px`, ...timelinePanelTheme }}>
         {/* Pending Activity My Day Visibility V1 -- its own clearly-separated
          * section, never interleaved into the composer's own ordering. */}
         {pendingActivities.map((item) => (
@@ -316,9 +324,10 @@ function TimelineRow({
         outline: 'none',
         padding: `${spacing.sm}px 0`,
         borderBottom: `1px solid ${tokens.borderSubtle}`,
-        borderLeft: isNext ? `2px solid ${tokens.info}` : '2px solid transparent',
+        borderLeft: isNext ? `2px solid ${tokens.accent}` : '2px solid transparent',
         paddingLeft: isNext ? spacing.sm - 2 : 0,
-        opacity: isOpportunity ? 0.85 : subdued ? 0.6 : 1,
+        // AURA-UX-02-I2: past rows recede by colour/weight (AA contrast), not by fading the whole row.
+        opacity: isOpportunity ? 0.85 : 1,
       }}
     >
       <div style={{ display: 'grid', gridTemplateColumns: '24px 1fr auto', alignItems: 'center', gap: spacing.md, minHeight: 44 }}>
@@ -330,44 +339,47 @@ function TimelineRow({
           onClick={() => (isOpportunity || item.rank !== undefined ? onToggleExpand() : onOpen?.(item))}
           style={{ background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', padding: 0, minWidth: 0 }}
         >
-          {isNext && <div style={{ ...typography.caption, color: tokens.info, fontWeight: 900, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
+          {isNext && <div style={{ ...typography.caption, color: tokens.accent, fontWeight: 900, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
           <div
             style={{
               ...typography.bodyStrong,
-              fontWeight: emphasized ? 850 : 700,
+              fontWeight: emphasized ? 800 : subdued ? 500 : 650,
               textDecoration: item.metadata?.agendaStatus === 'COMPLETED' ? 'line-through' : 'none',
               textDecorationColor: tokens.borderDefault,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
               fontStyle: isOpportunity ? 'normal' : 'normal',
-              color: isOpportunity ? tokens.textSecondary : tokens.textPrimary,
+              color: isOpportunity || subdued ? tokens.textSecondary : tokens.textPrimary,
             }}
           >
             {item.title}
           </div>
+          {/* AURA-UX-02-I2 -- duration sits under the title (one compact row). */}
+          {item.metadata?.durationMinutes !== undefined && (
+            <span style={{ display: 'block', ...typography.caption, color: tokens.textMuted, marginTop: 2 }}>{formatActivityDuration({ durationMinutes: item.metadata.durationMinutes })}</span>
+          )}
         </button>
-        <span style={{ textAlign: 'right', flexShrink: 0 }}>
-          <div style={{ ...typography.meta, color: emphasized ? tokens.info : tokens.textMuted }}>{formatItemTime(item.start, timezone)}</div>
+        <span style={{ textAlign: 'right', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+          <div style={{ ...typography.meta, color: emphasized ? tokens.accent : tokens.textMuted }}>{formatItemTime(item.start, timezone)}</div>
           {label && <div style={{ ...typography.caption, color: item.metadata?.agendaStatus === 'WAITING' ? tokens.caution : item.metadata?.agendaStatus === 'MISSED' ? tokens.textMuted : tokens.positive, marginTop: 2 }}>{label}</div>}
+          {!isOpportunity && item.primaryAction && onOpen && (
+            <TextButton onClick={() => onOpen(item)} style={{ minHeight: 32, fontSize: 13, padding: 0 }}>
+              {item.primaryAction.label}
+            </TextButton>
+          )}
         </span>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md, paddingLeft: 24 + spacing.md, marginTop: 2 }}>
-        {item.metadata?.durationMinutes !== undefined && (
-          <span style={{ ...typography.caption, color: tokens.textMuted }}>{formatActivityDuration({ durationMinutes: item.metadata.durationMinutes })}</span>
-        )}
-        {item.status && <StatusBadge label={item.status} tone={statusTone(item.status)} />}
-        {hasExplanation && (
-          <button type="button" onClick={onToggleExpand} aria-expanded={isExpanded} aria-controls={panelId} style={{ ...typography.caption, color: 'var(--as-gulika)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-            Why?
-          </button>
-        )}
-        {!isOpportunity && item.primaryAction && onOpen && (
-          <TextButton onClick={() => onOpen(item)} style={{ marginLeft: 'auto' }}>
-            {item.primaryAction.label}
-          </TextButton>
-        )}
-      </div>
+      {(item.status || hasExplanation) && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md, paddingLeft: 24 + spacing.md, marginTop: 2 }}>
+          {item.status && <StatusBadge label={item.status} tone={statusTone(item.status)} />}
+          {hasExplanation && (
+            <button type="button" onClick={onToggleExpand} aria-expanded={isExpanded} aria-controls={panelId} style={WHY_BUTTON_STYLE}>
+              Why?
+            </button>
+          )}
+        </div>
+      )}
       {/* Goal Continuity on Home V1 (DR4-C) -- secondary to the title and
           status above (own row, caption-sized, muted), present for every
           lifecycle state that carries a real goalContext, including
@@ -398,3 +410,13 @@ function TimelineRow({
     </div>
   );
 }
+
+/** AURA-UX-02-I2 -- the timeline panel reads as one card (the quiet card's
+ * fill, edge and shadow; legacy values are identical to the previous panel). */
+const timelinePanelTheme: React.CSSProperties = {
+  background: tokens.cardBg,
+  border: `1px solid ${tokens.cardBorder}`,
+  boxShadow: tokens.cardShadow,
+};
+
+const WHY_BUTTON_STYLE: React.CSSProperties = { ...typography.caption, color: 'var(--as-gulika)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 };

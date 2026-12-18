@@ -69,7 +69,7 @@ check('3. that effect still focuses the timeline region (preventScroll, so the s
 const regionMarkerMatches = homeTimelineSource.match(/data-home-timeline-region/g) ?? [];
 check('4. HomeTimeline.tsx now declares the data-home-timeline-region marker exactly twice (once per branch: empty-state and populated)', regionMarkerMatches.length === 2);
 
-const emptyBranchMatch = homeTimelineSource.match(/if \(items\.length === 0 && pendingActivities\.length === 0\) \{\s*return \(\s*<section([^>]*)>/);
+const emptyBranchMatch = homeTimelineSource.match(/if \(!hasOwnItems && pendingActivities\.length === 0\) \{\s*return \(\s*<section([^>]*)>/);
 check('4. the empty-state branch\'s opening <section> tag was located', emptyBranchMatch !== null);
 const emptyBranchSectionAttrs = emptyBranchMatch?.[1] ?? '';
 check('4. the empty-state timeline region carries the focus-region marker', /data-home-timeline-region/.test(emptyBranchSectionAttrs));

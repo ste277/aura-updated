@@ -196,6 +196,9 @@ interface HomeDashboardProps {
   startingSoonReminders?: readonly AuraReminder[] | null;
   onOpenReminder?: (reminder: AuraReminder) => void;
   myDayAgenda?: DailyAgenda | null;
+  /** AURA-UX-02-I2 -- /api/my-day failed (Home shows a retry, never an empty day). */
+  myDayUnavailable?: boolean;
+  onRetryMyDay?: () => void;
   /** Home UI V2 -- only `.phase` is still read (Day Builder's own
    * `dayPhase` prop); the narrative fields (`headline`/`narrative`/
    * `suggestedIntentions`/`primaryPrompt`) are no longer rendered on Home
@@ -413,6 +416,12 @@ export function todayLabel(now: Date, timezone: string) {
  * same helper `useCurrentMinuteOfDay` already uses to drive `currentMinuteOfDay`
  * every 30s -- no new timezone-conversion code, no new fallback hierarchy.
  * Thresholds/wording unchanged (>=17 Evening, >=12 Afternoon, else Morning). */
+/** AURA-UX-02-I2 -- the greeting uses the first name only (the full name stays in You). */
+export function firstName(name: string): string {
+  const first = name.trim().split(/\s+/)[0];
+  return first || name;
+}
+
 export function greeting(now: Date, timezone: string) {
   const hour = Math.floor(getMinuteOfDayInTimezone(timezone, now) / 60);
   if (hour >= 17) return 'Good Evening';
@@ -520,6 +529,8 @@ export function HomeDashboard({
   startingSoonReminders,
   onOpenReminder,
   myDayAgenda,
+  myDayUnavailable = false,
+  onRetryMyDay,
   myDayStory,
   myDayReflection,
   myDayTomorrowPreview,
@@ -1258,12 +1269,12 @@ export function HomeDashboard({
     const error = visibleCompletionError(completeError, planId) ?? visibleCompletionError(skipError, planId);
     return (
       <div role="group" aria-label={`What happened with "${item.title}"?`} data-missed-recovery={planId}>
+        {/* AURA-UX-02-I2 -- compact pills; the group's own label carries "What happened with …?". */}
         <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
-          <span style={{ ...typography.caption, color: tokens.textMuted }}>What happened?</span>
-          <TextButton onClick={() => void handleCompleteRightNow(planId, 'TIMELINE')} disabled={busy} ariaLabel={`Mark "${item.title}" done`} style={{ minHeight: 44, padding: '0 8px' }}>
+          <TextButton onClick={() => void handleCompleteRightNow(planId, 'TIMELINE')} disabled={busy} ariaLabel={`Mark "${item.title}" done`} style={{ ...RECOVERY_PILL_STYLE, minHeight: 44 }}>
             {completingPlanIds.has(planId) ? 'Saving…' : 'Done'}
           </TextButton>
-          <TextButton onClick={() => void handleSkipRightNow(planId, 'TIMELINE')} disabled={busy} ariaLabel={`Skip "${item.title}"`} color={tokens.textSecondary} style={{ minHeight: 44, padding: '0 8px' }}>
+          <TextButton onClick={() => void handleSkipRightNow(planId, 'TIMELINE')} disabled={busy} ariaLabel={`Skip "${item.title}"`} color={tokens.textSecondary} style={{ ...RECOVERY_PILL_QUIET_STYLE, minHeight: 44 }}>
             {skippingPlanIds.has(planId) ? 'Skipping…' : 'Skip'}
           </TextButton>
           <TextButton
@@ -1272,7 +1283,7 @@ export function HomeDashboard({
             disabled={busy}
             ariaLabel={`Move "${item.title}"`}
             color={tokens.textSecondary}
-            style={{ minHeight: 44, padding: '0 8px' }}
+            style={{ ...RECOVERY_PILL_QUIET_STYLE, minHeight: 44 }}
           >
             Move
           </TextButton>
@@ -1305,7 +1316,8 @@ export function HomeDashboard({
   // output has nothing to show. Distinguishing this from "still loading"
   // is intentionally left to myDayAgenda's own null vs. real-empty-array
   // shape, matching every other My Day slice's existing convention.
-  const isTimelineEmpty = homeTimeline.length === 0;
+  // AURA-UX-02-I2 -- matches HomeTimeline: context bands alone are an empty day (Day Builder may offer ideas).
+  const isTimelineEmpty = !homeTimeline.some((item) => item.kind !== 'CONTEXT_WINDOW');
 
   // HPG4-2 -- "Skip all missed": a deliberate, user-triggered action distinct
   // from any automatic/recomposition-style recovery (Missed Recovery's own
@@ -1388,11 +1400,40 @@ export function HomeDashboard({
   };
   const recompositionSlot = (
     <>
-      {offerRecomposition && (
-        <div style={{ marginBottom: spacing.sm }}>
-          <TextButton id="home-recomposition-entry" onClick={() => void recompositionStore.request()} style={{ minHeight: 44, padding: '0 8px' }}>
+      {/* AURA-UX-02-I2 -- Your Day's two day-level actions share one row under the header. */}
+      {(offerRecomposition || missedSkipEligibleCount > 1) && (
+        <div data-home-day-actions style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', marginBottom: spacing.md }}>
+          {offerRecomposition && (
+          <TextButton id="home-recomposition-entry" onClick={() => void recompositionStore.request()} style={DAY_ACTION_PILL_STYLE}>
             Reorganize the rest of my day
           </TextButton>
+          )}
+          {missedSkipEligibleCount >= 2 && (
+          <span data-home-skip-all-row style={{ display: 'contents' }}>
+          <TextButton
+            onClick={() => void handleSkipAllMissed()}
+            disabled={skipAllMissedBusy}
+            ariaLabel="Skip all missed activities"
+            color={tokens.textSecondary}
+            style={DAY_ACTION_PILL_STYLE}
+          >
+            {skipAllMissedBusy ? 'Skipping…' : 'Skip all missed'}
+          </TextButton>
+          {skipAllMissedNotice && (
+            // HPG4-3 -- role="alert" only for the genuine all-failed
+            // outcome (zero successes, matching DayPlanPreview.tsx's own
+            // alert-vs-status convention); success and partial-success
+            // stay role="status", unchanged.
+            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: tokens.textMuted }}>
+              {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
+                ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
+                : skipAllMissedNotice.succeeded === 0
+                  ? "Couldn't skip those. Try again."
+                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
+            </span>
+          )}
+          </span>
+          )}
         </div>
       )}
       <RecompositionCard
@@ -1410,7 +1451,9 @@ export function HomeDashboard({
   const dayBuilderBlock =
     myDayAgenda && dayPhase !== 'NIGHT' ? (
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
-        {onDayBuilderPrefsChange && (
+        {/* AURA-UX-02-I2 -- the "what matters most" prompt is a morning question (start-of-day
+         * intent); later in the day it only adds weight. Always editable in You > Day Builder. */}
+        {onDayBuilderPrefsChange && homeDaypart(new Date(), effectiveTimezone) === 'morning' && (
           <PersonalizationPromptCard
             dayBuilderEnabled={dayBuilderEnabled ?? true}
             dayBuilderPriorities={dayBuilderPriorities ?? []}
@@ -1715,7 +1758,7 @@ export function HomeDashboard({
        * is the highest-leverage, lowest-risk trim available without
        * touching the FlowRing/typography/content it wraps. */}
       <SurfaceCard elevated accentColor={toneToken(tone.color)} padding={spacing.xl}>
-        <div style={{ display: 'grid', gridTemplateColumns: '84px minmax(0, 1fr)', gap: spacing.lg, alignItems: 'center' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '64px minmax(0, 1fr)', gap: spacing.md, alignItems: 'center' }}>
           <FlowRing score={energyScore} color={toneToken(tone.color)} />
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
@@ -1726,11 +1769,11 @@ export function HomeDashboard({
             <div style={{ marginTop: spacing.xs, color: tokens.textSecondary, fontSize: 14, fontWeight: 650 }}>{currentWindowLabel} · {tone.pill}</div>
           </div>
         </div>
-        <div style={{ color: tokens.textPrimary, fontSize: 15, fontWeight: 700, marginTop: spacing.md, lineHeight: 1.35 }}>
-          {currentTimeRange}
-          <span style={{ color: toneToken(tone.color), display: 'inline-block', marginLeft: spacing.sm }}>{remainingText}</span>
+        <div style={{ color: tokens.textPrimary, fontSize: 15, fontWeight: 700, marginTop: spacing.md, lineHeight: 1.35, display: 'flex', flexWrap: 'wrap', columnGap: spacing.sm }}>
+          <span>{currentTimeRange}</span>
+          <span style={{ color: toneToken(tone.color) }}>{remainingText}</span>
         </div>
-        <p style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45 }}>{tone.description}</p>
+        <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{tone.description}</p>
         {/* HOME-RHYTHM-01-I1-A -- dailyBriefing.nextAction/greenLight are
          * fetched (via loadAssistantSignals' existing stale-request-guarded
          * fetch, same object already read above for currentWindowLabel/
@@ -1787,47 +1830,59 @@ export function HomeDashboard({
              * -- Plan's own flow is a general scheduling action, not an
              * implied-favorable-right-now commitment, and a low-stakes
              * activity is never blocked by this. */}
-            {dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow && (
-              <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
-                <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
-                {dailyBriefing.nextAction}
-              </p>
+            {/* AURA-UX-02-I2 -- the timing narrative (Next / Coming up) sits in a native disclosure:
+             * one tap away, still in the page for assistive tech and find-in-page; the actionable
+             * suggestion below stays visible. */}
+            {((dailyBriefing.nextAction && !nextActionExpired) || (dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired)) && (
+              <details data-home-right-now-details style={{ marginTop: 2 }}>
+                <summary style={{ minHeight: 36, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', color: tokens.textSecondary, fontSize: 13, fontWeight: 650, listStyle: 'none' }}>
+                  <span aria-hidden="true">ⓘ</span> Timing details
+                </summary>
+                <div style={{ paddingBottom: spacing.sm }}>
+                {dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow && (
+                  <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
+                    <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
+                    {dailyBriefing.nextAction}
+                  </p>
+                )}
+                {dailyBriefing.nextAction && !nextActionExpired && cautionAppliesNow && (
+                  <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
+                    <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
+                    {activeCautionWindowNames || 'A commencement caution period'} {activeCautionCount > 1 ? 'are' : 'is'} also active right now — hold off starting anything important; lower-stakes tasks are fine.
+                  </p>
+                )}
+                {/* AURA-HOME-FIX-02 (D3) -- the peak window as a fact, naming
+                 * EVERY caution window that overlaps it (static peak-overlap list,
+                 * shared describeCautionOverlaps helper) with partial/full
+                 * coverage; while ACTIVE, the live list names what applies now. */}
+                {dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired && (
+                  <p data-home-peak-window style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4, fontStyle: 'italic' }}>
+                    {dailyBriefing.briefingState === 'ACTIVE' ? 'Active now: ' : 'Coming up: '}
+                    {dailyBriefing.peakWindow?.name ?? 'Peak window'}
+                    {dailyBriefing.peakWindow?.startTime && dailyBriefing.peakWindow?.endTime
+                      ? ` (${dailyBriefing.peakWindow.startTime}–${dailyBriefing.peakWindow.endTime})`
+                      : ''}
+                    {cautionAppliesToPeakWindow
+                      ? dailyBriefing.briefingState === 'ACTIVE' && activeCautionWindowNames
+                        ? ` — ${activeCautionWindowNames} also ${activeCautionCount > 1 ? 'apply' : 'applies'} right now; hold off starting anything important.`
+                        : ` — overlaps ${peakCautionOverlapText || 'a commencement caution period'}; hold off starting anything important during the overlap.`
+                      : '.'}
+                  </p>
+                )}
+                {/* AURA-HOME-FIX-02 (D1/D2) -- the evaluated, personalised
+                 * suggestion: an activity AND the exact time the constrained
+                 * Timing Search (Find a Time's own evaluation) found suitable --
+                 * never an activity recommended merely because a favourable
+                 * window is approaching. Honest states when nothing is suitable
+                 * or the data could not be read. */}
+                {/* Offered only while its start is still ahead (re-evaluated on
+                 * every minute tick); once planned here it shows as planned. */}
+                {/* AURA-HOME-FIX-02 (H2) -- distinct purposes: when Right Now is
+                 * already spotlighting this exact activity at this exact time,
+                 * Daily Guidance points to it instead of repeating it. */}
+                </div>
+              </details>
             )}
-            {dailyBriefing.nextAction && !nextActionExpired && cautionAppliesNow && (
-              <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
-                <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
-                {activeCautionWindowNames || 'A commencement caution period'} {activeCautionCount > 1 ? 'are' : 'is'} also active right now — hold off starting anything important; lower-stakes tasks are fine.
-              </p>
-            )}
-            {/* AURA-HOME-FIX-02 (D3) -- the peak window as a fact, naming
-             * EVERY caution window that overlaps it (static peak-overlap list,
-             * shared describeCautionOverlaps helper) with partial/full
-             * coverage; while ACTIVE, the live list names what applies now. */}
-            {dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired && (
-              <p data-home-peak-window style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4, fontStyle: 'italic' }}>
-                {dailyBriefing.briefingState === 'ACTIVE' ? 'Active now: ' : 'Coming up: '}
-                {dailyBriefing.peakWindow?.name ?? 'Peak window'}
-                {dailyBriefing.peakWindow?.startTime && dailyBriefing.peakWindow?.endTime
-                  ? ` (${dailyBriefing.peakWindow.startTime}–${dailyBriefing.peakWindow.endTime})`
-                  : ''}
-                {cautionAppliesToPeakWindow
-                  ? dailyBriefing.briefingState === 'ACTIVE' && activeCautionWindowNames
-                    ? ` — ${activeCautionWindowNames} also ${activeCautionCount > 1 ? 'apply' : 'applies'} right now; hold off starting anything important.`
-                    : ` — overlaps ${peakCautionOverlapText || 'a commencement caution period'}; hold off starting anything important during the overlap.`
-                  : '.'}
-              </p>
-            )}
-            {/* AURA-HOME-FIX-02 (D1/D2) -- the evaluated, personalised
-             * suggestion: an activity AND the exact time the constrained
-             * Timing Search (Find a Time's own evaluation) found suitable --
-             * never an activity recommended merely because a favourable
-             * window is approaching. Honest states when nothing is suitable
-             * or the data could not be read. */}
-            {/* Offered only while its start is still ahead (re-evaluated on
-             * every minute tick); once planned here it shows as planned. */}
-            {/* AURA-HOME-FIX-02 (H2) -- distinct purposes: when Right Now is
-             * already spotlighting this exact activity at this exact time,
-             * Daily Guidance points to it instead of repeating it. */}
             {suggestion && rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start && (
               <p data-home-green-light-in-right-now style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
                 Your top suggestion, {suggestion.title.toLowerCase()}, fits right now — see Right Now above.
@@ -1891,7 +1946,7 @@ export function HomeDashboard({
           </p>
         )}
 
-        <div style={{ marginTop: spacing.xl, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` }}>
+        <div style={{ marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` }}>
           <SectionHeader
             label={
               rightNowState.kind === 'ACTIVE_PLAN'
@@ -2036,7 +2091,7 @@ export function HomeDashboard({
             </div>
           ) : (
             goodRightNow[0] && (
-              <div style={{ maxWidth: 240 }}>
+              <div>
                 {/* AURA-HOME-FIX-02 (H2) -- general guidance, never presented as personalised. */}
                 <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
                   General Panchang guidance for this window · not checked against your schedule
@@ -2045,19 +2100,18 @@ export function HomeDashboard({
               </div>
             )
           )}
-          <div style={{ display: 'flex', gap: spacing.lg, marginTop: spacing.md }}>
-            <TextButton onClick={onNextShiftClick}>View full day timeline →</TextButton>
-            {onPanchangClick && <TextButton onClick={onPanchangClick} color={tokens.traditional}>Explore →</TextButton>}
+          {/* AURA-UX-02-I2 -- the card's links share one wrapping row. */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: spacing.lg, marginTop: spacing.sm }}>
+            <TextButton onClick={onNextShiftClick} style={{ fontSize: 13 }}>View full day timeline →</TextButton>
+            {onPanchangClick && <TextButton onClick={onPanchangClick} style={{ fontSize: 13 }}>Explore →</TextButton>}
+            {guidanceState.status === 'BIRTH_PROFILE_REQUIRED' && onOpenBirthProfile && (
+              <TextButton onClick={onOpenBirthProfile} style={{ fontSize: 13 }}>Personalize your timing →</TextButton>
+            )}
           </div>
           {/* Pre-PR review §40 fix: BestForYouSection used to own this CTA
            * for BIRTH_PROFILE_REQUIRED -- removing that section silently
            * dropped it. Never implies personalized timing exists; only
            * ever shown for this exact guidance status. */}
-          {guidanceState.status === 'BIRTH_PROFILE_REQUIRED' && onOpenBirthProfile && (
-            <div style={{ marginTop: spacing.md }}>
-              <TextButton onClick={onOpenBirthProfile}>Personalize your timing →</TextButton>
-            </div>
-          )}
         </div>
 
         {/* Product-critical Moment/reminder facts that need the owner's
@@ -2154,8 +2208,20 @@ export function HomeDashboard({
             ))}
           </div>
         ) : (
-          <button type="button" onClick={() => setAskAuraIdeasOpen(true)} style={ideasDisclosureStyle}>
+          <button type="button" onClick={() => setAskAuraIdeasOpen(true)} aria-expanded={false} style={ideasDisclosureStyle}>
             Ideas
+          </button>
+        )}
+        {/* AURA-UX-02-I2 -- after the morning, Plan my day is one quiet row in the same card. */}
+        {onPlanDay && daypart !== 'morning' && (
+          <button
+            type="button"
+            data-home-plan-day-row
+            onClick={onPlanDay}
+            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, paddingTop: spacing.md, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
+          >
+            <span style={typography.bodyStrong}>Plan my day</span>
+            <span style={{ ...typography.caption, color: tokens.textSecondary }}>Arrange today&rsquo;s tasks together →</span>
           </button>
         )}
       </SurfaceCard>
@@ -2193,37 +2259,21 @@ export function HomeDashboard({
       )}
     </>
   );
+  // AURA-UX-02-I2 -- a failed My Day load is never presented as an empty day: the timeline's
+  // empty state is replaced by this notice (header and "+ Add something" stay available).
+  const myDayUnavailableNotice = (
+        <SurfaceCard role="alert">
+          <div data-home-my-day-unavailable style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, flexWrap: 'wrap' }}>
+            <span style={{ ...typography.body, color: tokens.textSecondary }}>Couldn&rsquo;t load your plans for today.</span>
+            {onRetryMyDay && <TextButton onClick={onRetryMyDay} style={{ minHeight: 44 }}>Try again</TextButton>}
+          </div>
+        </SurfaceCard>
+  );
   const yourDaySection = (
     <>
       {/* ============================================================
        * YOUR DAY
        * ============================================================ */}
-      {missedSkipEligibleCount >= 2 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', marginBottom: spacing.sm }}>
-          <TextButton
-            onClick={() => void handleSkipAllMissed()}
-            disabled={skipAllMissedBusy}
-            ariaLabel="Skip all missed activities"
-            color={tokens.textSecondary}
-            style={{ minHeight: 44, padding: '0 8px' }}
-          >
-            {skipAllMissedBusy ? 'Skipping…' : 'Skip all missed'}
-          </TextButton>
-          {skipAllMissedNotice && (
-            // HPG4-3 -- role="alert" only for the genuine all-failed
-            // outcome (zero successes, matching DayPlanPreview.tsx's own
-            // alert-vs-status convention); success and partial-success
-            // stay role="status", unchanged.
-            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: tokens.textMuted }}>
-              {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
-                ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
-                : skipAllMissedNotice.succeeded === 0
-                  ? "Couldn't skip those. Try again."
-                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
-            </span>
-          )}
-        </div>
-      )}
       <HomeTimeline
         items={homeTimeline}
         timezone={effectiveTimezone}
@@ -2253,6 +2303,7 @@ export function HomeDashboard({
           </>
         }
         emptyStateExtra={isTimelineEmpty ? dayBuilderBlock : showDayBuilder ? dayBuilderBlock : undefined}
+        emptyStateOverride={myDayUnavailable && !myDayAgenda ? myDayUnavailableNotice : undefined}
       />
     </>
   );
@@ -2367,7 +2418,7 @@ export function HomeDashboard({
        * actionable content on a narrow viewport without visibly harming
        * desktop, where the same 4px-per-gap reduction is imperceptible. */}
       <PageHeader
-        title={<>{greeting(new Date(), effectiveTimezone)}, {userName}</>}
+        title={<>{greeting(new Date(), effectiveTimezone)}, {firstName(userName)}</>}
         subtitle={todayLabel(new Date(), effectiveTimezone)}
         rightAction={
           <IconButton
@@ -2393,7 +2444,6 @@ export function HomeDashboard({
       {askSection}
       {peopleSection}
       {briefingSection}
-      {daypart !== 'morning' && planDaySection}
       {daypart !== 'evening' && reflectionSection}
     </div>
   );
@@ -2408,14 +2458,14 @@ function FlowRing({ score, color }: { score: number | null; color: string }) {
   // not "unknown").
   const normalized = score === null ? null : score <= 10 ? score * 10 : score;
   return (
-    <div style={{ position: 'relative', width: 84, height: 84, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <svg width="84" height="84" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
+    <div style={{ position: 'relative', width: 64, height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <svg width="64" height="64" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
         <circle cx="60" cy="60" r={radius} style={{ stroke: tokens.neutralSoft }} strokeWidth="10" fill="none" />
         {normalized !== null && (
           <circle cx="60" cy="60" r={radius} style={{ stroke: color }} strokeWidth="10" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={circumference - (Math.min(100, normalized) / 100) * circumference} />
         )}
       </svg>
-      <div style={{ position: 'absolute', color: normalized === null ? tokens.textMuted : 'var(--as-brand-gold)', fontSize: normalized === null ? 18 : 24 }}>{normalized === null ? '—' : '✦'}</div>
+      <div style={{ position: 'absolute', color: normalized === null ? tokens.textMuted : 'var(--as-brand-gold)', fontSize: normalized === null ? 16 : 20 }}>{normalized === null ? '—' : '✦'}</div>
     </div>
   );
 }
@@ -2704,7 +2754,7 @@ function GoodRightNowCard({
           {activeCautionWindowNames || 'A caution period'} also active — hold off starting anything important
         </span>
       )}
-      <span style={{ marginTop: 4, color: tokens.textMuted, fontSize: 10.5, lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', width: '100%' }}>
+      <span style={{ marginTop: 4, color: tokens.textMuted, fontSize: 12, lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', width: '100%' }}>
         {card.description}
       </span>
       <div style={{ marginTop: 'auto', paddingTop: 8, width: '100%' }}>
@@ -2769,7 +2819,7 @@ const inputShellStyle: React.CSSProperties = {
   borderRadius: theme.radius.md,
   background: tokens.cellBg,
   display: 'grid',
-  gridTemplateColumns: '34px 1fr 44px',
+  gridTemplateColumns: '28px minmax(0, 1fr) 44px',
   alignItems: 'center',
   gap: 7,
   padding: '0 10px 0 13px',
@@ -2783,20 +2833,27 @@ const inputShellStyle: React.CSSProperties = {
 const promptInputStyle: React.CSSProperties = {
   border: 'none',
   background: 'transparent',
-  color: tokens.textMuted,
+  color: tokens.textPrimary,
   fontSize: 16,
   textAlign: 'left',
   padding: 0,
+  // AURA-UX-02-I2 -- shrinks instead of clipping at 320px / large text.
+  flex: 1,
+  minWidth: 0,
+  textOverflow: 'ellipsis',
 };
 
+// AURA-UX-02-I2 -- "Ideas" reads as a control (chip), not an orphan label.
 const ideasDisclosureStyle: React.CSSProperties = {
   marginTop: spacing.md,
-  border: 'none',
+  minHeight: 36,
+  border: `1px solid ${tokens.borderDefault}`,
+  borderRadius: 999,
   background: 'transparent',
-  color: tokens.textFaint,
-  fontSize: 12,
-  fontWeight: 750,
-  padding: 0,
+  color: tokens.accent,
+  fontSize: 13,
+  fontWeight: 700,
+  padding: '0 14px',
   cursor: 'pointer',
 };
 
@@ -2850,22 +2907,23 @@ const goodRightNowCardStyle: React.CSSProperties = {
   flexDirection: 'column',
   alignItems: 'flex-start',
   textAlign: 'left',
-  minHeight: 108,
-  border: `1px solid ${tokens.borderSubtle}`,
-  borderRadius: theme.radius.md,
-  background: tokens.cellBg,
-  padding: '11px 10px',
+  // AURA-UX-02-I2 -- flat inside Right Now (no card-in-card).
+  minHeight: 0,
+  border: 'none',
+  borderRadius: 0,
+  background: 'transparent',
+  padding: 0,
 };
 
 const goodRightNowActionButtonStyle: React.CSSProperties = {
   width: '100%',
-  minHeight: 30,
+  minHeight: 40,
   border: `1px solid ${tokens.accentBorder}`,
   borderRadius: theme.radius.sm,
   background: tokens.positiveSoft,
   color: tokens.positive,
-  fontSize: 11,
-  fontWeight: 850,
+  fontSize: 13,
+  fontWeight: 750,
   cursor: 'pointer',
 };
 
@@ -2882,3 +2940,32 @@ const goodRightNowSecondaryLinkStyle: React.CSSProperties = {
   cursor: 'pointer',
   padding: 0,
 };
+
+// AURA-UX-02-I2 -- missed-plan recovery as compact pills (40px targets).
+const RECOVERY_PILL_STYLE: React.CSSProperties = {
+  minHeight: 44,
+  padding: '0 16px',
+  borderRadius: 999,
+  background: tokens.positiveSoft,
+  color: tokens.positive,
+  fontSize: 14,
+  fontWeight: 700,
+};
+const RECOVERY_PILL_QUIET_STYLE: React.CSSProperties = {
+  ...RECOVERY_PILL_STYLE,
+  background: 'transparent',
+  border: `1px solid ${tokens.borderDefault}`,
+  color: tokens.textSecondary,
+};
+
+const DAY_ACTION_PILL_STYLE: React.CSSProperties = {
+  minHeight: 40,
+  padding: '0 14px',
+  borderRadius: 999,
+  border: `1px solid ${tokens.borderDefault}`,
+  background: tokens.cardBg,
+  color: tokens.accent,
+  fontSize: 13,
+  fontWeight: 700,
+};
+

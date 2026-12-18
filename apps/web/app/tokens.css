@@ -195,7 +195,7 @@
   --as-border-focus: #345547;
 
   --as-accent: #345547;
-  --as-accent-secondary: #2b5f86;
+  --as-accent-secondary: #345547;
   --as-accent-border: rgba(52, 85, 71, 0.35);
   --as-accent-dim: rgba(52, 85, 71, 0.08);
   --as-on-accent: #f7f5ef;
@@ -206,8 +206,9 @@
   --as-danger: #a1382f;
   --as-danger-alt: #a1382f;
   --as-danger-soft: rgba(161, 56, 47, 0.1);
-  --as-info: #2b5f86;
-  --as-info-soft: rgba(43, 95, 134, 0.1);
+  /* Calm links and information read in forest (one accent family). */
+  --as-info: #345547;
+  --as-info-soft: rgba(52, 85, 71, 0.08);
   --as-relationship: #983e66;
   --as-relationship-soft: rgba(152, 62, 102, 0.1);
   --as-traditional: #7a5a1f;
@@ -215,7 +216,7 @@
   --as-positive-border: rgba(47, 107, 79, 0.3);
   --as-caution-border: rgba(133, 90, 0, 0.3);
   --as-danger-border: rgba(161, 56, 47, 0.3);
-  --as-info-border: rgba(43, 95, 134, 0.3);
+  --as-info-border: rgba(52, 85, 71, 0.3);
   --as-relationship-border: rgba(152, 62, 102, 0.3);
   --as-traditional-border: rgba(122, 90, 31, 0.3);
   --as-neutral-border: rgba(48, 61, 72, 0.2);
