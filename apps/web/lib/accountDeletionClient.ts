@@ -114,25 +114,52 @@ interface Pending {
   requestId: string;
 }
 
-function readPending(storage: DeletionDeps['storage']): Pending | null {
+/*
+ * B10 -- the kept requestIds are bound to their account. One tab may hold an unknown outcome for account A while
+ * account B signs in: B sees only its own state (its form), and A's record is neither shown to B nor changed by
+ * anything B does, so A can still recover its outcome later. Stored as a list, oldest first; a record in the
+ * pre-B10 single-object format reads as a one-entry list.
+ */
+function parsePending(v: unknown): Pending | null {
+  const p = v as Partial<Pending> | null;
+  return p && typeof p.owner === 'string' && p.owner && typeof p.requestId === 'string' && p.requestId ? { owner: p.owner, requestId: p.requestId } : null;
+}
+
+function readPendingList(storage: DeletionDeps['storage']): Pending[] {
   try {
     const raw = storage?.getItem(PENDING_DELETION_KEY);
-    if (!raw) return null;
-    const v = JSON.parse(raw) as Partial<Pending>;
-    return typeof v.owner === 'string' && typeof v.requestId === 'string' ? { owner: v.owner, requestId: v.requestId } : null;
+    if (!raw) return [];
+    const v = JSON.parse(raw) as unknown;
+    const list = Array.isArray(v) ? v.map(parsePending) : [parsePending(v)];
+    return list.filter((p): p is Pending => p !== null);
   } catch {
-    return null;
+    return [];
   }
 }
 
-function writePending(storage: DeletionDeps['storage'], p: Pending): boolean {
+/**
+ * The record this account may see: a signed-in account sees only its own; signed out (or not yet verified) the tab
+ * may recover the most recent one (16U: the deletion usually ended the session).
+ */
+function readPending(storage: DeletionDeps['storage'], account: string | null | undefined): Pending | null {
+  const list = readPendingList(storage);
+  if (typeof account === 'string') return list.find((p) => p.owner === account) ?? null;
+  return list.length ? list[list.length - 1] : null;
+}
+
+function writePendingList(storage: DeletionDeps['storage'], list: Pending[]): boolean {
   try {
     if (!storage) return false;
-    storage.setItem(PENDING_DELETION_KEY, JSON.stringify(p));
+    if (list.length) storage.setItem(PENDING_DELETION_KEY, JSON.stringify(list));
+    else storage.removeItem(PENDING_DELETION_KEY);
     return true;
   } catch {
     return false;
   }
+}
+
+function writePending(storage: DeletionDeps['storage'], p: Pending): boolean {
+  return writePendingList(storage, [...readPendingList(storage).filter((q) => q.owner !== p.owner), p]);
 }
 
 /**
@@ -208,12 +235,10 @@ export function deletionDone(account: string | null | undefined, storage: Deleti
   return d;
 }
 
-function clearPending(storage: DeletionDeps['storage']): void {
-  try {
-    storage?.removeItem(PENDING_DELETION_KEY);
-  } catch {
-    /* nothing to do */
-  }
+/** Forgets `owner`'s kept requestId only; other accounts' records stay as they are. */
+function clearPending(storage: DeletionDeps['storage'], owner: string): void {
+  const list = readPendingList(storage);
+  if (list.some((p) => p.owner === owner)) writePendingList(storage, list.filter((p) => p.owner !== owner));
 }
 
 type DeleteAnswer = 'deleted' | 'reauth_required' | 'not_deleted' | 'ask';
@@ -366,17 +391,17 @@ async function run(deps: DeletionDeps): Promise<DeletionResult> {
   if (answer === 'deleted') {
     const c = await cleanupConfirmed(owner, deps);
     recordDone(storage, { owner, incomplete: !c.complete });
-    clearPending(storage);
+    clearPending(storage, owner);
     transition.end('signed-out');
     return { outcome: 'deleted', localCleanup: c.complete ? 'complete' : 'incomplete', legacyKept: c.legacyKept };
   }
   if (answer === 'reauth_required') {
-    clearPending(storage);
+    clearPending(storage, owner);
     transition.end('resumed');
     return { outcome: 'reauth_required' };
   }
   if (answer === 'not_deleted') {
-    clearPending(storage);
+    clearPending(storage, owner);
     await endUnconfirmed(transition, deps.fetch, owner, deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS);
     return { outcome: 'not_deleted' };
   }
@@ -385,9 +410,12 @@ async function run(deps: DeletionDeps): Promise<DeletionResult> {
   return { outcome: 'unknown' };
 }
 
-/** The requestId of a deletion whose outcome is still unknown (this tab), or null. */
-export function pendingDeletion(storage: DeletionDeps['storage'] = defaultStorage()): Pending | null {
-  return readPending(storage);
+/**
+ * The requestId of a deletion whose outcome is still unknown (this tab) that `account` may see, or null: a signed-in
+ * account sees only its own (B10); signed out, the most recent one.
+ */
+export function pendingDeletion(account: string | null | undefined, storage: DeletionDeps['storage'] = defaultStorage()): Pending | null {
+  return readPending(storage, account);
 }
 
 /**
@@ -397,19 +425,20 @@ export function pendingDeletion(storage: DeletionDeps['storage'] = defaultStorag
  */
 export async function checkPendingDeletion(deps: DeletionDeps): Promise<DeletionResult | { outcome: 'no_pending' }> {
   const storage = deps.storage === undefined ? defaultStorage() : deps.storage;
-  const pending = readPending(storage);
+  // B10: bound to the account verified now, never another account's record.
+  const pending = readPending(storage, getVerifiedAccount());
   if (!pending) return { outcome: 'no_pending' };
   const probe = await probeDeletionStatus(deps.fetch, pending.requestId, deps.probeTimeoutMs);
   if (probe === 'unknown') return { outcome: 'unknown' };
   if (probe === 'not_deleted') {
-    clearPending(storage);
+    clearPending(storage, pending.owner);
     return { outcome: 'not_deleted' };
   }
   const r = await withAuthLock(async () => {
     const transition = beginTransition('signing-out');
     const c = await cleanupConfirmed(pending.owner, deps);
     recordDone(storage, { owner: pending.owner, incomplete: !c.complete });
-    clearPending(storage);
+    clearPending(storage, pending.owner);
     // Final review F5: this tab may have verified another account meanwhile -- reconcile, never assume.
     if (transition) await endUnconfirmed(transition, deps.fetch, pending.owner, deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS);
     return { outcome: 'deleted' as const, localCleanup: c.complete ? ('complete' as const) : ('incomplete' as const), legacyKept: c.legacyKept };

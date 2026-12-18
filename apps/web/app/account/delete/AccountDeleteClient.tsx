@@ -38,7 +38,7 @@ export function AccountDeleteClient({ account, navigate = assignLocation }: { ac
   const [view, setView] = useState<View>(() => {
     const done = deletionDone(account);
     if (done) return { kind: 'done', incomplete: done.incomplete };
-    return pendingDeletion() ? { kind: 'unknown' } : { kind: 'form' };
+    return pendingDeletion(account) ? { kind: 'unknown' } : { kind: 'form' };
   });
   const [typed, setTyped] = useState('');
   const [message, setMessage] = useState<string | null>(null);
