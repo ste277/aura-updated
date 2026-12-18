@@ -21,6 +21,7 @@ import { formatPlanOverlapTime } from '../apps/web/lib/schedulingEligibilityPres
 const { HomeDashboard } = require('../apps/web/components/HomeDashboard');
 const { DayBuilderCard } = require('../apps/web/components/DayBuilderCard');
 import { verifyClientSessionForTests } from './clientSessionTestSupport';
+import { pinClock } from './rel04PinnedClock';
 // I2-R8: the component under test runs inside a verified client session (Home's shell does this in the app).
 verifyClientSessionForTests();
 
@@ -32,8 +33,15 @@ function check(label: string, condition: boolean) {
   if (!condition) allPassed = false;
 }
 
-// A timezone where it is currently mid-day, so a "later today" opportunity
-// never crosses midnight whatever time the suite runs.
+// A DETERMINISTIC reference instant (Date, global and jsdom window, starts here and advances in real time): the
+// opportunity below is "now + 90 min", checked by the REAL timing search, so on a wall clock it fell into that day's
+// Yama Gandam at some hours (CHECK -> CAUTION, no save; main CI 50237076514). Verified with the real timing search:
+// Thu 2026-11-26 10:05 IST, Chennai -> the opportunity (11:45-12:30 IST) and the Right Now item both check GOOD, as
+// does every 15-minute reference instant from 08:05 to 11:05 IST that day (wide margin for the real-time advance).
+const REFERENCE_INSTANT = Date.parse('2026-11-26T04:35:00.000Z');
+pinClock(REFERENCE_INSTANT);
+
+// A timezone where it is mid-day at the reference instant, so a "later today" opportunity never crosses midnight.
 const ZONES = ['Asia/Kolkata', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Pacific/Honolulu', 'Asia/Tokyo', 'Australia/Sydney', 'Pacific/Auckland', 'America/Sao_Paulo', 'Asia/Dubai', 'Europe/Moscow', 'Asia/Bangkok'];
 const now = new Date();
 const TZ = ZONES.find((z) => { const m = getMinuteOfDayInTimezone(z, now); return m >= 8 * 60 && m <= 16 * 60; }) ?? 'Asia/Kolkata';
@@ -93,7 +101,8 @@ async function homeTimeline() {
     selectedActivities: { SELF: { activityId: 'meditation', title: 'Meditation', source: 'DAY_BUILDER_INTENTION', sourceEntityId: 's1' } },
   });
   const checks: any[] = [];
-  const onTimingSearch = async (request: any) => { checks.push(request); return runTimingSearch({ ...request, context: ctx } as TimingSearchRequest); };
+  const answers: any[] = [];
+  const onTimingSearch = async (request: any) => { checks.push(request); const r = runTimingSearch({ ...request, context: ctx } as TimingSearchRequest); answers.push(r); return r; };
   const planClicks: Array<[string | undefined, string | undefined]> = [];
   let changed = 0;
   const props = (guidance: any) => ({
@@ -119,6 +128,7 @@ async function homeTimeline() {
   await click(tlBtn);
   await settle();
   const refused = posts[0];
+  check(`HT fixture precondition: the real CHECK of the reference opportunity is not CAUTION (label ${answers[0]?.requestedCandidate?.label})`, !!answers[0]?.requestedCandidate && answers[0].requestedCandidate.label !== 'CAUTION');
   check('HT CHECK re-evaluated the exact displayed instant', checks.length === 1 && checks[0].mode === 'CHECK' && checks[0].candidateStart === OPP_START);
   check('HT save opts in to REJECT_ACTIVE_OVERLAP, keeps activityId and the idempotency key', refused.overlapPolicy === 'REJECT_ACTIVE_OVERLAP' && refused.activityId === 'meditation' && /^home-opportunity:[0-9a-f-]{36}$/.test(refused.clientRequestId)); // AURA-PLAN-WRITE-01-I1: one identity per planning ACTION (kept for its retries / Save anyway; a re-plan after a confirmed save is a new one)
   check('HT save carries the exact proposed instants', refused.plannedStartAt === OPP_START && refused.plannedEndAt === OPP_END);
