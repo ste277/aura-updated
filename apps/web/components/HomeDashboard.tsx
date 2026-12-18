@@ -1773,7 +1773,7 @@ export function HomeDashboard({
           <span>{currentTimeRange}</span>
           <span style={{ color: toneToken(tone.color) }}>{remainingText}</span>
         </div>
-        <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{tone.description}</p>
+        <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45 }}>{tone.description}</p>
         {/* HOME-RHYTHM-01-I1-A -- dailyBriefing.nextAction/greenLight are
          * fetched (via loadAssistantSignals' existing stale-request-guarded
          * fetch, same object already read above for currentWindowLabel/
@@ -2440,8 +2440,9 @@ export function HomeDashboard({
       {rightNowSection}
       {daypart === 'evening' && reflectionSection}
       {daypart === 'morning' && planDaySection}
+      {daypart === 'afternoon' && askSection}
       {yourDaySection}
-      {askSection}
+      {daypart !== 'afternoon' && askSection}
       {peopleSection}
       {briefingSection}
       {daypart !== 'evening' && reflectionSection}

@@ -241,7 +241,7 @@ function ContextBand({ item, timezone }: { item: HomeTimelineItem; timezone: str
         display: 'flex',
         alignItems: 'center',
         gap: spacing.sm,
-        opacity: 0.75,
+        // AURA-UX-02-I2: no wrapper opacity -- the band's text keeps AA contrast.
       }}
     >
       <div style={{ flex: 1, height: 1, background: tokens.borderDefault }} />

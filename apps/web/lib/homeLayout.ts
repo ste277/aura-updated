@@ -19,6 +19,7 @@ export function homeDaypart(now: Date, timezone: string): HomeDaypart {
 export const HOME_SECTION_ORDER: Record<HomeDaypart, readonly string[]> = {
   morning: ['rightNow', 'planDay', 'yourDay', 'ask', 'people', 'briefing', 'reflection'],
   // After the morning, Plan my day is a row inside the Ask card (not its own section).
-  afternoon: ['rightNow', 'yourDay', 'ask', 'people', 'briefing', 'reflection'],
+  // Afternoon leads with quick entry (deciding what to do next), then the rest of the day.
+  afternoon: ['rightNow', 'ask', 'yourDay', 'people', 'briefing', 'reflection'],
   evening: ['rightNow', 'reflection', 'yourDay', 'ask', 'people', 'briefing'],
 };

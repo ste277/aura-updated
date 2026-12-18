@@ -2309,7 +2309,14 @@ function HomeApp() {
         ) : (
           <div style={{ width: '100%', maxWidth: 560, display: 'grid', gap: 20, alignSelf: 'stretch', margin: '0 auto', paddingTop: 8 }}>
             <LoadingBlock label="Loading..." lines={1} />
-            <div aria-hidden="true" className="as-skeleton" style={{ height: 196, borderRadius: 16 }} />
+            <div aria-hidden="true" style={{ display: 'grid', gridTemplateColumns: '64px 1fr', gap: 12, alignItems: 'center', padding: 20, borderRadius: 16, border: '1px solid var(--as-card-border)' }}>
+              <div className="as-skeleton" style={{ width: 64, height: 64, borderRadius: 32 }} />
+              <div style={{ display: 'grid', gap: 8 }}>
+                <div className="as-skeleton" style={{ height: 12, width: '40%', borderRadius: 6 }} />
+                <div className="as-skeleton" style={{ height: 20, width: '80%', borderRadius: 6 }} />
+                <div className="as-skeleton" style={{ height: 12, width: '55%', borderRadius: 6 }} />
+              </div>
+            </div>
             <div aria-hidden="true" style={{ display: 'grid', gap: 10 }}>
               <div className="as-skeleton" style={{ height: 56, borderRadius: 12 }} />
               <div className="as-skeleton" style={{ height: 56, borderRadius: 12 }} />
