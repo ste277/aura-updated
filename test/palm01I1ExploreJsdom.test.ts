@@ -287,10 +287,12 @@ async function run() {
   check('E3. Explore opens the palmistry tab (not Home/Plan/Timeline), and only when the gate is open', /onOpenPalmistry=\{palmistryAvailable \? \(\) => setActiveTab\('palmistry'\) : undefined\}/.test(page));
   check('E3b. the Explore card copy is passed from the guide module (excluded with it in production)', /palmistryCard=\{PALMISTRY_EXPLORE_CARD\}/.test(page));
   check('E4. Palmistry renders inside the shell with Back -> Explore, behind the gate', /activeTab === 'palmistry' && palmistryAvailable && <PalmistryView onBack=\{\(\) => setActiveTab\('explore'\)\} \/>/.test(page));
-  check('E5. the Explore dock item stays highlighted on the palmistry tab', /label="Explore"[^\n]*activeTab === 'palmistry'/.test(page));
+  // AURA-UX-02-I1: the dock moved to components/NavDock.tsx (five sections); the tab -> section map lives there.
+  const navDock = fs.readFileSync(path.join(__dirname, '../apps/web/components/NavDock.tsx'), 'utf8');
+  check('E5. the Explore dock item stays highlighted on the palmistry tab', /^\s*palmistry: 'explore',$/m.test(navDock) && /<NavDock current=\{navSectionForTab\(activeTab, peopleReturnTo\)\}/.test(page));
   check('E6. GUIDE_OPENED fires from the existing per-tab effect', /activeTab === 'palmistry'\) sessionOp\.track\('PALMISTRY_GUIDE_OPENED'\)/.test(page) /* I2-R9: authenticated telemetry through the session operation */);
   check('E7. no new routing framework (no next/navigation router push for palmistry)', !/router\.push\([^)]*palm/i.test(page) && !fs.existsSync(path.join(__dirname, '../apps/web/app/palmistry')));
-  check('E8. dock still has six items', (page.match(/<NavButton label=/g) ?? []).length === 6);
+  check('E8. Palmistry adds no dock item (the dock keeps its five sections)', (navDock.match(/^\s*\{ id: '[a-z]+', label: /gm) ?? []).length === 5 && !/palmistry/i.test(navDock.slice(navDock.indexOf('NAV_SECTIONS'), navDock.indexOf('SECTION_OF_TAB'))));
 
   // ============================================================
   // F. Privacy during mounts

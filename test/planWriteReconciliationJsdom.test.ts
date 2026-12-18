@@ -88,6 +88,8 @@ function findFiber(container: HTMLElement, pred: (f: any) => boolean): any {
 }
 const text = (r: HTMLElement) => r.textContent ?? '';
 const btn = (r: HTMLElement, t: string) => [...r.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === t) as HTMLButtonElement | undefined;
+// AURA-UX-02-I1: a section of the five-section navigation dock (Home, Plan, Ask Aura, Explore, You), by its visible label.
+const navButton = (r: HTMLElement, label: string) => [...r.querySelectorAll('nav[aria-label="Primary"] button')].find((b) => (b.textContent ?? '').trim() === label) as HTMLButtonElement | undefined;
 const skipBtn = (r: HTMLElement) => [...r.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith('Skip') && !(b.textContent ?? '').includes('all')) as HTMLButtonElement | undefined;
 async function freshPage(plans: () => Reply) {
   await freshDeviceStoreForTests(); // 39310: one scenario's account-bound activity never leaks into the next
@@ -112,9 +114,9 @@ async function freshPageWith(extra: Record<string, () => Reply>) {
   await settle(40);
   return { h, root: h.container as HTMLElement };
 }
-async function openPlan(root: HTMLElement) { await click(btn(root, '✨Plan')!); await settle(40); }
+async function openPlan(root: HTMLElement) { await click(navButton(root, 'Plan')!); await settle(40); }
 async function switchToB(root: HTMLElement) {
-  if (!btn(root, 'Sign out')) { await click(btn(root, '👤You')!); await settle(); }
+  if (!btn(root, 'Sign out')) { await click(navButton(root, 'You')!); await settle(); }
   await click(btn(root, 'Sign out')!);
   await settle(30);
   handlers.set('GET /api/auth/session', () => session(B));
@@ -152,7 +154,7 @@ async function planTab() {
     handlers.set('POST /api/plans/:id/skip', () => { started = true; return wire.promise; });
     await click(skipBtn(root)!);
     await until(() => started);
-    await click(btn(root, '👤You')!);
+    await click(navButton(root, 'You')!);
     await settle();
     await switchToB(root);
     const mark = calls.length;
@@ -219,7 +221,7 @@ async function planTab() {
     const after = calls.slice(mark);
     check(`G1 unattested ${status} write: the session stays active in the same generation (no sign-out, no account switch)`, sessionStore.lifecycle === 'active' && sessionStore.generation === gen, { lifecycle: sessionStore.lifecycle, generation: sessionStore.generation, gen });
     check(`G1 unattested ${status} write: no logout and no session re-verification request`, !after.some((c) => c.url === '/api/auth/logout' || c.url === '/api/auth/session'), after.map((c) => c.url));
-    check(`G1 unattested ${status} write: reported as unconfirmed, the Plan tree stays mounted`, text(root).includes(UNCONFIRMED_SKIP) && !!btn(root, '✨Plan'));
+    check(`G1 unattested ${status} write: reported as unconfirmed, the Plan tree stays mounted`, text(root).includes(UNCONFIRMED_SKIP) && !!navButton(root, 'Plan'));
     await h.unmount();
   }
 }
@@ -348,12 +350,12 @@ async function lifecycle() {
     }
     const whileOnPlan = homeDataReads(mark);
     const beforeHome = calls.length;
-    await click(btn(root, '🏠Home')!);
+    await click(navButton(root, 'Home')!);
     await settle(40);
     const onReturn = homeDataReads(beforeHome);
     await openPlan(root);
     const beforeSecond = calls.length;
-    await click(btn(root, '🏠Home')!);
+    await click(navButton(root, 'Home')!);
     await settle(40);
     const secondReturn = homeDataReads(beforeSecond);
     const logged = calls.slice(mark).filter((c) => c.method === 'POST' && /\/log$/.test(c.url)).length;

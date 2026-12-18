@@ -50,6 +50,7 @@ import { TimelineView } from '../components/Timeline';
 import { AskAuraView } from '../components/AskAuraView';
 import { CalendarViewSection, LoggedEntryItem } from '../components/CalendarViewSection';
 import { InsightsView } from '../components/InsightsView';
+import { NavDock, navSectionForTab, type NavSection } from '../components/NavDock';
 import { WindowShiftToast } from '../components/WindowShiftToast';
 import { LocationTrustBanner } from '../components/LocationTrustBanner';
 import { OnboardingJourney } from '../components/OnboardingJourney';
@@ -502,6 +503,15 @@ function HomeApp() {
   // AURA-MOBILE-01-M2-B/AND-02 -- Android hardware back button: no-op on
   // web/iOS, see lib/useAndroidBackButton.ts for the full rationale.
   useAndroidBackButton(activeTab, setActiveTab, Boolean(user));
+  // AURA-UX-02-I1 -- a dock selection moves keyboard/screen-reader focus to
+  // the start of the newly shown section (the content region, tabIndex -1)
+  // instead of leaving it on the dock; scroll position is not changed.
+  const mainContentRef = useRef<HTMLDivElement>(null);
+  const handleNavSelect = useCallback((section: NavSection) => {
+    if (!authFenceRef.current.usable) return;
+    setActiveTab(section);
+    window.requestAnimationFrame(() => mainContentRef.current?.focus({ preventScroll: true }));
+  }, [setActiveTab]);
   const [panchangDateJump, setPanchangDateJump] = useSessionState<{ date: string; key: number } | null>(null);
   const [muhurthamActivityJump, setMuhurthamActivityJump] = useSessionState<{ activityId: string; key: number } | null>(null);
 
@@ -2251,7 +2261,7 @@ function HomeApp() {
 
   if (user === undefined) {
     return (
-      <main style={{ minHeight: '100vh', background: 'var(--as-bg, #020617)', color: 'var(--as-text-muted)', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center' }}>
+      <main style={{ minHeight: '100vh', background: 'var(--as-bg)', color: 'var(--as-text-muted)', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center' }}>
         {sessionUnavailable ? (
           <>
             <span>Aura can&apos;t confirm your sign-in right now. Retrying…</span>
@@ -2311,7 +2321,7 @@ function HomeApp() {
     <main
       style={{
         minHeight: '100vh',
-        background: 'var(--as-bg, #020617)',
+        background: 'var(--as-bg)',
         color: 'var(--as-text, #f8fafc)',
         display: 'flex',
         flexDirection: 'column',
@@ -2440,7 +2450,7 @@ function HomeApp() {
        * 420 for every other tab, a real "inconsistent screen widths" bug on
        * anything wider than a phone; harmless on mobile since the actual
        * rendered width is always min(100%, maxWidth). */}
-      <div style={{ width: '100%', maxWidth: 760 }}>
+      <div ref={mainContentRef} tabIndex={-1} data-main-content style={{ width: '100%', maxWidth: 760, outline: 'none' }}>
         {activeTab === 'home' && (
           <HomeDashboard
             onPlanWithPerson={handlePlanWithPerson}
@@ -2576,6 +2586,7 @@ function HomeApp() {
 
         {activeTab === 'insights' && (
           <InsightsView
+            onBack={() => setActiveTab('you')}
             userId={user?.id}
             onOpenBirthProfile={() => setActiveTab('chart')}
             timezone={user.timezone}
@@ -2636,6 +2647,7 @@ function HomeApp() {
             onOpenHome={() => setActiveTab('home')}
             onOpenChart={() => setActiveTab('chart')}
             onOpenActivityLog={() => setActiveTab('activity')}
+            onOpenInsights={() => setActiveTab('insights')}
             onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
             onOpenSharedMoments={handleOpenMomentsFromYou}
             onSignOut={handleLogout}
@@ -2738,55 +2750,9 @@ function HomeApp() {
         )}
       </div>
 
-      {/* Navigation Dock */}
-      <nav
-        style={{
-          position: 'fixed',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: 60,
-          background: 'rgba(15, 23, 42, 0.95)',
-          backdropFilter: 'blur(16px)',
-          borderTop: '1px solid rgba(255, 255, 255, 0.12)',
-          display: 'grid',
-          gridTemplateColumns: 'repeat(6, 1fr)',
-          padding: '4px 8px calc(env(safe-area-inset-bottom, 0px) + 4px)',
-          zIndex: 9999,
-        }}
-      >
-        <NavButton label="Home" icon="🏠" active={activeTab === 'home' || (activeTab === 'people' && peopleReturnTo === 'home')} onClick={() => setActiveTab('home')} />
-        <NavButton label="Plan" icon="✨" active={activeTab === 'plan' || (activeTab === 'people' && peopleReturnTo === 'plan')} onClick={() => setActiveTab('plan')} />
-        <NavButton label="Explore" icon="🧭" active={activeTab === 'explore' || activeTab === 'panchang' || activeTab === 'muhurtham' || activeTab === 'planner' || activeTab === 'palmistry' || activeTab === 'numerology'} onClick={() => setActiveTab('explore')} />
-        <NavButton label="Ask Aura" icon="🤖" active={activeTab === 'ask'} onClick={() => setActiveTab('ask')} />
-        <NavButton label="Insights" icon="📊" active={activeTab === 'insights'} onClick={() => setActiveTab('insights')} />
-        <NavButton label="You" icon="👤" active={activeTab === 'you' || activeTab === 'chart' || activeTab === 'activity' || (activeTab === 'people' && peopleReturnTo === 'you')} onClick={() => setActiveTab('you')} />
-      </nav>
+      {/* AURA-UX-02-I1 -- five-section dock (Home · Plan · Ask Aura · Explore · You); Insights lives under You. */}
+      <NavDock current={navSectionForTab(activeTab, peopleReturnTo)} onSelect={handleNavSelect} />
     </main>
   );
 }
 
-const NavButton = React.memo(function NavButton({ label, icon, active, onClick }: any) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      style={{
-        background: 'none',
-        border: 'none',
-        color: active ? 'var(--as-abhijit, #4ade80)' : 'var(--as-text-muted, #94a3b8)',
-        fontSize: 10,
-        fontFamily: 'var(--as-font-mono, monospace)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 2,
-        cursor: 'pointer',
-      }}
-    >
-      <span style={{ fontSize: 16 }}>{icon}</span>
-      <span style={{ fontWeight: active ? 600 : 400 }}>{label}</span>
-    </button>
-  );
-});

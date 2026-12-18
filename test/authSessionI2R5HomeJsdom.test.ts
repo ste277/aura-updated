@@ -138,8 +138,10 @@ function homeState(container: HTMLElement): string {
 }
 const buttonByText = (root: HTMLElement, text: string) =>
   [...root.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === text) as HTMLButtonElement | undefined;
+// AURA-UX-02-I1: a section of the five-section navigation dock (Home, Plan, Ask Aura, Explore, You), by its visible label.
+const navButton = (r: HTMLElement, label: string) => [...r.querySelectorAll('nav[aria-label="Primary"] button')].find((b) => (b.textContent ?? '').trim() === label) as HTMLButtonElement | undefined;
 async function openYou(root: HTMLElement) {
-  await click(buttonByText(root, '👤You')!);
+  await click(navButton(root, 'You')!);
   await settle();
 }
 const signOutButton = (root: HTMLElement) => buttonByText(root, 'Sign out') ?? buttonByText(root, 'Signing out…');
@@ -160,7 +162,7 @@ async function main() {
   {
     const h = await freshHome();
     const root = h.container as HTMLElement;
-    check('H1 setup: the real Home page mounted signed in', (root.textContent ?? '').includes('Good') && !!buttonByText(root, '👤You'));
+    check('H1 setup: the real Home page mounted signed in', (root.textContent ?? '').includes('Good') && !!navButton(root, 'You'));
     const dash = findFiber(root, (f) => typeof f.memoizedProps?.onPlanCompleted === 'function');
     check('H1 setup: HomeDashboard received the page\'s onPlanCompleted', !!dash);
     const plans = held();
@@ -235,7 +237,7 @@ async function main() {
     });
     await settle(20);
     check('H3 while the (failing) logout is pending, the replay starts no write', posts().length === 0, posts());
-    await click(buttonByText(root, '✨Plan')!);
+    await click(navButton(root, 'Plan')!);
     await settle(10);
     check('H6 while the logout is pending no other view (and none of its own writes) can be opened: still on the sign-out screen', !!signOutButton(root), (root.textContent ?? '').slice(0, 80));
     const recheck = held();
@@ -252,7 +254,7 @@ async function main() {
     check('H3 the shared legacy queue is never replayed (39310 offline contract), before or after the definitive re-check', !replayed && posts().length === 0, posts());
     const q3 = JSON.parse(store.get('offline_habit_queue') ?? '[]');
     check('H3 ...and the legacy item stays on the device, untouched (no silent loss)', Array.isArray(q3) && q3.length === 1 && q3[0].clientRequestId === 'q-h3', q3);
-    await click(buttonByText(root, '🏠Home')!);
+    await click(navButton(root, 'Home')!);
     await settle(10);
     check('H6 after the sign-out settled (failed), navigation works again', !signOutButton(root) && (root.textContent ?? '').includes('Good'));
     await h.unmount();
@@ -279,7 +281,7 @@ async function main() {
     await settle(40);
     check('H4 an INCONCLUSIVE reconciliation communicates the uncertainty; never the sign-in screen; one attempt; no write', uncertain && attempts === 1 && posts().length === 0 && !(root.textContent ?? '').includes('Sign in with your email'), { attempts, posts: posts(), text: (root.textContent ?? '').slice(0, 160) });
     handlers.set('GET /api/auth/session', () => signedIn);
-    await until(() => !!buttonByText(root, '🏠Home'), 8000);
+    await until(() => !!navButton(root, 'Home'), 8000);
     await settle(40);
     check('H4 recovery: a later definitive re-check restores the session; the legacy queue is still never replayed and stays intact', posts().length === 0 && JSON.parse(store.get('offline_habit_queue') ?? '[]').length === 1, posts());
     await h.unmount();
