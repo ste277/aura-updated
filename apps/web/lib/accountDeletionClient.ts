@@ -425,7 +425,8 @@ export function pendingDeletion(account: string | null | undefined, storage: Del
  */
 export async function checkPendingDeletion(deps: DeletionDeps): Promise<DeletionResult | { outcome: 'no_pending' }> {
   const storage = deps.storage === undefined ? defaultStorage() : deps.storage;
-  // B10: bound to the account verified now, never another account's record.
+  // B10: bound to the account verified now, never another account's record. Signed out -- or unverified, which the
+  // screen never is (AccountScoped mounts it only for a verified account) -- the tab recovers its most recent record.
   const pending = readPending(storage, getVerifiedAccount());
   if (!pending) return { outcome: 'no_pending' };
   const probe = await probeDeletionStatus(deps.fetch, pending.requestId, deps.probeTimeoutMs);

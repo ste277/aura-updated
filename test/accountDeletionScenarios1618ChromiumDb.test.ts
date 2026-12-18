@@ -50,6 +50,7 @@ const FIXED = Date.parse('2026-11-27T06:35:00.000Z');
 const UNVERIFIED = "Couldn't verify whether this activity was saved.";
 const PENDING_KEY = 'aura_account_deletion_pending_v1';
 const DONE_KEY = 'aura_account_deletion_done_v1';
+const PROBE_ATTEMPTS = 3; // apps/web/lib/accountDeletionClient.ts PROBE_ATTEMPTS: one "Check again" = this many receipt probes
 const DAILY = 'aura_daily_briefing_last_expanded_date_';
 const ACTIVITY_POST = /^\/api\/(habit-logs|habits\/[^/]+\/log|plans\/[^/]+\/log)$/;
 
@@ -305,17 +306,19 @@ async function main() {
       // B10: B opens /account/delete on that tab -- even with the receipt probe now answering, B gets only B's own form.
       probe.block = false;
       const probesBeforeB = probe.count;
+      const isAsRecord = (records: any[]) => records.length === 1 && records[0].ownerUserId === A && records[0].clientRequestId === rec.clientRequestId;
       await p.goto(`${origin}/account/delete`);
       await heading(p, 'Delete your account', 20000, P, '16U-B');
       await p.waitForTimeout(500);
       const bText = (await p.locator('body').innerText()).replace(/\s+/g, ' ');
       const bCheckAgain = await p.getByRole('button', { name: 'Check again' }).count();
       const bForm = await p.locator('#delete-confirm').count();
+      const bHeading = await p.getByRole('heading', { name: 'Delete your account', exact: true }).count();
       const whoB = await sessionAnswer(p);
       const pendingAfterB = await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY);
       console.log('ACCT16U-b-screen ' + JSON.stringify({ session: whoB.body?.user?.id === B ? 'B' : whoB.body?.user, form: bForm, checkAgain: bCheckAgain, probes: probe.count - probesBeforeB, pendingUnchanged: pendingAfterB === pendingRaw }));
-      check("16U B (signed in) sees only B's own delete form: no \"Check again\", no \"Checking your deletion\", never \"Account deleted\"", whoB.body?.user?.id === B && bForm === 1 && bCheckAgain === 0 && !/Checking your deletion|Account deleted|couldn.t be removed automatically/.test(bText));
-      check("16U B cannot resolve A's pending deletion: no receipt probe was sent, and A's pending record is byte-for-byte unchanged, with A's device record and key", probe.count === probesBeforeB && pendingAfterB === pendingRaw && (await inspect(p)).records.length === 1 && (await getKey(p, DAILY + A)) === '2026-12-12' && P.activity(p0).length === 0 && (await rowsOf(B)).length === 0);
+      check("16U B (signed in) sees only B's own delete form: no \"Check again\", no \"Checking your deletion\", never \"Account deleted\"", whoB.body?.user?.id === B && bHeading === 1 && bForm === 1 && bCheckAgain === 0 && !/Checking your deletion|Account deleted|couldn.t be removed automatically/.test(bText));
+      check("16U B cannot resolve A's pending deletion: no receipt probe was sent, and A's pending record is byte-for-byte unchanged, with A's device record and key", probe.count === probesBeforeB && pendingAfterB === pendingRaw && isAsRecord((await inspect(p)).records) && (await getKey(p, DAILY + A)) === '2026-12-12' && P.activity(p0).length === 0 && (await rowsOf(B)).length === 0);
       // Recovery signed out on the same tab (A no longer exists, so A cannot sign in again).
       await P.ctx.clearCookies();
       probe.block = true;
@@ -324,10 +327,10 @@ async function main() {
       const whoOut = await sessionAnswer(p);
       const probesBeforeRetry = probe.count;
       await p.getByRole('button', { name: 'Check again' }).click();
-      for (let t = Date.now(); probe.count < probesBeforeRetry + 3 && Date.now() - t < 30000; ) await p.waitForTimeout(100); // every bounded probe attempt failed
+      for (let t = Date.now(); probe.count < probesBeforeRetry + PROBE_ATTEMPTS && Date.now() - t < 30000; ) await p.waitForTimeout(100); // every bounded probe attempt failed
       await p.waitForTimeout(500);
       const stillText = (await p.locator('body').innerText()).replace(/\s+/g, ' ');
-      check("16U signed out, the tab offers A's recovery; \"Check again\" with the probe still failing (3 attempts) stays \"Checking\" and never shows success; A's record and requestId are kept", whoOut.body?.user == null && probe.count >= probesBeforeRetry + 3 && /Checking your deletion/.test(stillText) && !/Account deleted/.test(stillText) && (await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY)) === pendingRaw && (await inspect(p)).records.length === 1);
+      check("16U signed out, the tab offers A's recovery; \"Check again\" with the probe still failing (every attempt) stays \"Checking\" and never shows success; A's record and requestId are kept", whoOut.body?.user == null && probe.count >= probesBeforeRetry + PROBE_ATTEMPTS && /Checking your deletion/.test(stillText) && !/Account deleted/.test(stillText) && (await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY)) === pendingRaw && isAsRecord((await inspect(p)).records));
       // "Check again": the probe now answers deleted -> only now A's record goes
       probe.block = false;
       await p.getByRole('button', { name: 'Check again' }).click();
