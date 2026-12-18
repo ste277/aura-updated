@@ -413,7 +413,7 @@ export function DestructiveButton({
         minHeight: 38,
         background: tokens.dangerSoft,
         color: tokens.danger,
-        borderColor: withAlpha(tokens.danger, 0x59),
+        borderColor: tokens.dangerOutline,
         opacity: disabled ? 0.6 : 1,
         ...style,
       }}
@@ -481,6 +481,16 @@ const toneColor: Record<StatusTone, string> = {
   neutral: tokens.textMuted,
 };
 
+const toneBorder: Record<StatusTone, string> = {
+  positive: 'var(--as-positive-border)',
+  caution: 'var(--as-caution-border)',
+  danger: 'var(--as-danger-border)',
+  info: 'var(--as-info-border)',
+  relationship: 'var(--as-relationship-border)',
+  traditional: 'var(--as-traditional-border)',
+  neutral: 'var(--as-neutral-border)',
+};
+
 const toneSoft: Record<StatusTone, string> = {
   positive: tokens.positiveSoft,
   caution: tokens.cautionSoft,
@@ -500,7 +510,7 @@ export function StatusBadge({ label, tone = 'neutral' }: { label: string; tone?:
         alignItems: 'center',
         color: toneColor[tone],
         background: toneSoft[tone],
-        border: `1px solid ${withAlpha(toneColor[tone], 0x40)}`,
+        border: `1px solid ${toneBorder[tone]}`,
         borderRadius: radius.pill,
         padding: '3px 9px',
         whiteSpace: 'nowrap',

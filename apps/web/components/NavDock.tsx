@@ -41,10 +41,11 @@ const SECTION_OF_TAB: Record<string, NavSection> = {
   insights: 'you',
 };
 
-/** The dock section a tab belongs to. People is reached from Home, Plan or
- * You and keeps whichever section it was opened from. */
-export function navSectionForTab(tab: string, peopleReturnTo: 'home' | 'plan' | 'you' = 'you'): NavSection | null {
+/** The dock section a tab belongs to. People (from Home, Plan or You) and
+ * Insights (from You, or Home's shortcut) keep the section they were opened from. */
+export function navSectionForTab(tab: string, peopleReturnTo: 'home' | 'plan' | 'you' = 'you', insightsReturnTo: 'home' | 'you' = 'you'): NavSection | null {
   if (tab === 'people') return peopleReturnTo;
+  if (tab === 'insights') return insightsReturnTo;
   return SECTION_OF_TAB[tab] ?? null;
 }
 
@@ -62,7 +63,7 @@ export function NavDock({ current, onSelect }: { current: NavSection | null; onS
         backdropFilter: 'blur(16px)',
         WebkitBackdropFilter: 'blur(16px)',
         borderTop: '1px solid var(--as-dock-border)',
-        padding: '6px 8px calc(env(safe-area-inset-bottom, 0px) + 6px)',
+        padding: '4px 8px calc(env(safe-area-inset-bottom, 0px) + 4px)',
         zIndex: 9999,
       }}
     >

@@ -92,6 +92,21 @@ for (const file of appFiles) {
   }
 }
 check('A8 every var(--as-*) used in the app is defined in tokens.css (or carries its own fallback)', undefinedUses.length === 0, undefinedUses);
+// S1 (review): legacy screens keep their exact pre-UX-02 values. Pinned from origin/main 06d3ca29
+// (tokens.css :root and the theme.ts literals the shared primitives used).
+const LEGACY_PINNED: Record<string, string> = {
+  '--as-bg': '#0b0f2e', '--as-surface': '#141a3d', '--as-surface-raised': '#1b2350', '--as-border': '#262c57',
+  '--as-text': '#f5f1e6', '--as-text-muted': '#7c82ac', '--as-text-secondary': '#dbe7f4',
+  '--as-text-strong': '#f8fafc', '--as-text-subtle': '#94a3b8', '--as-text-faint': '#aab7d2',
+  '--as-panel-bg': 'linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(13, 28, 62, 0.82))', '--as-panel-border': 'rgba(96, 165, 250, 0.18)',
+  '--as-control-bg': 'rgba(15, 23, 42, 0.6)', '--as-back-bg': 'rgba(15, 23, 42, 0.75)', '--as-cell-bg': 'rgba(2, 6, 23, 0.4)', '--as-track-bg': 'rgba(2, 6, 23, 0.5)',
+  '--as-scrim': 'rgba(2, 6, 23, 0.82)', '--as-neutral-soft': 'rgba(148, 163, 184, 0.12)', '--as-danger-outline': 'rgba(251, 107, 107, 0.35)',
+  '--as-positive-border': 'rgba(74, 222, 128, 0.25)', '--as-neutral-border': 'rgba(148, 163, 184, 0.25)',
+  '--as-abhijit': '#4ade80', '--as-rahu': '#fb6b6b', '--as-gulika': '#a78bfa', '--as-yama': '#fbbf24',
+};
+const drift = Object.entries(LEGACY_PINNED).filter(([name, value]) => norm(root.get(name) ?? '') !== norm(value));
+check('A10 legacy (:root) values are exactly the pre-UX-02 ones (unmodernized screens look unchanged)', drift.length === 0, drift.map(([n, v]) => [n, v, root.get(n)]));
+check('A11 the primitives\' text roles keep their legacy literals (primary #f8fafc, muted #94a3b8)', theme.colors.textPrimary === '#f8fafc' && theme.colors.textMuted === '#94a3b8' && theme.COLOR_TOKEN_VARS.textPrimary === '--as-text-strong' && theme.COLOR_TOKEN_VARS.textMuted === '--as-text-subtle');
 check('A9 the browser theme-color matches the authoritative background', read('app/layout.tsx').includes(`themeColor: '${root.get('--as-bg')}'`));
 
 // ============================================================
@@ -135,6 +150,7 @@ const ui = read('components/ui.tsx');
 check('C1 ui.tsx no longer reads the literal `colors` palette', !/\bcolors\./.test(ui) && !/import \{[^}]*\bcolors\b/.test(ui));
 const literals = (ui.match(/'#[0-9a-fA-F]{3,8}'|rgba\([^)]*\)/g) ?? []).filter((l) => !/^rgba\((0, 0, 0|255,\s*255,\s*255)/.test(l));
 check('C2 ui.tsx has no colour literals other than neutral shadows/highlights', literals.length === 0, literals);
+check('C5 the shared primitives never emit color-mix() (unsupported before iOS 16.2): tone/danger borders are tokens', !/withAlpha\(tokens\./.test(ui) && !ui.includes('color-mix') && /toneBorder\[tone\]/.test(ui) && /borderColor: tokens\.dangerOutline/.test(ui));
 check('C3 withAlpha keeps legacy hex output byte-identical and mixes tokens', theme.withAlpha('#4ade80', 0x40) === '#4ade8040' && theme.withAlpha('var(--as-danger)', 0x59) === 'color-mix(in srgb, var(--as-danger) 35%, transparent)');
 check('C4 theme.ts style objects read tokens (panel, card, cell, back button)', ['panelStyle', 'surfaceCardStyle', 'cellStyle', 'backButtonStyle'].every((k) => JSON.stringify(theme[k]).includes('var(--as-')));
 
@@ -153,14 +169,15 @@ const validTabs = (page.match(/const VALID_TABS: AppTab\[\] = \(\[([^\]]+)\]/)?.
 check('D6 every pre-existing tab is still a valid deep link (?tab=...), including insights', validTabs.length >= 15 && ['home', 'plan', 'ask', 'explore', 'you', 'insights', 'timeline', 'chart', 'activity', 'people', 'updates', 'panchang', 'muhurtham', 'planner', 'palmistry'].every((t) => validTabs.includes(t)), validTabs);
 const unmapped = [...validTabs, 'numerology'].filter((t) => navSectionForTab(t) === null);
 check('D7 every tab maps to the dock section that owns it', unmapped.length === 0, unmapped);
+check('D8b Insights opened from Home\'s shortcut keeps Home current', navSectionForTab('insights', 'you', 'home') === 'home');
 check('D8 Insights, Birth Chart and Activity Log belong to You; Panchang family to Explore; Updates/Timeline to Home', navSectionForTab('insights') === 'you' && navSectionForTab('chart') === 'you' && navSectionForTab('activity') === 'you' && ['panchang', 'muhurtham', 'planner', 'palmistry', 'numerology'].every((t) => navSectionForTab(t) === 'explore') && navSectionForTab('updates') === 'home' && navSectionForTab('timeline') === 'home');
 check('D9 People keeps the section it was opened from', navSectionForTab('people', 'home') === 'home' && navSectionForTab('people', 'plan') === 'plan' && navSectionForTab('people', 'you') === 'you');
-check('D10 page.tsx renders NavDock (old six-slot NavButton dock removed)', /<NavDock current=\{navSectionForTab\(activeTab, peopleReturnTo\)\} onSelect=\{handleNavSelect\} \/>/.test(page) && !/NavButton/.test(page) && !page.includes('📊'));
-check('D11 a dock selection stays behind the session fence and moves focus to the content region', /const handleNavSelect = useCallback\(\(section: NavSection\) => \{\s*if \(!authFenceRef\.current\.usable\) return;\s*setActiveTab\(section\);\s*window\.requestAnimationFrame\(\(\) => mainContentRef\.current\?\.focus\(\{ preventScroll: true \}\)\);/.test(page) && /ref=\{mainContentRef\} tabIndex=\{-1\}/.test(page));
-check('D12 You opens Insights, and Insights returns to You', /onOpenInsights=\{\(\) => setActiveTab\('insights'\)\}/.test(page) && /<InsightsView\s+onBack=\{\(\) => setActiveTab\('you'\)\}/.test(page));
+check('D10 page.tsx renders NavDock (old six-slot NavButton dock removed)', /<NavDock current=\{navSectionForTab\(activeTab, peopleReturnTo, insightsReturnTo\)\} onSelect=\{handleNavSelect\} \/>/.test(page) && !/NavButton/.test(page) && !page.includes('📊'));
+check('D11 a dock selection stays behind the session fence and moves focus to the shown section\'s heading (rAF guarded for environments without it)', /const handleNavSelect = useCallback\(\(section: NavSection\) => \{\s*if \(!authFenceRef\.current\.usable\) return;\s*setActiveTab\(section\);/.test(page) && /region\.querySelector<HTMLElement>\('h1'\)/.test(page) && /typeof window\.requestAnimationFrame === 'function'/.test(page) && /ref=\{mainContentRef\} tabIndex=\{-1\}/.test(page));
+check('D12 You opens Insights and back returns to You; from Home\'s shortcut back returns to Home', /onOpenInsights=\{\(\) => \{ setInsightsReturnTo\('you'\); setActiveTab\('insights'\); \}\}/.test(page) && /onInsightsClick=\{\(\) => \{ setInsightsReturnTo\('home'\); setActiveTab\('insights'\); \}\}/.test(page) && /<InsightsView\s+backLabel=\{insightsReturnTo === 'home' \? 'Home' : 'You'\}\s+onBack=\{\(\) => setActiveTab\(insightsReturnTo\)\}/.test(page));
 const you = read('components/YouView.tsx');
 check('D13 You shows an Insights row under "Your journey" inside the session-locked region', /<SectionHeader label="Your journey" \/>[\s\S]{0,200}title="Insights"[\s\S]{0,80}onClick=\{onOpenInsights\}/.test(you) && you.indexOf('title="Insights"') > you.indexOf('<fieldset disabled={sessionLocked}') && you.indexOf('title="Insights"') < you.indexOf('</fieldset>'));
-check('D14 Home\'s existing Insights shortcut is unchanged', /onInsightsClick=\{\(\) => setActiveTab\('insights'\)\}/.test(page));
+check('D14 Home\'s existing Insights shortcut still opens Insights', /onInsightsClick=\{\(\) => \{[^}]*setActiveTab\('insights'\); \}\}/.test(page));
 
 // ============================================================
 // E. Icons, BottomSheet, LoadingBlock

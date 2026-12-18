@@ -370,7 +370,11 @@ async function mountedPage() {
       await click(navButton(root, nav)!);
       await settle(5);
     }
-    check('N1 unverified after a failed sign-out: Plan / Home / Ask / Explore cannot be opened (still on You)', onYou(root), text(root).slice(0, 100));
+    // AURA-UX-02-I1 (review S4): Insights now opens from You's "Your journey" row -- inert while unverified.
+    const insightsRow = buttonContaining(root, 'Patterns from your journey');
+    if (insightsRow) await click(insightsRow);
+    await settle(5);
+    check('N1 unverified after a failed sign-out: Plan / Home / Ask / Explore cannot be opened from the dock, nor Insights from You (still on You)', onYou(root) && !!insightsRow && !text(root).includes('Patterns from your journey.'), text(root).slice(0, 100));
     const planRequests = since(mark).filter((c) => c.url !== '/api/auth/session' && c.url !== '/api/auth/logout');
     check('N1 ...and no authenticated view dispatched any request before the session was verified', planRequests.length === 0, planRequests);
     const help = buttonContaining(root, 'Help');

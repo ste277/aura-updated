@@ -470,6 +470,9 @@ function HomeApp() {
   // flow. One small piece of local state, not a global navigation
   // framework -- People's own onBack just reads it.
   const [peopleReturnTo, setPeopleReturnTo] = useSessionState<'you' | 'plan' | 'home'>('you');
+  // AURA-UX-02-I1 (D-2): Insights lives under You but Home's Insights shortcut
+  // still opens it -- back (and the dock's current section) follow the origin.
+  const [insightsReturnTo, setInsightsReturnTo] = useSessionState<'you' | 'home'>('you');
 
   type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
   // AURA-PALM-01-I1 launch gate: in a production build the Palmistry tab is
@@ -510,7 +513,21 @@ function HomeApp() {
   const handleNavSelect = useCallback((section: NavSection) => {
     if (!authFenceRef.current.usable) return;
     setActiveTab(section);
-    window.requestAnimationFrame(() => mainContentRef.current?.focus({ preventScroll: true }));
+    // Focus the shown section's own heading (named for assistive tech), else
+    // the content region. rAF lets the section render first; jsdom has none.
+    const moveFocus = () => {
+      const region = mainContentRef.current;
+      if (!region) return;
+      const heading = region.querySelector<HTMLElement>('h1');
+      if (heading) {
+        if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
+        heading.focus({ preventScroll: true });
+      } else {
+        region.focus({ preventScroll: true });
+      }
+    };
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(moveFocus);
+    else window.setTimeout(moveFocus, 0);
   }, [setActiveTab]);
   const [panchangDateJump, setPanchangDateJump] = useSessionState<{ date: string; key: number } | null>(null);
   const [muhurthamActivityJump, setMuhurthamActivityJump] = useSessionState<{ activityId: string; key: number } | null>(null);
@@ -2478,7 +2495,7 @@ function HomeApp() {
             onPlanClick={handleOpenPlan}
             onAskAuraSubmit={handleHomeAskAuraSubmit}
             onPlanDay={() => { sessionOp.navigate('/plan-day'); }}
-            onInsightsClick={() => setActiveTab('insights')}
+            onInsightsClick={() => { setInsightsReturnTo('home'); setActiveTab('insights'); }}
             onNotificationsClick={handleOpenUpdates}
             unreadUpdatesCount={auraUpdates?.unreadCount}
             onPanchangClick={() => setActiveTab('explore')}
@@ -2586,7 +2603,8 @@ function HomeApp() {
 
         {activeTab === 'insights' && (
           <InsightsView
-            onBack={() => setActiveTab('you')}
+            backLabel={insightsReturnTo === 'home' ? 'Home' : 'You'}
+            onBack={() => setActiveTab(insightsReturnTo)}
             userId={user?.id}
             onOpenBirthProfile={() => setActiveTab('chart')}
             timezone={user.timezone}
@@ -2647,7 +2665,7 @@ function HomeApp() {
             onOpenHome={() => setActiveTab('home')}
             onOpenChart={() => setActiveTab('chart')}
             onOpenActivityLog={() => setActiveTab('activity')}
-            onOpenInsights={() => setActiveTab('insights')}
+            onOpenInsights={() => { setInsightsReturnTo('you'); setActiveTab('insights'); }}
             onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
             onOpenSharedMoments={handleOpenMomentsFromYou}
             onSignOut={handleLogout}
@@ -2751,7 +2769,7 @@ function HomeApp() {
       </div>
 
       {/* AURA-UX-02-I1 -- five-section dock (Home · Plan · Ask Aura · Explore · You); Insights lives under You. */}
-      <NavDock current={navSectionForTab(activeTab, peopleReturnTo)} onSelect={handleNavSelect} />
+      <NavDock current={navSectionForTab(activeTab, peopleReturnTo, insightsReturnTo)} onSelect={handleNavSelect} />
     </main>
   );
 }

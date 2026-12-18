@@ -66,7 +66,6 @@ export function BottomSheet({
         style={{
           width: '100%',
           maxWidth: 560,
-          maxHeight: '85vh',
           display: 'flex',
           flexDirection: 'column',
           background: tokens.surfaceRaised,
