@@ -11,9 +11,12 @@
  *   16   A (1 unsynced record + a per-account localStorage key) deletes the account on /account/delete; B then signs in
  *        on the same browser profile: startup, offline->online, visibility and reload send ZERO activity POSTs; nothing
  *        is written for B; A's owned record and A's key are gone (B's key kept); A's user / sessions / rows are gone.
- *   16U  outcome unknown (the server COMMITS, the answer is lost, every receipt probe fails): A's record, A's key and the
- *        pending requestId are KEPT (no discard); B signs in on the same tab: zero activity POSTs, nothing reassigned;
- *        a later "Check again" (probe answers deleted) removes A's record only then, and B stays signed in.
+ *   16U  outcome unknown (the server COMMITS, the answer is lost, every receipt probe fails): A's record, A's key and
+ *        A's pending requestId (exactly the one sent) are KEPT (no discard); B signs in on the same tab: zero activity
+ *        POSTs, nothing reassigned, and (B10) B sees only B's own delete form -- no "Check again", no probe, never A's
+ *        confirmation -- and A's pending record is unchanged. Signed out on that tab, the recovery works: "Check again"
+ *        with the probe still failing stays "Checking" (never success); answered deleted, "Account deleted" and only
+ *        then A's record, key and requestId go. (A was deleted on the server, so A cannot sign in again to recover.)
  *   17   local cleanup forced to fail after a confirmed deletion (IndexedDB record deletes and localStorage removals
  *        throw): the screen reports the device cleanup incomplete; A's record stays on the device; B signing in sends
  *        no replay; the same body bound to A under B's session is refused 409 account_mismatch (and unbound 503
@@ -276,15 +279,19 @@ async function main() {
       const p = await openApp(P, 'a');
       await setKey(p, DAILY + A, '2026-12-12');
       const probe = { block: true, count: 0 };
-      await p.route('**/api/users/delete-account', async (r: any) => { await r.fetch(); return r.abort('failed'); }); // COMMITTED; answer lost
+      const sent: string[] = [];
+      await p.route('**/api/users/delete-account', async (r: any) => { sent.push(String(r.request().postDataJSON()?.requestId ?? '')); await r.fetch(); return r.abort('failed'); }); // COMMITTED; answer lost
       await p.route('**/api/account-deletion/status', async (r: any) => { probe.count++; return probe.block ? r.abort('failed') : r.continue(); });
       await deleteOnScreen(p);
       await heading(p, 'Checking your deletion', 30000, P, '16U');
       const st = await inspect(p);
-      const pending = await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY);
-      console.log('ACCT16U-unknown ' + JSON.stringify({ probes: probe.count, records: ownersOf(st.records, { [A]: 'A', [B]: 'B' }), kA: await getKey(p, DAILY + A), pending: pending ? JSON.parse(pending).owner === A : null, aExists: await userExists(A) }));
+      // B10: the kept requestIds are a list of { owner, requestId }, one per account.
+      const pendingRaw = await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY);
+      const entries = (() => { try { const v = JSON.parse(pendingRaw ?? 'null'); return Array.isArray(v) ? v : null; } catch { return null; } })();
+      const pendingIsA = !!entries && entries.length === 1 && entries[0].owner === A && sent.length === 1 && sent[0].length > 0 && entries[0].requestId === sent[0];
+      console.log('ACCT16U-unknown ' + JSON.stringify({ probes: probe.count, records: ownersOf(st.records, { [A]: 'A', [B]: 'B' }), kA: await getKey(p, DAILY + A), pending: entries ? entries.map((e: any) => [e.owner === A ? 'A' : e.owner, e.requestId === sent[0] ? 'sent' : 'other']) : pendingRaw, aExists: await userExists(A) }));
       check('16U the server committed (A is gone in PostgreSQL), the answer was lost and every receipt probe failed: the screen shows "Checking your deletion"', !(await userExists(A)) && probe.count >= 3);
-      check("16U outcome unknown: A's record (same id), A's key and the pending requestId are KEPT -- no discard", st.records.length === 1 && st.records[0].ownerUserId === A && st.records[0].clientRequestId === rec.clientRequestId && (await getKey(p, DAILY + A)) === '2026-12-12' && pending !== null && JSON.parse(pending).owner === A);
+      check("16U outcome unknown: A's record (same id), A's key and A's pending requestId (exactly the one sent, owned by A, the only entry) are KEPT -- no discard", st.records.length === 1 && st.records[0].ownerUserId === A && st.records[0].clientRequestId === rec.clientRequestId && (await getKey(p, DAILY + A)) === '2026-12-12' && pendingIsA);
       // B signs in on the same tab (the pending requestId lives in this tab's sessionStorage)
       await p.unroute('**/api/users/delete-account');
       await P.signIn(B);
@@ -295,15 +302,41 @@ async function main() {
       const stB = await inspect(p);
       console.log('ACCT16U-b ' + JSON.stringify({ activityPosts: auto.length, allPosts: P.posts.slice(p0).map((x) => x.path), records: ownersOf(stB.records, { [A]: 'A', [B]: 'B' }), bRows: (await rowsOf(B)).length }));
       check("16U B signs in on the same tab: ZERO activity POSTs; B has 0 rows; A's record is still A's (never reassigned, never discarded)", auto.length === 0 && (await rowsOf(B)).length === 0 && stB.records.length === 1 && stB.records[0].ownerUserId === A && stB.records[0].clientRequestId === rec.clientRequestId);
+      // B10: B opens /account/delete on that tab -- even with the receipt probe now answering, B gets only B's own form.
+      probe.block = false;
+      const probesBeforeB = probe.count;
+      await p.goto(`${origin}/account/delete`);
+      await heading(p, 'Delete your account', 20000, P, '16U-B');
+      await p.waitForTimeout(500);
+      const bText = (await p.locator('body').innerText()).replace(/\s+/g, ' ');
+      const bCheckAgain = await p.getByRole('button', { name: 'Check again' }).count();
+      const bForm = await p.locator('#delete-confirm').count();
+      const whoB = await sessionAnswer(p);
+      const pendingAfterB = await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY);
+      console.log('ACCT16U-b-screen ' + JSON.stringify({ session: whoB.body?.user?.id === B ? 'B' : whoB.body?.user, form: bForm, checkAgain: bCheckAgain, probes: probe.count - probesBeforeB, pendingUnchanged: pendingAfterB === pendingRaw }));
+      check("16U B (signed in) sees only B's own delete form: no \"Check again\", no \"Checking your deletion\", never \"Account deleted\"", whoB.body?.user?.id === B && bForm === 1 && bCheckAgain === 0 && !/Checking your deletion|Account deleted|couldn.t be removed automatically/.test(bText));
+      check("16U B cannot resolve A's pending deletion: no receipt probe was sent, and A's pending record is byte-for-byte unchanged, with A's device record and key", probe.count === probesBeforeB && pendingAfterB === pendingRaw && (await inspect(p)).records.length === 1 && (await getKey(p, DAILY + A)) === '2026-12-12' && P.activity(p0).length === 0 && (await rowsOf(B)).length === 0);
+      // Recovery signed out on the same tab (A no longer exists, so A cannot sign in again).
+      await P.ctx.clearCookies();
+      probe.block = true;
+      await p.goto(`${origin}/account/delete`);
+      await heading(p, 'Checking your deletion', 20000, P, '16U-signed-out');
+      const whoOut = await sessionAnswer(p);
+      const probesBeforeRetry = probe.count;
+      await p.getByRole('button', { name: 'Check again' }).click();
+      for (let t = Date.now(); probe.count < probesBeforeRetry + 3 && Date.now() - t < 30000; ) await p.waitForTimeout(100); // every bounded probe attempt failed
+      await p.waitForTimeout(500);
+      const stillText = (await p.locator('body').innerText()).replace(/\s+/g, ' ');
+      check("16U signed out, the tab offers A's recovery; \"Check again\" with the probe still failing (3 attempts) stays \"Checking\" and never shows success; A's record and requestId are kept", whoOut.body?.user == null && probe.count >= probesBeforeRetry + 3 && /Checking your deletion/.test(stillText) && !/Account deleted/.test(stillText) && (await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY)) === pendingRaw && (await inspect(p)).records.length === 1);
       // "Check again": the probe now answers deleted -> only now A's record goes
       probe.block = false;
-      await p.goto(`${origin}/account/delete`);
       await p.getByRole('button', { name: 'Check again' }).click();
       await heading(p, 'Account deleted', 20000, P, '16U');
       const st2 = await inspect(p);
       const who = await sessionAnswer(p);
-      console.log('ACCT16U-check-again ' + JSON.stringify({ records: ownersOf(st2.records, { [A]: 'A', [B]: 'B' }), kA: await getKey(p, DAILY + A), pending: await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY), session: who.body?.user?.id === B ? 'B' : who.body?.user, activityPosts: P.activity(p0).length }));
-      check("16U \"Check again\" (probe: deleted) only now removes A's record and key and clears the requestId; B is still signed in; still zero activity POSTs", st2.records.length === 0 && (await getKey(p, DAILY + A)) === null && (await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY)) === null && who.body?.user?.id === B && P.activity(p0).length === 0 && (await rowsOf(B)).length === 0);
+      const doneText = (await p.locator('body').innerText()).replace(/\s+/g, ' ');
+      console.log('ACCT16U-check-again ' + JSON.stringify({ records: ownersOf(st2.records, { [A]: 'A', [B]: 'B' }), kA: await getKey(p, DAILY + A), pending: await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY), session: who.body?.user ?? null, activityPosts: P.activity(p0).length }));
+      check("16U \"Check again\" (probe: deleted) shows \"Account deleted\" with the retention disclosure, and only now removes A's record and key and clears the requestId; still zero activity POSTs; B is untouched", /encrypted backups/.test(doneText) && st2.records.length === 0 && (await getKey(p, DAILY + A)) === null && (await p.evaluate((k: string) => sessionStorage.getItem(k), PENDING_KEY)) === null && who.body?.user == null && P.activity(p0).length === 0 && (await rowsOf(B)).length === 0 && (await userExists(B)) && (await sessionsOf(B)) > 0);
       await P.ctx.close();
     }
 
