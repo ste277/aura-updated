@@ -17,6 +17,7 @@
  * Requires DATABASE_URL. Synthetic accounts; 127.0.0.1.
  */
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { revealRightNowOptions } from './ux02RightNowOptions';
 import { v2BrowserCookie, v2CookieHeader, V2_PROD_COOKIE } from './rel04V2BrowserSession';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -68,6 +69,7 @@ async function main() {
       const user = await prisma.user.create({ data: { email, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata', onboardingResolvedAt: new Date() } });
       users.push(user.id);
       const ctx = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'Asia/Kolkata' });
+      await revealRightNowOptions(ctx); // AURA-UX-02-I2: open Right Now's "Other options" (Good Right Now) as a user would
       await ctx.addCookies([await v2BrowserCookie(user.id, origin)]);
       const rows = async () => (await pg.query('select id, "clientRequestId", "activityTitle", "logTimestamp", "durationMinutes", "logSource" from "HabitLog" where "userId" = $1 order by "logTimestamp", id', [user.id])).rows;
       const posts: any[] = [];

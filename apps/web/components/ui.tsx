@@ -359,6 +359,7 @@ export function TextButton({
   ariaLabel,
   disabled,
   id,
+  'aria-expanded': ariaExpanded,
 }: {
   children: React.ReactNode;
   onClick?: () => void;
@@ -367,6 +368,8 @@ export function TextButton({
   ariaLabel?: string;
   disabled?: boolean;
   id?: string;
+  /** AURA-UX-02-I2 -- disclosure toggles (e.g. Why?, Review missed) report their state. */
+  'aria-expanded'?: boolean;
 }) {
   return (
     <button
@@ -374,6 +377,7 @@ export function TextButton({
       id={id}
       onClick={onClick}
       aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
       disabled={disabled}
       style={{
         border: 'none',

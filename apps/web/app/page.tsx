@@ -53,6 +53,7 @@ import { InsightsView } from '../components/InsightsView';
 import { NavDock, navSectionForTab, type NavSection } from '../components/NavDock';
 import { useThemeScope } from '../components/useThemeScope';
 import { calmThemeForTab, THEME_HINT_KEY } from '../lib/uxThemeScope';
+import type { HomeWorkHours } from '../lib/homeLayout';
 import { LoadingBlock } from '../components/Skeleton';
 import { WindowShiftToast } from '../components/WindowShiftToast';
 import { LocationTrustBanner } from '../components/LocationTrustBanner';
@@ -426,7 +427,7 @@ function HomeApp() {
   const [mounted, setMounted] = useSessionState(false);
   const [auraUpdates, setAuraUpdates] = useSessionState<AuraUpdatesResponse | null>(null);
   const [myDayUnavailable, setMyDayUnavailable] = useSessionState(false);
-  const [myDay, setMyDay] = useSessionState<{ agenda: DailyAgenda; story: DailyStory; reflection: DailyReflection | null; tomorrowPreview: TomorrowPreview | null } | null>(null);
+  const [myDay, setMyDay] = useSessionState<{ agenda: DailyAgenda; story: DailyStory; reflection: DailyReflection | null; tomorrowPreview: TomorrowPreview | null; workHours?: HomeWorkHours | null } | null>(null);
   // New Aura Home V1 -- the "Best For You" section's own guidance fetch
   // state. Reset to 'loading' on every user?.id change (stricter than
   // several legacy Home slices, which only ever overwrite on the next
@@ -1144,7 +1145,7 @@ function HomeApp() {
       const res = await authFetch('/api/my-day');
       if (res.ok) {
         const data = await res.json();
-        setMyDay({ agenda: data.agenda, story: data.story, reflection: data.reflection ?? null, tomorrowPreview: data.tomorrowPreview ?? null });
+        setMyDay({ agenda: data.agenda, story: data.story, reflection: data.reflection ?? null, tomorrowPreview: data.tomorrowPreview ?? null, workHours: data.workHours ?? null });
         lastLoadedMyDayDateKeyRef.current = data.agenda.localDate;
         setMyDayUnavailable(false);
       } else {
@@ -2547,6 +2548,7 @@ function HomeApp() {
             onOpenReminder={handleOpenReminder}
             myDayAgenda={myDay?.agenda}
             myDayUnavailable={myDayUnavailable}
+            workHours={myDay?.workHours ?? null}
             onRetryMyDay={() => { void loadMyDay(); }}
             myDayStory={myDay?.story}
             myDayReflection={myDay?.reflection}

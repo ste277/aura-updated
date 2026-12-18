@@ -38,7 +38,9 @@ import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib
 import type { DailyIntentionGroupId } from '../lib/dailyIntentions';
 import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
-import { homeDaypart } from '../lib/homeLayout';
+import { eveningStartMinute, homeDaypart, type HomeWorkHours } from '../lib/homeLayout';
+import { Icon } from './Icon';
+import { activityIconForCategory } from './activityIcon';
 import { selectRightNowState, withoutStaleOpportunities, isStaleOpportunity } from '../lib/rightNowSelection';
 import type { HomeTimelineContextWindow, HomeTimelineItem } from '../lib/homeTimelineTypes';
 import { buildWhyAuraExplanation } from '../lib/whyAuraViewModel';
@@ -196,6 +198,8 @@ interface HomeDashboardProps {
   startingSoonReminders?: readonly AuraReminder[] | null;
   onOpenReminder?: (reminder: AuraReminder) => void;
   myDayAgenda?: DailyAgenda | null;
+  /** AURA-UX-02-I2 -- the user's own work hours (from /api/my-day): Home's evening starts when work ends. */
+  workHours?: HomeWorkHours | null;
   /** AURA-UX-02-I2 -- /api/my-day failed (Home shows a retry, never an empty day). */
   myDayUnavailable?: boolean;
   onRetryMyDay?: () => void;
@@ -422,10 +426,12 @@ export function firstName(name: string): string {
   return first || name;
 }
 
-export function greeting(now: Date, timezone: string) {
-  const hour = Math.floor(getMinuteOfDayInTimezone(timezone, now) / 60);
-  if (hour >= 17) return 'Good Evening';
-  if (hour >= 12) return 'Good Afternoon';
+export function greeting(now: Date, timezone: string, eveningStart = 17 * 60) {
+  // AURA-UX-02-I2 -- `eveningStart` (minute of day) follows the user's work hours, the same
+  // boundary Home's layout uses (lib/homeLayout.ts eveningStartMinute); 17:00 by default.
+  const minute = getMinuteOfDayInTimezone(timezone, now);
+  if (minute >= eveningStart) return 'Good Evening';
+  if (minute >= 12 * 60) return 'Good Afternoon';
   return 'Good Morning';
 }
 
@@ -530,6 +536,7 @@ export function HomeDashboard({
   onOpenReminder,
   myDayAgenda,
   myDayUnavailable = false,
+  workHours = null,
   onRetryMyDay,
   myDayStory,
   myDayReflection,
@@ -789,6 +796,7 @@ export function HomeDashboard({
   // not catch; the paired state value only drives the button's own label.
   const skipAllMissedRunningRef = useRef(false);
   const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
+  const [reviewAllMissed, setReviewAllMissed] = useSessionState(false);
   const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
   // same execution-fact map (so Right Now, the reminder filter and the next-item filter
@@ -1265,10 +1273,13 @@ export function HomeDashboard({
   const renderMissedRecovery = (item: HomeTimelineItem) => {
     const planId = missedRecoveryPlanId(item, new Date(), executionFacts);
     if (planId === null) return null;
+    // AURA-UX-02-I2 (C) -- with several missed plans, only the first shows its actions until
+    // "Review N missed" is opened; the others stay in the page (hidden), so nothing is lost.
+    const collapsed = !reviewAllMissed && missedRecoveryIds.length > 1 && missedRecoveryIds[0] !== planId;
     const busy = completingPlanIds.has(planId) || skippingPlanIds.has(planId) || movingPlanIds.has(planId) || recompositionAccepting;
     const error = visibleCompletionError(completeError, planId) ?? visibleCompletionError(skipError, planId);
     return (
-      <div role="group" aria-label={`What happened with "${item.title}"?`} data-missed-recovery={planId}>
+      <div role="group" aria-label={`What happened with "${item.title}"?`} data-missed-recovery={planId} hidden={collapsed || undefined}>
         {/* AURA-UX-02-I2 -- compact pills; the group's own label carries "What happened with …?". */}
         <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
           <TextButton onClick={() => void handleCompleteRightNow(planId, 'TIMELINE')} disabled={busy} ariaLabel={`Mark "${item.title}" done`} style={{ ...RECOVERY_PILL_STYLE, minHeight: 44 }}>
@@ -1328,6 +1339,9 @@ export function HomeDashboard({
   // itself, never read from this value, so a stale render can never cause a
   // stale skip.
   const missedSkipEligibleCount = missedSkipEligiblePlanIds(homeTimeline, new Date(), executionFacts).length;
+  const missedRecoveryIds = homeTimeline
+    .map((item) => missedRecoveryPlanId(item, new Date(), executionFacts))
+    .filter((id): id is string => id !== null);
   // Sequential, one request at a time -- simpler error attribution than a
   // parallel batch, and this reuses the EXISTING single-item Skip mechanism
   // (planExecutor.skip, the same inFlight guard, the same executionFacts
@@ -1401,12 +1415,22 @@ export function HomeDashboard({
   const recompositionSlot = (
     <>
       {/* AURA-UX-02-I2 -- Your Day's two day-level actions share one row under the header. */}
-      {(offerRecomposition || missedSkipEligibleCount > 1) && (
+      {(offerRecomposition || missedSkipEligibleCount > 1 || missedRecoveryIds.length > 1) && (
         <div data-home-day-actions style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', marginBottom: spacing.md }}>
           {offerRecomposition && (
           <TextButton id="home-recomposition-entry" onClick={() => void recompositionStore.request()} style={DAY_ACTION_PILL_STYLE}>
             Reorganize the rest of my day
           </TextButton>
+          )}
+          {missedRecoveryIds.length > 1 && (
+            <TextButton
+              onClick={() => setReviewAllMissed((open) => !open)}
+              aria-expanded={reviewAllMissed}
+              color={tokens.textSecondary}
+              style={DAY_ACTION_PILL_STYLE}
+            >
+              {reviewAllMissed ? 'Hide missed actions' : `Review ${missedRecoveryIds.length} missed`}
+            </TextButton>
           )}
           {missedSkipEligibleCount >= 2 && (
           <span data-home-skip-all-row style={{ display: 'contents' }}>
@@ -1453,7 +1477,7 @@ export function HomeDashboard({
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
         {/* AURA-UX-02-I2 -- the "what matters most" prompt is a morning question (start-of-day
          * intent); later in the day it only adds weight. Always editable in You > Day Builder. */}
-        {onDayBuilderPrefsChange && homeDaypart(new Date(), effectiveTimezone) === 'morning' && (
+        {onDayBuilderPrefsChange && homeDaypart(new Date(), effectiveTimezone, workHours) === 'morning' && (
           <PersonalizationPromptCard
             dayBuilderEnabled={dayBuilderEnabled ?? true}
             dayBuilderPriorities={dayBuilderPriorities ?? []}
@@ -1733,7 +1757,7 @@ export function HomeDashboard({
   // Right Now leads; mornings put Plan my day before Your day, evenings bring
   // the reflection up. Every section stays reachable; only the order changes.
   // 'Your rhythm this week' moved to You -> My Rhythm (MyRhythmView).
-  const daypart = homeDaypart(new Date(), effectiveTimezone);
+  const daypart = homeDaypart(new Date(), effectiveTimezone, workHours);
   const briefingSection = (
     <>
       {/* ============================================================
@@ -1747,6 +1771,39 @@ export function HomeDashboard({
       <DailyBriefingCard hideWhenUnavailable userId={userId} timezone={effectiveTimezone} onOpenBirthProfile={onOpenBirthProfile} onPlanClick={onPlanClick} />
     </>
   );
+  // AURA-UX-02-I2 (E) -- the personal suggestion (schedule-checked by the constrained timing search)
+  // leads Right Now whenever there is no plan/opportunity spotlight; ranking is unchanged.
+  const greenLightIsSpotlight = Boolean(suggestion && rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start);
+  const personalLead = !spotlightItem && dailyBriefingStatus === 'available' && Boolean(dailyBriefing && suggestion && greenLightItem) && !greenLightIsSpotlight;
+  const greenLightBlock = suggestion && greenLightItem && !(rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start) && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()) && (
+                <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
+                  <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
+                    <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
+                    {suggestion.title}
+                    {` · ${formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}`}
+                    {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
+                    {suggestion.opportunity.cautionOverlaps.length > 0
+                      ? ` · overlaps ${formatCautionOverlapList(suggestion.opportunity.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}`
+                      : ''}
+                  </p>
+                  {plannedGreenLightId === greenLightItem.id ? (
+                    <span data-home-green-light-planned style={{ color: tokens.positive, fontSize: 12, fontWeight: 800 }}>Planned ✓</span>
+                  ) : onTimingSearch && (
+                    <TextButton
+                      onClick={() => {
+                        planSourceRef.current = 'GUIDANCE';
+                        void handlePlanOpportunity(greenLightItem);
+                      }}
+                      disabled={planningOpportunityId !== null}
+                      style={{ fontSize: 12 }}
+                    >
+                      {planningOpportunityId === greenLightItem.id ? 'Planning…' : 'Plan this →'}
+                    </TextButton>
+                  )}
+                  {opportunityError && !homeOverlap && opportunityErrorItemId === greenLightItem.id ? <div role="alert" style={{ color: tokens.danger, fontSize: 12, width: '100%' }}>{opportunityError}</div> : null}
+                  {renderHomeOverlap(greenLightItem.id, 'GUIDANCE')}
+                </div>
+              );
   const rightNowSection = (
     <>
       {/* ============================================================
@@ -1763,10 +1820,11 @@ export function HomeDashboard({
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
               <div data-home-right-now-label tabIndex={-1} style={{ ...typography.sectionEyebrow, outline: 'none' }}>● Right Now</div>
-              <StatusBadge label={tone.pill} tone={toneToStatusTone(tone.color)} />
+              {/* AURA-UX-02-I2 (A) -- in a caution period the headline already says so; the badge is not repeated. */}
+              {!cautionAppliesNow && <StatusBadge label={tone.pill} tone={toneToStatusTone(tone.color)} />}
             </div>
             <h2 style={{ margin: '8px 0 0', fontFamily: 'var(--as-title-font)', fontSize: 21, fontWeight: 700, color: tokens.textPrimary, lineHeight: 1.2 }}>{heroHeadline}</h2>
-            <div style={{ marginTop: spacing.xs, color: tokens.textSecondary, fontSize: 14, fontWeight: 650 }}>{currentWindowLabel} · {tone.pill}</div>
+            <div style={{ marginTop: spacing.xs, color: tokens.textSecondary, fontSize: 14, fontWeight: 650 }}>{currentWindowLabel}</div>
           </div>
         </div>
         <div style={{ color: tokens.textPrimary, fontSize: 15, fontWeight: 700, marginTop: spacing.md, lineHeight: 1.35, display: 'flex', flexWrap: 'wrap', columnGap: spacing.sm }}>
@@ -1810,131 +1868,6 @@ export function HomeDashboard({
          * if still current would be misleading (the confirmed P1). No new
          * data field was needed -- peakWindow/briefingState already fully
          * describe greenLight's window and its validity. */}
-        {dailyBriefingStatus === 'available' && dailyBriefing && (
-          <div style={{ marginTop: spacing.sm }}>
-            {/* PANCH-OVERLAP-01-I1 -- PD-01: peakWindow/greenLight only ever
-             * name the favorable (ABHIJIT) side; on most weekdays a
-             * commencement-caution window (Rahu Kalam/Yama/Gulika) also
-             * overlaps part or all of that same span (a geometric
-             * certainty, not a rare edge case -- see issue #331). An
-             * unqualified "favorable... Plan this" claim during that
-             * overlap would be exactly the misleading commencement
-             * guidance Timing Search's own resolveOverlappingCandidate()
-             * already avoids. `cautionAppliesNow` drives the 'ACTIVE'-state
-             * wording (precise to the current minute, via
-             * commencementCaution.activeNow); `cautionAppliesToPeakWindow`
-             * additionally covers 'UPCOMING' framing using the static
-             * whole-window overlapsPeakWindow fact, so the caveat appears
-             * before the window even starts, not only once it's active.
-             * PD-02: this qualifies the claim, it does not remove the CTA
-             * -- Plan's own flow is a general scheduling action, not an
-             * implied-favorable-right-now commitment, and a low-stakes
-             * activity is never blocked by this. */}
-            {/* AURA-UX-02-I2 -- the timing narrative (Next / Coming up) sits in a native disclosure:
-             * one tap away, still in the page for assistive tech and find-in-page; the actionable
-             * suggestion below stays visible. */}
-            {((dailyBriefing.nextAction && !nextActionExpired) || (dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired)) && (
-              <details data-home-right-now-details style={{ marginTop: 2 }}>
-                <summary style={{ minHeight: 36, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', color: tokens.textSecondary, fontSize: 13, fontWeight: 650, listStyle: 'none' }}>
-                  <span aria-hidden="true">ⓘ</span> Timing details
-                </summary>
-                <div style={{ paddingBottom: spacing.sm }}>
-                {dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow && (
-                  <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
-                    <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
-                    {dailyBriefing.nextAction}
-                  </p>
-                )}
-                {dailyBriefing.nextAction && !nextActionExpired && cautionAppliesNow && (
-                  <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
-                    <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
-                    {activeCautionWindowNames || 'A commencement caution period'} {activeCautionCount > 1 ? 'are' : 'is'} also active right now — hold off starting anything important; lower-stakes tasks are fine.
-                  </p>
-                )}
-                {/* AURA-HOME-FIX-02 (D3) -- the peak window as a fact, naming
-                 * EVERY caution window that overlaps it (static peak-overlap list,
-                 * shared describeCautionOverlaps helper) with partial/full
-                 * coverage; while ACTIVE, the live list names what applies now. */}
-                {dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired && (
-                  <p data-home-peak-window style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4, fontStyle: 'italic' }}>
-                    {dailyBriefing.briefingState === 'ACTIVE' ? 'Active now: ' : 'Coming up: '}
-                    {dailyBriefing.peakWindow?.name ?? 'Peak window'}
-                    {dailyBriefing.peakWindow?.startTime && dailyBriefing.peakWindow?.endTime
-                      ? ` (${dailyBriefing.peakWindow.startTime}–${dailyBriefing.peakWindow.endTime})`
-                      : ''}
-                    {cautionAppliesToPeakWindow
-                      ? dailyBriefing.briefingState === 'ACTIVE' && activeCautionWindowNames
-                        ? ` — ${activeCautionWindowNames} also ${activeCautionCount > 1 ? 'apply' : 'applies'} right now; hold off starting anything important.`
-                        : ` — overlaps ${peakCautionOverlapText || 'a commencement caution period'}; hold off starting anything important during the overlap.`
-                      : '.'}
-                  </p>
-                )}
-                {/* AURA-HOME-FIX-02 (D1/D2) -- the evaluated, personalised
-                 * suggestion: an activity AND the exact time the constrained
-                 * Timing Search (Find a Time's own evaluation) found suitable --
-                 * never an activity recommended merely because a favourable
-                 * window is approaching. Honest states when nothing is suitable
-                 * or the data could not be read. */}
-                {/* Offered only while its start is still ahead (re-evaluated on
-                 * every minute tick); once planned here it shows as planned. */}
-                {/* AURA-HOME-FIX-02 (H2) -- distinct purposes: when Right Now is
-                 * already spotlighting this exact activity at this exact time,
-                 * Daily Guidance points to it instead of repeating it. */}
-                </div>
-              </details>
-            )}
-            {suggestion && rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start && (
-              <p data-home-green-light-in-right-now style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
-                Your top suggestion, {suggestion.title.toLowerCase()}, fits right now — see Right Now above.
-              </p>
-            )}
-            {suggestion && greenLightItem && !(rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start) && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()) && (
-              <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
-                <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
-                  <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
-                  {suggestion.title}
-                  {` · ${formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}`}
-                  {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
-                  {suggestion.opportunity.cautionOverlaps.length > 0
-                    ? ` · overlaps ${formatCautionOverlapList(suggestion.opportunity.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}`
-                    : ''}
-                </p>
-                {plannedGreenLightId === greenLightItem.id ? (
-                  <span data-home-green-light-planned style={{ color: tokens.positive, fontSize: 12, fontWeight: 800 }}>Planned ✓</span>
-                ) : onTimingSearch && (
-                  <TextButton
-                    onClick={() => {
-                      planSourceRef.current = 'GUIDANCE';
-                      void handlePlanOpportunity(greenLightItem);
-                    }}
-                    disabled={planningOpportunityId !== null}
-                    style={{ fontSize: 12 }}
-                  >
-                    {planningOpportunityId === greenLightItem.id ? 'Planning…' : 'Plan this →'}
-                  </TextButton>
-                )}
-                {opportunityError && !homeOverlap && opportunityErrorItemId === greenLightItem.id ? <div role="alert" style={{ color: tokens.danger, fontSize: 12, width: '100%' }}>{opportunityError}</div> : null}
-                {renderHomeOverlap(greenLightItem.id, 'GUIDANCE')}
-              </div>
-            )}
-            {dailyBriefing.greenLight?.status === 'NONE_SUITABLE' && (
-              <p data-home-green-light style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
-                No suitable time is left today for {joinTitles(dailyBriefing.greenLight.evaluatedTitles) || 'your usual activities'}.
-                {onPlanClick ? ' ' : ''}
-                {onPlanClick && (
-                  <TextButton onClick={() => onPlanClick()} style={{ fontSize: 12 }}>
-                    Find another day →
-                  </TextButton>
-                )}
-              </p>
-            )}
-            {dailyBriefing.greenLight?.status === 'UNAVAILABLE' && (
-              <p data-home-green-light style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
-                Personal suggestions are unavailable right now.
-              </p>
-            )}
-          </div>
-        )}
         {dailyBriefingStatus === 'unavailable' && (
           // PA-3C-C1B-03: honest, non-fabricating disclosure for a
           // legitimate solar no-event condition -- the Right Now card
@@ -1955,7 +1888,9 @@ export function HomeDashboard({
                   ? 'Coming up'
                   : rightNowState.kind === 'OPPORTUNITY'
                     ? 'Best option right now'
-                    : 'Good Right Now'
+                    : personalLead
+                      ? 'Your next good time'
+                      : 'Good Right Now'
             }
           />
           {spotlightItem ? (
@@ -2090,6 +2025,16 @@ export function HomeDashboard({
               )}
             </div>
           ) : (
+            personalLead ? (
+              // AURA-UX-02-I2 (E) -- personal first: the schedule-checked suggestion leads Right Now;
+              // general Panchang guidance stays one tap away under "Other options".
+              <div data-home-right-now-personal-lead>
+                <div style={{ ...typography.caption, color: tokens.textSecondary, margin: `0 0 ${spacing.xs}px` }}>
+                  For you · checked against your plans, availability, work hours and today&apos;s Panchang
+                </div>
+                {greenLightBlock}
+              </div>
+            ) : (
             goodRightNow[0] && (
               <div>
                 {/* AURA-HOME-FIX-02 (H2) -- general guidance, never presented as personalised. */}
@@ -2099,8 +2044,112 @@ export function HomeDashboard({
                 <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} />
               </div>
             )
+            )
           )}
-          {/* AURA-UX-02-I2 -- the card's links share one wrapping row. */}
+        {/* AURA-UX-02-I2 (E) -- one lead recommendation above; the timing narrative (Next / Coming up)
+           * and the personal suggestion for later sit one tap away in a native disclosure (still in the
+           * page for assistive tech). The suggestion keeps its own label ("Suggested for you" / "For your
+           * goal") so personal, schedule-checked guidance stays distinct from general Panchang guidance. */}
+          {dailyBriefingStatus === 'available' && dailyBriefing && (
+            <details data-home-right-now-more style={{ marginTop: spacing.sm }}>
+              <summary style={RIGHT_NOW_MORE_SUMMARY_STYLE}>
+                <span aria-hidden="true">ⓘ</span> {personalLead && goodRightNow[0] ? 'Other options and timing' : suggestion && greenLightItem ? 'Timing details and other options' : 'Timing details'}
+              </summary>
+            <div style={{ paddingBottom: spacing.sm }}>
+              {personalLead && goodRightNow[0] && (
+                <div data-home-right-now-general-option style={{ marginBottom: spacing.md }}>
+                  <div style={{ ...typography.sectionEyebrow, margin: `0 0 ${spacing.xs}px` }}>Good Right Now</div>
+                  <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
+                    General Panchang guidance for this window · not checked against your schedule
+                  </div>
+                  <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} />
+                </div>
+              )}
+              {/* PANCH-OVERLAP-01-I1 -- PD-01: peakWindow/greenLight only ever
+               * name the favorable (ABHIJIT) side; on most weekdays a
+               * commencement-caution window (Rahu Kalam/Yama/Gulika) also
+               * overlaps part or all of that same span (a geometric
+               * certainty, not a rare edge case -- see issue #331). An
+               * unqualified "favorable... Plan this" claim during that
+               * overlap would be exactly the misleading commencement
+               * guidance Timing Search's own resolveOverlappingCandidate()
+               * already avoids. `cautionAppliesNow` drives the 'ACTIVE'-state
+               * wording (precise to the current minute, via
+               * commencementCaution.activeNow); `cautionAppliesToPeakWindow`
+               * additionally covers 'UPCOMING' framing using the static
+               * whole-window overlapsPeakWindow fact, so the caveat appears
+               * before the window even starts, not only once it's active.
+               * PD-02: this qualifies the claim, it does not remove the CTA
+               * -- Plan's own flow is a general scheduling action, not an
+               * implied-favorable-right-now commitment, and a low-stakes
+               * activity is never blocked by this. */}
+                  {dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow && (
+                    <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
+                      <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
+                      {dailyBriefing.nextAction}
+                    </p>
+                  )}
+                  {dailyBriefing.nextAction && !nextActionExpired && cautionAppliesNow && (
+                    <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
+                      <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
+                      {activeCautionWindowNames || 'A commencement caution period'} {activeCautionCount > 1 ? 'are' : 'is'} also active right now — hold off starting anything important; lower-stakes tasks are fine.
+                    </p>
+                  )}
+                  {/* AURA-HOME-FIX-02 (D3) -- the peak window as a fact, naming
+                   * EVERY caution window that overlaps it (static peak-overlap list,
+                   * shared describeCautionOverlaps helper) with partial/full
+                   * coverage; while ACTIVE, the live list names what applies now. */}
+                  {dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired && (
+                    <p data-home-peak-window style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4, fontStyle: 'italic' }}>
+                      {dailyBriefing.briefingState === 'ACTIVE' ? 'Active now: ' : 'Coming up: '}
+                      {dailyBriefing.peakWindow?.name ?? 'Peak window'}
+                      {dailyBriefing.peakWindow?.startTime && dailyBriefing.peakWindow?.endTime
+                        ? ` (${dailyBriefing.peakWindow.startTime}–${dailyBriefing.peakWindow.endTime})`
+                        : ''}
+                      {cautionAppliesToPeakWindow
+                        ? dailyBriefing.briefingState === 'ACTIVE' && activeCautionWindowNames
+                          ? ` — ${activeCautionWindowNames} also ${activeCautionCount > 1 ? 'apply' : 'applies'} right now; hold off starting anything important.`
+                          : ` — overlaps ${peakCautionOverlapText || 'a commencement caution period'}; hold off starting anything important during the overlap.`
+                        : '.'}
+                    </p>
+                  )}
+                  {/* AURA-HOME-FIX-02 (D1/D2) -- the evaluated, personalised
+                   * suggestion: an activity AND the exact time the constrained
+                   * Timing Search (Find a Time's own evaluation) found suitable --
+                   * never an activity recommended merely because a favourable
+                   * window is approaching. Honest states when nothing is suitable
+                   * or the data could not be read. */}
+                  {/* Offered only while its start is still ahead (re-evaluated on
+                   * every minute tick); once planned here it shows as planned. */}
+                  {/* AURA-HOME-FIX-02 (H2) -- distinct purposes: when Right Now is
+                   * already spotlighting this exact activity at this exact time,
+                   * Daily Guidance points to it instead of repeating it. */}
+              {suggestion && rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start && (
+                <p data-home-green-light-in-right-now style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
+                  Your top suggestion, {suggestion.title.toLowerCase()}, fits right now — see Right Now above.
+                </p>
+              )}
+              {!personalLead && greenLightBlock}
+              {dailyBriefing.greenLight?.status === 'NONE_SUITABLE' && (
+                <p data-home-green-light style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
+                  No suitable time is left today for {joinTitles(dailyBriefing.greenLight.evaluatedTitles) || 'your usual activities'}.
+                  {onPlanClick ? ' ' : ''}
+                  {onPlanClick && (
+                    <TextButton onClick={() => onPlanClick()} style={{ fontSize: 12 }}>
+                      Find another day →
+                    </TextButton>
+                  )}
+                </p>
+              )}
+              {dailyBriefing.greenLight?.status === 'UNAVAILABLE' && (
+                <p data-home-green-light style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
+                  Personal suggestions are unavailable right now.
+                </p>
+              )}
+            </div>
+            </details>
+          )}
+            {/* AURA-UX-02-I2 -- the card's links share one wrapping row. */}
           <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: spacing.lg, marginTop: spacing.sm }}>
             <TextButton onClick={onNextShiftClick} style={{ fontSize: 13 }}>View full day timeline →</TextButton>
             {onPanchangClick && <TextButton onClick={onPanchangClick} style={{ fontSize: 13 }}>Explore →</TextButton>}
@@ -2212,6 +2261,18 @@ export function HomeDashboard({
             Ideas
           </button>
         )}
+        {/* AURA-UX-02-I2 (B) -- in the evening, preparing tomorrow comes first; today's planning stays. */}
+        {onPlanTomorrow && daypart === 'evening' && (
+          <button
+            type="button"
+            data-home-plan-tomorrow-row
+            onClick={() => onPlanTomorrow()}
+            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, paddingTop: spacing.md, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
+          >
+            <span style={typography.bodyStrong}>Plan tomorrow</span>
+            <span style={{ ...typography.caption, color: tokens.textSecondary }}>Get ahead of the morning →</span>
+          </button>
+        )}
         {/* AURA-UX-02-I2 -- after the morning, Plan my day is one quiet row in the same card. */}
         {onPlanDay && daypart !== 'morning' && (
           <button
@@ -2313,13 +2374,10 @@ export function HomeDashboard({
       {onPlanWithPerson && onOpenMyPeople && <MyPeopleHomeCard onPlan={onPlanWithPerson} onOpenMyPeople={onOpenMyPeople} />}
     </>
   );
-  const reflectionSection = (
-    <>
-      {/* ============================================================
-       * DAILY REFLECTION
-       * ============================================================ */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
-        <SectionHeader label="Daily Reflection" />
+  // AURA-UX-02-I2 (B) -- before the evening, Daily Reflection is one compact, accessible row that
+  // expands in place (native <details>: keyboard and screen-reader operable); in the evening it is
+  // open and second on Home. The check-in itself is unchanged (Stage 3 redesigns it).
+  const reflectionCard = (
         <SurfaceCard>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: spacing.sm, alignItems: 'center' }}>
             <div style={{ ...typography.sectionEyebrow, color: tokens.caution }}>How did today feel?</div>
@@ -2403,8 +2461,20 @@ export function HomeDashboard({
             </div>
           )}
         </SurfaceCard>
-      </div>
-    </>
+  );
+  const reflectionSection = daypart === 'evening' ? (
+    <div data-home-reflection style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
+      <SectionHeader label="Daily Reflection" />
+      {reflectionCard}
+    </div>
+  ) : (
+    <details data-home-reflection data-home-reflection-compact style={REFLECTION_ROW_STYLE}>
+      <summary style={REFLECTION_SUMMARY_STYLE}>
+        <span style={{ ...typography.bodyStrong }}>Daily Reflection</span>
+        <span style={{ ...typography.caption, color: tokens.textSecondary }}>Check in this evening ›</span>
+      </summary>
+      <div style={{ marginTop: spacing.md }}>{reflectionCard}</div>
+    </details>
   );
 
   return (
@@ -2418,7 +2488,7 @@ export function HomeDashboard({
        * actionable content on a narrow viewport without visibly harming
        * desktop, where the same 4px-per-gap reduction is imperceptible. */}
       <PageHeader
-        title={<>{greeting(new Date(), effectiveTimezone)}, {firstName(userName)}</>}
+        title={<>{greeting(new Date(), effectiveTimezone, eveningStartMinute(new Date(), effectiveTimezone, workHours))}, {firstName(userName)}</>}
         subtitle={todayLabel(new Date(), effectiveTimezone)}
         rightAction={
           <IconButton
@@ -2513,7 +2583,7 @@ function StartingSoonCard({ reminder, onOpen, timezone }: { reminder: AuraRemind
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
-        <span style={{ fontSize: 20 }} aria-hidden="true">{reminder.activityIcon || '✨'}</span>
+        <span style={{ color: tokens.caution }} aria-hidden="true"><Icon name="bell" size={20} /></span>
         <div style={{ fontSize: 14, fontWeight: 800, color: tokens.textPrimary }}>{reminder.activityTitle}</div>
       </div>
       <div style={{ marginTop: spacing.sm, fontSize: 13, fontWeight: 850, color: tokens.caution }}>{formatReminderTiming(reminder.minutesUntilStart)}</div>
@@ -2686,7 +2756,7 @@ function GoodRightNowCard({
   if (status === 'unresolved') {
     return (
       <div style={goodRightNowCardStyle} data-operation-state="unresolved">
-        <span style={{ fontSize: 20 }}>{card.icon ?? '✨'}</span>
+        <span style={{ color: tokens.accent }} data-activity-icon aria-hidden="true"><Icon name={activityIconForCategory(card.category)} size={22} /></span>
         <span style={{ marginTop: 8, color: tokens.textPrimary, fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
         <span role="status" style={{ marginTop: 'auto', paddingTop: 8, color: tokens.caution, fontSize: 11, fontWeight: 850 }}>{UNVERIFIED_ACTIVITY_MESSAGE}</span>
         <div style={{ display: 'flex', gap: 5, marginTop: 6, width: '100%' }}>
@@ -2702,7 +2772,7 @@ function GoodRightNowCard({
   if (status === 'logged' || status === 'pending') {
     return (
       <div style={goodRightNowCardStyle}>
-        <span style={{ fontSize: 20 }}>{card.icon ?? '✨'}</span>
+        <span style={{ color: tokens.accent }} data-activity-icon aria-hidden="true"><Icon name={activityIconForCategory(card.category)} size={22} /></span>
         <span style={{ marginTop: 8, color: tokens.textPrimary, fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
         {status === 'logged' ? (
           <span style={{ marginTop: 'auto', paddingTop: 8, color: tokens.positive, fontSize: 11, fontWeight: 850 }}>✓ Logged at {loggedAtLabel}</span>
@@ -2715,16 +2785,9 @@ function GoodRightNowCard({
 
   return (
     <div style={goodRightNowCardStyle}>
-      {cautionAppliesNow ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
-          <span style={{ fontSize: 20 }}>{card.icon ?? '✨'}</span>
-          <span style={{ fontSize: 9, fontWeight: 850, color: tokens.danger, background: tokens.dangerSoft, border: '1px solid var(--as-danger-border)', borderRadius: 999, padding: '2px 6px', lineHeight: 1.2 }}>
-            ⚠ Caution
-          </span>
-        </div>
-      ) : (
-        <span style={{ fontSize: 20 }}>{card.icon ?? '✨'}</span>
-      )}
+      {/* AURA-UX-02-I2 (A) -- the activity keeps ONE activity-specific caution line (below) while a
+       * caution period is active (PANCH-334 safeguard); the separate caution pill is not repeated. */}
+      <span style={{ color: tokens.accent }} data-activity-icon aria-hidden="true"><Icon name={activityIconForCategory(card.category)} size={22} /></span>
       <span style={{ marginTop: 8, color: tokens.textPrimary, fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
       {cautionAppliesNow && (
         // PANCH-FOLLOWUP-334-P1-B -- a dedicated line for the caution window
@@ -2968,5 +3031,34 @@ const DAY_ACTION_PILL_STYLE: React.CSSProperties = {
   color: tokens.accent,
   fontSize: 13,
   fontWeight: 700,
+};
+
+const RIGHT_NOW_MORE_SUMMARY_STYLE: React.CSSProperties = {
+  minHeight: 44,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  cursor: 'pointer',
+  color: tokens.textSecondary,
+  fontSize: 13,
+  fontWeight: 650,
+  listStyle: 'none',
+};
+
+const REFLECTION_ROW_STYLE: React.CSSProperties = {
+  background: tokens.cardBg,
+  border: `1px solid ${tokens.cardBorder}`,
+  boxShadow: tokens.cardShadow,
+  borderRadius: theme.radius.lg,
+  padding: `0 ${spacing.lg}px`,
+};
+const REFLECTION_SUMMARY_STYLE: React.CSSProperties = {
+  minHeight: 52,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: spacing.md,
+  cursor: 'pointer',
+  listStyle: 'none',
 };
 

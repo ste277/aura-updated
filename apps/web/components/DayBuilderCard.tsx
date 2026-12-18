@@ -15,6 +15,8 @@ import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib
 import { trackEvent } from '../lib/trackEvent';
 import { radius, spacing, tokens, typography } from './theme';
 import { PrimaryButton, SecondaryButton, TextButton, StatusBadge } from './ui';
+import { Icon } from './Icon';
+import { activityIconForActivityId } from './activityIcon';
 import { captureAccountBinding, type AccountBinding } from '../lib/accountBoundFetch';
 
 /**
@@ -398,7 +400,8 @@ export function DayBuilderCard({
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
                 <div style={{ ...typography.bodyStrong }}>
-                  {suggestion.icon} {suggestion.label}
+                  <span aria-hidden="true" style={{ display: 'inline-flex', verticalAlign: '-4px', marginRight: 6, color: tokens.accent }}><Icon name={activityIconForActivityId(suggestion.activityId)} size={18} /></span>
+                  {suggestion.label}
                   {sharedCandidate ? ` with ${sharedCandidate.person.name}` : ''}
                 </div>
                 <StatusBadge label={fitLabel} tone={isShared ? 'relationship' : 'positive'} />

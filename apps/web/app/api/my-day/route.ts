@@ -31,5 +31,11 @@ export async function GET(req: NextRequest) {
   const { agenda, story, reflection, tomorrowPreview } = await buildMyDay(user, rawDate ?? undefined, resolveRequestNow(req));
   const durationMs = Date.now() - startedAt;
 
-  return NextResponse.json({ agenda, story, reflection, tomorrowPreview, durationMs });
+  // AURA-UX-02-I2 -- the signed-in user's OWN configured work hours (You > Work hours), so Home can
+  // start its evening when the working day ends. Null when not configured.
+  const workHours = user.dailyRhythmWorkStart && user.dailyRhythmWorkEnd
+    ? { start: user.dailyRhythmWorkStart, end: user.dailyRhythmWorkEnd, days: user.dailyRhythmWorkDays ?? [] }
+    : null;
+
+  return NextResponse.json({ agenda, story, reflection, tomorrowPreview, workHours, durationMs });
 }

@@ -369,6 +369,8 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I1DesignFoundation.test.ts
       - name: Run AURA-UX-02-I2 contextual Home test (calm Home, time-of-day order, My Rhythm under You)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I2ContextualHome.test.ts
+      - name: Run PANCH-334 Good Right Now caution safeguard test (jsdom; outcome-based after UX-02-I2 caution consolidation)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/panchFollowup334GoodRightNow.test.ts
       # AURA-ASK-FIX-02 -- F2 (request titles are the activity phrase, never the sentence; a request
       # naming no activity asks which one; window questions answer from the day's windows; CHECK's
       # Plan this saves the checked time) and F3 (the plain-language summary never contradicts the

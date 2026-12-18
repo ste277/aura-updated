@@ -1,4 +1,5 @@
-import { getMinuteOfDayInTimezone } from './timezone';
+import { getDatePartsInTimezone, getMinuteOfDayInTimezone } from './timezone';
+import { getWeekdayForDateStr } from './availabilityContext';
 
 /**
  * AURA-UX-02-I2 -- the part of the day Home is arranged for, in the user's
@@ -8,10 +9,37 @@ import { getMinuteOfDayInTimezone } from './timezone';
  */
 export type HomeDaypart = 'morning' | 'afternoon' | 'evening';
 
-export function homeDaypart(now: Date, timezone: string): HomeDaypart {
-  const hour = Math.floor(getMinuteOfDayInTimezone(timezone, now) / 60);
-  if (hour >= 17) return 'evening';
-  if (hour >= 12) return 'afternoon';
+/** The user's own configured work hours (You > Work hours), as /api/my-day returns them. */
+export interface HomeWorkHours {
+  start: string; // "HH:MM"
+  end: string; // "HH:MM"
+  days: readonly number[]; // 0 = Sunday .. 6 = Saturday (Daily Rhythm's own workday rule)
+}
+
+export const DEFAULT_EVENING_START_MINUTE = 17 * 60;
+const AFTERNOON_START_MINUTE = 12 * 60;
+
+/**
+ * When Home's evening begins: 17:00 by default; on a configured workday (the
+ * same rule Daily Rhythm uses: today's weekday is in workDays) whose
+ * work ends between 15:00 and 22:00, when work ends (so a 19:00 finish keeps
+ * the afternoon layout until 19:00, and a 16:00 finish starts the evening at
+ * 16:00). Outside that range the default applies.
+ */
+export function eveningStartMinute(now: Date, timezone: string, workHours?: HomeWorkHours | null): number {
+  if (!workHours) return DEFAULT_EVENING_START_MINUTE;
+  const match = /^(\d{2}):(\d{2})$/.exec(workHours.end);
+  if (!match) return DEFAULT_EVENING_START_MINUTE;
+  const endMinute = Number(match[1]) * 60 + Number(match[2]);
+  const isWorkday = workHours.days.includes(getWeekdayForDateStr(getDatePartsInTimezone(timezone, now).dateStr));
+  if (!isWorkday || endMinute < 15 * 60 || endMinute > 22 * 60) return DEFAULT_EVENING_START_MINUTE;
+  return endMinute;
+}
+
+export function homeDaypart(now: Date, timezone: string, workHours?: HomeWorkHours | null): HomeDaypart {
+  const minute = getMinuteOfDayInTimezone(timezone, now);
+  if (minute >= eveningStartMinute(now, timezone, workHours)) return 'evening';
+  if (minute >= AFTERNOON_START_MINUTE) return 'afternoon';
   return 'morning';
 }
 
