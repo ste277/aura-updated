@@ -68,6 +68,8 @@ interface YouViewProps {
   onOpenHome: () => void;
   onOpenChart: () => void;
   onOpenActivityLog: () => void;
+  /** AURA-UX-02-I1 (D-2): Insights moved from the dock to You. */
+  onOpenInsights?: () => void;
   onOpenPeople: () => void;
   /** Product Structure V2 (brief section 21): "Your Moments" is no longer a
    * primary You destination -- this now navigates into Plan's embedded
@@ -116,6 +118,7 @@ export function YouView({
   onOpenHome,
   onOpenChart,
   onOpenActivityLog,
+  onOpenInsights,
   onOpenPeople,
   onOpenSharedMoments,
   onSignOut,
@@ -223,6 +226,17 @@ export function YouView({
           <SettingsRow icon="✍️" title="Things you want to do" detail="Capture it now, plan it when you're ready" onClick={() => { sessionOp.navigate('/captures'); }} />
         </SurfaceCard>
       </div>
+
+      {/* AURA-UX-02-I1 (D-2) -- Your journey: Insights, moved here from the
+       * navigation dock; unchanged screen, same data, "‹ You" returns here. */}
+      {onOpenInsights && (
+        <div>
+          <SectionHeader label="Your journey" />
+          <SurfaceCard padding={0} style={{ overflow: 'hidden' }}>
+            <SettingsRow icon="📊" title="Insights" detail="Patterns from your journey" onClick={onOpenInsights} />
+          </SurfaceCard>
+        </div>
+      )}
 
       {/* Your Aura (brief section 57/58) -- the identity/personalization
        * features get top billing, not buried in an undifferentiated list. */}

@@ -15,7 +15,7 @@ import {
 } from '../lib/goalsPresentation';
 import type { DerivedGoalActivityState } from '../lib/goals';
 import { colors, spacing, typography, radius } from './theme';
-import { PageHeader, SegmentedControl, SurfaceCard, StatusBadge, TextButton, EmptyState } from './ui';
+import { BackLink, PageHeader, SegmentedControl, SurfaceCard, StatusBadge, TextButton, EmptyState } from './ui';
 import { LoggedEntryItem } from './CalendarViewSection';
 import { InsightsDailyBriefingSection } from './InsightsDailyBriefingSection';
 
@@ -115,6 +115,9 @@ function formatWeekdayLabel(dateKey: string, style: 'narrow' | 'short'): string 
 export type { LoggedEntryItem };
 
 interface InsightsViewProps {
+  /** AURA-UX-02-I1 (D-2): Insights is opened from You (or Home's shortcut); back returns there. */
+  onBack?: () => void;
+  backLabel?: string;
   /** AURA DB3 -- the SAME per-user identity DB2's Home card already uses
    * (HomeDashboard.tsx's own `userId`), threaded here only so a future
    * per-user view-state key could reuse it if ever needed; the
@@ -199,7 +202,7 @@ interface InsightsViewProps {
   onOpenPlanReview?: (target?: { planId?: string; planFilter?: 'AWAITING_CONFIRMATION' }) => void;
 }
 
-export function InsightsView({ userId, onOpenBirthProfile, timezone, logEntries = [], assistantInsight, goalReporting, goalReportingStatus = 'loaded', onOpenPlanReview }: InsightsViewProps) {
+export function InsightsView({ onBack, backLabel = 'You', userId, onOpenBirthProfile, timezone, logEntries = [], assistantInsight, goalReporting, goalReportingStatus = 'loaded', onOpenPlanReview }: InsightsViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<'overview' | 'patterns' | 'trends' | 'streaks'>('overview');
 
   // Insights V1 PR5 -- session-local dismissal ONLY (ticket section H: no
@@ -622,6 +625,7 @@ export function InsightsView({ userId, onOpenBirthProfile, timezone, logEntries 
         color: '#f8fafc',
       }}
     >
+      {onBack && <BackLink label={backLabel} onClick={onBack} />}
       <PageHeader title="Insights" subtitle="Patterns from your journey." />
 
       <SegmentedControl

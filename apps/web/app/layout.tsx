@@ -18,7 +18,7 @@ export const viewport: Viewport = {
   // AURA-UX-P0 -- no maximumScale/userScalable: pinch-zoom and browser text
   // scaling must stay available (WCAG 1.4.4).
   viewportFit: 'cover',
-  themeColor: '#090d16',
+  themeColor: '#0b0f2e',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

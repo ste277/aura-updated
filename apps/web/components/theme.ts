@@ -17,9 +17,16 @@ import type { CSSProperties } from 'react';
  * original flat keys (still imported by name across many existing files)
  * and gains the new named semantic/soft pairs alongside them, rather than
  * being restructured into nested objects -- avoids a repo-wide rename for
- * a presentation-only pass. Reads the CSS custom properties in
- * app/tokens.css with the SAME literal fallback each var already had, so
- * nothing regresses if the stylesheet fails to load.
+ * a presentation-only pass.
+ *
+ * AURA-UX-02-I1 -- app/tokens.css is the single authoritative token source.
+ * `colors` below keeps the LEGACY (dark) literal values -- still needed for
+ * SVG presentation attributes and string-built colours on screens not yet
+ * modernized -- and each must equal its tokens.css :root value (enforced by
+ * test/ux02I1DesignFoundation.test.ts). `tokens` holds var() references; the
+ * shared primitives (components/ui.tsx) and the style objects in this file
+ * read `tokens`, so they render in whichever theme scope encloses them
+ * (legacy :root or [data-as-theme='calm']). Modernized screens use `tokens`.
  */
 
 export const colors = {
@@ -58,6 +65,74 @@ export const colors = {
   textInverse: '#02150c',
 };
 
+/** AURA-UX-02-I1 -- CSS custom property name for each `colors` key (the
+ * single mapping between theme.ts and app/tokens.css). */
+export const COLOR_TOKEN_VARS = {
+  accent: '--as-accent',
+  accentBorder: '--as-accent-border',
+  accentDim: '--as-accent-dim',
+  info: '--as-info',
+  danger: '--as-danger',
+  dangerAlt: '--as-danger-alt',
+  warning: '--as-caution',
+  purple: '--as-traditional',
+  textPrimary: '--as-text-strong',
+  textSecondary: '--as-text-secondary',
+  textMuted: '--as-text-subtle',
+  textFaint: '--as-text-faint',
+  positive: '--as-positive',
+  positiveSoft: '--as-positive-soft',
+  caution: '--as-caution',
+  cautionSoft: '--as-caution-soft',
+  dangerSoft: '--as-danger-soft',
+  infoSoft: '--as-info-soft',
+  relationship: '--as-relationship',
+  relationshipSoft: '--as-relationship-soft',
+  traditional: '--as-traditional',
+  traditionalSoft: '--as-traditional-soft',
+  borderSubtle: '--as-border-subtle',
+  borderDefault: '--as-border-default',
+  borderFocus: '--as-border-focus',
+  surfaceSubtle: '--as-surface-subtle',
+  surfaceSelected: '--as-surface-selected',
+  textInverse: '--as-text-inverse',
+} as const satisfies Record<keyof typeof colors, string>;
+
+/** AURA-UX-02-I1 -- theme-following colour references (var()), one per
+ * `colors` key plus the surface/brand roles only tokens.css defines. */
+export const tokens = {
+  ...(Object.fromEntries(Object.entries(COLOR_TOKEN_VARS).map(([key, name]) => [key, `var(${name})`])) as Record<keyof typeof colors, string>),
+  bg: 'var(--as-bg)',
+  bgSecondary: 'var(--as-bg-secondary)',
+  surface: 'var(--as-surface)',
+  surfaceRaised: 'var(--as-surface-raised)',
+  controlBg: 'var(--as-control-bg)',
+  backBg: 'var(--as-back-bg)',
+  dangerOutline: 'var(--as-danger-outline)',
+  cellBg: 'var(--as-cell-bg)',
+  trackBg: 'var(--as-track-bg)',
+  neutralSoft: 'var(--as-neutral-soft)',
+  panelBg: 'var(--as-panel-bg)',
+  panelBorder: 'var(--as-panel-border)',
+  scrim: 'var(--as-scrim)',
+  onAccent: 'var(--as-on-accent)',
+  border: 'var(--as-border)',
+  brandIvory: 'var(--as-brand-ivory)',
+  brandSage: 'var(--as-brand-sage)',
+  brandForest: 'var(--as-brand-forest)',
+  brandGold: 'var(--as-brand-gold)',
+  brandSlate: 'var(--as-brand-slate)',
+};
+
+/** AURA-UX-02-I1 -- `color` at `alpha` (0-255). A 6-digit hex literal keeps
+ * the exact `#rrggbbaa` string the legacy screens always produced; a token
+ * (var()) is mixed with color-mix() so it still follows the theme scope. */
+export function withAlpha(color: string, alpha: number): string {
+  const a = Math.max(0, Math.min(255, Math.round(alpha)));
+  if (/^#[0-9a-fA-F]{6}$/.test(color)) return `${color}${a.toString(16).padStart(2, '0')}`;
+  return `color-mix(in srgb, ${color} ${Math.round((a / 255) * 100)}%, transparent)`;
+}
+
 /** Spacing scale (brief section 3) -- every page padding/section gap/card
  * padding/row gap should resolve to one of these instead of an arbitrary
  * pixel value. */
@@ -86,23 +161,23 @@ export const radius = {
  * GOOD RIGHT NOW / STARTING SOON) -- never applied to real headings, so
  * the app doesn't read like a terminal. */
 export const typography: Record<string, CSSProperties> = {
-  pageTitle: { margin: 0, fontSize: 26, lineHeight: 1.1, fontWeight: 900, color: colors.textPrimary, letterSpacing: 0 },
-  pageSubtitle: { margin: '6px 0 0', fontSize: 14, lineHeight: 1.4, color: colors.textFaint },
-  sectionTitle: { margin: 0, fontSize: 18, lineHeight: 1.25, fontWeight: 800, color: colors.textPrimary },
-  sectionEyebrow: { margin: 0, fontFamily: 'var(--as-font-mono)', fontSize: 11, fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em', color: colors.textFaint },
-  cardTitle: { margin: 0, fontSize: 14, fontWeight: 800, color: colors.textPrimary },
-  body: { margin: 0, fontSize: 14, lineHeight: 1.45, color: colors.textFaint },
-  bodyStrong: { margin: 0, fontSize: 14, lineHeight: 1.4, fontWeight: 750, color: colors.textPrimary },
-  meta: { margin: 0, fontSize: 12, lineHeight: 1.4, color: colors.textMuted },
-  caption: { margin: 0, fontSize: 11, lineHeight: 1.35, color: colors.textMuted },
+  pageTitle: { margin: 0, fontSize: 26, lineHeight: 1.1, fontWeight: 900, color: tokens.textPrimary, letterSpacing: 0 },
+  pageSubtitle: { margin: '6px 0 0', fontSize: 14, lineHeight: 1.4, color: tokens.textFaint },
+  sectionTitle: { margin: 0, fontSize: 18, lineHeight: 1.25, fontWeight: 800, color: tokens.textPrimary },
+  sectionEyebrow: { margin: 0, fontFamily: 'var(--as-font-mono)', fontSize: 11, fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em', color: tokens.textFaint },
+  cardTitle: { margin: 0, fontSize: 14, fontWeight: 800, color: tokens.textPrimary },
+  body: { margin: 0, fontSize: 14, lineHeight: 1.45, color: tokens.textFaint },
+  bodyStrong: { margin: 0, fontSize: 14, lineHeight: 1.4, fontWeight: 750, color: tokens.textPrimary },
+  meta: { margin: 0, fontSize: 12, lineHeight: 1.4, color: tokens.textMuted },
+  caption: { margin: 0, fontSize: 11, lineHeight: 1.35, color: tokens.textMuted },
   badgeText: { margin: 0, fontSize: 10, fontWeight: 850, letterSpacing: '0.02em' },
 };
 
 /** The canonical card/panel background -- Plan's own gradient. Every screen
  * that previously had its own flat `cardStyle` now imports this. */
 export const panelStyle: CSSProperties = {
-  background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(13, 28, 62, 0.82))',
-  border: '1px solid rgba(96, 165, 250, 0.18)',
+  background: tokens.panelBg,
+  border: `1px solid ${tokens.panelBorder}`,
   borderRadius: 16,
   boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.03)',
   padding: 16,
@@ -114,8 +189,8 @@ export const panelStyle: CSSProperties = {
  * Experience V2; panelStyle above remains available for the few spots that
  * still want the gradient (e.g. a genuinely current/selected state). */
 export const surfaceCardStyle: CSSProperties = {
-  background: colors.surfaceSubtle,
-  border: `1px solid ${colors.borderSubtle}`,
+  background: tokens.surfaceSubtle,
+  border: `1px solid ${tokens.borderSubtle}`,
   borderRadius: radius.lg,
   padding: spacing.lg,
 };
@@ -123,9 +198,9 @@ export const surfaceCardStyle: CSSProperties = {
 export const backButtonStyle: CSSProperties = {
   minHeight: 34,
   borderRadius: 17,
-  border: '1px solid rgba(148, 163, 184, 0.22)',
-  background: 'rgba(15, 23, 42, 0.75)',
-  color: colors.textPrimary,
+  border: `1px solid ${tokens.borderDefault}`,
+  background: tokens.backBg,
+  color: tokens.textPrimary,
   fontSize: 12,
   cursor: 'pointer',
   flexShrink: 0,
@@ -137,7 +212,7 @@ export const backButtonStyle: CSSProperties = {
 };
 
 export const sectionKickerStyle: CSSProperties = {
-  color: colors.accent,
+  color: tokens.accent,
   fontSize: 11,
   fontFamily: 'var(--as-font-mono)',
   fontWeight: 900,
@@ -146,7 +221,7 @@ export const sectionKickerStyle: CSSProperties = {
 };
 
 export const errorBoxStyle: CSSProperties = {
-  color: colors.danger,
+  color: tokens.danger,
   fontSize: 12,
   lineHeight: 1.45,
 };
@@ -154,7 +229,7 @@ export const errorBoxStyle: CSSProperties = {
 export const linkButtonStyle: CSSProperties = {
   border: 'none',
   background: 'transparent',
-  color: colors.info,
+  color: tokens.info,
   fontSize: 13,
   fontWeight: 850,
   cursor: 'pointer',
@@ -165,8 +240,8 @@ export const linkButtonStyle: CSSProperties = {
 /** A small nested cell/row within a panel (a Panchang summary line, a
  * suggested-alternative row, etc). */
 export const cellStyle: CSSProperties = {
-  background: 'rgba(2, 6, 23, 0.4)',
-  border: '1px solid rgba(148, 163, 184, 0.14)',
+  background: tokens.cellBg,
+  border: `1px solid ${tokens.borderSubtle}`,
   borderRadius: 10,
   padding: '9px 11px',
 };
@@ -175,10 +250,25 @@ export const cellStyle: CSSProperties = {
 export const outlineButtonStyle: CSSProperties = {
   minHeight: 40,
   borderRadius: 12,
-  border: `1px solid ${colors.accentBorder}`,
-  background: colors.accentDim,
-  color: colors.accent,
+  border: `1px solid ${tokens.accentBorder}`,
+  background: tokens.accentDim,
+  color: tokens.accent,
   fontSize: 12,
   fontWeight: 800,
   cursor: 'pointer',
 };
+
+/** AURA-UX-02-I1 -- the theme scope attribute app/tokens.css keys on. */
+export const THEME_SCOPE_ATTRIBUTE = 'data-as-theme';
+export type ThemeScope = 'calm' | 'legacy';
+
+/** Applies `scope` to the document root (<html>) and returns the previous
+ * value, so portalled layers (ModalShell, BottomSheet) and the page chrome
+ * render in the same scope as the screen that opened them. 'legacy' removes
+ * the attribute (the :root tokens). */
+export function applyThemeScope(scope: ThemeScope, root: HTMLElement = document.documentElement): string | null {
+  const previous = root.getAttribute(THEME_SCOPE_ATTRIBUTE);
+  if (scope === 'calm') root.setAttribute(THEME_SCOPE_ATTRIBUTE, 'calm');
+  else root.removeAttribute(THEME_SCOPE_ATTRIBUTE);
+  return previous;
+}

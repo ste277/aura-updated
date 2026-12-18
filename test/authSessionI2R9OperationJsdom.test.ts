@@ -316,6 +316,8 @@ function findFiber(container: HTMLElement, pred: (f: any) => boolean): any {
 }
 const text = (r: HTMLElement) => r.textContent ?? '';
 const btn = (r: HTMLElement, t: string) => [...r.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === t) as HTMLButtonElement | undefined;
+// AURA-UX-02-I1: a section of the five-section navigation dock (Home, Plan, Ask Aura, Explore, You), by its visible label.
+const navButton = (r: HTMLElement, label: string) => [...r.querySelectorAll('nav[aria-label="Primary"] button')].find((b) => (b.textContent ?? '').trim() === label) as HTMLButtonElement | undefined;
 const btnHas = (r: HTMLElement, t: string) => [...r.querySelectorAll('button')].find((b) => (b.textContent ?? '').includes(t)) as HTMLButtonElement | undefined;
 async function freshPage(plans: unknown[] = []) {
   await freshDeviceStoreForTests(); // 39310: one scenario's account-bound activity never leaks into the next
@@ -330,7 +332,7 @@ async function freshPage(plans: unknown[] = []) {
   return { h, root: h.container as HTMLElement };
 }
 async function switchToB(root: HTMLElement) {
-  if (!btn(root, 'Sign out')) { await click(btn(root, '👤You')!); await settle(); }
+  if (!btn(root, 'Sign out')) { await click(navButton(root, 'You')!); await settle(); }
   await click(btn(root, 'Sign out')!);
   await settle(30);
   handlers.set('GET /api/auth/session', () => session(B));
@@ -355,14 +357,14 @@ async function mounted() {
   // M2 / W6: Plan bulk skip across A -> B ends with its session.
   {
     const { h, root } = await freshPage([missed('m1'), missed('m2')]);
-    await click(btn(root, '✨Plan')!);
+    await click(navButton(root, 'Plan')!);
     await settle(40);
     const first = held();
     handlers.set('POST /api/plans/:id/skip', () => first.handler());
     await click(btnHas(root, 'Skip all missed')!);
     await until(() => first.started());
     handlers.set('POST /api/plans/:id/skip', () => ({ status: 200, body: { plan: { ...missed('x'), status: 'SKIPPED' } } }));
-    await click(btn(root, '👤You')!);
+    await click(navButton(root, 'You')!);
     await settle();
     await switchToB(root);
     const mark = calls.length;
@@ -395,7 +397,7 @@ async function mounted() {
   // W1-W3: Plan single-skip outcomes (live tree): confirmed failure, unconfirmed, confirmed success.
   for (const variant of ['confirmed_failure', 'unconfirmed', 'confirmed_success'] as const) {
     const { h, root } = await freshPage([missed('s1')]);
-    await click(btn(root, '✨Plan')!);
+    await click(navButton(root, 'Plan')!);
     await settle(40);
     handlers.set('POST /api/plans/:id/skip', () => (variant === 'unconfirmed' ? Promise.reject(new TypeError('Failed to fetch')) : variant === 'confirmed_failure' ? new Response(JSON.stringify({ error: 'Plan cannot be skipped.' }), { status: 409, headers: { 'content-type': 'application/json', 'X-Aura-Write-Outcome': 'not-applied' } }) : { status: 200, body: { plan: { ...missed('s1'), status: 'SKIPPED', skippedAt: past(28) } } }) as any);
     // AURA-PLAN-WRITE-01-I1 (owner-approved F2): a DEFINITE Plan write failure is a route-ATTESTED refusal (the skip
@@ -416,7 +418,7 @@ async function mounted() {
   // W4 / W7: bulk tally with an unknown outcome while the session stays current.
   {
     const { h, root } = await freshPage([missed('n1'), missed('n2')]);
-    await click(btn(root, '✨Plan')!);
+    await click(navButton(root, 'Plan')!);
     await settle(40);
     let n = 0;
     handlers.set('POST /api/plans/:id/skip', () => (++n === 1 ? Promise.reject(new TypeError('Failed to fetch')) : { status: 200, body: { plan: { ...missed('n2'), status: 'SKIPPED', skippedAt: past(28) } } }) as any); // AURA-PLAN-WRITE-01-I1: complete record
@@ -436,7 +438,7 @@ async function mounted() {
     let p: Promise<unknown> | undefined;
     await act(async () => { p = Promise.resolve(dash.memoizedProps.onLogActivity('R9 body walk')).then((v: unknown) => (outcome = v), (e: unknown) => (outcome = e)); });
     await settle(10);
-    await click(btn(root, '👤You')!);
+    await click(navButton(root, 'You')!);
     await settle();
     const asked: string[] = [];
     (window as any).confirm = (m: string) => { asked.push(m); return true; };

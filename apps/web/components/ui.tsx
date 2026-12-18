@@ -2,7 +2,8 @@
 
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { colors, radius, spacing, typography } from './theme';
+import { radius, spacing, tokens, typography, withAlpha } from './theme';
+import { Icon } from './Icon';
 
 /**
  * Aura UI Experience V2 -- the shared component primitive set (brief
@@ -36,6 +37,26 @@ export function PageHeader({
       </div>
       {rightAction && <div style={{ flexShrink: 0 }}>{rightAction}</div>}
     </header>
+  );
+}
+
+// ============================================================
+// BackLink (AURA-UX-02-I1) -- the one back pattern ("‹ Parent") for a
+// screen opened from another section, e.g. Insights under You.
+// ============================================================
+
+export function BackLink({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Back to ${label}`}
+      data-back-link
+      style={{ alignSelf: 'flex-start', minHeight: 44, margin: '-8px 0 -8px -6px', padding: '0 8px 0 2px', border: 'none', background: 'transparent', color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+    >
+      <Icon name="chevronLeft" size={20} />
+      {label}
+    </button>
   );
 }
 
@@ -92,15 +113,15 @@ export function SurfaceCard({
 }) {
   const base: React.CSSProperties = elevated
     ? {
-        background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(13, 28, 62, 0.82))',
-        border: `1px solid ${accentColor ? `${accentColor}45` : 'rgba(96, 165, 250, 0.18)'}`,
+        background: tokens.panelBg,
+        border: `1px solid ${accentColor ? withAlpha(accentColor, 0x45) : tokens.panelBorder}`,
         borderRadius: radius.lg,
-        boxShadow: accentColor ? `inset 0 1px 0 rgba(255,255,255,0.03), 0 16px 32px -24px ${accentColor}40` : 'inset 0 1px 0 rgba(255, 255, 255, 0.03)',
+        boxShadow: accentColor ? `inset 0 1px 0 rgba(255,255,255,0.03), 0 16px 32px -24px ${withAlpha(accentColor, 0x40)}` : 'inset 0 1px 0 rgba(255, 255, 255, 0.03)',
         padding,
       }
     : {
-        background: colors.surfaceSubtle,
-        border: `1px solid ${accentColor ? `${accentColor}38` : colors.borderSubtle}`,
+        background: tokens.surfaceSubtle,
+        border: `1px solid ${accentColor ? withAlpha(accentColor, 0x38) : tokens.borderSubtle}`,
         borderRadius: radius.lg,
         padding,
       };
@@ -139,9 +160,9 @@ export function ResultCard({
 }) {
   return (
     <SurfaceCard accentColor={recede ? undefined : eyebrowColor} style={recede ? { opacity: 0.72 } : undefined}>
-      {eyebrow && <div style={{ ...typography.badgeText, color: eyebrowColor ?? colors.positive, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{eyebrow}</div>}
+      {eyebrow && <div style={{ ...typography.badgeText, color: eyebrowColor ?? tokens.positive, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{eyebrow}</div>}
       <div style={{ ...typography.sectionTitle, marginTop: eyebrow ? spacing.sm : 0 }}>{title}</div>
-      {meta && <div style={{ ...typography.meta, marginTop: spacing.xs, color: colors.textFaint }}>{meta}</div>}
+      {meta && <div style={{ ...typography.meta, marginTop: spacing.xs, color: tokens.textFaint }}>{meta}</div>}
       {description && <p style={{ ...typography.body, marginTop: spacing.sm }}>{description}</p>}
       {(primaryAction || secondaryAction) && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginTop: spacing.md }}>
@@ -219,7 +240,7 @@ export function SettingRow({
       subtitle={detail}
       onClick={onClick}
       right={
-        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, flexShrink: 0, color: colors.textMuted, fontSize: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, flexShrink: 0, color: tokens.textMuted, fontSize: 12 }}>
           {value}
           {onClick && <ChevronIcon />}
         </div>
@@ -282,8 +303,8 @@ export function PrimaryButton({
       aria-busy={loading || undefined}
       style={{
         ...buttonBase,
-        background: colors.positive,
-        color: colors.textInverse,
+        background: tokens.accent,
+        color: tokens.onAccent,
         opacity: disabled || loading ? 0.6 : 1,
         ...style,
       }}
@@ -317,9 +338,9 @@ export function SecondaryButton({
       style={{
         ...buttonBase,
         minHeight: 38,
-        background: colors.positiveSoft,
-        color: colors.positive,
-        borderColor: colors.accentBorder,
+        background: tokens.positiveSoft,
+        color: tokens.positive,
+        borderColor: tokens.accentBorder,
         opacity: disabled ? 0.6 : 1,
         ...style,
       }}
@@ -356,7 +377,7 @@ export function TextButton({
       style={{
         border: 'none',
         background: 'transparent',
-        color: color ?? colors.info,
+        color: color ?? tokens.info,
         fontSize: 13,
         fontWeight: 850,
         cursor: disabled ? 'default' : 'pointer',
@@ -390,9 +411,9 @@ export function DestructiveButton({
       style={{
         ...buttonBase,
         minHeight: 38,
-        background: colors.dangerSoft,
-        color: colors.danger,
-        borderColor: 'rgba(251, 107, 107, 0.35)',
+        background: tokens.dangerSoft,
+        color: tokens.danger,
+        borderColor: tokens.dangerOutline,
         opacity: disabled ? 0.6 : 1,
         ...style,
       }}
@@ -426,9 +447,9 @@ export function IconButton({
         width: 44,
         height: 44,
         borderRadius: radius.pill,
-        border: `1px solid ${colors.borderSubtle}`,
-        background: colors.surfaceSubtle,
-        color: colors.textPrimary,
+        border: `1px solid ${tokens.borderSubtle}`,
+        background: tokens.surfaceSubtle,
+        color: tokens.textPrimary,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -451,23 +472,33 @@ export function IconButton({
 export type StatusTone = 'positive' | 'caution' | 'danger' | 'info' | 'relationship' | 'traditional' | 'neutral';
 
 const toneColor: Record<StatusTone, string> = {
-  positive: colors.positive,
-  caution: colors.caution,
-  danger: colors.danger,
-  info: colors.info,
-  relationship: colors.relationship,
-  traditional: colors.traditional,
-  neutral: colors.textMuted,
+  positive: tokens.positive,
+  caution: tokens.caution,
+  danger: tokens.danger,
+  info: tokens.info,
+  relationship: tokens.relationship,
+  traditional: tokens.traditional,
+  neutral: tokens.textMuted,
+};
+
+const toneBorder: Record<StatusTone, string> = {
+  positive: 'var(--as-positive-border)',
+  caution: 'var(--as-caution-border)',
+  danger: 'var(--as-danger-border)',
+  info: 'var(--as-info-border)',
+  relationship: 'var(--as-relationship-border)',
+  traditional: 'var(--as-traditional-border)',
+  neutral: 'var(--as-neutral-border)',
 };
 
 const toneSoft: Record<StatusTone, string> = {
-  positive: colors.positiveSoft,
-  caution: colors.cautionSoft,
-  danger: colors.dangerSoft,
-  info: colors.infoSoft,
-  relationship: colors.relationshipSoft,
-  traditional: colors.traditionalSoft,
-  neutral: 'rgba(148, 163, 184, 0.12)',
+  positive: tokens.positiveSoft,
+  caution: tokens.cautionSoft,
+  danger: tokens.dangerSoft,
+  info: tokens.infoSoft,
+  relationship: tokens.relationshipSoft,
+  traditional: tokens.traditionalSoft,
+  neutral: tokens.neutralSoft,
 };
 
 export function StatusBadge({ label, tone = 'neutral' }: { label: string; tone?: StatusTone }) {
@@ -479,7 +510,7 @@ export function StatusBadge({ label, tone = 'neutral' }: { label: string; tone?:
         alignItems: 'center',
         color: toneColor[tone],
         background: toneSoft[tone],
-        border: `1px solid ${toneColor[tone]}40`,
+        border: `1px solid ${toneBorder[tone]}`,
         borderRadius: radius.pill,
         padding: '3px 9px',
         whiteSpace: 'nowrap',
@@ -509,9 +540,9 @@ export function ActivityChip({ label, icon, onClick, selected }: { label: string
         minHeight: 38,
         padding: '0 14px',
         borderRadius: radius.pill,
-        border: `1px solid ${selected ? colors.accentBorder : colors.borderSubtle}`,
-        background: selected ? colors.positiveSoft : 'rgba(15, 23, 42, 0.6)',
-        color: selected ? colors.positive : colors.textSecondary,
+        border: `1px solid ${selected ? tokens.accentBorder : tokens.borderSubtle}`,
+        background: selected ? tokens.positiveSoft : tokens.controlBg,
+        color: selected ? tokens.positive : tokens.textSecondary,
         fontSize: 13,
         fontWeight: 750,
         cursor: 'pointer',
@@ -534,9 +565,9 @@ export function DurationChip({ label, onClick, selected }: { label: string; onCl
         minHeight: 40,
         padding: '0 14px',
         borderRadius: radius.md,
-        border: `1px solid ${selected ? colors.accentBorder : colors.borderSubtle}`,
-        background: selected ? colors.positiveSoft : 'rgba(15, 23, 42, 0.6)',
-        color: selected ? colors.positive : colors.textSecondary,
+        border: `1px solid ${selected ? tokens.accentBorder : tokens.borderSubtle}`,
+        background: selected ? tokens.positiveSoft : tokens.controlBg,
+        color: selected ? tokens.positive : tokens.textSecondary,
         fontSize: 13,
         fontWeight: 800,
         cursor: 'pointer',
@@ -579,8 +610,8 @@ export function SegmentedControl<T extends string>({
         gap: 2,
         padding: 3,
         borderRadius: radius.md,
-        background: 'rgba(2, 6, 23, 0.5)',
-        border: `1px solid ${colors.borderSubtle}`,
+        background: tokens.trackBg,
+        border: `1px solid ${tokens.borderSubtle}`,
       }}
     >
       {options.map((option) => {
@@ -598,8 +629,8 @@ export function SegmentedControl<T extends string>({
               minHeight: 38,
               borderRadius: radius.sm,
               border: 'none',
-              background: active ? colors.surfaceSelected : 'transparent',
-              color: disabled ? colors.textMuted : active ? colors.positive : colors.textMuted,
+              background: active ? tokens.surfaceSelected : 'transparent',
+              color: disabled ? tokens.textMuted : active ? tokens.positive : tokens.textMuted,
               opacity: disabled && !active ? 0.5 : 1,
               fontSize: 13,
               fontWeight: active ? 850 : 700,
@@ -631,7 +662,7 @@ export function EmptyState({
 }) {
   return (
     <div style={{ textAlign: 'center', padding: `${spacing.xxl}px ${spacing.lg}px` }}>
-      <div style={{ ...typography.bodyStrong, color: colors.textSecondary }}>{title}</div>
+      <div style={{ ...typography.bodyStrong, color: tokens.textSecondary }}>{title}</div>
       {description && <p style={{ ...typography.body, marginTop: spacing.xs, maxWidth: 280, marginLeft: 'auto', marginRight: 'auto' }}>{description}</p>}
       {action && <div style={{ marginTop: spacing.md }}>{action}</div>}
     </div>
@@ -797,7 +828,7 @@ export function ModalShell({
         position: 'fixed',
         inset: 0,
         zIndex: 9999,
-        background: 'rgba(2, 6, 23, 0.82)',
+        background: tokens.scrim,
         backdropFilter: 'blur(8px)',
         display: 'flex',
         alignItems: 'flex-start',
@@ -819,12 +850,12 @@ export function ModalShell({
           margin: 'min(6vh, 32px) 0',
           maxHeight: 'calc(100vh - 32px)',
           overflowY: 'auto',
-          background: colors.surfaceSubtle,
-          border: `1px solid ${colors.borderDefault}`,
+          background: tokens.surfaceSubtle,
+          border: `1px solid ${tokens.borderDefault}`,
           borderRadius: radius.lg,
           padding: spacing.xxl,
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.6)',
-          color: colors.textPrimary,
+          color: tokens.textPrimary,
           boxSizing: 'border-box',
         }}
         onClick={(event) => event.stopPropagation()}
@@ -845,7 +876,7 @@ export function ModalShell({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              style={{ background: 'none', border: 'none', color: colors.textMuted, fontSize: 18, cursor: 'pointer', padding: spacing.xs, lineHeight: 1, flexShrink: 0 }}
+              style={{ background: 'none', border: 'none', color: tokens.textMuted, fontSize: 18, cursor: 'pointer', padding: spacing.xs, lineHeight: 1, flexShrink: 0 }}
             >
               ✕
             </button>
@@ -896,8 +927,8 @@ const fieldInputBase: React.CSSProperties = {
   minHeight: 44,
   padding: '0 14px',
   borderRadius: radius.md,
-  background: 'rgba(2, 6, 23, 0.4)',
-  color: colors.textPrimary,
+  background: tokens.cellBg,
+  color: tokens.textPrimary,
   fontSize: 13,
   outline: 'none',
   boxSizing: 'border-box',
@@ -905,9 +936,9 @@ const fieldInputBase: React.CSSProperties = {
 };
 
 function fieldBorder(hasError?: boolean, active?: boolean): string {
-  if (hasError) return `1px solid ${colors.danger}`;
-  if (active) return `1px solid ${colors.accentBorder}`;
-  return `1px solid ${colors.borderDefault}`;
+  if (hasError) return `1px solid ${tokens.danger}`;
+  if (active) return `1px solid ${tokens.accentBorder}`;
+  return `1px solid ${tokens.borderDefault}`;
 }
 
 export const TextInput = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement> & { hasError?: boolean; active?: boolean }>(
@@ -953,5 +984,5 @@ export function FieldHint({ children }: { children: React.ReactNode }) {
 }
 
 export function FieldError({ children }: { children: React.ReactNode }) {
-  return <div style={{ color: colors.danger, fontSize: 12, lineHeight: 1.4, marginTop: spacing.xs }}>{children}</div>;
+  return <div style={{ color: tokens.danger, fontSize: 12, lineHeight: 1.4, marginTop: spacing.xs }}>{children}</div>;
 }

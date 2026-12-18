@@ -361,6 +361,8 @@ function treeState(container: HTMLElement): string {
 }
 const text = (r: HTMLElement) => r.textContent ?? '';
 const btn = (r: HTMLElement, t: string) => [...r.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === t) as HTMLButtonElement | undefined;
+// AURA-UX-02-I1: a section of the five-section navigation dock (Home, Plan, Ask Aura, Explore, You), by its visible label.
+const navButton = (r: HTMLElement, label: string) => [...r.querySelectorAll('nav[aria-label="Primary"] button')].find((b) => (b.textContent ?? '').trim() === label) as HTMLButtonElement | undefined;
 const btnHas = (r: HTMLElement, t: string) => [...r.querySelectorAll('button')].find((b) => (b.textContent ?? '').includes(t)) as HTMLButtonElement | undefined;
 const SIGN_IN = 'Sign in with your email';
 const queue = () => {
@@ -382,7 +384,7 @@ async function fresh() {
 }
 const dash = (root: HTMLElement) => findFiber(root, (f) => typeof f.memoizedProps?.onLogActivity === 'function' && typeof f.memoizedProps?.onPlanCompleted === 'function')?.memoizedProps;
 async function signOutVia(root: HTMLElement) {
-  await click(btn(root, '👤You')!);
+  await click(navButton(root, 'You')!);
   await settle();
   await click(btn(root, 'Sign out')!);
 }
@@ -433,7 +435,7 @@ async function mounted() {
   // M2: already-mounted child with a held request, and a pending debounce, across a sign-out.
   {
     const { h, root } = await fresh();
-    await click(btn(root, '👤You')!);
+    await click(navButton(root, 'You')!);
     await settle();
     const cities = held();
     handlers.set('GET /api/cities/custom', cities.handler);
@@ -465,7 +467,7 @@ async function mounted() {
       void Promise.resolve(dash(root).onPlanCompleted()).catch(() => undefined);
     });
     await until(() => plans.started() && myDay.started());
-    await click(btn(root, '👤You')!);
+    await click(navButton(root, 'You')!);
     await settle();
     await click(btnHas(root, 'Location & Time')!);
     await settle(5);

@@ -312,6 +312,8 @@ function homeState(container: HTMLElement): string {
 const text = (root: HTMLElement) => root.textContent ?? '';
 const buttonByText = (root: HTMLElement, t: string) =>
   [...root.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === t) as HTMLButtonElement | undefined;
+// AURA-UX-02-I1: a section of the five-section navigation dock (Home, Plan, Ask Aura, Explore, You), by its visible label.
+const navButton = (r: HTMLElement, label: string) => [...r.querySelectorAll('nav[aria-label="Primary"] button')].find((b) => (b.textContent ?? '').trim() === label) as HTMLButtonElement | undefined;
 const buttonContaining = (root: HTMLElement, t: string) =>
   [...root.querySelectorAll('button')].find((b) => (b.textContent ?? '').includes(t)) as HTMLButtonElement | undefined;
 const signOutButton = (root: HTMLElement) => buttonByText(root, 'Sign out') ?? buttonByText(root, 'Signing out…');
@@ -334,7 +336,7 @@ async function freshHome(opts: { queue?: any[]; session?: Handler } = {}) {
   return h;
 }
 async function openYou(root: HTMLElement) {
-  await click(buttonByText(root, '👤You')!);
+  await click(navButton(root, 'You')!);
   await settle();
 }
 const dashboardProps = (root: HTMLElement) => findFiber(root, (f) => typeof f.memoizedProps?.onLogActivity === 'function' && typeof f.memoizedProps?.onPlanCompleted === 'function')?.memoizedProps;
@@ -363,11 +365,16 @@ async function mountedPage() {
     await failSignOut(root, recheck.handler);
     await until(() => recheck.started(), 4000);
     const mark = seq;
-    for (const nav of ['✨Plan', '🏠Home', '🤖Ask Aura', '📊Insights', '🧭Explore']) {
-      await click(buttonByText(root, nav)!);
+    // AURA-UX-02-I1 (D-2): Insights is no longer a dock section -- it opens from You, whose rows are inert while unverified (checked below).
+    for (const nav of ['Plan', 'Home', 'Ask Aura', 'Explore']) {
+      await click(navButton(root, nav)!);
       await settle(5);
     }
-    check('N1 unverified after a failed sign-out: Plan / Home / Ask / Insights / Explore cannot be opened (still on You)', onYou(root), text(root).slice(0, 100));
+    // AURA-UX-02-I1 (review S4): Insights now opens from You's "Your journey" row -- inert while unverified.
+    const insightsRow = buttonContaining(root, 'Patterns from your journey');
+    if (insightsRow) await click(insightsRow);
+    await settle(5);
+    check('N1 unverified after a failed sign-out: Plan / Home / Ask / Explore cannot be opened from the dock, nor Insights from You (still on You)', onYou(root) && !!insightsRow && !text(root).includes('Patterns from your journey.'), text(root).slice(0, 100));
     const planRequests = since(mark).filter((c) => c.url !== '/api/auth/session' && c.url !== '/api/auth/logout');
     check('N1 ...and no authenticated view dispatched any request before the session was verified', planRequests.length === 0, planRequests);
     const help = buttonContaining(root, 'Help');
@@ -381,7 +388,7 @@ async function mountedPage() {
     await settle(20);
     check('N1 reconciled still-valid: the error is shown and the manual retry path is available (Sign out enabled); one attempt only', text(root).includes(FAILED) && !text(root).includes(SIGN_IN) && !!buttonByText(root, 'Sign out') && !buttonByText(root, 'Sign out')!.disabled);
     const mark2 = seq;
-    await click(buttonByText(root, '✨Plan')!);
+    await click(navButton(root, 'Plan')!);
     await settle(30);
     check('N2 recovery: once the re-check is definitive, Plan opens and loads (its own requests are dispatched)', !onYou(root) && since(mark2).some((c) => c.url === '/api/goals' || c.url === '/api/plans'), since(mark2).map((c) => c.url));
     await h.unmount();
@@ -395,7 +402,7 @@ async function mountedPage() {
     await until(() => text(root).includes(UNVERIFIED), 15000);
     await settle(40);
     const mark = seq;
-    await click(buttonByText(root, '✨Plan')!);
+    await click(navButton(root, 'Plan')!);
     await settle(10);
     check('N3 repeated 503 re-checks: navigation stays locked and nothing is dispatched by a view', onYou(root) && since(mark).every((c) => c.url === '/api/auth/session'), since(mark).map((c) => c.url));
     check('N3 an INCONCLUSIVE reconciliation communicates the uncertainty (never the sign-in screen); one attempt, no automatic retry', text(root).includes(UNVERIFIED) && !text(root).includes(SIGN_IN) && attemptsN3() === 1, { attempts: attemptsN3() });

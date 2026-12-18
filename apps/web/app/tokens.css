@@ -1,39 +1,73 @@
+/* ============================================================
+ * AURA-UX-02-I1 -- the ONE authoritative design-token source.
+ *
+ * Every colour role is defined here exactly once per theme scope:
+ *   :root                      legacy dark theme (every screen not yet
+ *                              modernized -- unchanged look)
+ *   [data-as-theme='calm']     UX-02 calm theme (warm ivory, soft sage,
+ *                              forest green, muted gold, slate); a screen
+ *                              opts in only once its inline colours have
+ *                              been migrated to these tokens.
+ * components/theme.ts mirrors these values: `colors` holds the legacy
+ * literals (for SVG attributes and string-built colours on unmigrated
+ * screens) and `tokens` holds var() references; the shared primitives in
+ * components/ui.tsx read `tokens`, so they follow whichever scope they
+ * render in. test/ux02I1DesignFoundation.test.ts fails if theme.ts and
+ * this file disagree, or if a calm text/background pair drops below WCAG AA.
+ * ============================================================ */
 :root {
-  /* ============================================================
-   * Aura UI Experience V2 -- the semantic token layer every screen's
-   * shared primitives (components/ui/*) read from. Existing --as-bg/
-   * --as-surface/--as-surface-raised/--as-text/--as-text-muted/--as-border
-   * and the Panchang window-accent variables below are UNCHANGED (still
-   * read directly by several screens) -- this only ADDS the fuller
-   * semantic set the design system needed: a second background step, a
-   * subtle/focus border pair, a full text scale, and named action colors
-   * with "soft" (low-opacity background) variants for badges/chips.
-   * ============================================================ */
+  /* UX-02 brand palette (owner-approved, D-1). Constant in every scope. */
+  --as-brand-ivory: #f7f5ef;
+  --as-brand-sage: #dce7dc;
+  --as-brand-forest: #345547;
+  --as-brand-gold: #c7a46b;
+  --as-brand-slate: #303d48;
+
   --as-bg: #0b0f2e;
   --as-bg-secondary: #0e1338;
   --as-surface: #141a3d;
   --as-surface-raised: #1b2350;
-  --as-surface-selected: #1f2a5c;
+  --as-surface-selected: rgba(74, 222, 128, 0.14);
   --as-surface-subtle: rgba(255, 255, 255, 0.03);
+  --as-control-bg: rgba(15, 23, 42, 0.6);
+  --as-back-bg: rgba(15, 23, 42, 0.75);
+  --as-cell-bg: rgba(2, 6, 23, 0.4);
+  --as-track-bg: rgba(2, 6, 23, 0.5);
+  --as-neutral-soft: rgba(148, 163, 184, 0.12);
+  --as-panel-bg: linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(13, 28, 62, 0.82));
+  --as-panel-border: rgba(96, 165, 250, 0.18);
+  --as-scrim: rgba(2, 6, 23, 0.82);
   --as-text: #f5f1e6;
+  /* Legacy primary/muted text kept byte-identical: the shared primitives
+   * (theme.ts colors.textPrimary/textMuted) always used these, while raw
+   * var(--as-text)/var(--as-text-muted) users used the two above/below. Both
+   * pairs collapse to one value each in the calm scope. */
+  --as-text-strong: #f8fafc;
   --as-text-secondary: #dbe7f4;
   --as-text-muted: #7c82ac;
-  --as-text-inverse: #020617;
+  --as-text-subtle: #94a3b8;
+  --as-text-faint: #aab7d2;
+  --as-text-inverse: #02150c;
   --as-border: #262c57;
   --as-border-subtle: rgba(148, 163, 184, 0.14);
+  --as-border-default: rgba(148, 163, 184, 0.22);
   --as-border-focus: #60a5fa;
 
-  /* Action semantics (brief section 6): green = current/positive/action
-   * complete, cyan = information/navigation, purple = Aura/planning, pink
-   * = relationship/shared, gold = traditional/auspicious, red = actual
-   * caution/destructive only -- never ordinary advisory copy. */
+  /* Action semantics: green = current/positive/action complete, cyan =
+   * information/navigation, purple = Aura/planning, pink = relationship/
+   * shared, gold = traditional/auspicious, red = actual caution/destructive
+   * only -- never ordinary advisory copy. */
   --as-accent: #4ade80;
   --as-accent-secondary: #38bdf8;
+  --as-accent-border: rgba(74, 222, 128, 0.35);
+  --as-accent-dim: rgba(74, 222, 128, 0.08);
+  --as-on-accent: #02150c;
   --as-positive: #4ade80;
   --as-positive-soft: rgba(74, 222, 128, 0.12);
   --as-caution: #facc15;
   --as-caution-soft: rgba(250, 204, 21, 0.12);
   --as-danger: #fb6b6b;
+  --as-danger-alt: #fb7185;
   --as-danger-soft: rgba(251, 107, 107, 0.12);
   --as-info: #38bdf8;
   --as-info-soft: rgba(56, 189, 248, 0.12);
@@ -41,6 +75,30 @@
   --as-relationship-soft: rgba(244, 114, 182, 0.12);
   --as-traditional: #a78bfa;
   --as-traditional-soft: rgba(167, 139, 250, 0.12);
+  /* Tone borders (StatusBadge) -- the exact #rrggbb40 legacy values, as
+   * tokens so no color-mix() is needed (unsupported before iOS 16.2). */
+  --as-positive-border: rgba(74, 222, 128, 0.25);
+  --as-caution-border: rgba(250, 204, 21, 0.25);
+  --as-danger-border: rgba(251, 107, 107, 0.25);
+  --as-info-border: rgba(56, 189, 248, 0.25);
+  --as-relationship-border: rgba(244, 114, 182, 0.25);
+  --as-traditional-border: rgba(167, 139, 250, 0.25);
+  --as-neutral-border: rgba(148, 163, 184, 0.25);
+  --as-danger-outline: rgba(251, 107, 107, 0.35);
+
+  /* Navigation dock -- slate in every scope, so the one dock reads
+   * correctly over both legacy dark and calm screens. */
+  --as-dock-bg: rgba(48, 61, 72, 0.97);
+  --as-dock-border: rgba(247, 245, 239, 0.12);
+  --as-dock-ink: #b8c2c9;
+  --as-dock-ink-active: #f7f5ef;
+  --as-dock-indicator: #c7a46b;
+  --as-dock-ask-bg: #dce7dc;
+  --as-dock-ask-ink: #345547;
+
+  --as-skeleton: rgba(148, 163, 184, 0.14);
+  --as-skeleton-highlight: rgba(148, 163, 184, 0.26);
+  --as-shadow-sheet: 0 -12px 40px rgba(0, 0, 0, 0.45);
 
   /* Spacing scale (brief section 3) -- page padding, section gaps, card
    * padding, and row gaps all resolve to one of these. */
@@ -80,6 +138,79 @@
   --as-font-display: var(--as-font-display-face, 'Space Grotesk'), var(--as-font-fallback-sans);
   --as-font-body: var(--as-font-body-face, 'Inter'), var(--as-font-fallback-sans);
   --as-font-mono: var(--as-font-mono-face, 'IBM Plex Mono'), ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono', monospace;
+}
+
+/* UX-02 calm theme. Text/background pairs are WCAG AA (>= 4.5:1) on
+ * ivory, white and sage; gold #c7a46b is decorative only (2.2:1 on ivory),
+ * --as-traditional (#7a5a1f) is its readable text variant. */
+[data-as-theme='calm'] {
+  color-scheme: light;
+  --as-bg: #f7f5ef;
+  --as-bg-secondary: #f1eee5;
+  --as-surface: #fcfbf7;
+  --as-surface-raised: #ffffff;
+  --as-surface-selected: #dce7dc;
+  --as-surface-subtle: rgba(48, 61, 72, 0.03);
+  --as-control-bg: #ffffff;
+  --as-back-bg: #ffffff;
+  --as-cell-bg: #f1eee5;
+  --as-track-bg: #efece3;
+  --as-neutral-soft: rgba(48, 61, 72, 0.06);
+  --as-panel-bg: #ffffff;
+  --as-panel-border: rgba(48, 61, 72, 0.12);
+  --as-scrim: rgba(48, 61, 72, 0.45);
+  --as-text: #303d48;
+  --as-text-strong: #303d48;
+  --as-text-secondary: #46535e;
+  --as-text-muted: #57636b;
+  --as-text-subtle: #57636b;
+  --as-text-faint: #57636b;
+  --as-text-inverse: #f7f5ef;
+  --as-border: #e2ded3;
+  --as-border-subtle: rgba(48, 61, 72, 0.1);
+  --as-border-default: rgba(48, 61, 72, 0.18);
+  --as-border-focus: #345547;
+
+  --as-accent: #345547;
+  --as-accent-secondary: #2b5f86;
+  --as-accent-border: rgba(52, 85, 71, 0.35);
+  --as-accent-dim: rgba(52, 85, 71, 0.08);
+  --as-on-accent: #f7f5ef;
+  --as-positive: #2f6b4f;
+  --as-positive-soft: #dce7dc;
+  --as-caution: #855a00;
+  --as-caution-soft: rgba(199, 164, 107, 0.2);
+  --as-danger: #a1382f;
+  --as-danger-alt: #a1382f;
+  --as-danger-soft: rgba(161, 56, 47, 0.1);
+  --as-info: #2b5f86;
+  --as-info-soft: rgba(43, 95, 134, 0.1);
+  --as-relationship: #983e66;
+  --as-relationship-soft: rgba(152, 62, 102, 0.1);
+  --as-traditional: #7a5a1f;
+  --as-traditional-soft: rgba(199, 164, 107, 0.2);
+  --as-positive-border: rgba(47, 107, 79, 0.3);
+  --as-caution-border: rgba(133, 90, 0, 0.3);
+  --as-danger-border: rgba(161, 56, 47, 0.3);
+  --as-info-border: rgba(43, 95, 134, 0.3);
+  --as-relationship-border: rgba(152, 62, 102, 0.3);
+  --as-traditional-border: rgba(122, 90, 31, 0.3);
+  --as-neutral-border: rgba(48, 61, 72, 0.2);
+  --as-danger-outline: rgba(161, 56, 47, 0.4);
+
+  --as-abhijit: #2f6b4f;
+  --as-abhijit-dim: #dce7dc;
+  --as-rahu: #a1382f;
+  --as-rahu-dim: #f2dcd8;
+  --as-gulika: #5e4e91;
+  --as-gulika-dim: #e6e1f0;
+  --as-yama: #855a00;
+  --as-yama-dim: #f1e6cf;
+  --as-neutral-arc: #e2ded3;
+
+  --as-skeleton: rgba(48, 61, 72, 0.08);
+  --as-skeleton-highlight: rgba(48, 61, 72, 0.14);
+  --as-shadow-sheet: 0 -12px 40px rgba(48, 61, 72, 0.18);
 }
 
 /* AURA-UX-P0 -- page chrome. Before this, <body> kept the browser's default
@@ -133,5 +264,47 @@ textarea {
     scroll-margin-top: 12px;
     /* --ask-bottom-clear is set while the on-screen keyboard is open (AskAuraView). */
     scroll-margin-bottom: var(--ask-bottom-clear, calc(76px + 76px + env(safe-area-inset-bottom, 0px)));
+  }
+}
+
+/* AURA-UX-02-I1 -- keyboard focus is always visible (WCAG 2.4.7). Mouse and
+ * touch focus are unaffected (:focus-visible). */
+:focus-visible {
+  outline: 2px solid var(--as-border-focus);
+  outline-offset: 2px;
+}
+
+/* AURA-UX-02-I1 -- loading placeholder (components/Skeleton.tsx). */
+.as-skeleton {
+  background: linear-gradient(90deg, var(--as-skeleton) 0%, var(--as-skeleton-highlight) 50%, var(--as-skeleton) 100%);
+  background-size: 200% 100%;
+  animation: as-skeleton-sweep 1.4s ease-in-out infinite;
+}
+@keyframes as-skeleton-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+/* AURA-UX-02-I1 -- bottom sheet entrance (components/BottomSheet.tsx). */
+.as-sheet {
+  max-height: 85vh;
+  max-height: 85dvh;
+  animation: as-sheet-rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes as-sheet-rise {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* AURA-UX-02-I1 -- restrained animation: honour the OS "reduce motion"
+ * setting everywhere (WCAG 2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
