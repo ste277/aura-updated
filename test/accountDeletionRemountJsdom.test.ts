@@ -21,6 +21,14 @@
  *   R5  no leak: the recorded outcome is never shown to another signed-in account (B), and is dropped.
  *   R6  it expires: a later signed-out visit past DELETION_DONE_TTL_MS gets the ordinary signed-out screen; and
  *       clearing it works even when storage refuses removals (17's storage).
+ *
+ * AURA-B10 -- the kept requestId of an unknown outcome is bound to its account (same tab, account switch):
+ *   P1  A's outcome is unknown, then B signs in: B sees B's delete form, never A's "Checking"; A's record unchanged.
+ *   P2  B deletes B's own account (confirmed): B's "Account deleted"; A's record still unchanged.
+ *   P3  A signs in again: A sees "Checking your deletion"; "Check again" answered deleted recovers A's outcome.
+ *   P4  signed out, "Check again" for A while another tab signed in B: B never sees A's confirmation or notice.
+ *   P5  "Check again" called while B is verified never probes, shows or clears A's record.
+ *   P6  a record in the pre-B10 single-object format: A sees it, B does not, and it is not rewritten for B.
  */
 import * as path from 'path';
 import { React, mount, act, typeInto } from './jsdomReactHarness';
@@ -164,14 +172,14 @@ async function main() {
     await settle(100);
     const t = text(h.container);
     check('R3 an unknown outcome shows "Checking your deletion" and never "Account deleted"', /Checking your deletion/.test(t) && !/Account deleted/.test(t), t);
-    check('R3 the requestId is kept and no outcome is recorded', !!del.pendingDeletion() && del.deletionDone(null) === null);
+    check('R3 the requestId is kept and no outcome is recorded', !!del.pendingDeletion(null) && del.deletionDone(null) === null);
     net.probe = 'deleted';
     nativeClick(button(h.container, 'Check again')!);
     await until(() => /Account deleted/.test(text(h.container)), 8000);
     await settle(100);
     const t2 = text(h.container);
     check('R4 "Check again" answered deleted shows "Account deleted" with the retention line', /Account deleted/.test(t2) && /encrypted backups/.test(t2), t2);
-    check('R4 the requestId is cleared only now', del.pendingDeletion() === null);
+    check('R4 the requestId is cleared only now', del.pendingDeletion(null) === null);
     actEnv(true);
     await h.unmount();
   }
@@ -221,7 +229,118 @@ async function main() {
     check('R6 "Go to Aura" clears it even when storage refuses removals', del.deletionDone(null) === null);
   }
 
-  console.log(allPassed ? '\nALL B9 DELETION REMOUNT CHECKS PASSED' : '\nSome B9 deletion remount checks FAILED.');
+  // ---------------------------------------------------------------- B10: pending deletion owner binding
+  /** A new page load in this tab for `user`: a fresh session, the tab's sessionStorage kept. */
+  const reload = (user: string | null) => { acct.__resetAccountSessionForTests(); del.__resetAccountDeletionForTests(); net.user = user; net.posts = []; };
+  const rawPending = () => sessionStorage.getItem(del.PENDING_DELETION_KEY);
+  const pageFor = async (user: string | null, ready: RegExp) => {
+    reload(user);
+    actEnv(true);
+    const h = await mount(React.createElement(AccountDeleteScreen));
+    await until(() => ready.test(text(h.container)), 8000);
+    return h;
+  };
+
+  // P1 -- A's outcome unknown, then B signs in on the same tab
+  let aRecord: string | null = null;
+  {
+    await fresh(A);
+    net.deleteMode = 'unknown';
+    const { h } = await deleteFromScreen();
+    await until(() => /Checking your deletion/.test(text(h.container)), 8000);
+    actEnv(true);
+    await h.unmount();
+    aRecord = rawPending();
+    check('P1 setup: A\'s requestId is kept', del.pendingDeletion(A)?.owner === A && !!aRecord);
+    net.deleteMode = 'ok';
+    const hb = await pageFor(B, /Delete your account|Checking your deletion|Account deleted/);
+    const tb = text(hb.container);
+    check('P1 B sees B\'s normal delete form, not A\'s "Checking your deletion"', /Delete your account/.test(tb) && !!hb.container.querySelector('#delete-confirm') && !/Checking your deletion|Account deleted/.test(tb), tb);
+    check('P1 nothing was sent and A\'s record is unchanged', net.posts.length === 0 && rawPending() === aRecord && del.pendingDeletion(B) === null);
+
+    // P2 -- B deletes B's own account
+    await typeInto(hb.container.querySelector('#delete-confirm') as HTMLInputElement, 'DELETE');
+    await settle();
+    actEnv(false);
+    nativeClick(button(hb.container, 'Permanently delete my account')!);
+    await until(() => /Account deleted|Sign in to delete/.test(text(hb.container)), 8000);
+    await settle(100);
+    const t2 = text(hb.container);
+    check('P2 B\'s confirmed deletion shows "Account deleted" for B', /Account deleted/.test(t2) && del.deletionDone(null)?.owner === B, t2);
+    check('P2 A\'s record is still unchanged after B\'s deletion', rawPending() === aRecord && del.pendingDeletion(A)?.owner === A);
+    actEnv(true);
+    await hb.unmount();
+    del.clearDeletionDone(); // B pressed "Go to Aura"
+  }
+
+  // P3 -- A signs in again and recovers A's outcome
+  {
+    const ha = await pageFor(A, /Checking your deletion|Delete your account|Account deleted/);
+    const ta = text(ha.container);
+    check('P3 A signed in again sees A\'s "Checking your deletion"', /Checking your deletion/.test(ta) && !/Account deleted/.test(ta), ta);
+    net.probe = 'deleted';
+    actEnv(false);
+    nativeClick(button(ha.container, 'Check again')!);
+    await until(() => /Account deleted/.test(text(ha.container)), 8000);
+    await settle(100);
+    const t3 = text(ha.container);
+    check('P3 "Check again" answered deleted recovers A\'s outcome', /Account deleted/.test(t3) && /encrypted backups/.test(t3), t3);
+    check('P3 A\'s requestId is cleared only now', rawPending() === null && del.pendingDeletion(null) === null);
+    actEnv(true);
+    await ha.unmount();
+  }
+
+  // P4 -- signed out, A's "Check again" resolves while another tab signed B in
+  {
+    await fresh(A);
+    net.deleteMode = 'unknown';
+    const { h } = await deleteFromScreen();
+    await until(() => /Checking your deletion/.test(text(h.container)), 8000);
+    actEnv(true);
+    await h.unmount();
+    const hs = await pageFor(null, /Checking your deletion|Sign in to delete/);
+    check('P4 setup: signed out, the tab offers A\'s "Check again" (16U)', /Checking your deletion/.test(text(hs.container)), text(hs.container));
+    net.probe = 'deleted';
+    net.user = B; // another tab signed B in meanwhile
+    actEnv(false);
+    nativeClick(button(hs.container, 'Check again')!);
+    await until(() => /Account deleted|Delete your account/.test(text(hs.container)) && acct.getVerifiedAccount() === B, 8000);
+    await settle(150);
+    const t4 = text(hs.container);
+    check('P4 the tab now verified as B shows B\'s form, never A\'s confirmation or cleanup notice',
+      acct.getVerifiedAccount() === B && /Delete your account/.test(t4) && !/Account deleted|couldn.t be removed automatically/.test(t4), t4);
+    check('P4 A\'s outcome was resolved (record cleared) and not left for B', rawPending() === null && del.deletionDone(B) === null);
+    actEnv(true);
+    await hs.unmount();
+  }
+
+  // P5 -- "Check again" while B is verified never touches A's record
+  {
+    await fresh(B);
+    sessionStorage.setItem(del.PENDING_DELETION_KEY, JSON.stringify([{ owner: A, requestId: 'synthetic-request-a' }]));
+    const before = rawPending();
+    await acct.ensureVerifiedAccount();
+    check('P5 setup: B is verified', acct.getVerifiedAccount() === B);
+    net.probe = 'deleted';
+    const r = await del.checkPendingDeletion({ fetch: (i: any, n: any) => (global as any).fetch(i, n), confirm: () => true });
+    check('P5 B\'s "Check again" finds nothing of B\'s: no probe, no outcome, A\'s record unchanged',
+      r.outcome === 'no_pending' && net.posts.length === 0 && rawPending() === before && del.deletionDone(null) === null, { r, posts: net.posts });
+  }
+
+  // P6 -- a record written before B10 (single object)
+  {
+    await fresh(B);
+    const legacy = JSON.stringify({ owner: A, requestId: 'synthetic-request-a' });
+    sessionStorage.setItem(del.PENDING_DELETION_KEY, legacy);
+    const hb = await pageFor(B, /Delete your account|Checking your deletion/);
+    check('P6 B does not see A\'s pre-B10 record, and it is not rewritten', /Delete your account/.test(text(hb.container)) && rawPending() === legacy, text(hb.container));
+    await hb.unmount();
+    const ha = await pageFor(A, /Delete your account|Checking your deletion/);
+    check('P6 A still sees A\'s pre-B10 record', /Checking your deletion/.test(text(ha.container)) && del.pendingDeletion(A)?.requestId === 'synthetic-request-a', text(ha.container));
+    await ha.unmount();
+  }
+
+  console.log(allPassed ? '\nALL B9/B10 DELETION REMOUNT CHECKS PASSED' : '\nSome B9/B10 deletion remount checks FAILED.');
   process.exit(allPassed ? 0 : 1);
 }
 
