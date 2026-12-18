@@ -1,5 +1,5 @@
 import React from 'react';
-import { colors, spacing, typography } from './theme';
+import { spacing, tokens, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, TextButton } from './ui';
 import { keepSummary, noChangesText, presentMove, unresolvedText, type RecompositionUnresolvedRow, type RecompositionState, type RecompositionView } from '../lib/homeRecomposition';
 import { presentSchedulingEligibilityError } from '../lib/schedulingEligibilityPresentation';
@@ -36,7 +36,7 @@ export function RecompositionCard({ state, timezone, acceptBlocked = false, onAc
   const heading = view?.kind === 'CHANGES_PROPOSED' ? 'Suggested changes — not applied yet' : 'Reviewing the rest of your day';
 
   const closeButton = (label: string) => (
-    <TextButton onClick={onDismiss} disabled={accepting} style={{ ...tap, padding: '0 8px' }} color={colors.textSecondary}>
+    <TextButton onClick={onDismiss} disabled={accepting} style={{ ...tap, padding: '0 8px' }} color={tokens.textSecondary}>
       {label}
     </TextButton>
   );
@@ -66,7 +66,7 @@ export function RecompositionCard({ state, timezone, acceptBlocked = false, onAc
   } else if (state.phase === 'STALE') {
     body = (
       <>
-        <p role="alert" style={{ ...typography.bodyStrong, color: colors.caution }}>
+        <p role="alert" style={{ ...typography.bodyStrong, color: tokens.caution }}>
           Your day changed while you were reviewing.
         </p>
         <div style={actionsStyle}>
@@ -84,7 +84,7 @@ export function RecompositionCard({ state, timezone, acceptBlocked = false, onAc
           : "Couldn't review your day right now. Nothing was changed.";
     body = (
       <>
-        <p role="alert" style={{ ...typography.bodyStrong, color: colors.danger }}>
+        <p role="alert" style={{ ...typography.bodyStrong, color: tokens.danger }}>
           {message}
         </p>
         <div style={actionsStyle}>
@@ -99,7 +99,7 @@ export function RecompositionCard({ state, timezone, acceptBlocked = false, onAc
 
   return (
     <section role="region" aria-labelledby={HEADING_ID} aria-busy={state.phase === 'LOADING' || accepting || undefined} data-recomposition-card style={{ marginBottom: spacing.md }}>
-      <SurfaceCard accentColor={colors.caution} style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
+      <SurfaceCard accentColor={tokens.caution} style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
         <h3 id={HEADING_ID} tabIndex={-1} data-recomposition-heading style={headingStyle}>
           {state.phase === 'IDLE' ? 'Your day' : heading}
         </h3>
@@ -117,7 +117,7 @@ function renderView(
   const unresolvedList = (rows: RecompositionUnresolvedRow[]) =>
     rows.length === 0 ? null : (
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
-        <h4 style={{ ...typography.sectionEyebrow, color: colors.caution }}>Needs your attention</h4>
+        <h4 style={{ ...typography.sectionEyebrow, color: tokens.caution }}>Needs your attention</h4>
         <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
           {rows.map((row) => (
             <li key={row.planId} style={typography.body}>
@@ -185,7 +185,7 @@ function renderView(
                   goalContext: absent for every non-Goal plan, never a
                   placeholder/blank line. No progress/completion detail
                   here -- Right Now (G3.3) owns that. */}
-              {row.goalTitle && <span style={{ ...typography.meta, color: colors.textSecondary }}>{`For: ${row.goalTitle}`}</span>}
+              {row.goalTitle && <span style={{ ...typography.meta, color: tokens.textSecondary }}>{`For: ${row.goalTitle}`}</span>}
             </li>
           );
         })}
@@ -197,14 +197,14 @@ function renderView(
           {state.phase === 'ACCEPTING' && state.reconciling ? 'Checking your day…' : 'Saving your new arrangement…'}
         </p>
       ) : notice === 'SAVE_FAILED' ? (
-        <p role="alert" style={{ ...typography.bodyStrong, color: colors.danger }}>
+        <p role="alert" style={{ ...typography.bodyStrong, color: tokens.danger }}>
           {/* HPG4-1 -- a known scheduling-conflict code gets its exact shared,
               non-technical explanation; a codeless/unrelated failure keeps
               the original generic message, byte-for-byte. */}
           {noticeCode ? presentSchedulingEligibilityError(noticeCode).detail : "Couldn't save. Nothing was changed. Try again."}
         </p>
       ) : notice === 'UNCONFIRMED' ? (
-        <p role="alert" style={{ ...typography.bodyStrong, color: colors.caution }}>
+        <p role="alert" style={{ ...typography.bodyStrong, color: tokens.caution }}>
           We couldn&apos;t confirm whether the new arrangement was saved. Accept again to check.
         </p>
       ) : null}

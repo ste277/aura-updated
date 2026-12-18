@@ -13,7 +13,7 @@ import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcom
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { trackEvent } from '../lib/trackEvent';
-import { colors, spacing, radius, typography } from './theme';
+import { radius, spacing, tokens, typography } from './theme';
 import { PrimaryButton, SecondaryButton, TextButton, StatusBadge } from './ui';
 import { captureAccountBinding, type AccountBinding } from '../lib/accountBoundFetch';
 
@@ -86,6 +86,7 @@ export function DayBuilderCard({
   const sessionOp = useSessionOperation();
   const [suggestions, setSuggestions] = useSessionState<IntentionalDaySuggestion[] | null>(null);
   const [visibleIds, setVisibleIds] = useSessionState<string[]>([]);
+  const [showAllIdeas, setShowAllIdeas] = useSessionState(false);
   const [stateById, setStateById] = useSessionState<Record<string, SuggestionState>>({});
   // "Show me less like this" -- a quiet, ephemeral follow-up to the MOST
   // RECENT dismissal only (not per-card state, since the dismissed card
@@ -353,11 +354,17 @@ export function DayBuilderCard({
     setLastDismissed(null);
   };
 
+  // AURA-UX-02-I2 -- one idea at a time on Home: the first suggestion is
+  // shown, the rest of the SAME visible set sit behind "More ideas" (nothing
+  // is dropped or re-ranked; Add / Not today / Another idea are unchanged).
+  const shownSuggestions = showAllIdeas ? visible : visible.slice(0, 1);
+  const hiddenIdeaCount = visible.length - shownSuggestions.length;
+
   return (
     <section
       style={{
-        background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(13, 28, 62, 0.82))',
-        border: '1px solid rgba(96, 165, 250, 0.18)',
+        background: tokens.panelBg,
+        border: `1px solid ${tokens.panelBorder}`,
         borderRadius: radius.lg,
         padding: spacing.xxl,
       }}
@@ -366,7 +373,7 @@ export function DayBuilderCard({
       <h2 style={{ ...typography.pageTitle, fontSize: 19, margin: '6px 0 0' }}>{dayPhase === 'MORNING' ? 'Shape your day' : 'What would make today feel worthwhile?'}</h2>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.md, marginTop: spacing.lg }}>
-        {visible.map((suggestion) => {
+        {shownSuggestions.map((suggestion) => {
           const state = stateFor(suggestion.id);
           const candidates = suggestion.candidate.candidates;
           const selectedIndex = Math.min(state.selectedCandidateIndex, candidates.length - 1);
@@ -387,7 +394,7 @@ export function DayBuilderCard({
               data-testid="day-builder-suggestion"
               data-activity-id={suggestion.activityId}
               data-group-id={suggestion.groupId}
-              style={{ border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.md, padding: spacing.lg }}
+              style={{ border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.md, padding: spacing.lg }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
                 <div style={{ ...typography.bodyStrong }}>
@@ -410,10 +417,10 @@ export function DayBuilderCard({
                     aria-pressed={index === selectedIndex}
                     onClick={() => selectCandidate(suggestion, index)}
                     style={{
-                      border: `1px solid ${index === selectedIndex ? colors.accentBorder : colors.borderSubtle}`,
+                      border: `1px solid ${index === selectedIndex ? tokens.accentBorder : tokens.borderSubtle}`,
                       borderRadius: radius.sm,
-                      background: index === selectedIndex ? colors.positiveSoft : 'transparent',
-                      color: index === selectedIndex ? colors.positive : colors.textSecondary,
+                      background: index === selectedIndex ? tokens.positiveSoft : 'transparent',
+                      color: index === selectedIndex ? tokens.positive : tokens.textSecondary,
                       fontSize: 12.5,
                       fontWeight: index === selectedIndex ? 850 : 700,
                       padding: '6px 10px',
@@ -425,15 +432,15 @@ export function DayBuilderCard({
                   </button>
                 ))}
                 {!state.showOtherTimes && candidates.length > 2 && (
-                  <TextButton onClick={() => setState(suggestion.id, { showOtherTimes: true })} color={colors.textMuted}>
+                  <TextButton onClick={() => setState(suggestion.id, { showOtherTimes: true })} color={tokens.textMuted}>
                     Other times →
                   </TextButton>
                 )}
               </div>
 
-              <p style={{ ...typography.caption, color: colors.textFaint, marginTop: 8, lineHeight: 1.4 }}>{suggestion.reason}</p>
+              <p style={{ ...typography.caption, color: tokens.textFaint, marginTop: 8, lineHeight: 1.4 }}>{suggestion.reason}</p>
 
-              {state.error && <div style={{ color: colors.danger, fontSize: 12, marginTop: 6 }}>{state.error}</div>}
+              {state.error && <div style={{ color: tokens.danger, fontSize: 12, marginTop: 6 }}>{state.error}</div>}
 
               <div style={{ display: 'flex', gap: spacing.sm, marginTop: spacing.md, flexWrap: 'wrap', alignItems: 'center' }}>
                 {state.addStatus === 'DONE' ? (
@@ -454,13 +461,13 @@ export function DayBuilderCard({
                   ))}
 
                 {state.addStatus !== 'DONE' && (
-                  <TextButton onClick={() => handleDismiss(suggestion)} color={colors.textFaint}>
+                  <TextButton onClick={() => handleDismiss(suggestion)} color={tokens.textFaint}>
                     {state.dismissStatus === 'SAVING' ? 'Dismissing…' : 'Not today'}
                   </TextButton>
                 )}
 
                 {reserve.length > 0 && state.addStatus !== 'DONE' && (
-                  <TextButton onClick={() => swap(suggestion)} color={colors.textMuted}>
+                  <TextButton onClick={() => swap(suggestion)} color={tokens.textMuted}>
                     Another idea →
                   </TextButton>
                 )}
@@ -488,10 +495,15 @@ export function DayBuilderCard({
             </div>
           );
         })}
+        {hiddenIdeaCount > 0 && (
+          <TextButton onClick={() => setShowAllIdeas(true)} color={tokens.textSecondary} style={{ alignSelf: 'flex-start', minHeight: 44 }}>
+            {`More ideas (${hiddenIdeaCount})`}
+          </TextButton>
+        )}
 
         {lastDismissed && onMuteGroup && (
           <div style={{ marginTop: 2 }}>
-            <TextButton onClick={handleMuteGroup} color={colors.textFaint}>
+            <TextButton onClick={handleMuteGroup} color={tokens.textFaint}>
               Show me less like this
             </TextButton>
           </div>

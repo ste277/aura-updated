@@ -2,7 +2,7 @@
 
 import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useRef, useState } from 'react';
-import { colors, spacing, typography } from './theme';
+import { spacing, tokens, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, TextButton, FieldLabel, FieldError, TextInput } from './ui';
 import { validateCaptureTitle, MAX_CAPTURE_TITLE_LENGTH } from '../lib/captures';
 import { createQuickCaptureSubmitter } from '../lib/quickCaptureSubmit';
@@ -95,7 +95,7 @@ export function HomeQuickCapture({
             </PrimaryButton>
           </div>
           {onSeeSuggestions && (
-            <TextButton onClick={onSeeSuggestions} color={colors.textMuted}>
+            <TextButton onClick={onSeeSuggestions} color={tokens.textMuted}>
               See suggestions
             </TextButton>
           )}

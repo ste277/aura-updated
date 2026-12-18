@@ -4,7 +4,7 @@ import React from 'react';
 import type { HomeTimelineItem, HomeTimelineStatus } from '../lib/homeTimelineTypes';
 import type { PendingActivityPresentationItem } from '../lib/myDayPendingOverlay';
 import { formatActivityDuration } from '../lib/activityDuration';
-import { colors, spacing, radius, typography } from './theme';
+import { radius, spacing, tokens, typography } from './theme';
 import { SectionHeader, TextButton, PrimaryButton, EmptyState, StatusBadge, type StatusTone } from './ui';
 
 /**
@@ -46,9 +46,9 @@ function markerFor(item: HomeTimelineItem): string {
 }
 
 function markerColor(item: HomeTimelineItem, isSpotlighted: boolean): string {
-  if (item.kind === 'OPPORTUNITY') return colors.textMuted;
-  if (item.metadata?.agendaStatus === 'COMPLETED') return colors.positive;
-  if (item.metadata?.agendaStatus === 'MISSED' || item.metadata?.agendaStatus === 'SKIPPED' || item.metadata?.agendaStatus === 'MOVED') return colors.textMuted;
+  if (item.kind === 'OPPORTUNITY') return tokens.textMuted;
+  if (item.metadata?.agendaStatus === 'COMPLETED') return tokens.positive;
+  if (item.metadata?.agendaStatus === 'MISSED' || item.metadata?.agendaStatus === 'SKIPPED' || item.metadata?.agendaStatus === 'MOVED') return tokens.textMuted;
   // HOME-RHYTHM-01-I1-F1 -- only the row that IS the Right Now hero's own
   // spotlight (HomeDashboard.tsx's spotlightItem, compared by stable id,
   // never by the generic isCurrent flag) is a genuine duplicate of content
@@ -58,9 +58,9 @@ function markerColor(item: HomeTimelineItem, isSpotlighted: boolean): string {
   // anywhere else on screen, so it keeps its original accent-color cue --
   // de-emphasizing it would remove its only remaining visibility, not
   // reduce a duplicate.
-  if (item.metadata?.isCurrent) return isSpotlighted ? colors.textMuted : colors.info;
-  if (item.metadata?.agendaStatus === 'WAITING') return colors.caution;
-  return colors.textMuted;
+  if (item.metadata?.isCurrent) return isSpotlighted ? tokens.textMuted : tokens.info;
+  if (item.metadata?.agendaStatus === 'WAITING') return tokens.caution;
+  return tokens.textMuted;
 }
 
 /** Matches YourDayTimeline.tsx's own statusLabel wording exactly -- 'Confirmed' (never 'Planned') for an accepted shared Moment, since "Planned" is ambiguous with a Plan. */
@@ -175,7 +175,7 @@ export function HomeTimeline({
     <section data-home-timeline-region tabIndex={-1} style={{ outline: 'none' }}>
       <SectionHeader label="Your Day" right={addSomethingAction} />
       {quickCaptureSlot}
-      <div style={{ background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px` }}>
+      <div style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px` }}>
         {/* Pending Activity My Day Visibility V1 -- its own clearly-separated
          * section, never interleaved into the composer's own ordering. */}
         {pendingActivities.map((item) => (
@@ -211,14 +211,14 @@ export function HomeTimeline({
 function PendingActivityRow({ item, timezone }: { item: PendingActivityPresentationItem; timezone: string }) {
   const time = item.loggedAt.toLocaleTimeString('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' });
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '24px 1fr auto', alignItems: 'center', gap: spacing.md, width: '100%', padding: `${spacing.sm}px 0`, borderBottom: `1px solid ${colors.borderSubtle}`, minHeight: 44 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '24px 1fr auto', alignItems: 'center', gap: spacing.md, width: '100%', padding: `${spacing.sm}px 0`, borderBottom: `1px solid ${tokens.borderSubtle}`, minHeight: 44 }}>
       <span aria-hidden="true" style={{ fontSize: 15, textAlign: 'center' }}>⏳</span>
       <span style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
         <span style={{ ...typography.bodyStrong, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.activityTitle}</span>
         <StatusBadge label="Not confirmed" tone="caution" />
       </span>
       <span style={{ textAlign: 'right', flexShrink: 0 }}>
-        <div style={{ ...typography.meta, color: colors.textMuted }}>{time}</div>
+        <div style={{ ...typography.meta, color: tokens.textMuted }}>{time}</div>
       </span>
     </div>
   );
@@ -229,22 +229,22 @@ function ContextBand({ item, timezone }: { item: HomeTimelineItem; timezone: str
     <div
       style={{
         padding: `${spacing.sm}px 0`,
-        borderBottom: `1px solid ${colors.borderSubtle}`,
+        borderBottom: `1px solid ${tokens.borderSubtle}`,
         display: 'flex',
         alignItems: 'center',
         gap: spacing.sm,
         opacity: 0.75,
       }}
     >
-      <div style={{ flex: 1, height: 1, background: colors.borderDefault }} />
+      <div style={{ flex: 1, height: 1, background: tokens.borderDefault }} />
       <div style={{ textAlign: 'center', minWidth: 0 }}>
-        <div style={{ ...typography.meta, color: colors.textMuted }}>
+        <div style={{ ...typography.meta, color: tokens.textMuted }}>
           {formatItemTime(item.start, timezone)}
           {item.end ? ` – ${formatItemTime(item.end, timezone)}` : ''}
         </div>
-        <div style={{ ...typography.bodyStrong, fontWeight: 800, fontSize: 13, color: item.status === 'Caution' ? colors.caution : colors.textSecondary }}>{item.title}</div>
+        <div style={{ ...typography.bodyStrong, fontWeight: 800, fontSize: 13, color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{item.title}</div>
       </div>
-      <div style={{ flex: 1, height: 1, background: colors.borderDefault }} />
+      <div style={{ flex: 1, height: 1, background: tokens.borderDefault }} />
     </div>
   );
 }
@@ -315,8 +315,8 @@ function TimelineRow({
       style={{
         outline: 'none',
         padding: `${spacing.sm}px 0`,
-        borderBottom: `1px solid ${colors.borderSubtle}`,
-        borderLeft: isNext ? `2px solid ${colors.info}` : '2px solid transparent',
+        borderBottom: `1px solid ${tokens.borderSubtle}`,
+        borderLeft: isNext ? `2px solid ${tokens.info}` : '2px solid transparent',
         paddingLeft: isNext ? spacing.sm - 2 : 0,
         opacity: isOpportunity ? 0.85 : subdued ? 0.6 : 1,
       }}
@@ -330,31 +330,31 @@ function TimelineRow({
           onClick={() => (isOpportunity || item.rank !== undefined ? onToggleExpand() : onOpen?.(item))}
           style={{ background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', padding: 0, minWidth: 0 }}
         >
-          {isNext && <div style={{ ...typography.caption, color: colors.info, fontWeight: 900, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
+          {isNext && <div style={{ ...typography.caption, color: tokens.info, fontWeight: 900, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
           <div
             style={{
               ...typography.bodyStrong,
               fontWeight: emphasized ? 850 : 700,
               textDecoration: item.metadata?.agendaStatus === 'COMPLETED' ? 'line-through' : 'none',
-              textDecorationColor: colors.borderDefault,
+              textDecorationColor: tokens.borderDefault,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
               fontStyle: isOpportunity ? 'normal' : 'normal',
-              color: isOpportunity ? colors.textSecondary : colors.textPrimary,
+              color: isOpportunity ? tokens.textSecondary : tokens.textPrimary,
             }}
           >
             {item.title}
           </div>
         </button>
         <span style={{ textAlign: 'right', flexShrink: 0 }}>
-          <div style={{ ...typography.meta, color: emphasized ? colors.info : colors.textMuted }}>{formatItemTime(item.start, timezone)}</div>
-          {label && <div style={{ ...typography.caption, color: item.metadata?.agendaStatus === 'WAITING' ? colors.caution : item.metadata?.agendaStatus === 'MISSED' ? colors.textMuted : colors.positive, marginTop: 2 }}>{label}</div>}
+          <div style={{ ...typography.meta, color: emphasized ? tokens.info : tokens.textMuted }}>{formatItemTime(item.start, timezone)}</div>
+          {label && <div style={{ ...typography.caption, color: item.metadata?.agendaStatus === 'WAITING' ? tokens.caution : item.metadata?.agendaStatus === 'MISSED' ? tokens.textMuted : tokens.positive, marginTop: 2 }}>{label}</div>}
         </span>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md, paddingLeft: 24 + spacing.md, marginTop: 2 }}>
         {item.metadata?.durationMinutes !== undefined && (
-          <span style={{ ...typography.caption, color: colors.textMuted }}>{formatActivityDuration({ durationMinutes: item.metadata.durationMinutes })}</span>
+          <span style={{ ...typography.caption, color: tokens.textMuted }}>{formatActivityDuration({ durationMinutes: item.metadata.durationMinutes })}</span>
         )}
         {item.status && <StatusBadge label={item.status} tone={statusTone(item.status)} />}
         {hasExplanation && (
@@ -373,7 +373,7 @@ function TimelineRow({
           lifecycle state that carries a real goalContext, including
           COMPLETED -- never fabricated when no association exists. */}
       {goalContext && (
-        <div style={{ paddingLeft: 24 + spacing.md, marginTop: 2, ...typography.caption, color: colors.textMuted }}>
+        <div style={{ paddingLeft: 24 + spacing.md, marginTop: 2, ...typography.caption, color: tokens.textMuted }}>
           {isCompleted ? `Completed · Supports ${goalContext.goal.title}` : `Supports ${goalContext.goal.title}`}
         </div>
       )}
@@ -387,9 +387,9 @@ function TimelineRow({
       )}
       {isExpanded && hasExplanation && (
         <div id={panelId} style={{ paddingLeft: 24 + spacing.md, marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ ...typography.caption, color: colors.textMuted, fontWeight: 800 }}>Why this time?</div>
+          <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 800 }}>Why this time?</div>
           {explanationLines.map((line, index) => (
-            <div key={index} style={{ ...typography.caption, color: colors.textSecondary }}>
+            <div key={index} style={{ ...typography.caption, color: tokens.textSecondary }}>
               {line}
             </div>
           ))}

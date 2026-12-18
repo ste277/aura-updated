@@ -367,6 +367,8 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/askAuraFix01ComponentJsdom.test.ts
       - name: Run AURA-UX-02-I1 design foundation test (one token source, calm contrast, five-section navigation, icons, bottom sheet)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I1DesignFoundation.test.ts
+      - name: Run AURA-UX-02-I2 contextual Home test (calm Home, time-of-day order, My Rhythm under You)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I2ContextualHome.test.ts
       # AURA-ASK-FIX-02 -- F2 (request titles are the activity phrase, never the sentence; a request
       # naming no activity asks which one; window questions answer from the day's windows; CHECK's
       # Plan this saves the checked time) and F3 (the plain-language summary never contradicts the

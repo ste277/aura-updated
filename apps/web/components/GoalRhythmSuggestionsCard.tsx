@@ -2,7 +2,7 @@
 
 import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useState } from 'react';
-import { colors, spacing, typography } from './theme';
+import { spacing, tokens, typography } from './theme';
 import { SectionHeader, SurfaceCard, TextButton, PrimaryButton, SecondaryButton } from './ui';
 import { computeGoalRhythmHomeView, resolveGoalRhythmCardActions, formatNextOccurrenceLabel, type HomeGoalRhythmSuggestion, type HomePausedGoalRhythm } from '../lib/homeGoalRhythmSuggestions';
 import { goalActivityRhythmHref } from '../lib/rhythmPreferencesDraft';
@@ -113,13 +113,13 @@ export function GoalRhythmSuggestionsCard({
             <SurfaceCard key={suggestion.goalActivityId} padding={spacing.md}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
                 <div>
-                  <div style={{ ...typography.bodyStrong, color: colors.textPrimary }}>{suggestion.title}</div>
-                  <div style={{ ...typography.caption, color: colors.textSecondary, marginTop: 2 }}>{suggestion.progressLabel}</div>
+                  <div style={{ ...typography.bodyStrong, color: tokens.textPrimary }}>{suggestion.title}</div>
+                  <div style={{ ...typography.caption, color: tokens.textSecondary, marginTop: 2 }}>{suggestion.progressLabel}</div>
                   {actions.scheduledTodayNote && (
-                    <div style={{ ...typography.caption, color: colors.textMuted, marginTop: 2 }}>{actions.scheduledTodayNote}</div>
+                    <div style={{ ...typography.caption, color: tokens.textMuted, marginTop: 2 }}>{actions.scheduledTodayNote}</div>
                   )}
                   {suggestion.nextOccurrence && (
-                    <div style={{ ...typography.caption, color: colors.textSecondary, marginTop: 2 }}>{formatNextOccurrenceLabel(suggestion.nextOccurrence, timezone)}</div>
+                    <div style={{ ...typography.caption, color: tokens.textSecondary, marginTop: 2 }}>{formatNextOccurrenceLabel(suggestion.nextOccurrence, timezone)}</div>
                   )}
                   <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap' }}>
                     {actions.offerNextWeek && (
@@ -128,7 +128,7 @@ export function GoalRhythmSuggestionsCard({
                       </TextButton>
                     )}
                     {/* AURA-MR3 -- days, time, length and pause live on the goal activity. */}
-                    <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId)); }} color={colors.textMuted} style={{ minHeight: 44, padding: '0 0' }}>
+                    <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId)); }} color={tokens.textMuted} style={{ minHeight: 44, padding: '0 0' }}>
                       Edit rhythm
                     </TextButton>
                   </div>

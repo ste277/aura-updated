@@ -20,7 +20,7 @@ import { getMinuteOfDayInTimezone } from '../lib/timezone';
 import { trackEvent } from '../lib/trackEvent';
 import { resolveHomeAskAuraSubmission } from '../lib/homeAskAuraHandoff';
 import * as theme from './theme';
-import { colors, spacing, typography } from './theme';
+import { spacing, tokens, toneToken, typography } from './theme';
 import { PageHeader, SectionHeader, SurfaceCard, StatusBadge, IconButton, SecondaryButton, TextButton, PrimaryButton, ActivityChip, FieldLabel, TextInput, SelectInput } from './ui';
 import type { DailyAgenda, DailyAgendaItem } from '../lib/dailyAgenda';
 import type { DailyStory } from '../lib/dailyStory';
@@ -38,6 +38,7 @@ import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib
 import type { DailyIntentionGroupId } from '../lib/dailyIntentions';
 import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
+import { homeDaypart } from '../lib/homeLayout';
 import { selectRightNowState, withoutStaleOpportunities, isStaleOpportunity } from '../lib/rightNowSelection';
 import type { HomeTimelineContextWindow, HomeTimelineItem } from '../lib/homeTimelineTypes';
 import { buildWhyAuraExplanation } from '../lib/whyAuraViewModel';
@@ -54,10 +55,8 @@ import { RecompositionCard } from './RecompositionCard';
 import { createRecompositionStore, initialRecompositionState, shouldOfferRecomposition, withConfirmedMoves, withMovedSources, type ConfirmedMove, type RecompositionStore } from '../lib/homeRecomposition';
 import { formatGoalActivityCompletion } from '../lib/goalActivityExecution';
 import { DailyBriefingCard } from './DailyBriefingCard';
-import { GoalRhythmSuggestionsCard } from './GoalRhythmSuggestionsCard';
 import { MyPeopleHomeCard } from './MyPeopleHomeCard';
 import type { PersonPlanHandoff } from '../lib/myPeopleOccasionUi';
-import { excludeGoalRhythmSuggestionsDuplicatingActivities, type HomeGoalRhythmSuggestion, type HomePausedGoalRhythm } from '../lib/homeGoalRhythmSuggestions';
 import { captureAccountBinding } from '../lib/accountBoundFetch';
 
 /** Matches page.tsx's own FALLBACK_TZ -- defensive only, page.tsx always supplies a real value today. */
@@ -227,18 +226,7 @@ interface HomeDashboardProps {
   dayBuilderPrioritiesPromptDismissed?: boolean;
   onDayBuilderPrefsChange?: (next: Partial<{ dayBuilderPriorities: string[]; dayBuilderPrioritiesPromptDismissed: boolean }>) => void;
   guidance?: GuidanceUiState;
-  /** HGR1 -- Home Goal-Rhythm Integration. Already-eligible, already-mapped
-   * weekly Rhythm demand (homeGoalRhythmSuggestions.ts's own presentation
-   * projection of goalDemandCandidates.ts's `loadEligibleGoalDemand` --
-   * the SAME read model Plan My Day's own automatic bootstrap consumes).
-   * Undefined/omitted simply renders nothing, matching every other
-   * optional Home data slice's own convention. */
-  goalRhythmSuggestions?: readonly HomeGoalRhythmSuggestion[];
-  /** AURA-MR2 -- paused rhythms, shown as paused (never suggested). */
-  pausedGoalRhythms?: readonly HomePausedGoalRhythm[];
-  /** AURA-HPG-FIX-01 (V1-09) -- called after the weekly plan review closes
-   * so the page can refresh rhythm counts and Your Day without a reload. */
-  onGoalRhythmChanged?: () => void;
+  // AURA-UX-02-I2: the weekly rhythm (HGR1/MR2/HPG-FIX-01 props) moved to You -> My Rhythm (MyRhythmView).
   onOpenBirthProfile?: () => void;
   /** Home Plan/Add Actions fix -- "+ Add something"'s own fallback when
    * Day Builder has nothing to show (NIGHT phase / no agenda yet, see
@@ -550,9 +538,6 @@ export function HomeDashboard({
   dayBuilderPrioritiesPromptDismissed,
   onDayBuilderPrefsChange,
   guidance,
-  goalRhythmSuggestions,
-  pausedGoalRhythms,
-  onGoalRhythmChanged,
   onOpenBirthProfile,
   onTimingSearch,
   onExploreClick,
@@ -762,20 +747,6 @@ export function HomeDashboard({
   const guidanceState: GuidanceUiState = guidance ?? { status: 'loading' };
   const readyGuidance = guidanceState.status === 'READY' ? guidanceState : null;
 
-  // HGR2 section 6 -- duplicate avoidance against the existing "Best For
-  // You" guidance feed, by the SAME ActivityProfile-catalog activityId
-  // SelectedActivityMetadata already carries (never title-text matching).
-  // Recomputes only when the set of activityIds Home's guidance feed is
-  // actually showing right now changes, not on every guidance re-render.
-  const guidanceActivityIds = useMemo(
-    () => new Set(readyGuidance ? Object.values(readyGuidance.selectedActivities).map((metadata) => metadata.activityId) : []),
-    [readyGuidance]
-  );
-  const dedupedGoalRhythmSuggestions = useMemo(
-    () => excludeGoalRhythmSuggestionsDuplicatingActivities(goalRhythmSuggestions ?? [], guidanceActivityIds),
-    [goalRhythmSuggestions, guidanceActivityIds]
-  );
-
   // Home UI V2 -- the canonical timeline projection. Every input here is
   // already fetched/computed elsewhere (page.tsx); this useMemo performs
   // NO joining/deduplication/ranking/sorting of its own -- buildHomeTimeline
@@ -862,18 +833,6 @@ export function HomeDashboard({
   useEffect(() => {
     recompositionStore.reset();
   }, [recompositionStore, agendaLocalDate]);
-  // HGR1 -- a "Not now" dismissal is a purely local, non-destructive,
-  // SESSION-scoped choice (never persisted, never an API call, never
-  // touching the weekly target) -- resets on a local-day rollover, the
-  // SAME lifecycle the recomposition proposal above already uses, so a
-  // suggestion dismissed yesterday is never silently hidden forever.
-  const [dismissedGoalRhythmIds, setDismissedGoalRhythmIds] = useSessionState<ReadonlySet<string>>(new Set());
-  useEffect(() => {
-    setDismissedGoalRhythmIds(new Set());
-  }, [agendaLocalDate]);
-  const handleDismissGoalRhythmSuggestion = (goalActivityId: string) => {
-    setDismissedGoalRhythmIds((current) => new Set(current).add(goalActivityId));
-  };
   const recompositionAccepting = recomposition.phase === 'ACCEPTING';
   // Focus follows the card's own transitions (never a successor, never a scroll jump): the heading when a proposal/status
   // appears or changes, the success status after a batch acceptance -- but ONLY while focus is still owned by the
@@ -1258,9 +1217,9 @@ export function HomeDashboard({
           closeMovePicker();
         }
       }}
-      style={{ marginTop: spacing.md, padding: spacing.md, border: `1px solid ${colors.borderSubtle}`, borderRadius: 12, display: 'flex', flexDirection: 'column', gap: spacing.sm }}
+      style={{ marginTop: spacing.md, padding: spacing.md, border: `1px solid ${tokens.borderSubtle}`, borderRadius: 12, display: 'flex', flexDirection: 'column', gap: spacing.sm }}
     >
-      <div style={{ ...typography.caption, color: colors.textSecondary }}>
+      <div style={{ ...typography.caption, color: tokens.textSecondary }}>
         Same activity{durationMinutes ? `, still ${durationMinutes} min` : ''} — pick a new start time.
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: spacing.sm }}>
@@ -1280,12 +1239,12 @@ export function HomeDashboard({
         <PrimaryButton type="submit" disabled={movingPlanIds.has(planId)} style={{ padding: '6px 16px', fontSize: 13 }}>
           {movingPlanIds.has(planId) ? 'Moving…' : (() => { const preview = resolveMoveDestination(moveSelection, currentStartIso, new Date(), effectiveTimezone); return preview.ok ? `Move to ${formatMoveTime(preview.newStartAt, effectiveTimezone)}` : 'Move'; })()}
         </PrimaryButton>
-        <TextButton onClick={closeMovePicker} disabled={movingPlanIds.has(planId)} style={{ minHeight: 44, padding: '0 8px' }} color={colors.textSecondary}>
+        <TextButton onClick={closeMovePicker} disabled={movingPlanIds.has(planId)} style={{ minHeight: 44, padding: '0 8px' }} color={tokens.textSecondary}>
           Cancel
         </TextButton>
       </div>
       {visibleCompletionError(moveError, planId) && (
-        <div role="alert" style={{ color: colors.danger, fontSize: 12 }}>{visibleCompletionError(moveError, planId)}</div>
+        <div role="alert" style={{ color: tokens.danger, fontSize: 12 }}>{visibleCompletionError(moveError, planId)}</div>
       )}
     </form>
   );
@@ -1300,11 +1259,11 @@ export function HomeDashboard({
     return (
       <div role="group" aria-label={`What happened with "${item.title}"?`} data-missed-recovery={planId}>
         <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
-          <span style={{ ...typography.caption, color: colors.textMuted }}>What happened?</span>
+          <span style={{ ...typography.caption, color: tokens.textMuted }}>What happened?</span>
           <TextButton onClick={() => void handleCompleteRightNow(planId, 'TIMELINE')} disabled={busy} ariaLabel={`Mark "${item.title}" done`} style={{ minHeight: 44, padding: '0 8px' }}>
             {completingPlanIds.has(planId) ? 'Saving…' : 'Done'}
           </TextButton>
-          <TextButton onClick={() => void handleSkipRightNow(planId, 'TIMELINE')} disabled={busy} ariaLabel={`Skip "${item.title}"`} color={colors.textSecondary} style={{ minHeight: 44, padding: '0 8px' }}>
+          <TextButton onClick={() => void handleSkipRightNow(planId, 'TIMELINE')} disabled={busy} ariaLabel={`Skip "${item.title}"`} color={tokens.textSecondary} style={{ minHeight: 44, padding: '0 8px' }}>
             {skippingPlanIds.has(planId) ? 'Skipping…' : 'Skip'}
           </TextButton>
           <TextButton
@@ -1312,14 +1271,14 @@ export function HomeDashboard({
             onClick={() => (movePickerFor === planId ? closeMovePicker() : openMovePicker(planId))}
             disabled={busy}
             ariaLabel={`Move "${item.title}"`}
-            color={colors.textSecondary}
+            color={tokens.textSecondary}
             style={{ minHeight: 44, padding: '0 8px' }}
           >
             Move
           </TextButton>
         </div>
         {error && (
-          <div role="alert" style={{ color: colors.danger, fontSize: 12 }}>
+          <div role="alert" style={{ color: tokens.danger, fontSize: 12 }}>
             {error}
           </div>
         )}
@@ -1707,7 +1666,7 @@ export function HomeDashboard({
           saveDisabled={planningOpportunityId !== null}
           saving={planningOpportunityId === homeOverlap.itemId}
         />
-        {opportunityError ? <div role="alert" style={{ color: colors.danger, fontSize: 12, marginTop: spacing.xs }}>{opportunityError}</div> : null}
+        {opportunityError ? <div role="alert" style={{ color: tokens.danger, fontSize: 12, marginTop: spacing.xs }}>{opportunityError}</div> : null}
       </div>
     );
   };
@@ -1717,7 +1676,7 @@ export function HomeDashboard({
   const opportunityOverlapNote = (item: HomeTimelineItem | undefined) => {
     if (!item || item.kind !== 'OPPORTUNITY' || !item.end) return null;
     const text = describeIntervalCautionOverlaps(item.start, item.end, effectiveTimezone, dayWindows ?? []);
-    return text ? <div data-home-opportunity-overlap style={{ color: colors.caution, fontSize: 12, marginTop: spacing.xs }}>⚠ Overlaps {text}</div> : null;
+    return text ? <div data-home-opportunity-overlap style={{ color: tokens.caution, fontSize: 12, marginTop: spacing.xs }}>⚠ Overlaps {text}</div> : null;
   };
 
   const renderTimelineRowExtras = (item: HomeTimelineItem) => {
@@ -1727,36 +1686,13 @@ export function HomeDashboard({
     return recovery || overlap || cautionNote ? <>{cautionNote}{recovery}{overlap}</> : null;
   };
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl, fontFamily: 'sans-serif', color: colors.textPrimary }}>
-      {/* HOME-RHYTHM-01-I1-C -- gap trimmed from spacing.xxl (24) to
-       * spacing.xl (20) between every top-level Home section. No
-       * breakpoint exists in this codebase (confirmed during D1: zero
-       * @media queries under apps/web), so this is a small, universal
-       * tightening rather than a mobile-only rule -- it reduces the
-       * vertical budget consumed before a user reaches Right Now's
-       * actionable content on a narrow viewport without visibly harming
-       * desktop, where the same 4px-per-gap reduction is imperceptible. */}
-      <PageHeader
-        title={<>{greeting(new Date(), effectiveTimezone)}, {userName}! 👋</>}
-        subtitle={todayLabel(new Date(), effectiveTimezone)}
-        rightAction={
-          <IconButton
-            onClick={onNotificationsClick}
-            ariaLabel="Updates"
-            badge={
-              unreadUpdatesCount > 0 && (
-                <span style={{ position: 'absolute', right: 1, top: 0, minWidth: 16, height: 16, borderRadius: 8, background: colors.danger, color: colors.textInverse, fontSize: 10, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>
-                  {unreadUpdatesCount > 9 ? '9+' : unreadUpdatesCount}
-                </span>
-              )
-            }
-          >
-            <BellIcon />
-          </IconButton>
-        }
-      />
-
+  // AURA-UX-02-I2 -- Home is ordered for the time of day (lib/homeLayout.ts):
+  // Right Now leads; mornings put Plan my day before Your day, evenings bring
+  // the reflection up. Every section stays reachable; only the order changes.
+  // 'Your rhythm this week' moved to You -> My Rhythm (MyRhythmView).
+  const daypart = homeDaypart(new Date(), effectiveTimezone);
+  const briefingSection = (
+    <>
       {/* ============================================================
        * PERSONALIZED DAILY BRIEFING (AURA DB2) -- explains the day's
        * overall traditional astrological themes. Distinct from Right Now
@@ -1765,8 +1701,11 @@ export function HomeDashboard({
        * of its own, only traditional theme/career/finance/focus/caution
        * framing, read verbatim from the DB1 engine's response.
        * ============================================================ */}
-      <DailyBriefingCard userId={userId} timezone={effectiveTimezone} onOpenBirthProfile={onOpenBirthProfile} onPlanClick={onPlanClick} />
-
+      <DailyBriefingCard hideWhenUnavailable userId={userId} timezone={effectiveTimezone} onOpenBirthProfile={onOpenBirthProfile} onPlanClick={onPlanClick} />
+    </>
+  );
+  const rightNowSection = (
+    <>
       {/* ============================================================
        * RIGHT NOW
        * ============================================================ */}
@@ -1775,23 +1714,23 @@ export function HomeDashboard({
        * headline + pill + timing line + description), so its own padding
        * is the highest-leverage, lowest-risk trim available without
        * touching the FlowRing/typography/content it wraps. */}
-      <SurfaceCard elevated accentColor={tone.color} padding={spacing.xl}>
-        <div style={{ display: 'grid', gridTemplateColumns: '128px minmax(0, 1fr)', gap: spacing.xl, alignItems: 'center' }}>
-          <FlowRing score={energyScore} color={tone.color} />
+      <SurfaceCard elevated accentColor={toneToken(tone.color)} padding={spacing.xl}>
+        <div style={{ display: 'grid', gridTemplateColumns: '84px minmax(0, 1fr)', gap: spacing.lg, alignItems: 'center' }}>
+          <FlowRing score={energyScore} color={toneToken(tone.color)} />
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
               <div data-home-right-now-label tabIndex={-1} style={{ ...typography.sectionEyebrow, outline: 'none' }}>● Right Now</div>
               <StatusBadge label={tone.pill} tone={toneToStatusTone(tone.color)} />
             </div>
-            <h2 style={{ margin: '13px 0 0', fontSize: 25, color: colors.textPrimary, lineHeight: 1.14 }}>{heroHeadline}</h2>
-            <div style={{ marginTop: spacing.sm, color: colors.textSecondary, fontSize: 15, fontWeight: 800 }}>{currentWindowLabel} · {tone.pill}</div>
+            <h2 style={{ margin: '8px 0 0', fontFamily: 'var(--as-title-font)', fontSize: 21, fontWeight: 700, color: tokens.textPrimary, lineHeight: 1.2 }}>{heroHeadline}</h2>
+            <div style={{ marginTop: spacing.xs, color: tokens.textSecondary, fontSize: 14, fontWeight: 650 }}>{currentWindowLabel} · {tone.pill}</div>
           </div>
         </div>
-        <div style={{ color: colors.textPrimary, fontSize: 15, fontWeight: 850, marginTop: spacing.lg, lineHeight: 1.35 }}>
+        <div style={{ color: tokens.textPrimary, fontSize: 15, fontWeight: 700, marginTop: spacing.md, lineHeight: 1.35 }}>
           {currentTimeRange}
-          <span style={{ color: tone.color, display: 'inline-block', marginLeft: spacing.sm }}>{remainingText}</span>
+          <span style={{ color: toneToken(tone.color), display: 'inline-block', marginLeft: spacing.sm }}>{remainingText}</span>
         </div>
-        <p style={{ margin: '11px 0 0', color: colors.textFaint, fontSize: 15, lineHeight: 1.42 }}>{tone.description}</p>
+        <p style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45 }}>{tone.description}</p>
         {/* HOME-RHYTHM-01-I1-A -- dailyBriefing.nextAction/greenLight are
          * fetched (via loadAssistantSignals' existing stale-request-guarded
          * fetch, same object already read above for currentWindowLabel/
@@ -1849,14 +1788,14 @@ export function HomeDashboard({
              * implied-favorable-right-now commitment, and a low-stakes
              * activity is never blocked by this. */}
             {dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow && (
-              <p style={{ margin: 0, color: colors.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
-                <span style={{ color: colors.textPrimary, fontWeight: 800 }}>Next: </span>
+              <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
+                <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
                 {dailyBriefing.nextAction}
               </p>
             )}
             {dailyBriefing.nextAction && !nextActionExpired && cautionAppliesNow && (
-              <p style={{ margin: 0, color: colors.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
-                <span style={{ color: colors.textPrimary, fontWeight: 800 }}>Next: </span>
+              <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
+                <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
                 {activeCautionWindowNames || 'A commencement caution period'} {activeCautionCount > 1 ? 'are' : 'is'} also active right now — hold off starting anything important; lower-stakes tasks are fine.
               </p>
             )}
@@ -1865,7 +1804,7 @@ export function HomeDashboard({
              * shared describeCautionOverlaps helper) with partial/full
              * coverage; while ACTIVE, the live list names what applies now. */}
             {dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired && (
-              <p data-home-peak-window style={{ margin: '4px 0 0', color: colors.textFaint, fontSize: 12, lineHeight: 1.4, fontStyle: 'italic' }}>
+              <p data-home-peak-window style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4, fontStyle: 'italic' }}>
                 {dailyBriefing.briefingState === 'ACTIVE' ? 'Active now: ' : 'Coming up: '}
                 {dailyBriefing.peakWindow?.name ?? 'Peak window'}
                 {dailyBriefing.peakWindow?.startTime && dailyBriefing.peakWindow?.endTime
@@ -1890,14 +1829,14 @@ export function HomeDashboard({
              * already spotlighting this exact activity at this exact time,
              * Daily Guidance points to it instead of repeating it. */}
             {suggestion && rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start && (
-              <p data-home-green-light-in-right-now style={{ margin: '4px 0 0', color: colors.textFaint, fontSize: 12, lineHeight: 1.4 }}>
+              <p data-home-green-light-in-right-now style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
                 Your top suggestion, {suggestion.title.toLowerCase()}, fits right now — see Right Now above.
               </p>
             )}
             {suggestion && greenLightItem && !(rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start) && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()) && (
               <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
-                <p style={{ margin: 0, color: colors.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
-                  <span style={{ color: colors.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
+                <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
+                  <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
                   {suggestion.title}
                   {` · ${formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}`}
                   {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
@@ -1906,7 +1845,7 @@ export function HomeDashboard({
                     : ''}
                 </p>
                 {plannedGreenLightId === greenLightItem.id ? (
-                  <span data-home-green-light-planned style={{ color: colors.positive, fontSize: 12, fontWeight: 800 }}>Planned ✓</span>
+                  <span data-home-green-light-planned style={{ color: tokens.positive, fontSize: 12, fontWeight: 800 }}>Planned ✓</span>
                 ) : onTimingSearch && (
                   <TextButton
                     onClick={() => {
@@ -1919,12 +1858,12 @@ export function HomeDashboard({
                     {planningOpportunityId === greenLightItem.id ? 'Planning…' : 'Plan this →'}
                   </TextButton>
                 )}
-                {opportunityError && !homeOverlap && opportunityErrorItemId === greenLightItem.id ? <div role="alert" style={{ color: colors.danger, fontSize: 12, width: '100%' }}>{opportunityError}</div> : null}
+                {opportunityError && !homeOverlap && opportunityErrorItemId === greenLightItem.id ? <div role="alert" style={{ color: tokens.danger, fontSize: 12, width: '100%' }}>{opportunityError}</div> : null}
                 {renderHomeOverlap(greenLightItem.id, 'GUIDANCE')}
               </div>
             )}
             {dailyBriefing.greenLight?.status === 'NONE_SUITABLE' && (
-              <p data-home-green-light style={{ margin: '4px 0 0', color: colors.textFaint, fontSize: 12, lineHeight: 1.4 }}>
+              <p data-home-green-light style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
                 No suitable time is left today for {joinTitles(dailyBriefing.greenLight.evaluatedTitles) || 'your usual activities'}.
                 {onPlanClick ? ' ' : ''}
                 {onPlanClick && (
@@ -1935,7 +1874,7 @@ export function HomeDashboard({
               </p>
             )}
             {dailyBriefing.greenLight?.status === 'UNAVAILABLE' && (
-              <p data-home-green-light style={{ margin: '4px 0 0', color: colors.textFaint, fontSize: 12, lineHeight: 1.4 }}>
+              <p data-home-green-light style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
                 Personal suggestions are unavailable right now.
               </p>
             )}
@@ -1947,12 +1886,12 @@ export function HomeDashboard({
           // above already renders safely from independently-computed data
           // (never from `dailyBriefing`, which is null here), so this is
           // purely an additive note, not a replacement for anything.
-          <p style={{ margin: '7px 0 0', color: colors.textFaint, fontSize: 13, lineHeight: 1.4, fontStyle: 'italic' }}>
+          <p style={{ margin: '7px 0 0', color: tokens.textFaint, fontSize: 13, lineHeight: 1.4, fontStyle: 'italic' }}>
             Today's briefing is unavailable because solar timing could not be determined for this location.
           </p>
         )}
 
-        <div style={{ marginTop: spacing.xl, paddingTop: spacing.lg, borderTop: `1px solid ${colors.borderSubtle}` }}>
+        <div style={{ marginTop: spacing.xl, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` }}>
           <SectionHeader
             label={
               rightNowState.kind === 'ACTIVE_PLAN'
@@ -1977,7 +1916,7 @@ export function HomeDashboard({
               </div>
               {/* AURA-HOME-FIX-02 (H2) -- personalised, and says what it was checked against. */}
               {rightNowState.kind === 'OPPORTUNITY' && (
-                <div data-home-right-now-personal style={{ ...typography.caption, color: colors.textSecondary, margin: '2px 0 0' }}>
+                <div data-home-right-now-personal style={{ ...typography.caption, color: tokens.textSecondary, margin: '2px 0 0' }}>
                   For you · checked against your plans, availability, work hours and today&apos;s Panchang
                 </div>
               )}
@@ -1991,9 +1930,9 @@ export function HomeDashboard({
                   Goal context instead answers "why is this part of my day
                   at all", visible immediately, no toggle needed. */}
               {spotlightGoalContext && (
-                <div style={{ ...typography.meta, color: colors.textSecondary, marginTop: spacing.xs }}>For: {spotlightGoalContext.goal.title}</div>
+                <div style={{ ...typography.meta, color: tokens.textSecondary, marginTop: spacing.xs }}>For: {spotlightGoalContext.goal.title}</div>
               )}
-              {spotlightCompletionDetail && <div style={{ ...typography.meta, color: colors.textSecondary, marginTop: 2 }}>{spotlightCompletionDetail}</div>}
+              {spotlightCompletionDetail && <div style={{ ...typography.meta, color: tokens.textSecondary, marginTop: 2 }}>{spotlightCompletionDetail}</div>}
               <div
                 style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, flexWrap: 'wrap' }}
                 onClickCapture={(event) => {
@@ -2037,7 +1976,7 @@ export function HomeDashboard({
                     onClick={() => void handleSkipRightNow(skippablePlanIdNow)}
                     disabled={skippingPlanIds.has(skippablePlanIdNow) || completingPlanIds.has(skippablePlanIdNow) || movingPlanIds.has(skippablePlanIdNow) || recompositionAccepting}
                     ariaLabel={`Skip "${spotlightItem.title}"`}
-                    color={colors.textSecondary}
+                    color={tokens.textSecondary}
                     style={{ minHeight: 44, padding: '0 8px' }}
                   >
                     {skippingPlanIds.has(skippablePlanIdNow) ? 'Skipping…' : 'Skip'}
@@ -2049,7 +1988,7 @@ export function HomeDashboard({
                     onClick={() => (movePickerFor === moveablePlanIdNow ? closeMovePicker() : openMovePicker(moveablePlanIdNow))}
                     disabled={movingPlanIds.has(moveablePlanIdNow) || completingPlanIds.has(moveablePlanIdNow) || skippingPlanIds.has(moveablePlanIdNow) || recompositionAccepting}
                     ariaLabel={`Move "${spotlightItem.title}"`}
-                    color={colors.textSecondary}
+                    color={tokens.textSecondary}
                     style={{ minHeight: 44, padding: '0 8px' }}
                   >
                     Move
@@ -2073,22 +2012,22 @@ export function HomeDashboard({
                * this at the start of every new attempt (`setOpportunityError('')`),
                * so a stale error never lingers into a fresh Planning… state. */}
               {visibleCompletionError(completeError, completablePlanIdNow) && (
-                <div role="alert" style={{ color: colors.danger, fontSize: 12, marginTop: spacing.xs }}>{visibleCompletionError(completeError, completablePlanIdNow)}</div>
+                <div role="alert" style={{ color: tokens.danger, fontSize: 12, marginTop: spacing.xs }}>{visibleCompletionError(completeError, completablePlanIdNow)}</div>
               )}
               {visibleCompletionError(skipError, skippablePlanIdNow) && (
-                <div role="alert" style={{ color: colors.danger, fontSize: 12, marginTop: spacing.xs }}>{visibleCompletionError(skipError, skippablePlanIdNow)}</div>
+                <div role="alert" style={{ color: tokens.danger, fontSize: 12, marginTop: spacing.xs }}>{visibleCompletionError(skipError, skippablePlanIdNow)}</div>
               )}
               {moveablePlanIdNow && movePickerFor === moveablePlanIdNow && spotlightItem && renderMovePicker(moveablePlanIdNow, spotlightItem.title, spotlightItem.start, spotlightItem.metadata?.durationMinutes)}
               {rightNowState.kind === 'OPPORTUNITY' && opportunityError && (
-                homeOverlap || (greenLightItem !== null && opportunityErrorItemId === greenLightItem.id) ? null : <div style={{ color: colors.danger, fontSize: 12, marginTop: spacing.xs }}>{opportunityError}</div>
+                homeOverlap || (greenLightItem !== null && opportunityErrorItemId === greenLightItem.id) ? null : <div style={{ color: tokens.danger, fontSize: 12, marginTop: spacing.xs }}>{opportunityError}</div>
               )}
               {rightNowState.kind === 'OPPORTUNITY' && opportunityOverlapNote(spotlightItem)}
               {rightNowState.kind === 'OPPORTUNITY' && renderHomeOverlap(spotlightItem?.id, 'SPOTLIGHT')}
               {spotlightWhyExpanded && spotlightExplanation && spotlightExplanation.length > 0 && (
                 <div style={{ marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div style={{ ...typography.caption, color: colors.textMuted, fontWeight: 800 }}>Why this time?</div>
+                  <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 800 }}>Why this time?</div>
                   {spotlightExplanation.map((line, index) => (
-                    <div key={index} style={{ ...typography.caption, color: colors.textSecondary }}>
+                    <div key={index} style={{ ...typography.caption, color: tokens.textSecondary }}>
                       {line}
                     </div>
                   ))}
@@ -2099,7 +2038,7 @@ export function HomeDashboard({
             goodRightNow[0] && (
               <div style={{ maxWidth: 240 }}>
                 {/* AURA-HOME-FIX-02 (H2) -- general guidance, never presented as personalised. */}
-                <div data-home-right-now-general style={{ ...typography.caption, color: colors.textFaint, margin: `0 0 ${spacing.xs}px` }}>
+                <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
                   General Panchang guidance for this window · not checked against your schedule
                 </div>
                 <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} />
@@ -2108,7 +2047,7 @@ export function HomeDashboard({
           )}
           <div style={{ display: 'flex', gap: spacing.lg, marginTop: spacing.md }}>
             <TextButton onClick={onNextShiftClick}>View full day timeline →</TextButton>
-            {onPanchangClick && <TextButton onClick={onPanchangClick} color={colors.traditional}>Explore →</TextButton>}
+            {onPanchangClick && <TextButton onClick={onPanchangClick} color={tokens.traditional}>Explore →</TextButton>}
           </div>
           {/* Pre-PR review §40 fix: BestForYouSection used to own this CTA
            * for BIRTH_PROFILE_REQUIRED -- removing that section silently
@@ -2129,18 +2068,18 @@ export function HomeDashboard({
          * not); tier 3 (a plain upcoming agenda item) is deliberately
          * excluded here -- Your Day's own NEXT tag already owns that. */}
         {nextThing && nextThing.kind !== 'AGENDA_ITEM' && (
-          <div style={{ marginTop: spacing.xl, paddingTop: spacing.lg, borderTop: `1px solid ${colors.borderSubtle}` }}>
+          <div style={{ marginTop: spacing.xl, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` }}>
             {nextThing.kind === 'MOMENT_UPDATE' && (() => {
               const update = nextThing.update;
               const { day, time } = formatUpdateDateTime(update.eventStartAt, effectiveTimezone);
               const isAccepted = update.type === 'MOMENT_ACCEPTED';
               return (
                 <div>
-                  <div style={{ fontSize: 13, fontWeight: 800, color: isAccepted ? colors.positive : colors.caution }}>
+                  <div style={{ fontSize: 13, fontWeight: 800, color: isAccepted ? tokens.positive : tokens.caution }}>
                     {isAccepted ? `❤️ ${update.recipientDisplayName ?? 'They'} is in` : `↻ ${update.recipientDisplayName ?? 'They'} want${update.recipientDisplayName ? 's' : ''} another time`}
                   </div>
-                  <div style={{ marginTop: spacing.sm, fontSize: 14, fontWeight: 750, color: colors.textPrimary }}>{update.activityTitle}</div>
-                  <div style={{ marginTop: 3, fontSize: 12, color: colors.textFaint }}>
+                  <div style={{ marginTop: spacing.sm, fontSize: 14, fontWeight: 750, color: tokens.textPrimary }}>{update.activityTitle}</div>
+                  <div style={{ marginTop: 3, fontSize: 12, color: tokens.textFaint }}>
                     {isAccepted ? `${day} · ${time}` : `Prefers: ${PREFERENCE_TEXT[update.preference ?? 'NO_PREFERENCE']}`}
                   </div>
                   <div style={{ marginTop: spacing.md, display: 'flex', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap' }}>
@@ -2148,7 +2087,7 @@ export function HomeDashboard({
                       {isAccepted ? 'View details' : 'Find another time'}
                     </SecondaryButton>
                     {isAccepted && (
-                      <TextButton onClick={() => onViewMomentInvitation?.(update.momentToken)} color={colors.textMuted}>
+                      <TextButton onClick={() => onViewMomentInvitation?.(update.momentToken)} color={tokens.textMuted}>
                         View invitation
                       </TextButton>
                     )}
@@ -2160,7 +2099,10 @@ export function HomeDashboard({
           </div>
         )}
       </SurfaceCard>
-
+    </>
+  );
+  const askSection = (
+    <>
       {/* ============================================================
        * ASK AURA -- HOME-INTENT-1. Previously a decorative pair of
        * buttons that both unconditionally navigated to Plan regardless
@@ -2182,7 +2124,7 @@ export function HomeDashboard({
          * exists); Enter-to-submit is wired directly via onKeyDown below
          * instead, so this addition can never trip that unrelated count. */}
         <div style={inputShellStyle}>
-          <span style={{ color: '#93c5fd', fontSize: 23 }}>✦</span>
+          <span style={{ color: tokens.info, fontSize: 23 }}>✦</span>
           <FieldLabel htmlFor="home-ask-aura-input" visuallyHidden>
             What would you like to do?
           </FieldLabel>
@@ -2217,7 +2159,10 @@ export function HomeDashboard({
           </button>
         )}
       </SurfaceCard>
-
+    </>
+  );
+  const planDaySection = (
+    <>
       {/* ============================================================
        * PLAN MY DAY -- Day Constructor V1 PR F2. The ONE entry point for
        * arranging multiple things together in one pass (this ticket's own
@@ -2233,20 +2178,23 @@ export function HomeDashboard({
             onClick={onPlanDay}
             style={{ display: 'flex', alignItems: 'center', gap: spacing.md, width: '100%', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
           >
-            <span style={{ color: '#93c5fd', fontSize: 20 }} aria-hidden="true">
+            <span style={{ color: tokens.info, fontSize: 20 }} aria-hidden="true">
               ✦
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={typography.bodyStrong}>Plan my day</div>
               <div style={{ ...typography.caption, marginTop: 2 }}>Arrange today&rsquo;s tasks together</div>
             </div>
-            <span style={{ color: colors.textMuted, fontSize: 16 }} aria-hidden="true">
+            <span style={{ color: tokens.textMuted, fontSize: 16 }} aria-hidden="true">
               →
             </span>
           </button>
         </SurfaceCard>
       )}
-
+    </>
+  );
+  const yourDaySection = (
+    <>
       {/* ============================================================
        * YOUR DAY
        * ============================================================ */}
@@ -2256,7 +2204,7 @@ export function HomeDashboard({
             onClick={() => void handleSkipAllMissed()}
             disabled={skipAllMissedBusy}
             ariaLabel="Skip all missed activities"
-            color={colors.textSecondary}
+            color={tokens.textSecondary}
             style={{ minHeight: 44, padding: '0 8px' }}
           >
             {skipAllMissedBusy ? 'Skipping…' : 'Skip all missed'}
@@ -2266,7 +2214,7 @@ export function HomeDashboard({
             // outcome (zero successes, matching DayPlanPreview.tsx's own
             // alert-vs-status convention); success and partial-success
             // stay role="status", unchanged.
-            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: colors.textMuted }}>
+            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: tokens.textMuted }}>
               {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
                 ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
                 : skipAllMissedNotice.succeeded === 0
@@ -2275,11 +2223,6 @@ export function HomeDashboard({
             </span>
           )}
         </div>
-      )}
-      {/* AURA-MP-3 (design 5.7) -- at most one My People card, after Starting soon and before Goal Rhythm suggestions. */}
-      {onPlanWithPerson && onOpenMyPeople && <MyPeopleHomeCard onPlan={onPlanWithPerson} onOpenMyPeople={onOpenMyPeople} />}
-      {(dedupedGoalRhythmSuggestions.length > 0 || (pausedGoalRhythms?.length ?? 0) > 0) && (
-        <GoalRhythmSuggestionsCard suggestions={dedupedGoalRhythmSuggestions} dismissedIds={dismissedGoalRhythmIds} onDismiss={handleDismissGoalRhythmSuggestion} timezone={effectiveTimezone} onWeeklyReviewClosed={onGoalRhythmChanged} pausedRhythms={pausedGoalRhythms} />
       )}
       <HomeTimeline
         items={homeTimeline}
@@ -2303,7 +2246,7 @@ export function HomeDashboard({
             <HomeQuickCapture onClose={handleCloseCapture} onSaved={handleCaptureSaved} onSeeSuggestions={handleSeeSuggestions} />
           ) : captureConfirmed ? (
             <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginBottom: spacing.md }}>
-              <span style={{ ...typography.body, color: colors.textSecondary }}>Added to Things you want to do</span>
+              <span style={{ ...typography.body, color: tokens.textSecondary }}>Added to Things you want to do</span>
               <TextButton onClick={() => { sessionOp.navigate('/captures'); }}>View →</TextButton>
             </div>
           ) : null}
@@ -2311,7 +2254,16 @@ export function HomeDashboard({
         }
         emptyStateExtra={isTimelineEmpty ? dayBuilderBlock : showDayBuilder ? dayBuilderBlock : undefined}
       />
-
+    </>
+  );
+  const peopleSection = (
+    <>
+      {/* AURA-MP-3 (design 5.7) -- at most one My People card, after Starting soon and before Goal Rhythm suggestions. */}
+      {onPlanWithPerson && onOpenMyPeople && <MyPeopleHomeCard onPlan={onPlanWithPerson} onOpenMyPeople={onOpenMyPeople} />}
+    </>
+  );
+  const reflectionSection = (
+    <>
       {/* ============================================================
        * DAILY REFLECTION
        * ============================================================ */}
@@ -2319,7 +2271,7 @@ export function HomeDashboard({
         <SectionHeader label="Daily Reflection" />
         <SurfaceCard>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: spacing.sm, alignItems: 'center' }}>
-            <div style={{ ...typography.sectionEyebrow, color: colors.caution }}>How did today feel?</div>
+            <div style={{ ...typography.sectionEyebrow, color: tokens.caution }}>How did today feel?</div>
             <div
               style={whyAskWrapStyle}
               onMouseEnter={() => setShowReflectionWhy(true)}
@@ -2341,11 +2293,11 @@ export function HomeDashboard({
           </div>
           {reflectionSaved && !isEditingReflection ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginTop: spacing.lg }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: colors.textSecondary, fontSize: 13.5, fontWeight: 750 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: tokens.textSecondary, fontSize: 13.5, fontWeight: 750 }}>
                 <span aria-hidden="true" style={{ fontSize: 11 }}>{selectedReflection === 'PEAK_FLOW' ? '🟢' : selectedReflection === 'LOW' ? '🔵' : '🟡'}</span>
                 Today feels {selectedReflection ? formatReflectionLabel(selectedReflection) : 'logged'}
               </div>
-              <TextButton onClick={() => setIsEditingReflection(true)} color={colors.textMuted}>
+              <TextButton onClick={() => setIsEditingReflection(true)} color={tokens.textMuted}>
                 Change →
               </TextButton>
             </div>
@@ -2356,17 +2308,17 @@ export function HomeDashboard({
                 <ReflectionButton label="Balanced" icon="-" disabled={isSavingReflection} onClick={() => handleReflection('MODERATE')} />
                 <ReflectionButton label="Strong" icon="☺" disabled={isSavingReflection} onClick={() => handleReflection('PEAK_FLOW')} />
               </div>
-              {isSavingReflection && <div style={{ color: colors.textFaint, fontSize: 12, marginTop: spacing.sm }}>Saving check-in...</div>}
-              {reflectionError && <div style={{ color: colors.danger, fontSize: 12, marginTop: spacing.sm }}>{reflectionError}</div>}
+              {isSavingReflection && <div style={{ color: tokens.textFaint, fontSize: 12, marginTop: spacing.sm }}>Saving check-in...</div>}
+              {reflectionError && <div style={{ color: tokens.danger, fontSize: 12, marginTop: spacing.sm }}>{reflectionError}</div>}
             </>
           )}
 
           {myDayReflection && (
-            <p style={{ margin: `${spacing.lg}px 0 0`, color: colors.textSecondary, fontSize: 13.5, lineHeight: 1.4 }}>{myDayReflection.summary}</p>
+            <p style={{ margin: `${spacing.lg}px 0 0`, color: tokens.textSecondary, fontSize: 13.5, lineHeight: 1.4 }}>{myDayReflection.summary}</p>
           )}
 
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: spacing.md, marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${colors.borderSubtle}` }}>
-            <div style={{ color: colors.positive, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: spacing.md, marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` }}>
+            <div style={{ color: tokens.positive, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
               <AuraInsightIcon />
             </div>
             <div style={{ minWidth: 0 }}>
@@ -2374,7 +2326,7 @@ export function HomeDashboard({
                 * comparison (an observational association, easily read as a
                 * causal claim). It lives in Insights with its sample sizes,
                 * method and thresholds; Home only points there. */}
-              <div style={{ color: colors.textSecondary, fontSize: 13.5, lineHeight: 1.4 }}>
+              <div style={{ color: tokens.textSecondary, fontSize: 13.5, lineHeight: 1.4 }}>
                 Your check-ins help you notice patterns in how your days feel over time.
               </div>
               <TextButton onClick={onInsightsClick} style={{ marginTop: spacing.sm, fontSize: 12 }}>View insights →</TextButton>
@@ -2384,7 +2336,7 @@ export function HomeDashboard({
           {/* Preserves the exact existing NIGHT-only gating (myDayOrchestrator.ts
            * only ever populates myDayTomorrowPreview at the NIGHT phase). */}
           {myDayTomorrowPreview && (
-            <div style={{ marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${colors.borderSubtle}` }}>
+            <div style={{ marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` }}>
               <div style={{ ...typography.sectionEyebrow }}>{myDayTomorrowPreview.headline}</div>
               <p style={{ ...typography.body, marginTop: spacing.sm, lineHeight: 1.5 }}>{myDayTomorrowPreview.narrative}</p>
               {myDayTomorrowPreview.goodForCategories.length > 0 && (
@@ -2401,6 +2353,48 @@ export function HomeDashboard({
           )}
         </SurfaceCard>
       </div>
+    </>
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl, fontFamily: 'sans-serif', color: tokens.textPrimary }}>
+      {/* HOME-RHYTHM-01-I1-C -- gap trimmed from spacing.xxl (24) to
+       * spacing.xl (20) between every top-level Home section. No
+       * breakpoint exists in this codebase (confirmed during D1: zero
+       * @media queries under apps/web), so this is a small, universal
+       * tightening rather than a mobile-only rule -- it reduces the
+       * vertical budget consumed before a user reaches Right Now's
+       * actionable content on a narrow viewport without visibly harming
+       * desktop, where the same 4px-per-gap reduction is imperceptible. */}
+      <PageHeader
+        title={<>{greeting(new Date(), effectiveTimezone)}, {userName}</>}
+        subtitle={todayLabel(new Date(), effectiveTimezone)}
+        rightAction={
+          <IconButton
+            onClick={onNotificationsClick}
+            ariaLabel="Updates"
+            badge={
+              unreadUpdatesCount > 0 && (
+                <span style={{ position: 'absolute', right: 1, top: 0, minWidth: 16, height: 16, borderRadius: 8, background: tokens.danger, color: tokens.textInverse, fontSize: 10, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>
+                  {unreadUpdatesCount > 9 ? '9+' : unreadUpdatesCount}
+                </span>
+              )
+            }
+          >
+            <BellIcon />
+          </IconButton>
+        }
+      />
+
+      {rightNowSection}
+      {daypart === 'evening' && reflectionSection}
+      {daypart === 'morning' && planDaySection}
+      {yourDaySection}
+      {askSection}
+      {peopleSection}
+      {briefingSection}
+      {daypart !== 'morning' && planDaySection}
+      {daypart !== 'evening' && reflectionSection}
     </div>
   );
 }
@@ -2414,14 +2408,14 @@ function FlowRing({ score, color }: { score: number | null; color: string }) {
   // not "unknown").
   const normalized = score === null ? null : score <= 10 ? score * 10 : score;
   return (
-    <div style={{ position: 'relative', width: 120, height: 120, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <svg width="120" height="120" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
-        <circle cx="60" cy="60" r={radius} stroke="rgba(148, 163, 184, 0.2)" strokeWidth="10" fill="none" />
+    <div style={{ position: 'relative', width: 84, height: 84, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <svg width="84" height="84" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
+        <circle cx="60" cy="60" r={radius} style={{ stroke: tokens.neutralSoft }} strokeWidth="10" fill="none" />
         {normalized !== null && (
-          <circle cx="60" cy="60" r={radius} stroke={color} strokeWidth="10" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={circumference - (Math.min(100, normalized) / 100) * circumference} />
+          <circle cx="60" cy="60" r={radius} style={{ stroke: color }} strokeWidth="10" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={circumference - (Math.min(100, normalized) / 100) * circumference} />
         )}
       </svg>
-      <div style={{ position: 'absolute', color: normalized === null ? '#94a3b8' : '#facc15', fontSize: normalized === null ? 22 : 34 }}>{normalized === null ? '—' : '✦'}</div>
+      <div style={{ position: 'absolute', color: normalized === null ? tokens.textMuted : 'var(--as-brand-gold)', fontSize: normalized === null ? 18 : 24 }}>{normalized === null ? '—' : '✦'}</div>
     </div>
   );
 }
@@ -2469,13 +2463,13 @@ function StartingSoonCard({ reminder, onOpen, timezone }: { reminder: AuraRemind
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
         <span style={{ fontSize: 20 }} aria-hidden="true">{reminder.activityIcon || '✨'}</span>
-        <div style={{ fontSize: 14, fontWeight: 800, color: colors.textPrimary }}>{reminder.activityTitle}</div>
+        <div style={{ fontSize: 14, fontWeight: 800, color: tokens.textPrimary }}>{reminder.activityTitle}</div>
       </div>
-      <div style={{ marginTop: spacing.sm, fontSize: 13, fontWeight: 850, color: colors.caution }}>{formatReminderTiming(reminder.minutesUntilStart)}</div>
-      <div style={{ marginTop: 3, fontSize: 12, color: colors.textFaint }}>{timeRange}</div>
-      {participantLine && <div style={{ marginTop: 3, fontSize: 12, color: colors.textFaint }}>{participantLine}</div>}
+      <div style={{ marginTop: spacing.sm, fontSize: 13, fontWeight: 850, color: tokens.caution }}>{formatReminderTiming(reminder.minutesUntilStart)}</div>
+      <div style={{ marginTop: 3, fontSize: 12, color: tokens.textFaint }}>{timeRange}</div>
+      {participantLine && <div style={{ marginTop: 3, fontSize: 12, color: tokens.textFaint }}>{participantLine}</div>}
       <div style={{ marginTop: spacing.md }}>
-        <SecondaryButton onClick={() => onOpen?.(reminder)} style={{ borderColor: 'rgba(250, 204, 21, 0.42)', color: colors.caution, background: colors.cautionSoft }}>
+        <SecondaryButton onClick={() => onOpen?.(reminder)} style={{ borderColor: 'var(--as-caution-border)', color: tokens.caution, background: tokens.cautionSoft }}>
           {actionLabel}
         </SecondaryButton>
       </div>
@@ -2642,8 +2636,8 @@ function GoodRightNowCard({
     return (
       <div style={goodRightNowCardStyle} data-operation-state="unresolved">
         <span style={{ fontSize: 20 }}>{card.icon ?? '✨'}</span>
-        <span style={{ marginTop: 8, color: '#f8fafc', fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
-        <span role="status" style={{ marginTop: 'auto', paddingTop: 8, color: '#facc15', fontSize: 11, fontWeight: 850 }}>{UNVERIFIED_ACTIVITY_MESSAGE}</span>
+        <span style={{ marginTop: 8, color: tokens.textPrimary, fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
+        <span role="status" style={{ marginTop: 'auto', paddingTop: 8, color: tokens.caution, fontSize: 11, fontWeight: 850 }}>{UNVERIFIED_ACTIVITY_MESSAGE}</span>
         <div style={{ display: 'flex', gap: 5, marginTop: 6, width: '100%' }}>
           <button type="button" onClick={checkOperation} style={{ ...goodRightNowActionButtonStyle, flex: 1 }} aria-label={`Check again ${planTitle}`}>Check again</button>
           {operationId && operation && operation.retryable !== false && <button type="button" onClick={retryOperation} style={{ ...goodRightNowActionButtonStyle, flex: 1 }} aria-label={`Retry ${planTitle}`}>Retry</button>}
@@ -2658,11 +2652,11 @@ function GoodRightNowCard({
     return (
       <div style={goodRightNowCardStyle}>
         <span style={{ fontSize: 20 }}>{card.icon ?? '✨'}</span>
-        <span style={{ marginTop: 8, color: '#f8fafc', fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
+        <span style={{ marginTop: 8, color: tokens.textPrimary, fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
         {status === 'logged' ? (
-          <span style={{ marginTop: 'auto', paddingTop: 8, color: '#4ade80', fontSize: 11, fontWeight: 850 }}>✓ Logged at {loggedAtLabel}</span>
+          <span style={{ marginTop: 'auto', paddingTop: 8, color: tokens.positive, fontSize: 11, fontWeight: 850 }}>✓ Logged at {loggedAtLabel}</span>
         ) : (
-          <span style={{ marginTop: 'auto', paddingTop: 8, color: '#facc15', fontSize: 11, fontWeight: 850 }}>⏳ Not confirmed yet</span>
+          <span style={{ marginTop: 'auto', paddingTop: 8, color: tokens.caution, fontSize: 11, fontWeight: 850 }}>⏳ Not confirmed yet</span>
         )}
       </div>
     );
@@ -2673,14 +2667,14 @@ function GoodRightNowCard({
       {cautionAppliesNow ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
           <span style={{ fontSize: 20 }}>{card.icon ?? '✨'}</span>
-          <span style={{ fontSize: 9, fontWeight: 850, color: '#fb6b6b', background: 'rgba(251, 107, 107, 0.14)', border: '1px solid rgba(251, 107, 107, 0.4)', borderRadius: 999, padding: '2px 6px', lineHeight: 1.2 }}>
+          <span style={{ fontSize: 9, fontWeight: 850, color: tokens.danger, background: tokens.dangerSoft, border: '1px solid var(--as-danger-border)', borderRadius: 999, padding: '2px 6px', lineHeight: 1.2 }}>
             ⚠ Caution
           </span>
         </div>
       ) : (
         <span style={{ fontSize: 20 }}>{card.icon ?? '✨'}</span>
       )}
-      <span style={{ marginTop: 8, color: '#f8fafc', fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
+      <span style={{ marginTop: 8, color: tokens.textPrimary, fontSize: 12, fontWeight: 800, lineHeight: 1.3 }}>{card.title}</span>
       {cautionAppliesNow && (
         // PANCH-FOLLOWUP-334-P1-B -- a dedicated line for the caution window
         // name(s), so they have their own width budget instead of fighting
@@ -2696,7 +2690,7 @@ function GoodRightNowCard({
         <span
           style={{
             marginTop: 4,
-            color: '#fca5a5',
+            color: tokens.danger,
             fontSize: 10,
             fontWeight: 700,
             lineHeight: 1.3,
@@ -2710,7 +2704,7 @@ function GoodRightNowCard({
           {activeCautionWindowNames || 'A caution period'} also active — hold off starting anything important
         </span>
       )}
-      <span style={{ marginTop: 4, color: '#94a3b8', fontSize: 10.5, lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', width: '100%' }}>
+      <span style={{ marginTop: 4, color: tokens.textMuted, fontSize: 10.5, lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', width: '100%' }}>
         {card.description}
       </span>
       <div style={{ marginTop: 'auto', paddingTop: 8, width: '100%' }}>
@@ -2731,7 +2725,7 @@ function GoodRightNowCard({
             {status === 'loading' ? 'Logging…' : primaryActionLabel(durationMode)}
           </button>
         )}
-        {status === 'error' && <div style={{ color: '#fb7185', fontSize: 10, marginTop: 5 }}>{errorText}</div>}
+        {status === 'error' && <div style={{ color: tokens.dangerAlt, fontSize: 10, marginTop: 5 }}>{errorText}</div>}
       </div>
     </div>
   );
@@ -2756,8 +2750,8 @@ function DurationPicker({ options, onSelect, onCancel }: { options: number[]; on
 
 function ReflectionButton({ label, icon, disabled, onClick }: { label: string; icon: string; disabled?: boolean; onClick: () => void }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick} style={{ minHeight: 54, borderRadius: 10, border: '1px solid rgba(148, 163, 184, 0.22)', background: 'rgba(2, 6, 23, 0.36)', color: '#f8fafc', fontSize: 13, fontWeight: 850, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
-      <span style={{ fontSize: 21, marginRight: 8, color: label === 'Strong' ? '#4ade80' : label === 'Balanced' ? '#facc15' : '#60a5fa' }}>{icon}</span>
+    <button type="button" disabled={disabled} onClick={onClick} style={{ minHeight: 54, borderRadius: 10, border: `1px solid ${tokens.borderDefault}`, background: tokens.cellBg, color: tokens.textPrimary, fontSize: 13, fontWeight: 850, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
+      <span style={{ fontSize: 21, marginRight: 8, color: label === 'Strong' ? tokens.positive : label === 'Balanced' ? tokens.caution : tokens.info }}>{icon}</span>
       {label}
     </button>
   );
@@ -2771,9 +2765,9 @@ function formatReflectionLabel(outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW') {
 
 const inputShellStyle: React.CSSProperties = {
   minHeight: 56,
-  border: '1px solid rgba(96, 165, 250, 0.32)',
+  border: `1px solid ${tokens.panelBorder}`,
   borderRadius: theme.radius.md,
-  background: 'rgba(2, 6, 23, 0.4)',
+  background: tokens.cellBg,
   display: 'grid',
   gridTemplateColumns: '34px 1fr 44px',
   alignItems: 'center',
@@ -2789,7 +2783,7 @@ const inputShellStyle: React.CSSProperties = {
 const promptInputStyle: React.CSSProperties = {
   border: 'none',
   background: 'transparent',
-  color: '#94a3b8',
+  color: tokens.textMuted,
   fontSize: 16,
   textAlign: 'left',
   padding: 0,
@@ -2799,7 +2793,7 @@ const ideasDisclosureStyle: React.CSSProperties = {
   marginTop: spacing.md,
   border: 'none',
   background: 'transparent',
-  color: colors.textFaint,
+  color: tokens.textFaint,
   fontSize: 12,
   fontWeight: 750,
   padding: 0,
@@ -2810,9 +2804,9 @@ const voiceButtonStyle: React.CSSProperties = {
   width: 42,
   height: 42,
   borderRadius: 21,
-  border: '1px solid rgba(148, 163, 184, 0.2)',
-  background: 'rgba(148, 163, 184, 0.16)',
-  color: '#f8fafc',
+  border: `1px solid ${tokens.borderDefault}`,
+  background: tokens.neutralSoft,
+  color: tokens.textPrimary,
   fontSize: 22,
   fontWeight: 800,
   cursor: 'pointer',
@@ -2828,7 +2822,7 @@ const whyAskWrapStyle: React.CSSProperties = {
 const whyAskButtonStyle: React.CSSProperties = {
   border: 'none',
   background: 'transparent',
-  color: '#aab7d2',
+  color: tokens.textFaint,
   fontSize: 13,
   fontWeight: 750,
   padding: 0,
@@ -2840,11 +2834,11 @@ const whyAskPanelStyle: React.CSSProperties = {
   right: 0,
   top: 'calc(100% + 8px)',
   width: 'min(300px, calc(100vw - 48px))',
-  border: '1px solid rgba(96, 165, 250, 0.18)',
+  border: `1px solid ${tokens.panelBorder}`,
   borderRadius: 10,
-  background: 'rgba(15, 23, 42, 0.98)',
-  boxShadow: '0 18px 34px rgba(0, 0, 0, 0.36)',
-  color: '#cbd5e1',
+  background: tokens.surfaceRaised,
+  boxShadow: '0 18px 34px rgba(0, 0, 0, 0.22)',
+  color: tokens.textSecondary,
   fontSize: 12,
   lineHeight: 1.45,
   padding: 11,
@@ -2857,19 +2851,19 @@ const goodRightNowCardStyle: React.CSSProperties = {
   alignItems: 'flex-start',
   textAlign: 'left',
   minHeight: 108,
-  border: `1px solid ${colors.borderSubtle}`,
+  border: `1px solid ${tokens.borderSubtle}`,
   borderRadius: theme.radius.md,
-  background: 'rgba(2, 6, 23, 0.4)',
+  background: tokens.cellBg,
   padding: '11px 10px',
 };
 
 const goodRightNowActionButtonStyle: React.CSSProperties = {
   width: '100%',
   minHeight: 30,
-  border: `1px solid ${colors.accentBorder}`,
+  border: `1px solid ${tokens.accentBorder}`,
   borderRadius: theme.radius.sm,
-  background: colors.positiveSoft,
-  color: colors.positive,
+  background: tokens.positiveSoft,
+  color: tokens.positive,
   fontSize: 11,
   fontWeight: 850,
   cursor: 'pointer',
@@ -2882,7 +2876,7 @@ const goodRightNowSecondaryLinkStyle: React.CSSProperties = {
   marginTop: 6,
   border: 'none',
   background: 'transparent',
-  color: colors.textMuted,
+  color: tokens.textMuted,
   fontSize: 10,
   fontWeight: 750,
   cursor: 'pointer',

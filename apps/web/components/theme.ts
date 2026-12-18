@@ -110,6 +110,9 @@ export const tokens = {
   backBg: 'var(--as-back-bg)',
   dangerOutline: 'var(--as-danger-outline)',
   cellBg: 'var(--as-cell-bg)',
+  cardBg: 'var(--as-card-bg)',
+  cardBorder: 'var(--as-card-border)',
+  cardShadow: 'var(--as-card-shadow)',
   trackBg: 'var(--as-track-bg)',
   neutralSoft: 'var(--as-neutral-soft)',
   panelBg: 'var(--as-panel-bg)',
@@ -161,10 +164,10 @@ export const radius = {
  * GOOD RIGHT NOW / STARTING SOON) -- never applied to real headings, so
  * the app doesn't read like a terminal. */
 export const typography: Record<string, CSSProperties> = {
-  pageTitle: { margin: 0, fontSize: 26, lineHeight: 1.1, fontWeight: 900, color: tokens.textPrimary, letterSpacing: 0 },
+  pageTitle: { margin: 0, fontFamily: 'var(--as-title-font)', fontSize: 26, lineHeight: 1.1, fontWeight: 'var(--as-title-weight)' as unknown as number, color: tokens.textPrimary, letterSpacing: 0 },
   pageSubtitle: { margin: '6px 0 0', fontSize: 14, lineHeight: 1.4, color: tokens.textFaint },
   sectionTitle: { margin: 0, fontSize: 18, lineHeight: 1.25, fontWeight: 800, color: tokens.textPrimary },
-  sectionEyebrow: { margin: 0, fontFamily: 'var(--as-font-mono)', fontSize: 11, fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em', color: tokens.textFaint },
+  sectionEyebrow: { margin: 0, fontFamily: 'var(--as-eyebrow-font)', fontSize: 'var(--as-eyebrow-size)', fontWeight: 'var(--as-eyebrow-weight)' as unknown as number, textTransform: 'var(--as-eyebrow-transform)' as CSSProperties['textTransform'], letterSpacing: 'var(--as-eyebrow-tracking)', color: tokens.textFaint },
   cardTitle: { margin: 0, fontSize: 14, fontWeight: 800, color: tokens.textPrimary },
   body: { margin: 0, fontSize: 14, lineHeight: 1.45, color: tokens.textFaint },
   bodyStrong: { margin: 0, fontSize: 14, lineHeight: 1.4, fontWeight: 750, color: tokens.textPrimary },
@@ -213,10 +216,10 @@ export const backButtonStyle: CSSProperties = {
 
 export const sectionKickerStyle: CSSProperties = {
   color: tokens.accent,
-  fontSize: 11,
-  fontFamily: 'var(--as-font-mono)',
-  fontWeight: 900,
-  textTransform: 'uppercase',
+  fontSize: 'var(--as-eyebrow-size)',
+  fontFamily: 'var(--as-eyebrow-font)',
+  fontWeight: 'var(--as-eyebrow-weight)' as unknown as number,
+  textTransform: 'var(--as-eyebrow-transform)' as CSSProperties['textTransform'],
   letterSpacing: '0.04em',
 };
 
@@ -272,3 +275,31 @@ export function applyThemeScope(scope: ThemeScope, root: HTMLElement = document.
   else root.removeAttribute(THEME_SCOPE_ATTRIBUTE);
   return previous;
 }
+
+/** AURA-UX-02-I2 -- the legacy semantic hex values that logic still keys on
+ * (e.g. Home's Right Now tone, toneToStatusTone) mapped to their theme token,
+ * for rendering only. Unknown values pass through unchanged. */
+const TONE_TOKEN_BY_HEX: Record<string, string> = {
+  '#4ade80': 'var(--as-positive)',
+  '#facc15': 'var(--as-caution)',
+  '#fb6b6b': 'var(--as-danger)',
+  '#38bdf8': 'var(--as-info)',
+  '#a78bfa': 'var(--as-traditional)',
+  '#f472b6': 'var(--as-relationship)',
+  '#94a3b8': 'var(--as-text-subtle)',
+};
+export function toneToken(color: string): string {
+  return TONE_TOKEN_BY_HEX[color.toLowerCase()] ?? color;
+}
+
+/** AURA-UX-02-I2 -- the soft border for an accent: hex keeps the exact legacy
+ * `#rrggbbaa`; a semantic token uses its per-scope `-border` token (never
+ * color-mix(), unsupported before iOS 16.2); anything else falls back to the
+ * quiet card border. */
+const ACCENT_BORDER_TOKENS = new Set(['positive', 'caution', 'danger', 'info', 'relationship', 'traditional']);
+export function accentBorder(accent: string, alpha: number): string {
+  if (/^#[0-9a-fA-F]{6}$/.test(accent)) return withAlpha(accent, alpha);
+  const name = accent.match(/^var\(--as-([a-z]+)\)$/)?.[1];
+  return name && ACCENT_BORDER_TOKENS.has(name) ? `var(--as-${name}-border)` : 'var(--as-card-border)';
+}
+

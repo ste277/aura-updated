@@ -3,7 +3,7 @@ import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 
 import React, { useEffect, useState } from 'react';
-import { colors, spacing, typography } from './theme';
+import { spacing, tokens, typography } from './theme';
 import { SectionHeader, SurfaceCard, PrimaryButton, TextButton } from './ui';
 import { loadLastExpandedLocalDate, saveLastExpandedLocalDate } from '../lib/dailyBriefingViewState';
 import type { AstroDailyBriefing } from '../lib/dailyAstroBriefing';
@@ -54,11 +54,17 @@ function formatLocalDateLabel(dateStr: string): string {
 }
 
 export function DailyBriefingCard({
+  hideWhenUnavailable = false,
   userId,
   timezone,
   onOpenBirthProfile,
   onPlanClick,
 }: {
+  /** AURA-UX-02-I2 -- Home passes this: with no usable birth profile the
+   * briefing has nothing to say, so Home shows nothing rather than a prompt
+   * card. Adding birth details stays available (You -> Birth Chart, and the
+   * same card with its prompt under Insights). */
+  hideWhenUnavailable?: boolean;
   /** Used only to namespace the per-user "already shown expanded today"
    * localStorage key (see lib/dailyBriefingViewState.ts) -- never sent
    * anywhere, never used to request another user's data (the API route
@@ -152,19 +158,20 @@ export function DailyBriefingCard({
     return (
       <SurfaceCard role="status" ariaLive="polite" style={{ minHeight: 92 }}>
         <SectionHeader label="Personalized Daily Briefing" />
-        <div style={{ ...typography.body, color: colors.textMuted }}>Reading today's traditional themes…</div>
+        <div style={{ ...typography.body, color: tokens.textMuted }}>Reading today's traditional themes…</div>
       </SurfaceCard>
     );
   }
 
   if (state.status === 'unavailable') {
+    if (hideWhenUnavailable) return null;
     return (
       <SurfaceCard>
         <SectionHeader label="Personalized Daily Briefing" />
         <div style={{ ...typography.body }}>Add your birth details to see your personalized daily briefing.</div>
         {onOpenBirthProfile && (
           <div style={{ marginTop: spacing.md }}>
-            <TextButton onClick={onOpenBirthProfile} color={colors.traditional}>
+            <TextButton onClick={onOpenBirthProfile} color={tokens.traditional}>
               Add birth details →
             </TextButton>
           </div>
@@ -179,7 +186,7 @@ export function DailyBriefingCard({
         <SectionHeader label="Personalized Daily Briefing" />
         <div style={{ ...typography.body }}>Couldn't load your daily briefing right now.</div>
         <div style={{ marginTop: spacing.md }}>
-          <TextButton onClick={() => setRetryKey((k) => k + 1)} color={colors.textMuted}>
+          <TextButton onClick={() => setRetryKey((k) => k + 1)} color={tokens.textMuted}>
             Try again
           </TextButton>
         </div>
@@ -192,37 +199,37 @@ export function DailyBriefingCard({
 
   if (!expanded) {
     return (
-      <SurfaceCard accentColor={colors.traditional}>
+      <SurfaceCard accentColor={tokens.traditional}>
         <SectionHeader
           label="Personalized Daily Briefing"
-          color={colors.traditional}
+          color={tokens.traditional}
           right={
-            <TextButton onClick={() => setExpanded(true)} color={colors.traditional} ariaLabel="Expand today's full briefing">
+            <TextButton onClick={() => setExpanded(true)} color={tokens.traditional} ariaLabel="Expand today's full briefing">
               Read more →
             </TextButton>
           }
         />
-        <div style={{ ...typography.caption, color: colors.textMuted, marginBottom: 4 }}>For {dateLabel}</div>
+        <div style={{ ...typography.caption, color: tokens.textMuted, marginBottom: 4 }}>For {dateLabel}</div>
         <div style={{ ...typography.bodyStrong }}>{firstSentence(b.dailyTheme)}</div>
       </SurfaceCard>
     );
   }
 
   return (
-    <SurfaceCard accentColor={colors.traditional}>
+    <SurfaceCard accentColor={tokens.traditional}>
       <SectionHeader
         label="Personalized Daily Briefing"
-        color={colors.traditional}
+        color={tokens.traditional}
         right={
-          <TextButton onClick={() => setExpanded(false)} color={colors.textMuted} ariaLabel="Collapse the briefing">
+          <TextButton onClick={() => setExpanded(false)} color={tokens.textMuted} ariaLabel="Collapse the briefing">
             Collapse ↑
           </TextButton>
         }
       />
-      <div style={{ ...typography.caption, color: colors.textMuted, marginBottom: spacing.sm }}>
+      <div style={{ ...typography.caption, color: tokens.textMuted, marginBottom: spacing.sm }}>
         For {dateLabel} · Natal Moon in {b.natalMoonSign} ({b.natalNakshatra})
       </div>
-      <p style={{ ...typography.caption, color: colors.textFaint, margin: `0 0 ${spacing.md}px`, lineHeight: 1.4 }}>
+      <p style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.md}px`, lineHeight: 1.4 }}>
         Today's themes based on your birth chart and planetary transits.
       </p>
 
@@ -236,8 +243,8 @@ export function DailyBriefingCard({
       <StyleDailyLine userId={userId} localDate={b.localDate} />
 
       {onPlanClick && (
-        <div style={{ marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${colors.borderSubtle}` }}>
-          <PrimaryButton onClick={() => onPlanClick('Focused work')} style={{ background: colors.traditional }}>
+        <div style={{ marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` }}>
+          <PrimaryButton onClick={() => onPlanClick('Focused work')} style={{ background: tokens.traditional }}>
             Find time for focused work
           </PrimaryButton>
         </div>
@@ -254,7 +261,7 @@ function firstSentence(text: string): string {
 function BriefingSection({ label, text, last }: { label: string; text: string; last?: boolean }) {
   return (
     <div style={{ marginBottom: last ? 0 : spacing.md }}>
-      <div style={{ ...typography.meta, color: colors.traditional, fontWeight: 800, marginBottom: 2 }}>{label}</div>
+      <div style={{ ...typography.meta, color: tokens.traditional, fontWeight: 800, marginBottom: 2 }}>{label}</div>
       <p style={{ ...typography.body, margin: 0, lineHeight: 1.45 }}>{text}</p>
     </div>
   );

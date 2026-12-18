@@ -76,7 +76,7 @@ check('4. the empty-state timeline region carries the focus-region marker', /dat
 check('4. the empty-state timeline region is focusable (tabIndex={-1}), matching the populated branch', /tabIndex=\{-1\}/.test(emptyBranchSectionAttrs));
 
 // Locate the populated branch's <section> tag by its unique content anchor
-// (`background: colors.surfaceSubtle` exists ONLY in the populated branch's
+// (`background: tokens.surfaceSubtle` exists ONLY in the populated branch's
 // wrapper div) rather than by occurrence order in the source: an earlier
 // version of this check used `/return \(\s*<section([^>]*)>\s*<SectionHeader
 // label="Your Day"/` with no `g` flag, which matches the FIRST such
@@ -88,8 +88,8 @@ check('4. the empty-state timeline region is focusable (tabIndex={-1}), matching
 // source-order position, which is incidental) fixes this without relying on
 // the empty-branch check (lines above) or the exactly-two-markers count
 // check (line 70) to cover it by elimination.
-const populatedAnchorIndex = homeTimelineSource.indexOf('background: colors.surfaceSubtle');
-check('4. located the populated branch\'s unique content anchor (background: colors.surfaceSubtle, only present in that branch)', populatedAnchorIndex !== -1);
+const populatedAnchorIndex = homeTimelineSource.indexOf('background: tokens.surfaceSubtle');
+check('4. located the populated branch\'s unique content anchor (background: tokens.surfaceSubtle, only present in that branch)', populatedAnchorIndex !== -1);
 const sectionOpenMatches = [...homeTimelineSource.matchAll(/<section([^>]*)>/g)];
 const populatedBranchMatch = sectionOpenMatches.filter((m) => m.index! < populatedAnchorIndex).pop();
 check('4. the populated branch\'s opening <section> tag (the nearest one preceding its unique content anchor) was located, independently of the empty-state branch\'s match above', populatedBranchMatch !== undefined);

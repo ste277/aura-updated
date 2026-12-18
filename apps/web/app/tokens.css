@@ -29,6 +29,11 @@
   --as-surface-raised: #1b2350;
   --as-surface-selected: rgba(74, 222, 128, 0.14);
   --as-surface-subtle: rgba(255, 255, 255, 0.03);
+  /* SurfaceCard (UX-02-I2): the quiet card. Legacy = the exact previous
+   * surface-subtle fill / border-subtle edge / no shadow. */
+  --as-card-bg: rgba(255, 255, 255, 0.03);
+  --as-card-border: rgba(148, 163, 184, 0.14);
+  --as-card-shadow: none;
   --as-control-bg: rgba(15, 23, 42, 0.6);
   --as-back-bg: rgba(15, 23, 42, 0.75);
   --as-cell-bg: rgba(2, 6, 23, 0.4);
@@ -85,6 +90,11 @@
   --as-traditional-border: rgba(167, 139, 250, 0.25);
   --as-neutral-border: rgba(148, 163, 184, 0.25);
   --as-danger-outline: rgba(251, 107, 107, 0.35);
+  /* Amber notice (plan overlap) -- exact previous literals. */
+  --as-amber: #fbbf24;
+  --as-amber-border: rgba(251, 191, 36, 0.45);
+  --as-amber-border-strong: rgba(251, 191, 36, 0.55);
+  --as-amber-soft: rgba(251, 191, 36, 0.08);
 
   /* Navigation dock -- slate in every scope, so the one dock reads
    * correctly over both legacy dark and calm screens. */
@@ -95,6 +105,16 @@
   --as-dock-indicator: #c7a46b;
   --as-dock-ask-bg: #dce7dc;
   --as-dock-ask-ink: #345547;
+
+  /* Type roles (UX-02-I2). Legacy = the exact previous values: page titles
+   * in the body face at 900, section labels in uppercase mono. */
+  --as-title-font: inherit;
+  --as-title-weight: 900;
+  --as-eyebrow-font: var(--as-font-mono);
+  --as-eyebrow-size: 11px;
+  --as-eyebrow-weight: 900;
+  --as-eyebrow-transform: uppercase;
+  --as-eyebrow-tracking: 0.05em;
 
   --as-skeleton: rgba(148, 163, 184, 0.14);
   --as-skeleton-highlight: rgba(148, 163, 184, 0.26);
@@ -151,6 +171,9 @@
   --as-surface-raised: #ffffff;
   --as-surface-selected: #dce7dc;
   --as-surface-subtle: rgba(48, 61, 72, 0.03);
+  --as-card-bg: #ffffff;
+  --as-card-border: rgba(48, 61, 72, 0.08);
+  --as-card-shadow: 0 1px 2px rgba(48, 61, 72, 0.05), 0 6px 20px -14px rgba(48, 61, 72, 0.18);
   --as-control-bg: #ffffff;
   --as-back-bg: #ffffff;
   --as-cell-bg: #f1eee5;
@@ -197,6 +220,10 @@
   --as-traditional-border: rgba(122, 90, 31, 0.3);
   --as-neutral-border: rgba(48, 61, 72, 0.2);
   --as-danger-outline: rgba(161, 56, 47, 0.4);
+  --as-amber: #855a00;
+  --as-amber-border: rgba(133, 90, 0, 0.35);
+  --as-amber-border-strong: rgba(133, 90, 0, 0.5);
+  --as-amber-soft: rgba(199, 164, 107, 0.16);
 
   --as-abhijit: #2f6b4f;
   --as-abhijit-dim: #dce7dc;
@@ -207,6 +234,15 @@
   --as-yama: #855a00;
   --as-yama-dim: #f1e6cf;
   --as-neutral-arc: #e2ded3;
+
+  /* Calm type: display face for titles, quiet sentence-case section labels. */
+  --as-title-font: var(--as-font-display);
+  --as-title-weight: 700;
+  --as-eyebrow-font: var(--as-font-body);
+  --as-eyebrow-size: 13px;
+  --as-eyebrow-weight: 650;
+  --as-eyebrow-transform: none;
+  --as-eyebrow-tracking: 0;
 
   --as-skeleton: rgba(48, 61, 72, 0.08);
   --as-skeleton-highlight: rgba(48, 61, 72, 0.14);

@@ -51,11 +51,14 @@ import { AskAuraView } from '../components/AskAuraView';
 import { CalendarViewSection, LoggedEntryItem } from '../components/CalendarViewSection';
 import { InsightsView } from '../components/InsightsView';
 import { NavDock, navSectionForTab, type NavSection } from '../components/NavDock';
+import { useThemeScope } from '../components/useThemeScope';
+import { calmThemeForTab } from '../lib/uxThemeScope';
 import { WindowShiftToast } from '../components/WindowShiftToast';
 import { LocationTrustBanner } from '../components/LocationTrustBanner';
 import { OnboardingJourney } from '../components/OnboardingJourney';
 import { PlanWithAuraView } from '../components/PlanWithAuraView';
 import { YouView } from '../components/YouView';
+import { MyRhythmView } from '../components/MyRhythmView';
 import { PanchangCalendarView, type PanchangFindTimeHandoff } from '../components/PanchangCalendarView';
 import { MuhurthamFinderView } from '../components/MuhurthamFinderView';
 import { PeopleView } from '../components/PeopleView';
@@ -474,7 +477,7 @@ function HomeApp() {
   // still opens it -- back (and the dock's current section) follow the origin.
   const [insightsReturnTo, setInsightsReturnTo] = useSessionState<'you' | 'home'>('you');
 
-  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
+  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'rhythm' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
   // AURA-PALM-01-I1 launch gate: in a production build the Palmistry tab is
   // only reachable once its content has qualified human approval (see
   // isPalmistryAvailable in components/PalmistryView.tsx). AURA-PALM-01-P1:
@@ -484,7 +487,7 @@ function HomeApp() {
   // AURA-NUM-03-I1: same launch-gate shape -- the numerology tab is refused in
   // a production build until packages/numerology/src/review-status.json is APPROVED.
   const numerologyAvailable = isNumerologyAvailable();
-  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
+  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
   // Recipient Conversion V1 (brief section 16/33) -- an already-signed-in
   // visitor who lands on /find (e.g. via "Find your own moment" on a Moment
   // they received) is redirected to `/?tab=plan` rather than the guest
@@ -510,6 +513,9 @@ function HomeApp() {
   // the start of the newly shown section (the content region, tabIndex -1)
   // instead of leaving it on the dock; scroll position is not changed.
   const mainContentRef = useRef<HTMLDivElement>(null);
+  // AURA-UX-02-I2 -- modernized screens render in the calm theme (scope on <html>, so banners,
+  // sheets and modals opened from them match); every other tab keeps the legacy theme.
+  useThemeScope(user && calmThemeForTab(activeTab) ? 'calm' : 'legacy');
   const handleNavSelect = useCallback((section: NavSection) => {
     if (!authFenceRef.current.usable) return;
     setActiveTab(section);
@@ -2522,9 +2528,6 @@ function HomeApp() {
             onGuidanceStale={refreshStaleGuidance}
             onPlanCompleted={handleHomePlanCompleted}
             guidance={guidance}
-            goalRhythmSuggestions={goalRhythmSuggestions}
-            pausedGoalRhythms={pausedGoalRhythms}
-            onGoalRhythmChanged={handleMyDayOrGuidanceChanged}
             onOpenBirthProfile={() => setActiveTab('chart')}
             onOpenAgendaItem={handleOpenAgendaItem}
             onPlanTomorrow={handlePlanTomorrow}
@@ -2601,6 +2604,17 @@ function HomeApp() {
           />
         )}
 
+        {/* AURA-UX-02-I2 -- You -> My Rhythm ("Your rhythm this week", moved from Home). */}
+        {activeTab === 'rhythm' && (
+          <MyRhythmView
+            suggestions={goalRhythmSuggestions}
+            pausedRhythms={pausedGoalRhythms}
+            timezone={userTz}
+            onBack={() => setActiveTab('you')}
+            onWeeklyReviewClosed={handleMyDayOrGuidanceChanged}
+          />
+        )}
+
         {activeTab === 'insights' && (
           <InsightsView
             backLabel={insightsReturnTo === 'home' ? 'Home' : 'You'}
@@ -2666,6 +2680,7 @@ function HomeApp() {
             onOpenChart={() => setActiveTab('chart')}
             onOpenActivityLog={() => setActiveTab('activity')}
             onOpenInsights={() => { setInsightsReturnTo('you'); setActiveTab('insights'); }}
+            onOpenMyRhythm={() => setActiveTab('rhythm')}
             onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
             onOpenSharedMoments={handleOpenMomentsFromYou}
             onSignOut={handleLogout}

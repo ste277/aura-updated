@@ -28,9 +28,9 @@ export function StyleDailyLine({ userId, localDate }: { userId?: string; localDa
   }
   if (!line || isStyleLineHidden(userId) || isStyleLineDismissedFor(userId, localDate)) return null;
   return (
-    <div data-style-row={line.id} data-source-ids={line.sourceIds.join(' ')} style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${theme.colors.borderSubtle}`, display: 'flex', flexDirection: 'column', gap: 6, fontFamily: 'sans-serif' }}>
+    <div data-style-row={line.id} data-source-ids={line.sourceIds.join(' ')} style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${theme.tokens.borderSubtle}`, display: 'flex', flexDirection: 'column', gap: 6, fontFamily: 'sans-serif' }}>
       <p style={{ ...typography.caption, margin: 0, minWidth: 0, overflowWrap: 'anywhere' }} title={CIVIL_MIDNIGHT_NOTE}>
-        {line.text} · <span style={{ color: theme.colors.traditional, fontWeight: 800 }}>Tradition</span>
+        {line.text} · <span style={{ color: theme.tokens.traditional, fontWeight: 800 }}>Tradition</span>
       </p>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
         <button
@@ -64,9 +64,9 @@ const iconButtonStyle: React.CSSProperties = {
   minWidth: 32,
   minHeight: 32,
   borderRadius: 16,
-  border: `1px solid ${theme.colors.borderSubtle}`,
+  border: `1px solid ${theme.tokens.borderSubtle}`,
   background: 'transparent',
-  color: theme.colors.textMuted,
+  color: theme.tokens.textMuted,
   cursor: 'pointer',
   lineHeight: 1,
 };

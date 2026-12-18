@@ -39,6 +39,7 @@ const SECTION_OF_TAB: Record<string, NavSection> = {
   chart: 'you',
   activity: 'you',
   insights: 'you',
+  rhythm: 'you',
 };
 
 /** The dock section a tab belongs to. People (from Home, Plan or You) and

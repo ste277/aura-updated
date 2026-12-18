@@ -4,7 +4,7 @@ import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useRef, useState } from 'react';
 import { USER_PRIORITY_GROUPS, UserPriorityGroup } from '../lib/dayBuilder';
 import { trackEvent } from '../lib/trackEvent';
-import { colors, spacing, radius, typography } from './theme';
+import { radius, spacing, tokens, typography } from './theme';
 import { PrimaryButton, TextButton, ActivityChip } from './ui';
 
 /**
@@ -69,9 +69,9 @@ export function PersonalizationPromptCard({
   };
 
   return (
-    <section style={{ background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg }}>
+    <section style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg }}>
       <div style={{ ...typography.bodyStrong }}>What matters most lately?</div>
-      <p style={{ ...typography.caption, color: colors.textFaint, marginTop: 4, lineHeight: 1.4 }}>
+      <p style={{ ...typography.caption, color: tokens.textFaint, marginTop: 4, lineHeight: 1.4 }}>
         Pick up to 3 — Aura will lean toward these when suggesting what to make room for.
       </p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
@@ -83,7 +83,7 @@ export function PersonalizationPromptCard({
         <PrimaryButton onClick={handleSave} disabled={saving || selected.size === 0}>
           {saving ? 'Saving…' : 'Save preferences'}
         </PrimaryButton>
-        <TextButton onClick={handleMaybeLater} color={colors.textMuted}>
+        <TextButton onClick={handleMaybeLater} color={tokens.textMuted}>
           Maybe later
         </TextButton>
       </div>

@@ -119,7 +119,9 @@ async function main() {
   check('3. Plan-tab saves/logs/moves/skips (handlePlanLogged) refresh rhythm', /const refreshAfterPlanWrite = useCallback\(async \(\) => \{[\s\S]{0,600}refreshGoalRhythmSuggestions\(\)/.test(page) && /refresh: \(\) => refreshAfterPlanWriteRef\.current\(\)/.test(page) && /const handlePlanLogged = useCallback\(async \(\) => \{\s*await planWriteRefresh\.current!\.confirmedWrite\(\);/.test(page));
   check('3. Home complete/skip/move/skip-all (handleHomePlanCompleted) refresh rhythm', bodyOf('handleHomePlanCompleted').includes('refreshGoalRhythmSuggestions()'));
   check('3. My Day / Day Builder changes (handleMyDayOrGuidanceChanged) refresh rhythm', /const handleMyDayOrGuidanceChanged = useCallback\(\(\) => \{[\s\S]{0,200}refreshGoalRhythmSuggestions\(\)/.test(page));
-  check('3. weekly-review close is wired page -> Home -> card', page.includes('onGoalRhythmChanged={handleMyDayOrGuidanceChanged}') && home.includes('onWeeklyReviewClosed={onGoalRhythmChanged}'));
+  // AURA-UX-02-I2: "Your rhythm this week" moved from Home to You -> My Rhythm; the same refresh is wired there.
+  const myRhythm = fs.readFileSync(path.join(__dirname, '../apps/web/components/MyRhythmView.tsx'), 'utf8');
+  check('3. weekly-review close is wired page -> My Rhythm -> card', /<MyRhythmView[\s\S]{0,400}onWeeklyReviewClosed=\{handleMyDayOrGuidanceChanged\}/.test(page) && myRhythm.includes('onWeeklyReviewClosed={onWeeklyReviewClosed}') && !home.includes('GoalRhythmSuggestionsCard'));
   check('3. post-change refresh keeps last-known-good on failure (no blanking)', page.includes('loadGoalRhythmSuggestions({ preserveOnFailure: true })'));
   check('3. no full-page reload introduced for the refresh', !/refreshGoalRhythmSuggestions[\s\S]{0,200}location\.reload/.test(page));
 

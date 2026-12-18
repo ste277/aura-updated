@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { radius, spacing, tokens, typography, withAlpha } from './theme';
+import { accentBorder, radius, spacing, tokens, typography } from './theme';
 import { Icon } from './Icon';
 
 /**
@@ -114,15 +114,16 @@ export function SurfaceCard({
   const base: React.CSSProperties = elevated
     ? {
         background: tokens.panelBg,
-        border: `1px solid ${accentColor ? withAlpha(accentColor, 0x45) : tokens.panelBorder}`,
+        border: `1px solid ${accentColor ? accentBorder(accentColor, 0x45) : tokens.panelBorder}`,
         borderRadius: radius.lg,
-        boxShadow: accentColor ? `inset 0 1px 0 rgba(255,255,255,0.03), 0 16px 32px -24px ${withAlpha(accentColor, 0x40)}` : 'inset 0 1px 0 rgba(255, 255, 255, 0.03)',
+        boxShadow: accentColor ? `inset 0 1px 0 rgba(255,255,255,0.03), 0 16px 32px -24px ${accentBorder(accentColor, 0x40)}` : 'inset 0 1px 0 rgba(255, 255, 255, 0.03)',
         padding,
       }
     : {
-        background: tokens.surfaceSubtle,
-        border: `1px solid ${accentColor ? withAlpha(accentColor, 0x38) : tokens.borderSubtle}`,
+        background: tokens.cardBg,
+        border: `1px solid ${accentColor ? accentBorder(accentColor, 0x38) : tokens.cardBorder}`,
         borderRadius: radius.lg,
+        boxShadow: tokens.cardShadow,
         padding,
       };
   return (

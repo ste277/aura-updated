@@ -182,12 +182,12 @@ function main() {
     const snapshotAfter = JSON.stringify(original);
     check('9a. computeGoalRhythmHomeView never mutates its input suggestions array/objects', snapshotBefore === snapshotAfter);
 
-    const dashboardSource = fs.readFileSync(path.join(__dirname, '..', 'apps/web/components/HomeDashboard.tsx'), 'utf8');
-    const dismissHandlerMatch = dashboardSource.match(/const handleDismissGoalRhythmSuggestion = \(goalActivityId: string\) => \{[\s\S]*?\n {2}\};/);
-    const dismissHandlerBody = dismissHandlerMatch ? dismissHandlerMatch[0] : '';
+    // AURA-UX-02-I2: the card moved to You -> My Rhythm (MyRhythmView), with the same session-only dismissal.
+    const myRhythmSource = fs.readFileSync(path.join(__dirname, '..', 'apps/web/components/MyRhythmView.tsx'), 'utf8');
+    const dismissHandlerBody = myRhythmSource.match(/onDismiss=\{\(goalActivityId\) => [^\n]*\}/)?.[0] ?? '';
     check(
-      '9b. the real "Not now" click handler contains no fetch/write call -- it only updates local dismissedGoalRhythmIds React state',
-      dismissHandlerBody.length > 0 && /setDismissedGoalRhythmIds/.test(dismissHandlerBody) && !/fetch\(|\.(create|update|delete|upsert)\(/.test(dismissHandlerBody)
+      '9b. the real "Not now" click handler contains no fetch/write call -- it only updates local dismissedIds session state',
+      dismissHandlerBody.length > 0 && /setDismissedIds/.test(dismissHandlerBody) && /useSessionState<ReadonlySet<string>>\(new Set\(\)\)/.test(myRhythmSource) && !/fetch\(|\.(create|update|delete|upsert)\(/.test(myRhythmSource)
     );
   }
 
@@ -237,10 +237,12 @@ function main() {
   {
     const dashboardSource = fs.readFileSync(path.join(__dirname, '..', 'apps/web/components/HomeDashboard.tsx'), 'utf8');
     const guidanceRenderStillPresent = /BestForYouSection|readyGuidance/.test(dashboardSource);
-    const dedupOnlyTouchesGoalRhythm = /excludeGoalRhythmSuggestionsDuplicatingActivities\(goalRhythmSuggestions/.test(dashboardSource);
+    // AURA-UX-02-I2: Rhythm is no longer on Home, so Home's guidance feed and the rhythm card never appear together;
+    // the de-duplication is not needed and Home neither renders nor filters Goal-Rhythm suggestions.
+    const homeHasNoRhythm = !/GoalRhythmSuggestionsCard|excludeGoalRhythmSuggestionsDuplicatingActivities/.test(dashboardSource);
     check(
-      '12. [STRUCTURAL] the existing guidance/"Best For You" rendering is untouched, and the new dedup call\'s own first argument is goalRhythmSuggestions, never the guidance feed',
-      guidanceRenderStillPresent && dedupOnlyTouchesGoalRhythm
+      '12. [STRUCTURAL] the existing guidance/"Best For You" rendering is untouched on Home, and Goal-Rhythm suggestions are no longer rendered or filtered there (moved to My Rhythm)',
+      guidanceRenderStillPresent && homeHasNoRhythm
     );
   }
 
