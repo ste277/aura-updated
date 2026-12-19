@@ -590,6 +590,36 @@ async function main() {
     });
   }
   {
+    // Refused because the plan was moved elsewhere meanwhile.
+    const plans = [plan('a', '12:45', '13:30')];
+    await withServer(plans, (call) => call.url.endsWith('/undo') ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({}) } : null, async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === 'Done')!);
+        await settleAll();
+        await click(byText(h, /^Undo$/)!);
+        await settleAll();
+        await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', [{ ...plans[0], status: 'MOVED', movedAt: ist('12:59') }, plan('n', '15:00', '15:45')]) })));
+        check('U6c a plan that was moved elsewhere meanwhile is never called back in the day', !/back in your day/.test(txt(q(h, '[data-home-undo]'))) && !planNowCard(h), txt(q(h, '[data-home-undo]')));
+      });
+    });
+  }
+  for (const [button, kept] of [['Done', true], ['Skip', false]] as const) {
+    // Planning the suggestion after a Done or a Skip.
+    const plans = [plan('a', '12:45', '13:30')];
+    const start = ist('18:00').toISOString(), end = ist('18:30').toISOString();
+    const over = { dailyBriefing: briefing('18:00', '18:30'), myDayAgenda: agenda('13:00', plans), onTimingSearch: async () => ({ mode: 'CHECK', candidates: [{ metadata: { activityId: 'deep-work', activityType: 'Deep Work', durationMinutes: 30 }, start, end, label: 'GOOD', score: 7, windowType: 'ABHIJIT', windowLabel: 'A', cautionOverlaps: [], reasons: [] }] }) };
+    await withServer(plans, (call) => call.url === '/api/plans' ? { ok: true, status: 201, headers: { get: () => null }, json: async () => ({ ...call.body, id: 'new', userId: 'u', icon: null, status: 'UPCOMING', createdAt: start, updatedAt: start }) } : null, async (calls) => {
+      await at('13:00', over, async (h) => {
+        await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === button)!);
+        await settleAll();
+        const offered = !!byText(h, /^Undo$/);
+        await click(q(h, '[data-home-green-light] button')!);
+        await settleAll();
+        check(`U20 planning something after a ${button} ${kept ? 'keeps its Undo' : 'ends its Undo (the new plan may use the freed time)'}`, offered && calls.some((c) => c.url === '/api/plans') && !!byText(h, /^Undo$/) === kept, calls.map((c) => c.url));
+      });
+    });
+  }
+  {
     // A slow Undo, and a Done on another plan while it is under way.
     const plans = [plan('a', '12:45', '13:30'), plan('b', '09:00', '09:30')];
     let release!: () => void;

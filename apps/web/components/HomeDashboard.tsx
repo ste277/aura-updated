@@ -868,7 +868,7 @@ export function HomeDashboard({
     const ids = [...unsettledUndo.current];
     unsettledUndo.current.clear();
     setExecutionFacts((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
-    const isBack = (planId: string) => myDayAgenda.items.some((item) => item.id === `plan:${planId}` && item.status !== 'COMPLETED' && item.status !== 'SKIPPED');
+    const isBack = (planId: string) => myDayAgenda.items.some((item) => item.id === `plan:${planId}` && !['COMPLETED', 'SKIPPED', 'MOVED'].includes(item.status));
     setUndoable((current) => (current?.message && current.plans.every((plan) => isBack(plan.planId)) ? { outcome: current.outcome, plans: current.plans, restored: true } : current));
   }, [myDayAgenda, setExecutionFacts, setUndoable]);
   // One shared execution guard per plan: Done and Skip can never race each other from this client.
@@ -1902,7 +1902,7 @@ export function HomeDashboard({
         throw saveErr;
       }
       opportunityIdentities.current.settle(item.id, 'success');
-      setUndoable(null); // the day has a new plan, perhaps in the freed time
+      setUndoable((current) => (current?.outcome === 'SKIPPED' ? null : current)); // the new plan may use the freed time
       if (source === 'GUIDANCE') { setPlannedGreenLightId(item.id); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
@@ -1936,7 +1936,7 @@ export function HomeDashboard({
       await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
       opportunityIdentities.current.settle(pending.itemId, 'success');
-      setUndoable(null); // the day has a new plan, perhaps in the freed time
+      setUndoable((current) => (current?.outcome === 'SKIPPED' ? null : current)); // the new plan may use the freed time
       if (pending.source === 'GUIDANCE') { setPlannedGreenLightId(pending.itemId); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
