@@ -521,9 +521,13 @@ function visiblePlanElement(planId: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-home-plan-now="plan:${planId}"]`)
     ?? document.querySelector<HTMLElement>(`[data-timeline-item-id="plan:${planId}"]:not([hidden])`);
 }
+/** Moves focus only when it was lost with the control that had it, never away from where the user went. */
+function focusIfLost(selector: string): void {
+  if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>(selector)?.focus();
+}
 /** The suggestion's button becomes "Planned": focus follows it, unless the user has already moved on. */
 function focusPlannedSuggestion(): void {
-  setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>('[data-home-green-light-planned]')?.focus(); }, 50);
+  setTimeout(() => focusIfLost('[data-home-green-light-planned]'), 50);
 }
 function focusYourDay(): void {
   (document.querySelector<HTMLElement>('[data-home-plan-now]') ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus();
@@ -641,6 +645,8 @@ export function HomeDashboard({
   // AURA-HOME-FIX-02 -- the evaluated suggestion this Home visit already
   // planned (so it shows as planned instead of offering "Plan this" again).
   const [plannedGreenLightId, setPlannedGreenLightId] = useSessionState<string | null>(() => null);
+  // Start of the suggestion just planned, until focus has settled (see the effect after the timeline is composed).
+  const plannedFocusRef = useRef<string | null>(null);
   // AURA-HPG5-V2-I3 (I3-B) -- a Home "Plan" refused at save time (409
   // PLAN_OVERLAP: another plan now overlaps it). Holds the EXACT refused
   // save (candidate + duration + options) so "Save anyway" re-sends it with
@@ -1633,7 +1639,7 @@ export function HomeDashboard({
       setIsEditingReflection(false);
       triggerHaptic('success');
       // The answer buttons are gone: focus moves to the result instead of being lost.
-      setTimeout(() => document.querySelector<HTMLElement>('[data-home-reflection-result]')?.focus(), 0);
+      setTimeout(() => focusIfLost('[data-home-reflection-result]'), 0);
     } catch (err) {
       console.error('Failed to save reflection:', err);
       setReflectionError('Could not save check-in. Try again.');
@@ -1746,7 +1752,7 @@ export function HomeDashboard({
         throw saveErr;
       }
       opportunityIdentities.current.settle(item.id, 'success');
-      if (source === 'GUIDANCE') { setPlannedGreenLightId(item.id); focusPlannedSuggestion(); }
+      if (source === 'GUIDANCE') { setPlannedGreenLightId(item.id); plannedFocusRef.current = item.start; focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
@@ -1779,7 +1785,7 @@ export function HomeDashboard({
       await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
       opportunityIdentities.current.settle(pending.itemId, 'success');
-      if (pending.source === 'GUIDANCE') { setPlannedGreenLightId(pending.itemId); focusPlannedSuggestion(); }
+      if (pending.source === 'GUIDANCE') { setPlannedGreenLightId(pending.itemId); plannedFocusRef.current = pending.itemStart; focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
@@ -1838,10 +1844,12 @@ export function HomeDashboard({
     return text ? <div data-home-opportunity-overlap style={{ color: tokens.caution, fontSize: rem(12), marginTop: spacing.xs }}>⚠ Overlaps {text}</div> : null;
   };
 
-  // AURA-UX-02-I2 -- the same plain fact for a plan that is still ahead; nothing about the plan changes.
+  // AURA-UX-02-I2 -- the same plain fact for a plan that is ahead or under way; nothing about the plan changes. Once
+  // it has started the line stays for as long as a caution period still touches what is left of the plan.
   // A plan with its own event location is left alone: these windows are the profile location's.
   const planOverlapNote = (item: HomeTimelineItem) => {
-    if (item.kind !== 'PLAN' || !item.end || item.metadata?.hasEventLocation || item.metadata?.isPast || (item.metadata?.agendaStatus && !['UPCOMING', 'STARTING_SOON'].includes(item.metadata.agendaStatus)) || Date.parse(item.start) <= Date.now()) return null;
+    if (item.kind !== 'PLAN' || !item.end || item.metadata?.hasEventLocation || item.metadata?.isPast || (item.metadata?.agendaStatus && !['UPCOMING', 'STARTING_SOON', 'CURRENT'].includes(item.metadata.agendaStatus)) || Date.parse(item.end) <= Date.now()) return null;
+    if (Date.parse(item.start) <= Date.now() && !describeIntervalCautionOverlaps(new Date().toISOString(), item.end, effectiveTimezone, dayWindows ?? [])) return null;
     const text = describeIntervalCautionOverlaps(item.start, item.end, effectiveTimezone, dayWindows ?? []);
     return text ? <div data-home-plan-overlap style={{ color: tokens.caution, fontSize: rem(12), fontWeight: 600 }}>Overlaps {text}</div> : null;
   };
@@ -1927,6 +1935,19 @@ export function HomeDashboard({
                   {renderHomeOverlap(greenLightItem.id, 'GUIDANCE')}
                 </div>
               );
+  // On an open day the planned suggestion steps aside once its plan is part of the day, taking "Planned" (and focus)
+  // with it: focus then moves to the new plan in Your Day. Never when the user has already moved on.
+  useEffect(() => {
+    if (!plannedFocusRef.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches('[data-home-green-light-planned]')) { plannedFocusRef.current = null; return; }
+    const planned = document.querySelector('[data-home-green-light-planned]');
+    const disclosure = planned?.closest('details');
+    if (planned && (!disclosure || disclosure.open)) return;
+    const added = homeTimeline.find((item) => item.kind === 'PLAN' && Date.parse(item.start) === Date.parse(plannedFocusRef.current!));
+    const element = added && visiblePlanElement(added.id.replace(/^plan:/, ''));
+    if (element) { plannedFocusRef.current = null; element.focus(); }
+  }, [homeTimeline, plannedGreenLightId, dayLeads]);
   // The disclosure's "Timing" group: true when at least one of its lines below has something to say.
   const hasTimingLines = Boolean(dailyBriefingStatus === 'available' && dailyBriefing && (
     (dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow)

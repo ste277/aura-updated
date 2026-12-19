@@ -10,12 +10,15 @@
  */
 import { React, mount, click } from './jsdomReactHarness';
 import { pinClock } from './rel04PinnedClock';
+import { verifyClientSessionForTests } from './clientSessionTestSupport';
 
 (global as any).HTMLElement = (window as any).HTMLElement;
 (global as any).fetch = () => new Promise(() => undefined);
 const { HomeDashboard, selectGoodRightNowCards } = require('../apps/web/components/HomeDashboard');
 const { MyRhythmView } = require('../apps/web/components/MyRhythmView');
 const { buildDailyAgenda } = require('../apps/web/lib/dailyAgenda');
+
+verifyClientSessionForTests();
 
 let passed = 0;
 let failed = 0;
@@ -411,6 +414,38 @@ async function main() {
     await h.rerender(open);
     check('N8b nor does the day becoming open move it; its confirmation is kept', stays && /Logged at/.test(txt(q(h, '[data-home-right-now-general-option]'))) && !buttons(h).some((b) => /^Start now$/.test(txt(b))), { stays });
     await h.unmount();
+    clock.restore();
+  }
+  // A plan under way keeps its caution line while a caution period touches what is left of it, and not after.
+  for (const [now, shown] of [['13:00', true], ['13:20', false]] as const) {
+    await at(now, { ...off, dayWindows: [{ name: 'YAMA', type: 'friction', startMinute: 750, endMinute: 790 }], myDayAgenda: agenda(now, [plan('a', '12:45', '13:30')]) }, (h) => {
+      const note = txt(planNowCard(h)!.querySelector('[data-home-plan-overlap]'));
+      check(`N13 at ${now} the plan happening now ${shown ? 'still says which caution period it overlaps' : 'no longer warns of a period that is over'}`, shown ? /^Overlaps Yama Gandam \(25 min, partial\)$/.test(note) : note === '', note);
+    });
+  }
+  {
+    // On an open day the suggestion leads; planning it makes it a commitment, so it steps aside with the focused "Planned".
+    const clock = pinClock(ist('13:00').getTime());
+    const realFetch = (global as any).fetch;
+    const saved: string[] = [];
+    (global as any).fetch = async (url: string, init?: { method?: string; body?: string }) => {
+      if (url === '/api/plans' && init?.method === 'POST') { const b = JSON.parse(init.body!); saved.push(b.plannedStartAt); return { ok: true, status: 201, json: async () => ({ ...b, id: 'new', userId: 'u', icon: null, status: 'UPCOMING', createdAt: b.plannedStartAt, updatedAt: b.plannedStartAt }) }; }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+    const start = ist('18:00').toISOString();
+    const over = { dailyBriefing: briefing('18:00', '18:30'), onTimingSearch: async () => ({ mode: 'CHECK', candidates: [{ metadata: { activityId: 'deep-work', activityType: 'Deep Work', durationMinutes: 30 }, start, end: ist('18:30').toISOString(), label: 'GOOD', score: 7, windowType: 'ABHIJIT', windowLabel: 'A', cautionOverlaps: [], reasons: [] }] }) };
+    const h = await mount(React.createElement(HomeDashboard, props('13:00', { ...over, myDayAgenda: agenda('13:00', []) })));
+    const planThis = q(h, '[data-home-right-now-personal-lead] button')!;
+    await React.act(async () => { planThis.focus(); });
+    await click(planThis);
+    for (let i = 0; i < 5; i++) await pause();
+    const onResult = document.activeElement === q(h, '[data-home-green-light-planned]');
+    await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...over, myDayAgenda: agenda('13:00', [plan('new', '18:00', '18:30')]) })));
+    for (let i = 0; i < 5; i++) await pause();
+    const focusedRow = document.activeElement?.closest('[data-timeline-item-id]');
+    check('N14 after Plan this focus is on the result, then on the new plan in Your Day once the suggestion has stepped aside', saved[0] === start && onResult && /new/.test(focusedRow?.getAttribute('data-timeline-item-id') ?? ''), { saved, onResult, active: document.activeElement?.outerHTML.slice(0, 160) });
+    await h.unmount();
+    (global as any).fetch = realFetch;
     clock.restore();
   }
   await at('19:30', { ...off, onSubmitReflection: async () => undefined, myDayAgenda: agenda('19:30', []) }, async (h) => {
