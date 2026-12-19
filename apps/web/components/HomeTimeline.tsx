@@ -165,10 +165,10 @@ export function HomeTimeline({
 }: HomeTimelineProps) {
   const addSomethingAction = onQuickCapture ? (
     <span data-home-add-something>
-      <TextButton onClick={onQuickCapture} style={{ minHeight: 44 }}>+ Add something</TextButton>
+      <TextButton onClick={onQuickCapture} style={{ minHeight: 44, margin: '-12px 0' }}>+ Add something</TextButton>
     </span>
   ) : onAddSomething ? (
-    <TextButton onClick={onAddSomething} style={{ minHeight: 44 }}>+ Add something</TextButton>
+    <TextButton onClick={onAddSomething} style={{ minHeight: 44, margin: '-12px 0' }}>+ Add something</TextButton>
   ) : undefined;
 
   // AURA-UX-02-I2 -- Panchang context bands alone (no plans) read as an empty day, not a
@@ -345,21 +345,22 @@ function TimelineRow({
         outline: 'none',
         padding: `${spacing.sm}px 0`,
         borderBottom: `1px solid ${tokens.borderSubtle}`,
-        borderLeft: isNext ? `2px solid ${tokens.accent}` : '2px solid transparent',
+        position: 'relative',
+        paddingLeft: 2,
         // AURA-UX-02-I2: past rows recede by colour/weight (AA contrast), not by fading the whole row.
         opacity: isOpportunity ? 0.85 : 1,
       }}
     >
-      <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'center', gap: spacing.sm, minHeight: 44 }}>
-        <span aria-hidden="true" style={{ color: markerColor(item, Boolean(isSpotlighted)), fontSize: item.metadata?.isCurrent || item.metadata?.agendaStatus === 'WAITING' ? 10 : 15, textAlign: 'center' }}>
+      {isNext && <span aria-hidden="true" style={{ position: 'absolute', left: 0, top: spacing.sm, bottom: spacing.sm, width: 3, borderRadius: 2, background: tokens.accent }} />}
+      <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'start', gap: spacing.sm, minHeight: 44 }}>
+        <span aria-hidden="true" style={{ height: rem(20), display: 'flex', alignItems: 'center', justifyContent: 'center', color: markerColor(item, Boolean(isSpotlighted)), fontSize: item.metadata?.isCurrent || item.metadata?.agendaStatus === 'WAITING' ? 10 : 15 }}>
           {item.metadata?.agendaStatus === 'COMPLETED' ? <Icon name="check" size={18} /> : markerFor(item)}
         </span>
         <button
           type="button"
           onClick={() => (isOpportunity || item.rank !== undefined ? onToggleExpand() : onOpen?.(item))}
-          style={{ background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', padding: 0, minWidth: 0 }}
+          style={{ background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', padding: 0, minWidth: 0, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start' }}
         >
-          {isNext && <div style={{ ...typography.caption, color: tokens.accent, fontWeight: 600, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
           <div
             style={{
               ...typography.bodyStrong,
@@ -385,6 +386,7 @@ function TimelineRow({
         </button>
         <span style={{ textAlign: 'right', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
           <div style={{ ...typography.meta, color: emphasized ? tokens.accent : tokens.textMuted, whiteSpace: 'nowrap' }}>{formatItemTime(item.start, timezone)}</div>
+          {isNext && <div style={{ ...typography.caption, color: tokens.accent, fontWeight: 600, letterSpacing: 0.4, marginTop: 2 }}>NEXT</div>}
           {label && <div style={{ ...typography.caption, color: item.metadata?.agendaStatus === 'WAITING' ? tokens.caution : item.metadata?.agendaStatus === 'MISSED' ? tokens.textMuted : tokens.positive, marginTop: 2 }}>{label}</div>}
           {/* AURA-UX-02-I2 -- where tapping the title already opens the plan, a chevron replaces the repeated "View". */}
           {!isOpportunity && item.primaryAction && onOpen && item.rank !== undefined && (

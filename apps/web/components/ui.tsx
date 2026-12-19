@@ -545,14 +545,14 @@ export function ActivityChip({ label, icon, onClick, selected }: { label: string
         display: 'inline-flex',
         alignItems: 'center',
         gap: 6,
-        minHeight: 38,
+        minHeight: 'var(--as-chip-height, 38px)',
         padding: '0 14px',
         borderRadius: radius.pill,
         border: `1px solid ${selected ? tokens.accentBorder : tokens.borderSubtle}`,
         background: selected ? tokens.positiveSoft : tokens.controlBg,
         color: selected ? tokens.positive : tokens.textSecondary,
         fontSize: rem(13),
-        fontWeight: 750,
+        fontWeight: 'var(--as-strong-weight, 750)' as unknown as number,
         cursor: 'pointer',
       }}
     >

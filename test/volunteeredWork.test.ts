@@ -12,6 +12,9 @@ import { runTimingSearch, type TimingSearchRequest } from '../packages/recommend
 import { FULL_ACTIVITY_CATALOG } from '../packages/recommendation/src/personalizedTasks';
 import { getActionCards, getActivityDiscoveryCards } from '../packages/recommendation/src/actionCards';
 import { selectGoodRightNowCards } from '../apps/web/components/HomeDashboard';
+import { buildIntentionalDaySuggestions } from '../apps/web/lib/dayBuilderOrchestrator';
+import { buildDailyAgenda } from '../apps/web/lib/dailyAgenda';
+import * as fs from 'fs';
 
 let failures = 0;
 function check(label: string, ok: boolean, note: unknown = '') {
@@ -95,6 +98,40 @@ async function main() {
   check('S5 a configured evening schedule still gets work suggestions', shift.deps.searched.some((id) => isWorkActivity(id)), shift.deps.searched);
   const direct = runTimingSearch({ mode: 'FIND', activityId: 'deep-work', durationMinutes: 30, horizon: 'TODAY', context: { now: ist(MON, '18:30'), latitude: 13.0827, longitude: 80.2707, timezone: TZ, tzOffsetMinutes: 330 }, limit: 3 });
   check('S6 a search the user makes still finds evening work times (the engine is untouched)', direct.candidates.length > 0);
+
+  // ---------- Day Builder ideas: Home only; Ask Aura and every other caller are unchanged ----------
+  const ideas = async (time: string, volunteeredOnHome: boolean | undefined) => {
+    const now = ist(MON, time);
+    const user = { id: 'u', timezone: TZ, latitude: 13.0827, longitude: 80.2707, availabilityConfigured: false, dailyRhythmWorkStart: null, dailyRhythmWorkEnd: null, dailyRhythmWorkDays: [], dayBuilderEnabled: true, dayBuilderMutedGroups: ['RELATIONSHIPS', 'FAMILY', 'SOCIAL', 'ENJOYMENT'], dayBuilderPriorities: ['WORK'], dayBuilderPriorityPersonIds: [] } as never;
+    const agenda = buildDailyAgenda({ now, localDate: MON, timezone: TZ, plans: [], moments: [], momentIdsWithSuccessor: new Set(), habitLogs: [] } as never);
+    const searched: string[] = [];
+    const [h, m] = time.split(':').map(Number);
+    const result = await buildIntentionalDaySuggestions({ user, agenda, minuteOfDay: h * 60 + m, now, volunteeredOnHome, deps: {
+      listSavedPeople: async () => [], listDayBuilderDismissals: async () => [],
+      constrainedTimingSearch: async (request: TimingSearchRequest) => { searched.push(request.activityId!); return runTimingSearch(request) as never; },
+    } });
+    return { result, searched };
+  };
+  let workIdeasElsewhere = 0, workIdeasOnHome = 0, others = 0;
+  for (const time of ['17:15', '18:00', '19:00', '20:00']) {
+    const elsewhere = await ideas(time, undefined), home = await ideas(time, true);
+    const work = (r: typeof home) => r.result.filter((s) => isWorkActivity(s.activityId)).length;
+    workIdeasElsewhere += work(elsewhere); workIdeasOnHome += work(home);
+    others += Number(JSON.stringify(home.result.filter((s) => !isWorkActivity(s.activityId)).map((s) => s.activityId)) === JSON.stringify(elsewhere.result.filter((s) => !isWorkActivity(s.activityId)).map((s) => s.activityId)));
+  }
+  check('D1 Home offers no evening work idea; other callers (Ask Aura) still get exactly what they got', workIdeasOnHome === 0 && workIdeasElsewhere > 0, { workIdeasOnHome, workIdeasElsewhere });
+  check('D2 the remaining ideas are the same', others === 4, others);
+  const read = (p: string) => fs.readFileSync(p, 'utf8');
+  check('D3 only Home\'s two routes turn the rule on; Ask Aura never does', /volunteeredOnHome: true/.test(read('apps/web/app/api/daily-assistant/guidance/route.ts')) && /volunteeredOnHome: true/.test(read('apps/web/app/api/my-day/suggestions/route.ts')) && !/volunteeredOnHome|volunteeredWork/.test(read('apps/web/lib/askAuraOrchestrator.ts') + read('apps/web/lib/constrainedTimingSearch.ts')));
+  let lost = 0, compared = 0;
+  for (let n = 0; n < 60; n++) {
+    const now = new Date(ist('2026-12-01', '07:30').getTime() + n * 86_400_000);
+    const context = { now, latitude: 13.0827, longitude: 80.2707, timezone: TZ, tzOffsetMinutes: 330 };
+    const search = (limit: number) => runTimingSearch({ mode: 'FIND', activityId: 'deep-work', durationMinutes: 60, horizon: 'TODAY', context, limit }).candidates.filter((c) => c.label !== 'CAUTION' && mayVolunteerWorkAt(new Date(c.start), TZ, null));
+    if (search(200).length === 0) continue;
+    compared++; if (search(24).length === 0) lost++;
+  }
+  check('S7 looking at 24 times never loses a suitable daytime work time (60 days)', compared > 30 && lost === 0, { compared, lost });
 
   console.log(failures ? `\n${failures} FAILED` : '\nALL VOLUNTEERED WORK CHECKS PASSED');
   process.exit(failures ? 1 : 0);

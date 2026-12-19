@@ -292,7 +292,7 @@ function main() {
     const home = read('apps/web/components/HomeDashboard.tsx');
     check(
       '17. [STRUCTURAL] the "Ideas" PROMPT_CHIPS still call onPlanClick?.(chip) directly and unchanged, as the separate explicit Plan-navigation path',
-      /PROMPT_CHIPS\.map\(\(chip\) => \(\s*<ActivityChip key=\{chip\} label=\{chip\} onClick=\{\(\) => onPlanClick\?\.\(chip\)\} \/>/.test(home)
+      /PROMPT_CHIPS(?:\.filter\(\(chip\) => allowWork \|\| [^\n]*?\))?\.map\(\(chip\) => \(\s*<ActivityChip key=\{chip\} label=\{chip\} onClick=\{\(\) => onPlanClick\?\.\(chip\)\} \/>/.test(home)
     );
   }
 

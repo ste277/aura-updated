@@ -3,7 +3,7 @@ import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/se
 
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { UserChartContext, FULL_ACTIVITY_CATALOG, normalizeWindowType } from '../../../packages/recommendation/src/personalizedTasks';
+import { UserChartContext, FULL_ACTIVITY_CATALOG, normalizeWindowType, findActivityIntent } from '../../../packages/recommendation/src/personalizedTasks';
 import { getActionCards, getActivityDiscoveryCards, ActionCard } from '../../../packages/recommendation/src/actionCards';
 import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
 import { describeIntervalCautionOverlaps } from '../lib/cautionOverlapText';
@@ -765,6 +765,8 @@ export function HomeDashboard({
   // actually evening. A gap now gets its own honest sentence naming
   // `endTime` as the next window's boundary, not "now" -- and calls out
   // explicitly when that boundary is tomorrow's clock, not today's.
+  // The window's name is left out only when the headline just said it; its times are never shown unnamed.
+  const currentLabelIsHeadline = cautionAppliesNow && (liveCommencementCaution?.activeCautionWindows ?? []).some((w) => panchangKey(w.name) === panchangKey(currentWindowLabel));
   const currentTimeRange = dailyBriefing?.briefingState === 'ACTIVE'
     ? `${dailyBriefing.peakWindow.startTime} – ${dailyBriefing.peakWindow.endTime}`
     : currentWindow
@@ -1457,27 +1459,29 @@ export function HomeDashboard({
     setTimeout(() => document.getElementById('home-recomposition-entry')?.focus(), 0);
   };
   // Opening the review brings the first missed plan into view (the button keeps focus).
-  const handleToggleMissedReview = () => {
-    const opening = !reviewAllMissed;
-    setReviewAllMissed(opening);
-    if (opening) setTimeout(() => document.querySelector('[data-missed-recovery]')?.closest('[data-timeline-item-id]')?.scrollIntoView?.({ block: 'center' }), 0);
+  const openMissedReview = () => {
+    setReviewAllMissed(true);
+    setTimeout(() => document.querySelector('[data-missed-recovery]')?.closest('[data-timeline-item-id]')?.scrollIntoView?.({ block: 'center' }), 0);
   };
+  const handleToggleMissedReview = () => (reviewAllMissed ? setReviewAllMissed(false) : openMissedReview());
+  // The morning "Today" lead already carries Plan my day as its primary action.
+  const dayPart = homeDaypart(new Date(), effectiveTimezone, workHours);
+  const planDayInLead = dayPart === 'morning' && !spotlightItem && !(generalLeadInUse && Boolean(goodRightNow[0])) && homeTimeline.some(isUpcomingToday);
+  // Not offered while the day's plans are unknown (a failed load).
+  const offerPlanDay = Boolean(onPlanDay) && !planDayInLead && !(myDayUnavailable && !myDayAgenda);
+  // Two ways to change a planned day share one disclosure. Decided without the in-flight guard, so nothing moves
+  // while a Done, Skip or Move is being saved.
+  const groupDayActions = offerPlanDay && shouldOfferRecomposition({ agendaLocalDate: myDayAgenda?.localDate, now: new Date(), timezone: effectiveTimezone, items: homeTimeline, mutationInFlight: false });
   const reorganizeAction = offerRecomposition ? (
-    <TextButton id="home-recomposition-entry" onClick={() => void recompositionStore.request()} style={DAY_ACTION_PILL_STYLE}>
+    <TextButton id="home-recomposition-entry" onClick={() => void recompositionStore.request()} style={groupDayActions ? DAY_ACTION_TEXT_STYLE : DAY_ACTION_PILL_STYLE}>
       Reorganize the rest of my day
     </TextButton>
   ) : null;
-  // The morning "Today" lead already carries Plan my day as its primary action.
-  const dayPart = homeDaypart(new Date(), effectiveTimezone, workHours);
-  const planDayInLead = dayPart === 'morning' && !spotlightItem && homeTimeline.some(isUpcomingToday);
-  const planDayAction = onPlanDay && !planDayInLead ? (
-    <TextButton onClick={onPlanDay} style={DAY_ACTION_PILL_STYLE}>
+  const planDayAction = offerPlanDay ? (
+    <TextButton onClick={onPlanDay} style={groupDayActions ? DAY_ACTION_TEXT_STYLE : DAY_ACTION_PILL_STYLE}>
       <span data-home-plan-day-row>{dayPart === 'evening' ? 'Plan my evening' : 'Plan my day'}</span>
     </TextButton>
   ) : null;
-  // Two ways to change a planned day share one disclosure. Decided without the in-flight guard, so nothing moves
-  // while a Done, Skip or Move is being saved.
-  const groupDayActions = Boolean(planDayAction) && shouldOfferRecomposition({ agendaLocalDate: myDayAgenda?.localDate, now: new Date(), timezone: effectiveTimezone, items: homeTimeline, mutationInFlight: false });
   const recompositionSlot = (
     <>
       {/* AURA-UX-02-I2 -- Your Day's two day-level actions share one row under the header. */}
@@ -1520,11 +1524,13 @@ export function HomeDashboard({
           </span>
           )}
           {groupDayActions ? (
-            <details open={adjustDayOpen} onToggle={(event) => setAdjustDayOpen((event.currentTarget as HTMLDetailsElement).open)} data-home-adjust-day style={{ flexBasis: adjustDayOpen ? '100%' : 'auto' }}>
-              <summary style={{ ...DAY_ACTION_PILL_STYLE, display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', listStyle: 'none' }}>Adjust my day<DisclosureChevron /></summary>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm }}>{reorganizeAction}{planDayAction}</div>
-            </details>
+            <TextButton onClick={() => setAdjustDayOpen((open) => !open)} aria-expanded={adjustDayOpen} style={DAY_ACTION_PILL_STYLE}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Adjust my day<span aria-hidden="true" style={{ display: 'inline-flex', transform: adjustDayOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
+            </TextButton>
           ) : reorganizeAction || planDayAction}
+          {groupDayActions && (
+            <div data-home-adjust-day hidden={!adjustDayOpen} style={{ display: adjustDayOpen ? 'flex' : 'none', flexWrap: 'wrap', columnGap: spacing.lg, flexBasis: '100%' }}>{reorganizeAction}{planDayAction}</div>
+          )}
         </div>
       )}
       <RecompositionCard
@@ -1859,7 +1865,11 @@ export function HomeDashboard({
   const nextPlanLine = upcomingPlansToday.length > 0 || missedRecoveryIds.length > 0 ? (
     <>
       {upcomingPlansToday[0] && <>Next: <span style={{ color: tokens.textPrimary, fontWeight: 600, overflowWrap: 'anywhere' }}>{upcomingPlansToday[0].title}</span> at {new Date(upcomingPlansToday[0].start).toLocaleTimeString('en-US', { timeZone: effectiveTimezone, hour: 'numeric', minute: '2-digit' })}. </>}
-      {missedRecoveryIds.length > 0 && `${missedRecoveryIds.length} missed to review.`}
+      {missedRecoveryIds.length > 0 && (
+        <TextButton onClick={openMissedReview} color={tokens.textPrimary} style={{ display: 'block', minHeight: 44, margin: '-4px 0 -8px', padding: 0, fontSize: rem(14), fontWeight: 500, textDecoration: 'underline', textUnderlineOffset: 3 }}>
+          {`See ${missedRecoveryIds.length} missed`}
+        </TextButton>
+      )}
     </>
   ) : null;
   // The card itself reports when it is busy, so the hold ends when its picker closes or its save settles.
@@ -1961,7 +1971,7 @@ export function HomeDashboard({
   // One colour for caution everywhere on Home (the timeline's); other tones keep their own.
   const toneColor = tone.pill === 'Caution' ? tokens.caution : toneToken(tone.color);
   // The ring shows how much of the current named window is left (the "46m left" beside it in words), end minute
-  // included as everywhere else. Where no such span is known (a gap, or no day windows) only the track is drawn.
+  // included as everywhere else. Where no such span is known (a gap, or no day windows) there is no ring.
   const ringWindow = (dayWindows ?? []).find((w) => formatWindowName(w.name) === currentWindowLabel && currentWindow?.startTime !== null && w.startMinute <= currentMinuteOfDay && currentMinuteOfDay <= w.endMinute);
   const windowLeft = energyScore === null ? null : ringWindow ? (ringWindow.endMinute - currentMinuteOfDay) / Math.max(1, ringWindow.endMinute - ringWindow.startMinute) : 0;
   const rightNowSection = (
@@ -1975,8 +1985,8 @@ export function HomeDashboard({
        * is the highest-leverage, lowest-risk trim available without
        * touching the FlowRing/typography/content it wraps. */}
       <SurfaceCard elevated accentColor={toneColor} padding={spacing.xl}>
-        <div style={{ display: 'grid', gridTemplateColumns: '52px minmax(0, 1fr)', gap: spacing.md, alignItems: 'center' }}>
-          <FlowRing left={windowLeft} color={toneColor} />
+        <div style={{ display: 'grid', gridTemplateColumns: windowLeft === 0 ? 'minmax(0, 1fr)' : '52px minmax(0, 1fr)', gap: spacing.md, alignItems: 'center' }}>
+          {windowLeft !== 0 && <FlowRing left={windowLeft} color={toneColor} />}
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
               <div data-home-right-now-label tabIndex={-1} style={{ ...typography.sectionEyebrow, outline: 'none' }}>● Right Now</div>
@@ -1992,7 +2002,7 @@ export function HomeDashboard({
               {/* With no time to show, the badge and headline already name an ordinary gap; its name opens the timing details. */}
               {!(daypart === 'evening' && currentWindow?.boundaryIsTomorrow) && (
                 <>
-                  {!(cautionAppliesNow && cautionIsMainWindow) && <span style={{ fontWeight: 600 }}>{currentWindowLabel}</span>}
+                  {!currentLabelIsHeadline && <span style={{ fontWeight: 600 }}>{currentWindowLabel}</span>}
                   <span style={{ whiteSpace: 'nowrap' }}>{currentTimeRange}</span>
                   <span style={{ whiteSpace: 'nowrap', fontWeight: 600, color: toneColor }}>{remainingText}</span>
                 </>
@@ -2277,7 +2287,6 @@ export function HomeDashboard({
                * activity is never blocked by this. */}
                   {dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow && (
                     <p style={{ margin: 0, color: tokens.textSecondary, fontSize: rem(13), lineHeight: 1.4 }}>
-                      <span style={{ color: tokens.textPrimary, fontWeight: 600 }}>Next: </span>
                       {dailyBriefing.nextAction}
                     </p>
                   )}
@@ -2434,11 +2443,11 @@ export function HomeDashboard({
           </button>
         </div>
         <TextButton onClick={() => setAskAuraIdeasOpen((open) => !open)} aria-expanded={askAuraIdeasOpen} color={tokens.textSecondary} style={{ minHeight: 44, padding: '0 4px' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{askAuraIdeasOpen ? 'Hide ideas' : 'Ideas'}<span aria-hidden="true" style={{ display: 'inline-flex', transform: askAuraIdeasOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{askAuraIdeasOpen ? 'Hide quick starts' : 'Quick starts'}<span aria-hidden="true" style={{ display: 'inline-flex', transform: askAuraIdeasOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
         </TextButton>
         {askAuraIdeasOpen && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
-            {PROMPT_CHIPS.map((chip) => (
+            {PROMPT_CHIPS.filter((chip) => allowWork || !isWorkActivity(findActivityIntent(chip)?.id, 'WORK')).map((chip) => (
               <ActivityChip key={chip} label={chip} onClick={() => onPlanClick?.(chip)} />
             ))}
           </div>
@@ -2998,9 +3007,11 @@ function GoodRightNowCard({
           {activeCautionWindowNames || 'A caution period'} {cautionIsMainWindow ? '' : 'also '}active — hold off starting anything important
         </span>
       )}
-      <span style={{ marginTop: 4, color: tokens.textSecondary, fontSize: rem(13), lineHeight: 1.4, width: '100%' }}>
-        {card.description}
-      </span>
+      {!(cautionAppliesNow && cautionIsMainWindow) && (
+        <span style={{ marginTop: 4, color: tokens.textSecondary, fontSize: rem(13), lineHeight: 1.4, width: '100%' }}>
+          {card.description}
+        </span>
+      )}
       <div style={{ marginTop: 'auto', paddingTop: 8, width: '100%' }}>
         {action === 'PLAN' ? (
           <button type="button" onClick={() => onPlanClick?.(planTitle, card.activityId)} style={goodRightNowActionButtonStyle} aria-label={`Plan ${planTitle}`}>
@@ -3196,6 +3207,8 @@ const RECOVERY_PILL_QUIET_STYLE: React.CSSProperties = {
 };
 
 // A bulk change, so it does not look like the Review / Hide toggle beside it.
+const DAY_ACTION_TEXT_STYLE: React.CSSProperties = { minHeight: 44, padding: 0, color: tokens.accent, fontSize: rem(14), fontWeight: 600 };
+
 const SKIP_ALL_STYLE: React.CSSProperties = { minHeight: 44, padding: '0 4px', fontSize: rem(13), textDecoration: 'underline', textUnderlineOffset: 3 };
 
 const DAY_ACTION_PILL_STYLE: React.CSSProperties = {

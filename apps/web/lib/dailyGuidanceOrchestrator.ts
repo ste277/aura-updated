@@ -98,7 +98,7 @@ import type { MuhurtaActivityFamily } from '../../../packages/muhurta/src/muhurt
  * match/static-default fallback (see behavioralProfileFetch.ts's own doc
  * comment).
  */
-export async function buildPersonalDailyGuidance(user: User, now: Date): Promise<PersonalDailyGuidanceResult> {
+export async function buildPersonalDailyGuidance(user: User, now: Date, options: { volunteeredOnHome?: boolean } = {}): Promise<PersonalDailyGuidanceResult> {
   const dailyPersonalFit = buildDailyPersonalFitForUser(user, now);
   if (!dailyPersonalFit) return { status: 'BIRTH_PROFILE_REQUIRED' };
 
@@ -120,7 +120,7 @@ export async function buildPersonalDailyGuidance(user: User, now: Date): Promise
   const behavioralDurationByActivityId = activityDurationByActivityId(behavioralProfile);
   const preferredDurationMap = preferredDurationByActivityId(preferenceRows);
   const dayBuilderCandidates = dayBuilderDiscovery.hasIntent
-    ? await resolveDayBuilderCandidates(user, now, dayBuilderDiscovery, preferredDurationMap, behavioralDurationByActivityId)
+    ? await resolveDayBuilderCandidates(user, now, dayBuilderDiscovery, preferredDurationMap, behavioralDurationByActivityId, undefined, options.volunteeredOnHome)
     : [];
 
   const candidates = dedupeCandidates([...planCandidates, ...dayBuilderCandidates]);

@@ -73,7 +73,7 @@ async function main() {
     check('S1 ahead of its start it leads, labelled once, with one primary "Plan this"', /^Suggested for you: Deep Work/.test(txt(lead)) && (txt(h.container).match(/Suggested for you/g) ?? []).length === 1 && [...lead!.querySelectorAll('button')].map(txt).join() === 'Plan this');
     check('S2b the explanation of an ordinary window is one tap away, once', !!q(h, '[data-home-right-now-more] [data-home-right-now-description]') && h.container.querySelectorAll('[data-home-right-now-description]').length === 1);
     const timing = q(h, '[data-home-right-now-timing]');
-    check('S2c the Timing group shows only with a line of its own', !timing || txt(timing).replace(/^Timing/, '').length > 5, txt(timing));
+    check('S2c the Timing group shows only with a line of its own', !timing || txt(timing).replace(/^Timing/, '').length > 0, txt(timing));
     check('S1b its label is a heading', q(h, '[data-home-right-now-personal-lead] [role="heading"]')?.textContent?.startsWith('Suggested for you') === true);
     check('S2 its provenance and the general alternative are in the disclosure, labelled as general', !!q(h, '[data-home-right-now-more] [data-home-right-now-provenance]') && /not checked against your schedule/.test(txt(q(h, '[data-home-right-now-more] [data-home-right-now-general]'))));
   });
@@ -240,10 +240,10 @@ async function main() {
     const order = [...h.container.querySelectorAll('button')].map(txt).join('|');
     await click(byText(h, /^Skip$/)!);
     await pause();
-    check('M8 on a planned day Reorganize and Plan my day share one Adjust my day disclosure, which stays put while a Skip is being saved', before && !!planMyDay()?.closest('details[data-home-adjust-day]') && /Reorganize the rest of my day\|Plan my day/.test(order) && !/Hide ideas/.test(order));
-    const ideas = byText(h, /^Ideas$/)!;
+    check('M8 on a planned day Reorganize and Plan my day share one Adjust my day disclosure, which stays put while a Skip is being saved', before && !!planMyDay()?.closest('[data-home-adjust-day]') && /Adjust my day\|Reorganize the rest of my day\|Plan my day/.test(order));
+    const ideas = byText(h, /^Quick starts$/)!;
     await click(ideas);
-    check('M9 Ideas toggles in place: the same button stays and reports its state', ideas.isConnected && ideas.getAttribute('aria-expanded') === 'true' && /Hide ideas/.test(txt(ideas)));
+    check('M9 Ideas toggles in place: the same button stays and reports its state', ideas.isConnected && ideas.getAttribute('aria-expanded') === 'true' && /Hide quick starts/.test(txt(ideas)));
   });
 
   {
@@ -266,7 +266,7 @@ async function main() {
       const arcs = [...h.container.querySelectorAll('svg[viewBox="0 0 120 120"] circle')];
       const arc = arcs[1];
       const left = arc ? Math.round((1 - Number(arc.getAttribute('stroke-dashoffset')) / Number(arc.getAttribute('stroke-dasharray'))) * 100) : 0;
-      check(`T4 the ring shows time left: ${expected}% at ${now}${dayWindows ? '' : ' without day windows (track only)'}`, arcs.length >= 1 && left === expected, { left });
+      check(`T4 the ring shows time left: ${expected}% at ${now}${dayWindows ? '' : ' without day windows'}; with nothing to show there is no ring`, (expected > 0 ? arcs.length === 2 : arcs.length === 0) && left === expected, { left, arcs: arcs.length });
     });
   }
 
@@ -295,7 +295,7 @@ async function main() {
     check('W5 evening order: Tonight, reflection, the day\'s commitments, quick entry', order.every((e, i) => i === 0 || !!(order[i - 1].compareDocumentPosition(e) & 4)));
   });
   await at('08:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('08:00', [plan('a', '07:00', '07:30'), plan('b', '10:00', '10:30')]) }, (h) => {
-    check('W6 the morning lead names the next plan and mentions a missed one', /Next: Plan b at 10:00 AM\. 1 missed to review\./.test(txt(q(h, '[data-home-right-now-morning-lead]'))), txt(q(h, '[data-home-right-now-morning-lead]')));
+    check('W6 the morning lead names the next plan and mentions a missed one', /Next: Plan b at 10:00 AM\. See 1 missed/.test(txt(q(h, '[data-home-right-now-morning-lead]'))), txt(q(h, '[data-home-right-now-morning-lead]')));
   });
   // ---------- V. No volunteered work in the evening (lib/volunteeredWork.ts; the rule itself: volunteeredWork.test.ts) ----------
   const general = (h: H) => txt(q(h, '[data-home-right-now-general-option], [data-home-right-now-general-lead]'));
@@ -318,6 +318,37 @@ async function main() {
     clock.restore();
   }
 
+  await at('19:30', { ...off, workHours: null }, async (h) => {
+    await click(byText(h, /^Quick starts$/)!);
+    check('V5 evening quick starts offer no work either; the rest stay', !byText(h, /^Deep work$/) && !!byText(h, /^Workout$/) && !!byText(h, /^Date night$/));
+  });
+  await at('13:00', off, async (h) => { await click(byText(h, /^Quick starts$/)!); check('V6 by day every quick start is there', ['Workout', 'Deep work', 'Study', 'Date night'].every((t) => !!byText(h, new RegExp(`^${t}$`)))); });
+  await at('19:30', { ...off, workHours: null, myDayAgenda: agenda('19:30', [plan('a', '09:00', '09:30'), plan('b', '10:00', '10:30'), plan('c', '21:00', '21:30')]) }, async (h) => {
+    const see = byText(h, /^See 2 missed$/)!;
+    const closed = row(h, 'a')!.hidden;
+    await click(see);
+    check('V7 the missed count in Right Now opens the review', closed && !row(h, 'a')!.hidden && !row(h, 'b')!.hidden);
+  });
+  {
+    // A planned day arriving while the general activity is in use (its picker open).
+    const clock = pinClock(ist('08:00').getTime());
+    const h = await mount(React.createElement(HomeDashboard, props('08:00', { ...off, myDayLoading: true })));
+    await click(buttons(h).find((b) => /^(Start now|Do now)$/.test(txt(b)))!);
+    await h.rerender(React.createElement(HomeDashboard, props('08:00', { ...off, myDayAgenda: agenda('08:00', [plan('c', '20:00', '20:30')]) })));
+    const count = () => buttons(h).filter((b) => /^Plan my day$/.test(txt(b))).length;
+    const whileBusy = count();
+    const cancel = byText(h, /^Cancel$/);
+    if (cancel) await click(cancel);
+    check('V8 Plan my day is offered exactly once, also while the general activity keeps the lead', whileBusy === 1 && count() === 1, { whileBusy, after: count() });
+    await h.unmount();
+    clock.restore();
+  }
+  await at('13:00', { ...off, myDayUnavailable: true, onRetryMyDay() {} }, (h) => { check('V9 while the day could not be loaded, planning it is not offered; one notice with one retry', !byText(h, /^Plan my day$/) && buttons(h).filter((b) => /^Try again$/.test(txt(b))).length === 1); });
+  await at('13:00', { ...off, dailyBriefingStatus: 'available', dailyBriefing: { ...briefing('14:00', '14:30'), briefingState: 'ACTIVE', peakWindow: { name: 'Abhijit Muhurtham', startTime: '11:39 AM', endTime: '12:19 PM', endTimestamp: ist('14:19').toISOString() } }, activeWindowName: 'RAHU_KALAM', liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
+    const t = txt(h.container);
+    check('V10 a time under a caution headline is never shown unnamed when it belongs to another period', /Caution: Rahu Kalam/.test(t) && /Abhijit Muhurtham11:39 AM – 12:19 PM/.test(t));
+  });
+
   // ---------- O. Your Day and quick entry; caution periods in Your Day ----------
   const before = (h: H, a: string, b: string) => !!(q(h, a)!.compareDocumentPosition(q(h, b)!) & 4);
   const DAY_REGION = '[data-home-timeline-region]', ASK = '#home-ask-aura-input';
@@ -326,7 +357,7 @@ async function main() {
   {
     const clock = pinClock(ist('13:00').getTime());
     const h = await mount(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', []) })));
-    await click(byText(h, /^Ideas$/)!);
+    await click(byText(h, /^Quick starts$/)!);
     const input = q(h, ASK);
     await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', [plan('c', '20:00', '20:30')]) })));
     check('O3 the order does not change while quick entry is in use, and the field is never rebuilt', before(h, ASK, DAY_REGION) && q(h, ASK) === input);

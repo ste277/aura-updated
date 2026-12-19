@@ -229,6 +229,9 @@ export async function buildIntentionalDaySuggestions(input: {
   /** AURA-HOME-FIX-02 (H2) -- injectable reads/evaluation (tests only);
    * production uses the real DB reads and the shared constrained search. */
   deps?: Partial<IntentionalDaySuggestionDeps>;
+  /** AURA-UX-02-I2 -- set by Home's own routes only: Home volunteers no generic work in the evening
+   * (lib/volunteeredWork.ts). Absent (Ask Aura and every other caller): nothing changes. */
+  volunteeredOnHome?: boolean;
 }): Promise<IntentionalDaySuggestion[]> {
   const { user, agenda, minuteOfDay, now, preferredDurationByActivityId, behavioralDurationByActivityId } = input;
   const constraintDeps = { loadConstraintInputs: memoizeConstraintLoader(loadFindATimeConstraintInputs) };
@@ -240,10 +243,10 @@ export async function buildIntentionalDaySuggestions(input: {
     constrainedTimingSearch: (request) => runConstrainedTimingSearch(user, request, now, constraintDeps, { workHours: 'REQUIRE' }),
     ...input.deps,
   };
-  // AURA-UX-02-I2 -- ideas are volunteered too: a work idea is only offered at a time Home may volunteer work.
+  // AURA-UX-02-I2 -- on Home, ideas are volunteered too: a work idea is only offered at a time Home may volunteer work.
   const volunteeredTimingSearch: IntentionalDaySuggestionDeps['constrainedTimingSearch'] = async (request) => {
     const result = await deps.constrainedTimingSearch(request);
-    if (!isWorkActivity(request.activityId)) return result;
+    if (!input.volunteeredOnHome || !isWorkActivity(request.activityId)) return result;
     return { ...result, candidates: result.candidates.filter((c) => mayVolunteerWorkAt(new Date(c.start), user.timezone, workHoursFromUser(user))) };
   };
 

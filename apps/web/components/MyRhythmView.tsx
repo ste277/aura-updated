@@ -44,23 +44,23 @@ export function MyRhythmView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl }}>
       <BackLink label="You" onClick={onBack} />
-      <PageHeader title="My Rhythm" subtitle="Weekly rhythms from your goals." />
+      <PageHeader title="My Rhythm" />
       {allDismissed ? (
         <SurfaceCard>
           <EmptyState
             title="All set for now"
             description="You put this week's rhythms aside for this session."
-            action={<TextButton onClick={() => setDismissedIds(new Set())}>Show them again</TextButton>}
+            action={<TextButton onClick={() => setDismissedIds(new Set())} style={{ minHeight: 44 }}>Show them again</TextButton>}
           />
         </SurfaceCard>
       ) : !hasRhythm && status === 'loading' ? (
-        <SurfaceCard><LoadingBlock label="Loading your rhythms" /></SurfaceCard>
+        <div style={{ display: 'grid', gap: spacing.sm }}><SurfaceCard><LoadingBlock label="Loading your rhythms" /></SurfaceCard><div aria-hidden="true" className="as-skeleton" style={{ height: 120, borderRadius: 16 }} /></div>
       ) : !hasRhythm && status === 'error' ? (
         <SurfaceCard role="alert">
           <EmptyState
             title="Couldn't load your rhythms"
             description="Nothing has changed. Check your connection and try again."
-            action={onRetry ? <TextButton onClick={onRetry}>Try again</TextButton> : undefined}
+            action={onRetry ? <TextButton onClick={onRetry} style={{ minHeight: 44 }}>Try again</TextButton> : undefined}
           />
         </SurfaceCard>
       ) : hasRhythm ? (

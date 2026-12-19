@@ -116,7 +116,7 @@ function main() {
   // AURA-UX-02-I2: the morning "Today" lead carries the CTA; otherwise Your Day's actions do. Never both.
   check('22. HomeDashboard exposes exactly one onPlanDay-driven CTA at a time', occurrences(homeDashboardSource, 'onClick={onPlanDay}') === 2
     && /morningLead \? \(\s*<div data-home-right-now-morning-lead[\s\S]{0,600}onClick=\{onPlanDay\}/.test(homeDashboardSource)
-    && /const planDayAction = onPlanDay && !planDayInLead \? \(\s*<TextButton onClick=\{onPlanDay\}/.test(homeDashboardSource));
+    && /const planDayAction = offerPlanDay \? \(\s*<TextButton onClick=\{onPlanDay\}/.test(homeDashboardSource));
   check('23. the CTA renders the locked product name "Plan my day" verbatim', homeDashboardSource.includes('Plan my day'));
   {
     // Both places the CTA can appear: the morning lead and Your Day's actions.

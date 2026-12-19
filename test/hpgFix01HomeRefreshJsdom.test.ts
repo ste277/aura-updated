@@ -61,7 +61,7 @@ async function main() {
   {
     const h = await mount(React.createElement(GoalRhythmSuggestionsCard, { suggestions: [suggestion({ goalActivityId: 'ga-free' })], dismissedIds: new Set(), onDismiss: () => {}, timezone: 'Asia/Kolkata' }));
     const texts = buttonsText(h.container);
-    check('1. not scheduled today: "Just today" offered (unchanged)', texts.includes('Just today'));
+    check('1. not scheduled today: "Plan one today" offered (unchanged)', texts.includes('Plan one today'));
     check('1. not scheduled today: "Plan remaining 2" offered (unchanged)', texts.includes('Plan remaining 2'));
     check('1. not scheduled today: no "already planned" note', !(h.container.textContent ?? '').includes("Today's session is already planned."));
     await h.unmount();
@@ -69,7 +69,7 @@ async function main() {
   {
     const h = await mount(React.createElement(GoalRhythmSuggestionsCard, { suggestions: [suggestion({ goalActivityId: 'ga-today', scheduledToday: true })], dismissedIds: new Set(), onDismiss: () => {}, timezone: 'Asia/Kolkata' }));
     const texts = buttonsText(h.container);
-    check('1. scheduled today: "Just today" NOT offered', !texts.includes('Just today'));
+    check('1. scheduled today: "Plan one today" NOT offered', !texts.includes('Plan one today'));
     check('1. scheduled today: "Plan it" (a today handoff) NOT offered', !texts.includes('Plan it'));
     check('1. scheduled today: weekly review still offered', texts.includes('Plan remaining 2'));
     check('1. scheduled today: explanatory note rendered', (h.container.textContent ?? '').includes("Today's session is already planned."));

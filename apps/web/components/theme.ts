@@ -176,7 +176,7 @@ export const typography: Record<string, CSSProperties> = {
   bodyStrong: { margin: 0, fontSize: rem(14), lineHeight: 1.4, fontWeight: 'var(--as-strong-weight, 750)' as unknown as number, color: tokens.textPrimary },
   meta: { margin: 0, fontSize: rem(12), lineHeight: 1.4, color: tokens.textMuted },
   caption: { margin: 0, fontSize: 'var(--as-caption-size, 11px)', lineHeight: 1.35, color: tokens.textMuted },
-  badgeText: { margin: 0, fontSize: 'var(--as-badge-size, 10px)', fontWeight: 850, letterSpacing: '0.02em' },
+  badgeText: { margin: 0, fontSize: 'var(--as-badge-size, 10px)', fontWeight: 'var(--as-control-weight, 850)' as unknown as number, letterSpacing: '0.02em' },
 };
 
 /** The canonical card/panel background -- Plan's own gradient. Every screen

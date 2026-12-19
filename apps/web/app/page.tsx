@@ -2330,6 +2330,7 @@ function HomeApp() {
             <div aria-hidden="true" style={{ display: 'grid', gap: 10 }}>
               {/* The day's list, then quick entry. */}
               <div className="as-skeleton" style={{ height: 18, width: '30%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 44, width: '45%', borderRadius: 22 }} />
               <div className="as-skeleton" style={{ height: 220, borderRadius: 16 }} />
               <div className="as-skeleton" style={{ height: 56, marginTop: 10, borderRadius: 12 }} />
             </div>

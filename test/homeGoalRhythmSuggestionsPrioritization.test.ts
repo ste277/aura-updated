@@ -276,7 +276,7 @@ function main() {
   // ============================================================
   {
     const cardSource = fs.readFileSync(path.join(__dirname, '..', 'apps/web/components/GoalRhythmSuggestionsCard.tsx'), 'utf8');
-    const usesRealButtons = /<TextButton\b/.test(cardSource) && /<PrimaryButton\b/.test(cardSource) && !/<div[^>]*onClick/.test(cardSource);
+    const usesRealButtons = /<TextButton\b/.test(cardSource) && /const CardAction = index === 0 \? PrimaryButton : SecondaryButton;/.test(cardSource) && /<CardAction\b/.test(cardSource) && !/<div[^>]*onClick/.test(cardSource);
     const hasAriaExpanded = /aria-expanded=\{expanded\}/.test(cardSource);
     const hasMinTouchTarget = /minHeight:\s*44/.test(cardSource);
     check(

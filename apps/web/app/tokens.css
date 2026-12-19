@@ -115,6 +115,7 @@
   --as-control-weight: 850;
   --as-strong-weight: 750;
   --as-heading-size: 11px;
+  --as-chip-height: 38px;
   --as-heading-ink: var(--as-text-faint);
   --as-eyebrow-font: var(--as-font-mono);
   --as-eyebrow-size: 11px;
@@ -261,6 +262,7 @@
   --as-control-weight: 600;
   --as-strong-weight: 600;
   --as-heading-size: 1.0625rem;
+  --as-chip-height: 44px;
   --as-heading-ink: var(--as-text);
   --as-eyebrow-font: var(--as-font-body);
   --as-eyebrow-size: 0.8125rem;

@@ -35,10 +35,12 @@ import { getActivityDiscoveryCards } from '../../../packages/recommendation/src/
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { getActivityDefinition } from '../../../packages/recommendation/src/activityDefinitions';
 import { isSuitableOpportunity } from './constrainedTimingSearch';
+import { isWorkActivity } from './volunteeredWork';
 
 /** Bounded work: at most this many constrained searches per briefing. */
 export const MAX_GREEN_LIGHT_EVALUATIONS = 4;
 const DISCOVERY_POOL = 8;
+const WORK_SEARCH_LIMIT = 24;
 
 export interface DailyGreenLightDeps {
   /** Activity ids of the user's personal goals still due this week
@@ -124,7 +126,8 @@ export async function selectDailyGreenLight(input: DailyGreenLightInput, deps: D
         durationMinutes,
         horizon: 'TODAY',
         context: input.context,
-        limit: 3,
+        // Work may be limited to part of the day, so look further than the first three times for it.
+        limit: source === 'RECOMMENDED' && deps.mayVolunteer && isWorkActivity(activityId) ? WORK_SEARCH_LIMIT : 3,
       });
     } catch {
       // A failed read/evaluation (e.g. the database) makes the suggestion
