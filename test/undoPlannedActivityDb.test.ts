@@ -8,6 +8,7 @@
  *   DATABASE_URL="postgresql://..." npx ts-node test/undoPlannedActivityDb.test.ts
  */
 import {
+  archiveGoal,
   upsertUserByEmail, createCapture, getCaptureWithLinkedPlanStatus, createGoalWithActivities, addGoalActivity, deleteGoal,
   listGoalActivitiesWithLinkedPlanStatus, createPlannedActivity, cancelPlannedActivity, beginTransaction, deleteSavedPerson,
 } from '../apps/web/lib/db';
@@ -304,6 +305,23 @@ async function main() {
     const h2 = (await move(h1.id, new Date(T0 + 945 * HOUR))).body.plan.id;
     await shareIt(h2);
     check('47. a moved plan that was shared since is not removed by Undo', (await undo(h1.id, 'MOVED', undefined, { successorId: h2 })).body.code === 'CHANGED' && (await row(h2)).status === 'UPCOMING');
+
+    // ---- a goal archived meanwhile: its existing plans stay, but Undo never ties a new one to it ----
+    const oldGoal = await createGoalWithActivities({ userId: A.id, title: `Archived goal ${RUN}`, targetDate: null, activities: [] });
+    const tieTo = async (title: string) => (await addGoalActivity(A.id, oldGoal.goal.id, { title, activityId: null }))!;
+    const visa = await tieTo('Renew visa');
+    const v1 = await planned('Renew visa', { goal: visa.id });
+    await skip(v1);
+    const v2 = await planned('Renew visa', { goal: visa.id });
+    await skip(v2);
+    const own = await tieTo('Pack bags');
+    const bags1 = await planned('Pack bags', { goal: own.id });
+    await skip(bags1);
+    await archiveGoal(A.id, oldGoal.goal.id);
+    const visaPlan = async () => (await sql(`SELECT "plannedActivityId" FROM "GoalActivity" WHERE id = $1`, [visa.id]))[0].plannedActivityId;
+    const retied = await undo(v1, 'SKIPPED');
+    check('48. Undo never ties a plan to a goal archived meanwhile: refused, nothing changed', retied.status === 409 && retied.attested && retied.body.code === 'CHANGED' && (await row(v1)).status === 'SKIPPED' && (await visaPlan()) === v2, retied);
+    check('49. a plan that still holds its own link comes back, as archiving leaves existing plans alone', (await undo(bags1, 'SKIPPED')).status === 200 && (await row(bags1)).status === 'UPCOMING');
 
     // ---- a person deleted while their shared rhythm's Skip is undone: both finish ----
     let clean = true;

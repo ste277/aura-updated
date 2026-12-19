@@ -7,7 +7,7 @@
  * acceptance and Move take, then linked people, then the plan rows, then goal evidence.
  */
 import type { PoolClient } from 'pg';
-import { inReadCommitted, linkCaptureToPlannedActivity, linkGoalActivityToPlannedActivity, skipPlannedActivity, type PlannedActivity } from './db';
+import { inReadCommitted, linkCaptureToPlannedActivity, linkGoalActivityToPlannedActivity, lockGoalParentLifecycleForPlanning, skipPlannedActivity, type PlannedActivity } from './db';
 import { enforceDestinationWeekCapacity, findBlockingPlan, lockLinkedPeopleBeforePlans, MovePlanError, type BlockingPlan } from './planMove';
 import { getDatePartsInTimezone } from './timezone';
 import { localCalendarWeekStart } from './goalActivityRhythm';
@@ -182,16 +182,19 @@ async function restore(client: PoolClient, userId: string, planId: string): Prom
 /** The goal activity or captured task must still be this plan's: untouched, or free again because the plan that
  * replaced this one was itself skipped or cancelled (the rule planning uses to relink it). */
 async function reclaim(client: PoolClient, userId: string, planId: string, table: 'GoalActivity' | 'Capture', id: string): Promise<void> {
+  // The goal first, as every writer of a goal link does: one archived since never gets a new plan tied to it. A plan
+  // that still holds its own link comes back regardless: archiving leaves existing plans alone.
+  const goalActive = table === 'Capture' || (await lockGoalParentLifecycleForPlanning(userId, [id], client)).active.has(id);
   const open = table === 'Capture' ? `status = 'OPEN' AND "completedAt" IS NULL` : `status <> 'DISMISSED'`;
   const source = (await client.query(`SELECT "plannedActivityId", (${open}) AS open FROM "${table}" WHERE id = $1 AND "userId" = $2 FOR UPDATE`, [id, userId])).rows[0] as { plannedActivityId: string | null; open: boolean } | undefined;
   if (source?.open && source.plannedActivityId === planId) return;
-  if (source?.plannedActivityId && source.plannedActivityId !== planId) {
+  if (goalActive && source?.plannedActivityId && source.plannedActivityId !== planId) {
     const relinked = table === 'GoalActivity' ? await linkGoalActivityToPlannedActivity(userId, id, planId, client) : await linkCaptureToPlannedActivity(userId, id, planId, client);
     if (relinked) return;
     const other = (await client.query(`SELECT id, title, "plannedStartAt", "plannedEndAt" FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2`, [source.plannedActivityId, userId])).rows[0];
     if (other) throw new PlanUndoError('REPLANNED', 'This has been planned again since.', { planId: other.id, title: other.title, plannedStartAt: other.plannedStartAt, plannedEndAt: other.plannedEndAt });
   }
-  // Removed, completed on its own, or no longer tied to any plan: what this plan stood for is gone.
+  // Removed, archived, completed on its own, or no longer tied to any plan: what this plan stood for is gone.
   throw new PlanUndoError('CHANGED', 'What this plan was for has changed since.');
 }
 
