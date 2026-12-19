@@ -56,7 +56,7 @@ async function main() {
   const active = home([A], at('11:00'));
   check('27. ACTIVE_PLAN: Skip is offered (and Done)', active.rightNow.kind === 'ACTIVE_PLAN' && skippablePlanId(active.rightNow) === 'a' && completablePlanId(active.rightNow) === 'a');
   const imminent = home([plan('i', 'Starts soon', at('11:10'), at('12:00'))], at('11:00'));
-  check('27/58. IMMINENT_PLAN: Done unchanged, Skip absent', imminent.rightNow.kind === 'IMMINENT_PLAN' && completablePlanId(imminent.rightNow) === 'i' && skippablePlanId(imminent.rightNow) === null);
+  check('27/58. IMMINENT_PLAN: Done unchanged, and Skip offered too (PM decision, AURA-UX-02-I2)', imminent.rightNow.kind === 'IMMINENT_PLAN' && completablePlanId(imminent.rightNow) === 'i' && skippablePlanId(imminent.rightNow) === 'i');
   const opp = home([], at('11:00'), new Map(), { opp: true });
   check('27/59. Opportunity: no Skip', opp.rightNow.kind === 'OPPORTUNITY' && skippablePlanId(opp.rightNow) === null);
   check('27/59. context/open: no Skip', skippablePlanId({ kind: 'CONTEXT_OPEN' }) === null && home([], at('11:00')).rightNow.kind === 'CONTEXT_OPEN');
@@ -73,7 +73,7 @@ async function main() {
   const justAfter = home([A], new Date(at('11:30').getTime() + 1));
   check('28. plannedStartAt <= now: ACTIVE at exactly start -> Skip eligible', atStart.rightNow.kind === 'ACTIVE_PLAN' && skippablePlanId(atStart.rightNow) === 'a');
   check('28. now <= plannedEndAt: ACTIVE at exactly end -> Skip eligible', atEnd.rightNow.kind === 'ACTIVE_PLAN' && skippablePlanId(atEnd.rightNow) === 'a');
-  check('28. one ms before start (IMMINENT) and one ms after end (MISSED): no Skip', skippablePlanId(justBefore.rightNow) === null && skippablePlanId(justAfter.rightNow) === null);
+  check('28. one ms before start (IMMINENT) Skip is offered; one ms after end (MISSED) it is not (Missed Recovery has its own)', skippablePlanId(justBefore.rightNow) !== null && skippablePlanId(justAfter.rightNow) === null);
 
   // ---------- 43. basic active skip + 13. timeline + 22. Done vs Skip distinct ----------
   const afterSkip = home([A], at('11:00'), facts(['a', 'SKIPPED']));
@@ -200,9 +200,9 @@ async function main() {
   const helper = strip(read('../apps/web/lib/homeCompletion.ts'));
   check('3/27. Skip renders only under skippablePlanIdNow (ACTIVE_PLAN), with an activity-specific accessible name, "Skipping…" while in flight, and a real disabled state', /skippablePlanIdNow && \(\s*<TextButton/.test(dash) && /ariaLabel=\{`Skip "\$\{spotlightItem\.title\}"`\}/.test(dash) && /'Skipping…' : 'Skip'/.test(dash) && /disabled=\{skippingPlanIds\.has\(skippablePlanIdNow\) \|\| completingPlanIds\.has\(skippablePlanIdNow\) \|\| movingPlanIds\.has\(skippablePlanIdNow\)( \|\| recompositionAccepting)?\}/.test(dash));
   check('3. the whole Right Now card is not a Skip control: exactly two call sites -- the Right Now Skip button and the Missed Recovery Skip button (PR E) -- never a card/row click', (dash.match(/handleSkipRightNow\(/g) ?? []).length === 2 && /void handleSkipRightNow\(planId, 'TIMELINE'\)/.test(dash) && /onClick=\{\(\) => void handleSkipRightNow\(skippablePlanIdNow\)\}/.test(dash));
-  check('4. Done is still separate: same Done button, same log endpoint, gated on completablePlanIdNow', /doneNowButton = spotlightItem && completablePlanIdNow && \(startsLater \? \([\s\S]{0,900}\) : \(\s*<SecondaryButton/.test(dash) && /run\(planId, 'log', 'DONE'\)/.test(helper) && /run\(planId, 'skip', 'SKIPPED'\)/.test(helper) && /action === 'log' \? acceptLoggedPlan\(planId\) : action === 'skip' \? acceptSkippedPlan\(planId\) : acceptRestoredPlan\(planId\)/.test(helper));
+  check('4. Done is still separate: same Done button, same log endpoint, gated on completablePlanIdNow', /doneNowButton = spotlightItem && completablePlanIdNow && \(startsLater \? \([\s\S]{0,900}\) : \(\s*<SecondaryButton/.test(dash) && /run\(planId, 'log', 'DONE'\)/.test(helper) && /run\(planId, 'skip', 'SKIPPED'\)/.test(helper) && /action === 'log' \? acceptLoggedPlan\(planId\) : \(body: unknown, status: number\) => \{\s*const plan = acceptSkippedPlan\(planId\)\(body, status\);/.test(helper));
   check('5/44. no optimistic Skip: the SKIPPED fact is written only after the FAILED and UNCONFIRMED/NOT_SENT branches have returned (AURA-PLAN-WRITE-01)', /if \(result === 'FAILED'\) \{[\s\S]{0,200}setSkipError\(\{ planId, message: "Couldn't skip that\. Try again\." \}\);\s*return;\s*\}\s*if \(result === 'UNCONFIRMED' \|\| result === 'NOT_SENT'\) \{[\s\S]{0,400}?return;\s*\}\s*setExecutionFacts\(\(current\) => new Map\(current\)\.set\(planId, 'SKIPPED'\)\)/.test(dash));
-  check('17. reconciliation is secondary: the existing quiet refresh (onPlanCompleted) runs in its own try/catch AFTER the confirmed fact and cannot fail the Skip', /set\(planId, 'SKIPPED'\)[\s\S]{0,300}try \{\s*await onPlanCompleted\?\.\(\);\s*\} catch \{/.test(dash));
+  check('17. reconciliation is secondary: the existing quiet refresh (onPlanCompleted) runs in its own try/catch AFTER the confirmed fact and cannot fail the Skip', /set\(planId, 'SKIPPED'\)[\s\S]{0,420}try \{\s*await onPlanCompleted\?\.\(\);\s*\} catch \{/.test(dash));
   // HPG4-2 -- "Skip all missed" (handleSkipAllMissed) is a legitimate fourth
   // call site consulting the SAME executor guard before touching state, not
   // a second guard: createPlanExecutor( still instantiates exactly once

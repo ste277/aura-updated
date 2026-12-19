@@ -30,12 +30,14 @@ export interface PlanOverlapConflictPanelProps {
   /** True while THIS panel's override is the save in flight. */
   saving: boolean;
   chooseAnotherTimeLabel?: string;
+  /** The override's busy text (a Move says "Moving…"). */
+  savingLabel?: string;
   testId?: string;
 }
 
 const buttonBase: CSSProperties = { minHeight: 44, padding: '0 14px', borderRadius: 10, fontSize: 13, fontWeight: 700, maxWidth: '100%', whiteSpace: 'normal', textAlign: 'center' };
 
-export function PlanOverlapConflictPanel({ idPrefix, presentation, headingRef, onChooseAnotherTime, onSaveAnyway, saveDisabled, saving, chooseAnotherTimeLabel = 'Choose another time', testId = 'plan-overlap-conflict' }: PlanOverlapConflictPanelProps) {
+export function PlanOverlapConflictPanel({ idPrefix, presentation, headingRef, onChooseAnotherTime, onSaveAnyway, saveDisabled, saving, chooseAnotherTimeLabel = 'Choose another time', savingLabel = 'Saving…', testId = 'plan-overlap-conflict' }: PlanOverlapConflictPanelProps) {
   const headingId = `${idPrefix}-heading`;
   const detailId = `${idPrefix}-detail`;
   return (
@@ -59,7 +61,7 @@ export function PlanOverlapConflictPanel({ idPrefix, presentation, headingRef, o
             aria-label={presentation.saveAnywayLabel}
             style={{ ...buttonBase, border: '1px solid var(--as-amber-border-strong)', background: 'transparent', color: 'var(--as-amber)', cursor: saveDisabled ? 'default' : 'pointer', opacity: saveDisabled ? 0.6 : 1 }}
           >
-            {saving ? 'Saving…' : presentation.saveAnywayText}
+            {saving ? savingLabel : presentation.saveAnywayText}
           </button>
         )}
       </div>

@@ -16,7 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { loadEligibleGoalDemand, type GoalDemandCandidatesDeps } from '../apps/web/lib/goalDemandCandidates';
 import { resolveAutomaticGoalDemand, resolveGoalActivityHandoff, type AutomaticGoalDemandBootstrapDeps, type GoalActivityHandoffDeps } from '../apps/web/lib/planDayBootstrap';
-import { mapGoalDemandToHomeRhythmSuggestions, formatRhythmRemainingLabel } from '../apps/web/lib/homeGoalRhythmSuggestions';
+import { mapGoalDemandToHomeRhythmSuggestions, formatRhythmWeekLabel } from '../apps/web/lib/homeGoalRhythmSuggestions';
 import type { CandidateGoalActivityForRhythmDemandRow } from '../apps/web/lib/db';
 import type { GoalActivityRhythmOccurrenceFact } from '../apps/web/lib/goalActivityRhythm';
 
@@ -113,7 +113,10 @@ async function main() {
     const result = await loadEligibleGoalDemand(deps, 'user-1', '2026-11-05', TZ);
     const suggestion = result.status === 'OK' ? mapGoalDemandToHomeRhythmSuggestions(result.candidates)[0] : undefined;
     check('5. 1 completed of 3/week -> remainingThisWeek 2, correctly counted', suggestion?.remainingThisWeek === 2);
-    check('5b. progress label reflects the exact real count, never invented', suggestion?.progressLabel === formatRhythmRemainingLabel(2, 3) && suggestion?.progressLabel === '2 sessions remaining this week (of 3)');
+    check('5b. progress label is the exact real counts: done, planned and left, each session in one of them', suggestion?.progressLabel === formatRhythmWeekLabel({ completedThisWeek: 1, committedThisWeek: 0, remainingThisWeek: 2 }) && suggestion?.progressLabel === 'This week: 1 done · 0 planned · 2 left');
+    const { deps: mixed } = countingDeps([row({ goalActivityId: 'ga-mixed', rhythmTargetPerWeek: 3 })], new Map([['ga-mixed', [fact('2026-11-03', 'COMPLETED'), fact('2026-11-06', 'COMMITTED')]]]));
+    const both = await loadEligibleGoalDemand(mixed, 'user-1', '2026-11-05', TZ);
+    check('5c. a confirmed session counts as planned, never as left: 1 done, 1 planned and 1 left make the target of 3', both.status === 'OK' && mapGoalDemandToHomeRhythmSuggestions(both.candidates)[0].progressLabel === 'This week: 1 done · 1 planned · 1 left');
   }
 
   // ============================================================

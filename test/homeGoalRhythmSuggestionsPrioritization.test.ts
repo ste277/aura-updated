@@ -47,7 +47,7 @@ function suggestion(overrides: Partial<HomeGoalRhythmSuggestion> & { goalActivit
     activityId: 'running',
     remainingThisWeek: 1,
     targetPerWeek: 3,
-    progressLabel: '1 session remaining this week (of 3)',
+    progressLabel: 'This week: 1 done · 1 planned · 1 left',
     planHandoff: { fromGoal: goalId, activities: goalActivityId },
     ...overrides,
   };

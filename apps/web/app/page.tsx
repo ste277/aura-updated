@@ -1355,6 +1355,7 @@ function HomeApp() {
       sessionOp.openWindow(`${window.location.origin}/moment/${item.target.id}`, '_blank', 'noopener,noreferrer');
     } else {
       setActiveTab('plan');
+      showSectionFromTop();
     }
   }, [myDay]);
 

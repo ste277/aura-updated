@@ -32,7 +32,7 @@ function buildSummary(completed: DailyAgendaItem[], loggedActivities: DailyAgend
   const meaningfulCount = completed.length + loggedActivities.length + meaningfulMoments.length;
   if (meaningfulCount === 0) {
     // Nothing is concluded about the day while its plans still wait for an answer.
-    if (missedPlans.length > 0) return `${missedPlans.length} ${pluralize(missedPlans.length, 'plan is', 'plans are')} still open from today. Look back at ${pluralize(missedPlans.length, 'it', 'them')} whenever you like.`;
+    if (missedPlans.length > 0) return `${missedPlans.length} missed ${pluralize(missedPlans.length, 'activity', 'activities')} from today. Review ${pluralize(missedPlans.length, 'it', 'them')} whenever you like.`;
     return "Nothing is logged for today, and that's alright.";
   }
 

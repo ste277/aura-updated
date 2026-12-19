@@ -2649,7 +2649,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
            * the Missed section it actually describes. */}
           {plansFilter === 'AWAITING_CONFIRMATION' && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, ...typography.meta }}>
-              <span>Showing plans awaiting confirmation</span>
+              <span>Showing missed activities</span>
               <TextButton onClick={() => setPlansFilter(null)} color={colors.textSecondary}>Show all</TextButton>
             </div>
           )}
@@ -2664,8 +2664,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
             />
           )) : (
             <EmptyState
-              title="Nothing awaiting confirmation."
-              description="Everything's confirmed, or the plan this suggestion pointed at has since been resolved."
+              title="No missed activities."
+              description="The one this suggestion pointed at has been dealt with since."
               action={<SecondaryButton onClick={() => setPlansFilter(null)}>Show all plans</SecondaryButton>}
             />
           )}

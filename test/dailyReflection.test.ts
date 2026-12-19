@@ -64,7 +64,7 @@ function habitLog(overrides: Partial<HabitLogRow> = {}): HabitLogRow {
   // AURA-UX-02-I2: nothing is concluded about a day whose plans still wait for an answer.
   const at = (id: string) => plan({ id, plannedStartAt: new Date('2026-08-24T07:00:00.000Z'), plannedEndAt: new Date('2026-08-24T08:00:00.000Z') });
   const summary = (plans: PlannedActivity[]) => buildDailyReflection(buildDailyAgenda({ now: NOW, localDate: LOCAL_DATE, timezone: TZ, plans, moments: [], momentIdsWithSuccessor: new Set(), habitLogs: [] })).summary;
-  check('Plans still unanswered -> says so neutrally, never "nothing logged"', summary([at('a'), at('b')]) === '2 plans are still open from today. Look back at them whenever you like.' && summary([at('a')]) === '1 plan is still open from today. Look back at it whenever you like.');
+  check('Plans still unanswered -> says so neutrally, never "nothing logged"', summary([at('a'), at('b')]) === '2 missed activities from today. Review them whenever you like.' && summary([at('a')]) === '1 missed activity from today. Review it whenever you like.');
   check('...but what was done is still what the day is about', /^You made time for 1 planned thing today\.$/.test(summary([at('a'), plan({ id: 'd', status: 'LOGGED' })])));
 }
 

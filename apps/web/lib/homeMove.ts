@@ -10,7 +10,7 @@
 import { planToAgendaItem, type DailyAgenda, type DailyAgendaItem } from './dailyAgenda';
 import type { PlannedActivity } from './db';
 import type { HomeTimelineItem } from './homeTimelineTypes';
-import { presentSchedulingEligibilityError } from './schedulingEligibilityPresentation';
+import { parsePlanOverlapConflict, presentSchedulingEligibilityError, type PlanOverlapConflictView } from './schedulingEligibilityPresentation';
 import { addDaysToDateStr, getDatePartsInTimezone, getMinuteOfDayInTimezone, resolveLocalDateTime } from './timezone';
 
 // ---------------------------------------------------------------------------
@@ -25,9 +25,6 @@ export interface MoveSelection {
   time: string;
 }
 
-const QUARTER_MS = 15 * 60_000;
-const DEFAULT_LEAD_MS = 30 * 60_000;
-
 /** "YYYY-MM-DD" of the chosen day in the Home timezone (canonical timezone utilities only). */
 export function moveDayDate(day: MoveDay, now: Date, timezone: string): string {
   const today = getDatePartsInTimezone(timezone, now).dateStr;
@@ -36,33 +33,38 @@ export function moveDayDate(day: MoveDay, now: Date, timezone: string): string {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** Quarter-hour steps searched for a default: 24 steps = 6 hours, enough for the longest known ambiguity (a 2-hour DST shift repeats a wall-time span that lasts 4 real hours) with margin. */
-export const DEFAULT_MOVE_SEARCH_STEPS = 24;
-
 /**
- * A sensible, NON-committed default: the next quarter hour at least 30 minutes
- * from now, in the Home timezone -- Today, or Tomorrow when that instant has
- * already rolled into the next local date.
- *
- * INVARIANT: a default is returned ONLY if the strict resolver says its wall
- * time exists exactly once (status OK). A candidate whose wall time is repeated
- * or missing because the clocks change is skipped, and the search advances by
- * quarter hours up to `maxSteps` (bounded). If no unique wall time is found in
- * that bound it returns null -- never the last candidate, never an ambiguous or
- * invalid one -- and the picker starts empty so the user must choose. The bound
- * is a search limit, not a claim about how long DST changes can be.
+ * AURA-UX-02-I2 -- where the picker starts: the plan's OWN day and time, so a small change is a small change. A plan
+ * from before today (or whose time has passed) keeps its time with Today; the picker then says that time is over.
  */
-export function defaultMoveSelection(now: Date, timezone: string, maxSteps: number = DEFAULT_MOVE_SEARCH_STEPS): MoveSelection | null {
-  const today = getDatePartsInTimezone(timezone, now).dateStr;
-  const first = Math.ceil((now.getTime() + DEFAULT_LEAD_MS) / QUARTER_MS) * QUARTER_MS;
-  for (let step = 0; step < maxSteps; step++) {
-    const candidate = new Date(first + step * QUARTER_MS);
-    const minuteOfDay = getMinuteOfDayInTimezone(timezone, candidate);
-    const date = getDatePartsInTimezone(timezone, candidate).dateStr;
-    const time = `${pad(Math.floor(minuteOfDay / 60))}:${pad(minuteOfDay % 60)}`;
-    if (resolveLocalDateTime(date, time, timezone).status === 'OK') return { day: date === today ? 'TODAY' : 'TOMORROW', time };
-  }
-  return null;
+export function currentMoveSelection(currentStartIso: string, now: Date, timezone: string): MoveSelection {
+  const start = new Date(currentStartIso);
+  const minuteOfDay = getMinuteOfDayInTimezone(timezone, start);
+  return {
+    day: getDatePartsInTimezone(timezone, start).dateStr === moveDayDate('TOMORROW', now, timezone) ? 'TOMORROW' : 'TODAY',
+    time: `${pad(Math.floor(minuteOfDay / 60))}:${pad(minuteOfDay % 60)}`,
+  };
+}
+
+/** GET /api/plans/:id/move?newStartAt -- what that time would meet. `cautions` null: it cannot be said. */
+export interface MovePreview {
+  cautions: string | null;
+  overlap: PlanOverlapConflictView | null;
+  blocked: MoveFailureCode | null;
+}
+export function parseMovePreview(ok: boolean, body: unknown): MovePreview | null {
+  const b = (ok && body && typeof body === 'object' ? body : null) as { cautions?: unknown; overlap?: unknown; blocked?: unknown } | null;
+  if (!b || !(b.cautions === null || typeof b.cautions === 'string')) return null;
+  return { cautions: b.cautions, overlap: parsePlanOverlapConflict({ conflict: b.overlap }), blocked: typeof b.blocked === 'string' && KNOWN_CODES.has(b.blocked) ? (b.blocked as MoveFailureCode) : null };
+}
+
+/** "to 7:15 PM today" / "to 7:15 PM tomorrow, Tue, Dec 22" -- what a successful Move says. */
+export function describeMovedTo(newStart: Date, now: Date, timezone: string): string {
+  const time = formatMoveTime(newStart.toISOString(), timezone);
+  const date = getDatePartsInTimezone(timezone, newStart).dateStr;
+  if (date === moveDayDate('TODAY', now, timezone)) return `to ${time} today`;
+  const day = newStart.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: timezone });
+  return `to ${time} ${date === moveDayDate('TOMORROW', now, timezone) ? `tomorrow, ${day}` : `on ${day}`}`;
 }
 
 export type MoveDestinationRejection = 'INVALID' | 'PAST' | 'SAME' | 'NONEXISTENT' | 'AMBIGUOUS';
@@ -132,7 +134,8 @@ export type MoveFailureCode =
   | 'DAILY_ATTRIBUTION_UNRESOLVED'
   | 'FAILED';
 
-export type MoveOutcome = { status: 'MOVED'; successor: PlannedActivity } | { status: MoveFailureCode };
+/** `conflict`: for CONFLICT, the plan already at that time (null if the answer did not name it). */
+export type MoveOutcome = { status: 'MOVED'; successor: PlannedActivity } | { status: MoveFailureCode; conflict?: PlanOverlapConflictView | null };
 
 const KNOWN_CODES = new Set<string>(['CONFLICT', 'HAS_LINKED_MOMENT', 'INVALID_STATE', 'ALREADY_MOVED', 'INVALID_DESTINATION', 'CAPACITY_EXCEEDED', 'DAILY_CAPACITY_EXCEEDED', 'DAILY_ATTRIBUTION_UNRESOLVED']);
 
@@ -144,7 +147,10 @@ const KNOWN_CODES = new Set<string>(['CONFLICT', 'HAS_LINKED_MOMENT', 'INVALID_S
  */
 export function parseMoveResponse(planId: string, ok: boolean, body: unknown): MoveOutcome {
   const b = (body && typeof body === 'object' ? body : null) as { from?: any; plan?: any; code?: unknown } | null;
-  if (!ok) return { status: typeof b?.code === 'string' && KNOWN_CODES.has(b.code) ? (b.code as MoveFailureCode) : 'FAILED' };
+  if (!ok) {
+    const status = typeof b?.code === 'string' && KNOWN_CODES.has(b.code) ? (b.code as MoveFailureCode) : 'FAILED';
+    return status === 'CONFLICT' ? { status, conflict: parsePlanOverlapConflict(body) } : { status };
+  }
   const from = b?.from;
   const plan = b?.plan;
   const validSuccessor =
@@ -219,6 +225,13 @@ export function applyConfirmedSuccessors<T extends DailyAgenda | null | undefine
     completedCount: items.filter((item) => item.status === 'COMPLETED').length,
     plannedCount: items.filter((item) => item.type !== 'COMPLETED_ACTIVITY' && item.status !== 'SKIPPED' && item.status !== 'MOVED').length,
   } as T;
+}
+
+/** AURA-UX-02-I2 -- an undone Move removed the plan it had created: it leaves the day at once, also before a refresh. */
+export function withoutRemovedPlans<T extends DailyAgenda | null | undefined>(agenda: T, removed: ReadonlySet<string>): T {
+  if (!agenda || removed.size === 0 || !agenda.items.some((item) => removed.has(item.id.replace(/^plan:/, '')))) return agenda;
+  const items = agenda.items.filter((item) => !removed.has(item.id.replace(/^plan:/, '')));
+  return { ...agenda, items, currentItem: items.find((item) => item.status === 'CURRENT'), nextItem: items.find((item) => NEXT_STATUSES.has(item.status)) } as T;
 }
 
 /**

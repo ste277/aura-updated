@@ -84,7 +84,7 @@ check("23. guidance dedupe keeps `plan.status !== 'UPCOMING'` -> SKIPPED is not 
 // 9/25. API + DELETE + HabitLog seams
 const routeSrc = strip(read('../apps/web/app/api/plans/[planId]/skip/route.ts'));
 check('9. the skip route uses skipPlannedActivity and never cancel/log/delete', /skipPlannedActivity/.test(routeSrc) && !/cancelPlannedActivity|logPlannedActivity|deletePlannedActivity/.test(routeSrc));
-const skipFn = db.slice(db.indexOf('export async function skipPlannedActivity'), db.indexOf('export const PLAN_UNDO_WINDOW_HOURS'));
+const skipFn = db.slice(db.indexOf('export async function skipPlannedActivity'), db.indexOf('export async function deletePlannedActivity'));
 check("7. skipPlannedActivity is one conditional UPDATE (status = 'UPCOMING') with a DB-clock skippedAt; no read-then-write", /UPDATE "PlannedActivity"[\s\S]*status = 'UPCOMING'[\s\S]*RETURNING \*/.test(skipFn) && /"skippedAt" = now\(\)/.test(skipFn));
 check('10/4. skipPlannedActivity writes no HabitLog, Capture or GoalActivity', !/HabitLog|"Capture"|"GoalActivity"/.test(skipFn));
 check("25. deletePlannedActivity is unchanged: still only LOGGED/CANCELLED (SKIPPED stays undeletable in V1)", /status IN \('LOGGED', 'CANCELLED'\)/.test(db));
@@ -104,7 +104,7 @@ check("15. both source-link UPDATEs may replace a link only over a CANCELLED or 
 const homeFiles = ['homeCompletion.ts', 'homeRefresh.ts', 'reminderConsistency.ts'].map((f) => read(`../apps/web/lib/${f}`)).join('\n');
 const homeCompletionSrc = read('../apps/web/lib/homeCompletion.ts');
 // AURA-PLAN-WRITE-01: "expecting LOGGED" is now the acceptLoggedPlan validator chosen for the log action.
-check("49. Done semantics stay separate from Skip in Home: the refresh module never mentions SKIPPED, and Done is still exactly POST .../log expecting LOGGED (Skip UX lives in C2's own executor entry)", !/SKIPPED|skipPlannedActivity/.test(read('../apps/web/lib/homeRefresh.ts')) && /complete: \(planId: string\): Promise<CompletePlanResult> => run\(planId, 'log', 'DONE'\)/.test(homeCompletionSrc) && /action === 'log' \? acceptLoggedPlan\(planId\) : action === 'skip' \? acceptSkippedPlan\(planId\) : acceptRestoredPlan\(planId\)/.test(homeCompletionSrc));
+check("49. Done semantics stay separate from Skip in Home: the refresh module never mentions SKIPPED, and Done is still exactly POST .../log expecting LOGGED (Skip UX lives in C2's own executor entry)", !/SKIPPED|skipPlannedActivity/.test(read('../apps/web/lib/homeRefresh.ts')) && /complete: \(planId: string\): Promise<CompletePlanResult> => run\(planId, 'log', 'DONE'\)/.test(homeCompletionSrc) && /action === 'log' \? acceptLoggedPlan\(planId\) : \(body: unknown, status: number\) => \{\s*const plan = acceptSkippedPlan\(planId\)\(body, status\);/.test(homeCompletionSrc));
 
 if (!allPassed) { console.error('SOME SKIP CHECKS FAILED'); process.exit(1); }
 console.log('ALL SKIP CHECKS PASSED');

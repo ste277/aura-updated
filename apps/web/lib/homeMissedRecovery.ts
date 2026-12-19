@@ -165,12 +165,12 @@ export function overlayElapsedMissed(timeline: HomeTimelineItem[], now: Date): H
   return changed ? next : timeline;
 }
 
-/** A plan row showing a recorded Done or Skip. */
+/** A plan row showing a recorded Done, Skip or Move. */
 export function isResolvedOutcome(item: HomeTimelineItem): boolean {
-  return item.metadata?.agendaStatus === 'COMPLETED' || item.metadata?.agendaStatus === 'SKIPPED';
+  return ['COMPLETED', 'SKIPPED', 'MOVED'].includes(item.metadata?.agendaStatus ?? '');
 }
 
-/** AURA-UX-02-I2 -- a plan the server CONFIRMED restored reads by the clock again (upcoming, current or missed), even while an older agenda still says Done or Skipped. */
+/** AURA-UX-02-I2 -- a plan the server CONFIRMED restored reads by the clock again (upcoming, current or missed), even while an older agenda still says Done, Skipped or Moved. */
 export function overlayRestoredPlans(timeline: HomeTimelineItem[], restored: ReadonlySet<string>, now: Date): HomeTimelineItem[] {
   if (restored.size === 0) return timeline;
   return timeline.map((item) => {

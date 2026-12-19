@@ -114,14 +114,14 @@ async function main() {
     check('4. Home suggestion carries scheduledToday', suggestion?.scheduledToday === true);
 
     const two = resolveGoalRhythmCardActions({ remainingThisWeek: 2, scheduledToday: true }, shouldOfferWeeklyReview(2));
-    check('4. scheduled today, 2 remaining -> no "Plan one today", weekly review primary', two.todayHandoff === null && two.weeklyReview && two.primaryLabel === 'Plan remaining 2');
+    check('4. scheduled today, 2 remaining -> no "Plan one today", weekly review primary', two.todayHandoff === null && two.weeklyReview && two.primaryLabel === 'Plan the 2 left');
     check('4. scheduled today -> explanatory note shown', two.scheduledTodayNote === "Today's session is already planned.");
 
     const one = resolveGoalRhythmCardActions({ remainingThisWeek: 1, scheduledToday: true }, shouldOfferWeeklyReview(1));
     check('4. scheduled today, 1 remaining -> "Plan another day" (weekly review), never "Plan it" for today', one.todayHandoff === null && one.weeklyReview && one.primaryLabel === 'Plan another day');
 
     const free2 = resolveGoalRhythmCardActions({ remainingThisWeek: 2 }, shouldOfferWeeklyReview(2));
-    check('4. not scheduled today, 2 remaining -> unchanged ("Plan one today" + "Plan remaining 2")', free2.todayHandoff === 'JUST_TODAY' && free2.weeklyReview && free2.primaryLabel === 'Plan remaining 2' && free2.scheduledTodayNote === null);
+    check('4. not scheduled today, 2 remaining -> unchanged ("Plan one today" + "Plan the 2 left")', free2.todayHandoff === 'JUST_TODAY' && free2.weeklyReview && free2.primaryLabel === 'Plan the 2 left' && free2.scheduledTodayNote === null);
     const free1 = resolveGoalRhythmCardActions({ remainingThisWeek: 1, scheduledToday: false }, shouldOfferWeeklyReview(1));
     check('4. not scheduled today, 1 remaining -> unchanged single "Plan it"', free1.todayHandoff === 'PLAN_IT' && !free1.weeklyReview && free1.primaryLabel === 'Plan it');
   }

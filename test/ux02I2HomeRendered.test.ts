@@ -367,7 +367,7 @@ async function main() {
   await at('13:00', { ...off, dayWindows: [{ name: 'YAMA', type: 'friction', startMinute: 780, endMinute: 840 }], myDayAgenda: agenda('13:00', [plan('a', '13:10', '13:40')]) }, (h) => {
     check('N3 a plan about to start is there too, with its own caution overlap', /Next, starting soon/.test(txt(planNowCard(h))) && /Overlaps Yama Gandam/.test(txt(planNowCard(h))), txt(planNowCard(h)));
     const named = [...planNowCard(h)!.querySelectorAll('button')].slice(1);
-    check('U1 before it starts, Move comes first and stands out; Done is still there, quieter', named.map(txt).join() === 'Move,Done' && named[0].style.background !== 'transparent' && named[1].style.background === 'transparent', named.map(txt));
+    check('U1 before it starts, Move comes first and stands out; Done and Skip are there, quieter', named.map(txt).join() === 'Move,Done,Skip' && named[2].style.background === 'transparent' && named[0].style.background !== 'transparent' && named[1].style.background === 'transparent', named.map(txt));
   });
   await at('13:00', { dailyBriefing: briefing('14:00', '14:30'), myDayAgenda: agenda('13:00', [plan('b', '18:00', '18:30')]) }, (h) => {
     const suggestion = q(h, '[data-home-green-light]');
@@ -508,6 +508,8 @@ async function main() {
   // ---------- U. Undo, Skip all missed, Reorganize ----------
   const stored = (p: any, over: Record<string, unknown>) => ({ ...p, plannedStartAt: p.plannedStartAt.toISOString(), plannedEndAt: p.plannedEndAt.toISOString(), durationMinutes: (p.plannedEndAt - p.plannedStartAt) / 60_000, loggedAt: null, skippedAt: null, movedAt: null, habitLogId: null, ...over });
   type Call = { url: string; body: any };
+  /** A refusal the route attests: nothing was changed (lib/writeOutcomeContract.ts). */
+  const attested = (status: number, body: unknown) => ({ ok: false, status, headers: { get: (n: string) => (n === 'X-Aura-Write-Outcome' ? 'not-applied' : null) }, json: async () => body });
   const withServer = async (plans: any[], answer: (call: Call) => unknown, run: (calls: Call[]) => Promise<void>) => {
     const realFetch = (global as any).fetch;
     const calls: Call[] = [];
@@ -520,7 +522,7 @@ async function main() {
       const [, id, action] = /\/api\/plans\/([^/]+)\/(\w+)$/.exec(url) ?? [];
       const p = plans.find((x) => x.id === id);
       const body = action === 'log' ? { plan: stored(p, { status: 'LOGGED', loggedAt: new Date().toISOString(), habitLogId: 'log' }), habitLog: { id: 'log' } }
-        : { plan: stored(p, action === 'skip' ? { status: 'SKIPPED', skippedAt: new Date().toISOString() } : { status: 'UPCOMING' }) };
+        : { plan: stored(p, action === 'skip' ? { status: 'SKIPPED', skippedAt: new Date().toISOString() } : { status: 'UPCOMING' }), ...(action === 'skip' ? { links: { goalActivityId: `ga-${id}`, captureId: null } } : {}) };
       return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
     };
     try { await run(calls); } finally { (global as any).fetch = realFetch; }
@@ -603,7 +605,7 @@ async function main() {
       });
     });
   }
-  for (const [button, kept] of [['Done', true], ['Skip', false]] as const) {
+  for (const button of ['Done', 'Skip'] as const) {
     // Planning the suggestion after a Done or a Skip.
     const plans = [plan('a', '12:45', '13:30')];
     const start = ist('18:00').toISOString(), end = ist('18:30').toISOString();
@@ -615,7 +617,7 @@ async function main() {
         const offered = !!byText(h, /^Undo$/);
         await click(q(h, '[data-home-green-light] button')!);
         await settleAll();
-        check(`U20 planning something after a ${button} ${kept ? 'keeps its Undo' : 'ends its Undo (the new plan may use the freed time)'}`, offered && calls.some((c) => c.url === '/api/plans') && !!byText(h, /^Undo$/) === kept, calls.map((c) => c.url));
+        check(`U20 planning something after a ${button} never takes its Undo away`, offered && calls.some((c) => c.url === '/api/plans') && !!byText(h, /^Undo$/), calls.map((c) => c.url));
       });
     });
   }
@@ -665,6 +667,97 @@ async function main() {
         await settleAll();
         const moves = [...h.container.querySelectorAll('[data-recomposition-card] button')].map(txt).filter((t) => /^Move/.test(t));
         check(`U19 with ${name} a shared plan is not offered to Move either`, moves.join() === 'Move Plan a', moves);
+      });
+    });
+  }
+  // ---------- MV. Move: own time, what a time would meet, explicit overlap, result and Undo ----------
+  {
+    const plans = [plan('a', '12:45', '13:30'), plan('c', '20:00', '20:30')];
+    const found: Record<string, unknown> = {};
+    const moved = (iso: string) => ({ from: stored(plans[1], { status: 'MOVED', movedAt: new Date().toISOString() }), plan: { ...stored(plans[1], {}), id: 'c2', plannedStartAt: iso, plannedEndAt: new Date(Date.parse(iso) + 30 * 60_000).toISOString(), rescheduledFromPlanId: 'c' } });
+    const asked: string[] = [];
+    await withServer(plans, (call) => {
+      if (!call.url.endsWith('/move')) return null;
+      if (!call.body.allowOverlap) { return attested(409, { error: 'x', code: 'CONFLICT', conflict: { planId: 'z', title: 'Dinner', plannedStartAt: ist('21:00').toISOString(), plannedEndAt: ist('22:00').toISOString() } }); }
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => moved(call.body.newStartAt) };
+    }, async (calls) => {
+      const post = (global as any).fetch;
+      (global as any).fetch = async (url: string, init?: { method?: string }) => {
+        const at2 = /\/move\?newStartAt=([^&]+)/.exec(url);
+        if (at2 && (init?.method ?? 'GET') === 'GET') { asked.push(decodeURIComponent(at2[1])); return { ok: true, status: 200, headers: { get: () => null }, json: async () => found[decodeURIComponent(at2[1])] ?? { cautions: '', overlap: null, blocked: null } }; }
+        return post(url, init);
+      };
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === 'Done')!);
+        await settleAll();
+        await click(byText(h, /^Adjust my day$/)!);
+        const nine = ist('21:10').toISOString(), late = ist('22:30').toISOString();
+        found[nine] = { cautions: 'Rahu Kalam (20 min, partial)', overlap: { planId: 'z', title: 'Dinner', plannedStartAt: ist('21:00').toISOString(), plannedEndAt: ist('22:00').toISOString() }, blocked: null };
+        // Opened from the Reorganize card, the manual Move of an upcoming plan.
+        const proposal = { status: 'READY', proposal: { summary: { state: 'NO_CHANGES' }, decisions: [], protectedPlans: [{ planId: 'c', title: 'Plan c', reason: 'SCHEDULING_MODE_NOT_FLEXIBLE' }] } };
+        const before = (global as any).fetch;
+        (global as any).fetch = async (url: string, init?: any) => (url === '/api/day/recompose' ? { ok: true, status: 200, headers: { get: () => null }, json: async () => proposal } : before(url, init));
+        await click(byText(h, /^Reorganize the rest of my day$/)!);
+        await settleAll();
+        await click(byText(h, /^Move Plan c$/)!);
+        await settleAll();
+        const time = () => q(h, '#home-move-time') as HTMLInputElement, day = () => q(h, '#home-move-day') as HTMLSelectElement;
+        const checkText = () => txt(q(h, '[data-home-move-check]'));
+        check('MV1 the picker opens on the plan\'s own day and time, says so, and asks nothing yet', time().value === '20:00' && day().value === 'TODAY' && /It is at 8:00 PM now\. Choose a new time\./.test(checkText()) && asked.length === 0, { v: time().value, t: checkText() });
+        const choose = async (value: string) => { await React.act(async () => { const set = Object.getOwnPropertyDescriptor((window as any).HTMLInputElement.prototype, 'value')!.set!; set.call(time(), value); time().dispatchEvent(new (window as any).Event('input', { bubbles: true })); }); const start = Date.now(); while (Date.now() - start < 3000 && /Checking/.test(checkText())) await pause(); await settleAll(); };
+        await choose('22:30');
+        check('MV2 a clear time says it is clear', asked.join() === late && /^No caution periods or other plans at this time\.$/.test(checkText()), { asked, t: checkText() });
+        await choose('21:10');
+        check('MV3 as the time changes, the plan and the caution period it would overlap are both named', /Overlaps “Dinner” \(9:00 PM – 10:00 PM\)/.test(checkText()) && /Overlaps Rahu Kalam \(20 min, partial\)/.test(checkText()), checkText());
+        const submit = () => [...q(h, '[data-home-move-picker]')!.querySelectorAll('button')].find((b) => b.getAttribute('type') === 'submit')!;
+        const sends = () => calls.filter((c) => c.url.endsWith('/move'));
+        await React.act(async () => { (q(h, '[data-home-move-picker]') as HTMLFormElement).dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); });
+        await settleAll();
+        const panel = txt(q(h, '[data-testid="home-move-overlap"]'));
+        check('MV4 an overlap is never accepted by itself: nothing moved, both plans named, and the choice is explicit', sends().length === 1 && sends()[0].body.allowOverlap === undefined && /Plan c would be/.test(panel) && /“Dinner” is at/.test(panel) && /Nothing has moved yet/.test(panel) && !!byText(h, /^Move anyway to 9:10 PM$/) && !!byText(h, /^Choose another time$/) && document.activeElement?.id === 'home-move-overlap-heading', { panel, sends: sends() });
+        await choose('21:15');
+        check('MV5 another time withdraws that question', !q(h, '[data-testid="home-move-overlap"]') && !!submit());
+        await choose('21:10');
+        await React.act(async () => { (q(h, '[data-home-move-picker]') as HTMLFormElement).dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); });
+        await settleAll();
+        await click(byText(h, /^Move anyway to 9:10 PM$/)!);
+        await settleAll();
+        const notice = () => txt(q(h, '[data-home-undo]'));
+        check('MV6 "Move anyway" moves it to exactly that time and the result names the new time and day', sends().length === 3 && sends()[2].body.allowOverlap === true && sends()[2].body.newStartAt === nine && /Plan c moved to 9:10 PM today\./.test(notice()) && !q(h, '[data-home-move-picker]') && !!row(h, 'c2'), { n: notice(), sends: sends() });
+        check('MV7 the earlier Done keeps its Undo, one tap away', !!byText(h, /^Earlier changes \(1\)$/) && byText(h, /^Undo$/)!.getAttribute('aria-label') === 'Undo: Plan c moved to 9:10 PM today.');
+        await click(byText(h, /^Undo$/)!);
+        await settleAll();
+        const undone = calls.filter((c) => c.url.endsWith('/undo'));
+        check('MV8 Undo of a Move names the plan it created; the original is back at its time and the new one is gone at once', undone[0].url === '/api/plans/c/undo' && undone[0].body.outcome === 'MOVED' && undone[0].body.successorId === 'c2' && !row(h, 'c2') && !!row(h, 'c') && /8:00 PM/.test(txt(row(h, 'c'))) && /Plan c is back in your day\./.test(notice()), { undone, n: notice() });
+        await click(byText(h, /^Earlier changes \(1\)$/)!);
+        await click(byText(h, /^Undo$/)!);
+        await settleAll();
+        check('MV9 ...and the earlier Done can still be undone after it', calls[calls.length - 1].url === '/api/plans/a/undo' && !!planNowCard(h));
+        (global as any).fetch = before;
+      });
+    });
+  }
+  // ---------- CT. Undo after the plan was planned again in another tab ----------
+  for (const [code, expected, button] of [
+    ['REPLANNED', /Plan a has been planned again since: “Plan a” \(Sat, Nov 28, 9:00 AM – 9:30 AM\)\. Bringing this one back would plan it twice, so it stays as it is\./, /^Open my plans$/],
+    ['GOAL_FULL', /This week's sessions for Plan a are all planned already\. Skip or move one, then undo this\./, /^Undo$/],
+    ['SLOT_TAKEN', /Plan a's time now overlaps “Plan a” \(Sat, Nov 28/, /^Undo anyway$/],
+  ] as const) {
+    const plans = [plan('a', '12:45', '13:30')];
+    const other = { planId: 'n', title: 'Plan a', plannedStartAt: '2026-11-28T03:30:00.000Z', plannedEndAt: '2026-11-28T04:00:00.000Z' };
+    const openedPlans: string[] = [];
+    await withServer(plans, (call) => (call.url.endsWith('/undo') && !call.body.allowOverlap ? attested(409, { error: 'x', code, other }) : null), async (calls) => {
+      await at('13:00', { ...off, onOpenAgendaItem: (item: { id: string }) => { openedPlans.push(item.id); }, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === 'Skip')!);
+        await settleAll();
+        await click(byText(h, /^Undo$/)!);
+        await settleAll();
+        const said = txt(q(h, '[data-home-undo-issue]'));
+        const sent = calls.find((c) => c.url.endsWith('/undo'))!;
+        check(`CT1 ${code}: Undo says why and what can be done; the plan stays skipped`, expected.test(said) && !!byText(h, button) && !!byText(h, /^Keep as is$/) && !planNowCard(h) && sent.body.links.goalActivityId === 'ga-a', { said, sent });
+        if (code === 'REPLANNED') { check('CT2 ...a second copy is never offered; the new plan can be opened', !byText(h, /^Undo/)); await click(byText(h, button)!); check('CT3 the new plan is the one opened', openedPlans.join() === 'plan:n', openedPlans); }
+        if (code === 'SLOT_TAKEN') { await click(byText(h, button)!); await settleAll(); check('CT4 Undo anyway is the user\'s own choice, sent as such', calls[calls.length - 1].body.allowOverlap === true && !!planNowCard(h)); }
+        if (code === 'GOAL_FULL') { await click(byText(h, /^Keep as is$/)!); check('CT5 Keep as is settles it', !q(h, '[data-home-undo]')); }
       });
     });
   }

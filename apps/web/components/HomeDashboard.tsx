@@ -34,7 +34,7 @@ import { DayBuilderCard } from './DayBuilderCard';
 import { PersonalizationPromptCard } from './PersonalizationPromptCard';
 import { saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
-import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
+import { presentProposedPlanOverlap, type PlanOverlapConflictView, formatPlanOverlapTime, presentMoveOverlap } from '../lib/schedulingEligibilityPresentation';
 import type { DailyIntentionGroupId } from '../lib/dailyIntentions';
 import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
@@ -51,12 +51,12 @@ import { buildWhyAuraExplanation } from '../lib/whyAuraViewModel';
 import type { GuidanceUiState } from '../lib/bestForYouViewModel';
 import { HomeQuickCapture } from './HomeQuickCapture';
 import { planSaveErrorMessage, planWriteMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
-import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId, overlayExecutionFacts, planIdFromTimelineItem, agendaWithoutResolvedNext, visibleCompletionError, type CompletionError, type ExecutionOutcome } from '../lib/homeCompletion';
+import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId, overlayExecutionFacts, planIdFromTimelineItem, agendaWithoutResolvedNext, visibleCompletionError, type CompletionError, type ExecutionOutcome , type UndoOtherPlan } from '../lib/homeCompletion';
 import { selectVisibleStartingSoonReminder } from '../lib/reminderConsistency';
 import { createSuccessorFocusController, successorOnAgendaDay, type SuccessorFocusController } from '../lib/homeSuccessorFocus';
 import { missedRecoveryPlanId, overlayElapsedMissed, overlayRestoredPlans, isResolvedOutcome, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes, skipAllUnresolvedText } from '../lib/homeMissedRecovery';
 import { formatActivityDuration } from '../lib/activityDuration';
-import { applyConfirmedSuccessors, hideMovedTimelineItems, defaultMoveSelection, resolveMoveDestination, moveDestinationMessage, moveFailureMessage, formatMoveTime, type MoveSelection } from '../lib/homeMove';
+import { applyConfirmedSuccessors, hideMovedTimelineItems, currentMoveSelection, describeMovedTo, parseMovePreview, withoutRemovedPlans, type MovePreview, resolveMoveDestination, moveDestinationMessage, moveFailureMessage, formatMoveTime, type MoveSelection } from '../lib/homeMove';
 import type { PlannedActivity } from '../lib/db';
 import { RecompositionCard } from './RecompositionCard';
 import { createRecompositionStore, initialRecompositionState, shouldOfferRecomposition, withConfirmedMoves, withMovedSources, type ConfirmedMove, type RecompositionStore } from '../lib/homeRecomposition';
@@ -511,12 +511,16 @@ export function selectGoodRightNowCards(
   return [...kept, ...alternatives.slice(0, stillNeeded)];
 }
 
-/** A confirmed Done / Skip that can still be undone, or (`restored`) just was. */
-interface UndoableOutcome {
-  outcome: 'DONE' | 'SKIPPED';
-  plans: { planId: string; title: string }[];
-  restored?: boolean;
-  message?: string;
+/** One confirmed Done, Skip, Skip all or Move that can still be undone. A newer one never removes an older one. */
+interface UndoEntry {
+  id: number;
+  outcome: 'DONE' | 'SKIPPED' | 'MOVED';
+  /** `successorId`: for a Move, the plan it created. */
+  plans: { planId: string; title: string; successorId?: string }[];
+  /** "Call Amma moved to 7:15 PM today." */
+  said: string;
+  /** Why the last Undo did not happen. `overlap`: it can, if the user accepts `other` at that time. `final`: it cannot. */
+  issue?: { text: string; overlap?: boolean; final?: boolean; other?: UndoOtherPlan };
 }
 
 /** A plan or shared Moment that is still ahead and unresolved. */
@@ -528,6 +532,17 @@ function isUpcomingToday(item: HomeTimelineItem): boolean {
 function visiblePlanElement(planId: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-home-plan-now="plan:${planId}"]`)
     ?? document.querySelector<HTMLElement>(`[data-timeline-item-id="plan:${planId}"]:not([hidden])`);
+}
+/** Brings an opened panel fully into view above the dock; one taller than the screen starts at the top. */
+function revealPanel(selector: string): void {
+  setTimeout(() => {
+    const panel = document.querySelector(selector)?.getBoundingClientRect();
+    if (!panel || panel.height === 0) return;
+    const margin = 12;
+    const bottom = (document.querySelector('nav[aria-label="Primary"]')?.getBoundingClientRect().top ?? window.innerHeight) - margin;
+    const by = panel.height > bottom - margin || panel.top < margin ? panel.top - margin : panel.bottom > bottom ? panel.bottom - bottom : 0;
+    if (by !== 0) window.scrollBy(0, by);
+  }, 0);
 }
 /** Moves focus only when it was lost with the control that had it, never away from where the user went. */
 function focusIfLost(selector: string): void {
@@ -551,6 +566,8 @@ function keepFocus(find: () => HTMLElement | null, from: Element | null): void {
   setTimeout(() => { if (lost() || document.activeElement === from) find()?.focus(); }, 0);
   for (const ms of [80, 250, 700]) setTimeout(() => { if (lost()) find()?.focus(); }, ms);
 }
+
+const backInDay = (plans: UndoEntry['plans']) => (plans.length === 1 ? `${plans[0].title} is back in your day.` : `${plans.length} plans are back in your day.`);
 
 export function HomeDashboard({
   userId,
@@ -858,19 +875,17 @@ export function HomeDashboard({
   const [executionFacts, setExecutionFacts] = useSessionState<ReadonlyMap<string, ExecutionOutcome>>(new Map());
   // AURA-UX-02-I2 -- plans whose Done or Skip the server CONFIRMED undone, until the refreshed agenda shows it too.
   const [restoredPlanIds, setRestoredPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
-  // The last confirmed Done, Skip or Skip all, with its Undo. Stays until the next such action (never timed out).
-  const [undoable, setUndoable] = useSessionState<UndoableOutcome | null>(null);
+  // Every confirmed Done, Skip, Skip all and Move of this visit that can still be undone, oldest first.
+  const [undos, setUndos] = useSessionState<readonly UndoEntry[]>([]);
+  const undoEntryId = useRef(0);
+  // What the last Undo did, until the next change.
+  const [undoSaid, setUndoSaid] = useSessionState<string | null>(null);
+  const [earlierUndosOpen, setEarlierUndosOpen] = useSessionState(false);
   const [undoBusy, setUndoBusy] = useSessionState(false);
   // Plans whose Undo got no clear answer (or was refused because they changed): the next agenda decides what they are.
   const unsettledUndo = useRef(new Set<string>());
-  useEffect(() => {
-    if (!myDayAgenda || unsettledUndo.current.size === 0) return;
-    const ids = [...unsettledUndo.current];
-    unsettledUndo.current.clear();
-    setExecutionFacts((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
-    const isBack = (planId: string) => myDayAgenda.items.some((item) => item.id === `plan:${planId}` && !['COMPLETED', 'SKIPPED', 'MOVED'].includes(item.status));
-    setUndoable((current) => (current?.message && current.plans.every((plan) => isBack(plan.planId)) ? { outcome: current.outcome, plans: current.plans, restored: true } : current));
-  }, [myDayAgenda, setExecutionFacts, setUndoable]);
+  // Plans an undone Move removed, until the refreshed agenda no longer has them.
+  const [removedPlanIds, setRemovedPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
   // One shared execution guard per plan: Done and Skip can never race each other from this client.
   const planExecutor = useRef(createPlanExecutor(apiFetch));
   const opportunityIdentities = useRef(new PlanSaveIdentities('home-opportunity'));
@@ -897,11 +912,33 @@ export function HomeDashboard({
   // treat A as resolved) PLUS the confirmed successor B, so the day is right even if
   // every refresh fails. Nothing here knows about linked sources or HabitLogs.
   const [confirmedSuccessors, setConfirmedSuccessors] = useSessionState<ReadonlyMap<string, PlannedActivity>>(new Map());
+  useEffect(() => {
+    if (!myDayAgenda) return;
+    setRemovedPlanIds((current) => {
+      const still = new Set([...current].filter((id) => myDayAgenda.items.some((item) => item.id === `plan:${id}`)));
+      return still.size === current.size ? current : still;
+    });
+    if (unsettledUndo.current.size === 0) return;
+    const ids = new Set(unsettledUndo.current);
+    unsettledUndo.current.clear();
+    setExecutionFacts((current) => new Map([...current].filter(([id]) => !ids.has(id))));
+    setConfirmedSuccessors((current) => new Map([...current].filter(([id]) => !ids.has(id))));
+    const isBack = (planId: string) => ids.has(planId) && myDayAgenda.items.some((item) => item.id === `plan:${planId}` && !['COMPLETED', 'SKIPPED', 'MOVED'].includes(item.status));
+    const back = undos.filter((entry) => entry.issue && entry.plans.every((plan) => isBack(plan.planId)));
+    if (back.length === 0) return;
+    setUndos((current) => current.filter((entry) => !back.some((done) => done.id === entry.id)));
+    setUndoSaid(backInDay(back[back.length - 1].plans));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myDayAgenda]);
   const [movePickerFor, setMovePickerFor] = useSessionState<string | null>(null);
   const [moveSelection, setMoveSelection] = useSessionState<MoveSelection>({ day: 'TODAY', time: '09:00' });
   const [movingPlanIds, setMovingPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
   const [moveError, setMoveError] = useSessionState<CompletionError | null>(null);
   const moveDayRef = useRef<HTMLSelectElement>(null);
+  // What the chosen time would meet (read-only; keyed by that time), and a Move refused because another plan is there.
+  const [movePreview, setMovePreview] = useSessionState<{ startAt: string; found: MovePreview | null } | null>(null);
+  const [moveOverlap, setMoveOverlap] = useSessionState<{ planId: string; newStartAt: string; conflict: PlanOverlapConflictView | null } | null>(null);
+  const moveOverlapHeadingRef = useRef<HTMLDivElement>(null);
 
   // Remaining-Day Recomposition V1 PR F4 -- an explicit, user-requested proposal. The store (lib/homeRecomposition.ts)
   // owns the state machine and the async races; Home only mirrors its state and supplies the projection/reconcile seams.
@@ -966,11 +1003,12 @@ export function HomeDashboard({
       const focusOwnedByRecomposition = !active || active === document.body || active.id === 'home-recomposition-entry' || !!active.closest('[data-recomposition-card]');
       if (!focusOwnedByRecomposition) return;
       document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      revealPanel('[data-recomposition-card]');
     }, 0);
   }, [recomposition]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const agendaForHome = useMemo(() => applyConfirmedSuccessors(myDayAgenda ?? null, confirmedSuccessors, new Date()), [myDayAgenda, confirmedSuccessors, currentMinuteOfDay]);
+  const agendaForHome = useMemo(() => withoutRemovedPlans(applyConfirmedSuccessors(myDayAgenda ?? null, confirmedSuccessors, new Date()), removedPlanIds), [myDayAgenda, confirmedSuccessors, removedPlanIds, currentMinuteOfDay]);
 
   const composedTimeline: HomeTimelineItem[] = useMemo(
     () =>
@@ -1146,49 +1184,70 @@ export function HomeDashboard({
       // last valid Home stays
     }
   };
-  const offerUndo = (outcome: 'DONE' | 'SKIPPED', planIds: string[]) => {
-    setRestoredPlanIds((current) => new Set([...current].filter((id) => !planIds.includes(id))));
+  const titleOf = (planId: string) => homeTimeline.find((item) => item.id === `plan:${planId}`)?.title ?? 'That plan';
+  // A new change is offered with its own Undo; the earlier ones stay, except for a plan that just changed again.
+  const offerUndo = (outcome: UndoEntry['outcome'], plans: UndoEntry['plans'], said: string) => {
+    const again = new Set(plans.map((plan) => plan.planId));
+    setRestoredPlanIds((current) => new Set([...current].filter((id) => !again.has(id))));
     setSkipAllMissedNotice(null);
-    setUndoable({ outcome, plans: planIds.map((planId) => ({ planId, title: homeTimeline.find((item) => item.id === `plan:${planId}`)?.title ?? 'That plan' })) });
+    setUndoSaid(null);
+    setUndos((current) => [...current.map((entry) => ({ ...entry, plans: entry.plans.filter((plan) => !again.has(plan.planId)) })).filter((entry) => entry.plans.length > 0), { id: ++undoEntryId.current, outcome, plans, said }]);
+  };
+  const undoRefusal = (title: string, code: string | null, other: UndoOtherPlan | null): NonNullable<UndoEntry['issue']> => {
+    const at = other ? `“${other.title}” (${formatPlanOverlapTime(other, effectiveTimezone)})` : 'another plan';
+    switch (code) {
+      case 'SLOT_TAKEN':
+        return { text: `${title}'s time now overlaps ${at}.`, overlap: true, ...(other ? { other } : {}) };
+      case 'REPLANNED':
+        return { text: `${title} has been planned again since: ${at}. Bringing this one back would plan it twice, so it stays as it is.`, final: true, ...(other ? { other } : {}) };
+      case 'GOAL_FULL':
+        return { text: `This week's sessions for ${title} are all planned already. Skip or move one, then undo this.` };
+      case 'TOO_OLD':
+        return { text: `${title} was changed too long ago to undo.`, final: true };
+      default:
+        return { text: `${title} has changed since. If that was you, undo the later change first.` };
+    }
   };
   // Undo is its own server write (POST /api/plans/[id]/undo): never optimistic, never retried. The server reverses
-  // the plan, its log, goal evidence and linked capture together, so progress is right again once Home refreshes.
-  const handleUndo = async () => {
+  // everything that change wrote together, or refuses and says why; Home's refresh then shows the result.
+  const handleUndo = async (entry: UndoEntry, allowOverlap = false) => {
     const from = document.activeElement;
-    if (!undoable || undoBusy || recompositionStore.isAccepting()) return;
+    if (undoBusy || recompositionStore.isAccepting()) return;
     setUndoBusy(true);
-    const { outcome, plans } = undoable;
-    const restored: string[] = [];
-    const left: UndoableOutcome['plans'] = [];
-    let message: string | undefined;
-    for (const plan of plans) {
-      const result = await planExecutor.current.undo(plan.planId, outcome);
-      if (result === 'RESTORED') { restored.push(plan.planId); continue; }
-      if (result === 'STALE') { setUndoBusy(false); return; }
+    const newestAtStart = undoEntryId.current;
+    const restored: UndoEntry['plans'] = [];
+    const left: UndoEntry['plans'] = [];
+    let issue: UndoEntry['issue'];
+    for (const plan of entry.plans) {
+      const result = await planExecutor.current.undo(plan.planId, { outcome: entry.outcome, successorId: plan.successorId, allowOverlap });
+      if (result.status === 'RESTORED') { restored.push(plan); continue; }
+      if (result.status === 'STALE') { setUndoBusy(false); return; }
       left.push(plan);
-      unsettledUndo.current.add(plan.planId);
-      message = result === 'FAILED' ? `Couldn't undo. ${plan.title} may have changed since.`
-        : result === 'BUSY' ? 'That plan is still being saved. Try again in a moment.'
-        : planWriteMessage(result === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'undone', '')!;
+      const refused = result.status === 'REFUSED' ? undoRefusal(plan.title, result.code, result.other) : null;
+      // Still skipped, done or moved for certain in the named cases; otherwise the next agenda says.
+      if (!refused?.overlap && !(result.status === 'REFUSED' && ['REPLANNED', 'GOAL_FULL', 'TOO_OLD'].includes(result.code ?? ''))) unsettledUndo.current.add(plan.planId);
+      issue ??= refused ?? { text: result.status === 'BUSY' ? 'That plan is still being saved. Try again in a moment.' : planWriteMessage(result.status === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'undone', '')! };
     }
     setUndoBusy(false);
     if (restored.length > 0) {
-      setExecutionFacts((current) => new Map([...current].filter(([id]) => !restored.includes(id))));
-      setRestoredPlanIds((current) => new Set([...current, ...restored]));
+      const ids = new Set(restored.map((plan) => plan.planId));
+      setExecutionFacts((current) => new Map([...current].filter(([id]) => !ids.has(id))));
+      setConfirmedSuccessors((current) => new Map([...current].filter(([id]) => !ids.has(id))));
+      setRemovedPlanIds((current) => new Set([...current, ...restored.flatMap((plan) => plan.successorId ?? [])]));
+      setRestoredPlanIds((current) => new Set([...current, ...ids]));
       setSkipAllMissedNotice(null);
       recompositionStore.invalidate();
       // A restored plan whose time has passed is a missed plan again: keep it in view.
       setReviewAllMissed(true);
+      // A change made meanwhile stays in front, with its own Undo.
+      if (left.length === 0 && undoEntryId.current === newestAtStart) setUndoSaid(backInDay(restored));
     }
-    // A newer Done or Skip has its own Undo by now: never replaced by this older one's result.
-    setUndoable((current) => (current !== undoable ? current : left.length > 0 ? { outcome, plans: left, message } : { outcome, plans, restored: true }));
-    if (restored.length > 0) focusTimelineRow(restored[0], from);
-    if (restored.length > 0 || left.length > 0) {
-      try {
-        await onPlanCompleted?.();
-      } catch {
-        // last valid Home stays
-      }
+    setUndos((current) => current.flatMap((each) => (each.id !== entry.id ? [each] : left.length > 0 ? [{ ...each, plans: left, issue }] : [])));
+    if (restored.length > 0) focusTimelineRow(restored[0].planId, from);
+    try {
+      await onPlanCompleted?.();
+    } catch {
+      // last valid Home stays
     }
   };
   const handleCompleteRightNow = async (planId: string, origin: 'RIGHT_NOW' | 'TIMELINE' = 'RIGHT_NOW') => {
@@ -1224,7 +1283,7 @@ export function HomeDashboard({
     setExecutionFacts((current) => new Map(current).set(planId, 'COMPLETED'));
     recompositionStore.invalidate(); // the day changed: any open proposal is obsolete
     setCompleteError((current) => (current?.planId === planId ? null : current));
-    offerUndo('DONE', [planId]);
+    offerUndo('DONE', [{ planId, title: titleOf(planId) }], `${titleOf(planId)} marked done.`);
     // The Done button unmounts on success: focus stays in Your Day.
     if (origin === 'TIMELINE') focusTimelineRow(planId, from);
     else keepFocus(yourDayElement, from);
@@ -1266,7 +1325,7 @@ export function HomeDashboard({
     }
     setExecutionFacts((current) => new Map(current).set(planId, 'SKIPPED'));
     recompositionStore.invalidate();
-    offerUndo('SKIPPED', [planId]);
+    offerUndo('SKIPPED', [{ planId, title: titleOf(planId) }], `${titleOf(planId)} skipped.`);
     setSkipError((current) => (current?.planId === planId ? null : current));
     // The Skip button unmounts on success: hand focus to the stable, updated Right Now region rather than <body>.
     if (origin === 'TIMELINE') focusTimelineRow(planId, from);
@@ -1285,17 +1344,49 @@ export function HomeDashboard({
   const focusMoveTrigger = () => setTimeout(() => (document.getElementById(`home-move-trigger-${moveTriggerPlanRef.current}`) ?? (moveTriggerPlanRef.current ? visiblePlanElement(moveTriggerPlanRef.current) : null))?.focus(), 0);
   const openMovePicker = (planId: string) => {
     setMoveError(null);
-    // No default (null) leaves the time empty so the user must choose a valid one.
-    setMoveSelection(defaultMoveSelection(new Date(), effectiveTimezone) ?? { day: 'TODAY', time: '' });
+    setMoveOverlap(null);
+    // The plan's own day and time, so a small change is a small change.
+    const item = homeTimeline.find((each) => each.id === `plan:${planId}`);
+    if (item) setMoveSelection(currentMoveSelection(item.start, new Date(), effectiveTimezone));
     moveTriggerPlanRef.current = planId;
     setMovePickerFor(planId);
-    setTimeout(() => moveDayRef.current?.focus(), 0);
+    setTimeout(() => moveDayRef.current?.focus({ preventScroll: true }), 0);
+    revealPanel('[data-home-move-picker]');
   };
   const closeMovePicker = () => {
     setMovePickerFor(null);
     setMoveError(null);
+    setMoveOverlap(null);
     focusMoveTrigger();
   };
+  // While a time is being chosen, what it would meet -- by the server's own Move rules and that day's Panchang. A read:
+  // Move decides again on submit.
+  const movingItem = movePickerFor ? homeTimeline.find((item) => item.id === `plan:${movePickerFor}`) : undefined;
+  const moveDestination = movingItem ? resolveMoveDestination(moveSelection, movingItem.start, new Date(), effectiveTimezone) : null;
+  const moveStartAt = moveDestination?.ok ? moveDestination.newStartAt : null;
+  useEffect(() => {
+    if (!movePickerFor || !moveStartAt) return;
+    let current = true;
+    const timer = setTimeout(async () => {
+      let found: MovePreview | null = null;
+      try {
+        const res = await apiFetch(`/api/plans/${encodeURIComponent(movePickerFor)}/move?newStartAt=${encodeURIComponent(moveStartAt)}`);
+        found = parseMovePreview(res.ok, await res.json());
+      } catch {
+        found = null; // said as "couldn't check", never as clear
+      }
+      if (!current) return;
+      setMovePreview({ startAt: moveStartAt, found });
+      revealPanel('[data-home-move-picker]');
+    }, 250);
+    return () => { current = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [movePickerFor, moveStartAt]);
+  useEffect(() => {
+    if (!moveOverlap) return;
+    moveOverlapHeadingRef.current?.focus({ preventScroll: true });
+    revealPanel('[data-home-move-picker]');
+  }, [moveOverlap]);
   // The successor row is rendered by the state updates just made, so a bounded wait for it is owned by ONE
   // component-level controller (lib/homeSuccessorFocus.ts): newer Move supersedes older, user focus/pointer/key
   // activity or unmount cancels, and only a still-current request may focus B or the Right Now fallback.
@@ -1322,9 +1413,10 @@ export function HomeDashboard({
       controller.cancel();
     };
   }, []);
-  const handleMoveRightNow = async (planId: string, currentStartIso: string) => {
+  const handleMoveRightNow = async (planId: string, currentStartIso: string, confirmedOverlapAt?: string) => {
     if (planExecutor.current.isBusy(planId)) return;
     if (recompositionStore.isAccepting()) return; // a batch acceptance is in flight: no conflicting per-plan mutation
+    const title = titleOf(planId);
     const destination = resolveMoveDestination(moveSelection, currentStartIso, new Date(), effectiveTimezone);
     if (!destination.ok) {
       setMoveError({ planId, message: moveDestinationMessage(destination.reason) });
@@ -1336,7 +1428,8 @@ export function HomeDashboard({
     setCompleteError((current) => (current?.planId === planId ? null : current));
     setSkipError((current) => (current?.planId === planId ? null : current));
     setMovingPlanIds((current) => new Set(current).add(planId));
-    const result = await planExecutor.current.move(planId, destination.newStartAt);
+    // An accepted overlap belongs to exactly the time it was shown for.
+    const result = await planExecutor.current.move(planId, destination.newStartAt, confirmedOverlapAt === destination.newStartAt);
     if (result.status === 'BUSY') return;
     setMovingPlanIds((current) => {
       const next = new Set(current);
@@ -1348,6 +1441,10 @@ export function HomeDashboard({
       // AURA-PLAN-WRITE-01: the picker keeps the chosen time; never retried; a read-only refresh reconciles.
       setMoveError({ planId, message: planWriteMessage(result.status === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'moved', '')! });
       if (result.status === 'UNCONFIRMED') await reconcileAfterUnconfirmed();
+      return;
+    }
+    if (result.status === 'CONFLICT') {
+      setMoveOverlap({ planId, newStartAt: destination.newStartAt, conflict: result.conflict ?? null });
       return;
     }
     if (result.status !== 'MOVED') {
@@ -1366,9 +1463,10 @@ export function HomeDashboard({
     setExecutionFacts((current) => new Map(current).set(planId, 'MOVED'));
     setConfirmedSuccessors((current) => new Map(current).set(planId, successor));
     recompositionStore.invalidate();
-    setUndoable(null);
+    offerUndo('MOVED', [{ planId, title, successorId: successor.id }], `${title} moved ${describeMovedTo(successor.plannedStartAt, new Date(), effectiveTimezone)}.`);
     setMovePickerFor(null);
     setMoveError(null);
+    setMoveOverlap(null);
     // Focus the successor when it is on today's list, otherwise the stable Right Now region.
     successorFocus.current!.request(successor.id, { expectRow: successorOnAgendaDay(successor.plannedStartAt, agendaForHome), since: focusIntentEpoch });
     try {
@@ -1377,9 +1475,30 @@ export function HomeDashboard({
       // last valid Home stays
     }
   };
+  const renderMoveCheck = (currentStartIso: string): React.ReactNode => {
+    if (!moveDestination) return null;
+    if (!moveDestination.ok) {
+      const time = formatMoveTime(currentStartIso, effectiveTimezone);
+      return moveDestination.reason === 'SAME' ? `It is at ${time} now. Choose a new time.`
+        : moveDestination.reason === 'PAST' ? 'That time has already passed. Choose a later time, or tomorrow.'
+        : moveDestinationMessage(moveDestination.reason);
+    }
+    if (movePreview?.startAt !== moveDestination.newStartAt) return 'Checking this time…';
+    const found = movePreview.found;
+    if (!found) return "Couldn't check this time for caution periods or other plans. You can still move it.";
+    return (
+      <>
+        {found.blocked && <span data-home-move-blocked style={{ color: tokens.danger }}>{moveFailureMessage(found.blocked)}</span>}
+        {found.overlap && <span data-home-move-clash style={{ color: tokens.textPrimary, fontWeight: 600 }}>Overlaps “{found.overlap.title}” ({formatSuggestionTime(found.overlap.plannedStartAt, found.overlap.plannedEndAt, effectiveTimezone)})</span>}
+        {found.cautions ? <span data-home-move-caution style={{ color: tokens.caution, fontWeight: 600 }}>Overlaps {found.cautions}</span> : found.cautions === null ? <span>Caution periods aren&rsquo;t available for this time.</span> : null}
+        {!found.blocked && !found.overlap && found.cautions === '' && <span>No caution periods or other plans at this time.</span>}
+      </>
+    );
+  };
   // The single Move picker (Right Now and Missed Recovery both render THIS -- there is no second picker).
   const renderMovePicker = (planId: string, title: string, currentStartIso: string, durationMinutes: number | undefined) => (
     <form
+      data-home-move-picker
       aria-label={`Move "${title}" to another time`}
       onSubmit={(event) => {
         event.preventDefault();
@@ -1399,24 +1518,39 @@ export function HomeDashboard({
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 8rem), 1fr))', gap: spacing.sm }}>
         <div>
           <FieldLabel htmlFor="home-move-day">Day</FieldLabel>
-          <SelectInput id="home-move-day" ref={moveDayRef} value={moveSelection.day} onChange={(event) => setMoveSelection((current) => ({ ...current, day: event.target.value as MoveSelection['day'] }))} disabled={movingPlanIds.has(planId)}>
+          <SelectInput id="home-move-day" ref={moveDayRef} value={moveSelection.day} onChange={(event) => { setMoveOverlap(null); setMoveSelection((current) => ({ ...current, day: event.target.value as MoveSelection['day'] })); }} disabled={movingPlanIds.has(planId)}>
             <option value="TODAY">Today</option>
             <option value="TOMORROW">Tomorrow</option>
           </SelectInput>
         </div>
         <div>
           <FieldLabel htmlFor="home-move-time">Start time</FieldLabel>
-          <TextInput id="home-move-time" type="time" step={60} value={moveSelection.time} onChange={(event) => setMoveSelection((current) => ({ ...current, time: event.target.value }))} disabled={movingPlanIds.has(planId)} />
+          <TextInput id="home-move-time" type="time" step={60} value={moveSelection.time} onChange={(event) => { setMoveOverlap(null); setMoveSelection((current) => ({ ...current, time: event.target.value })); }} disabled={movingPlanIds.has(planId)} />
         </div>
       </div>
+      <div role="status" data-home-move-check style={{ ...typography.caption, color: tokens.textSecondary, display: 'flex', flexDirection: 'column', gap: 2, minHeight: rem(20) }}>{renderMoveCheck(currentStartIso)}</div>
+      {moveOverlap?.planId === planId ? (
+        <PlanOverlapConflictPanel
+          idPrefix="home-move-overlap"
+          testId="home-move-overlap"
+          presentation={presentMoveOverlap({ title, plannedStartAt: moveOverlap.newStartAt, plannedEndAt: new Date(Date.parse(moveOverlap.newStartAt) + (durationMinutes ?? 30) * 60_000).toISOString() }, moveOverlap.conflict, effectiveTimezone)}
+          headingRef={moveOverlapHeadingRef}
+          onChooseAnotherTime={() => { setMoveOverlap(null); setTimeout(() => document.getElementById('home-move-time')?.focus(), 0); }}
+          onSaveAnyway={() => void handleMoveRightNow(planId, currentStartIso, moveOverlap.newStartAt)}
+          saveDisabled={movingPlanIds.has(planId)}
+          saving={movingPlanIds.has(planId)}
+          savingLabel="Moving…"
+        />
+      ) : (
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
         <PrimaryButton type="submit" disabled={movingPlanIds.has(planId)} style={{ padding: '6px 16px', fontSize: rem(13) }}>
-          {movingPlanIds.has(planId) ? 'Moving…' : (() => { const preview = resolveMoveDestination(moveSelection, currentStartIso, new Date(), effectiveTimezone); return preview.ok ? `Move to ${formatMoveTime(preview.newStartAt, effectiveTimezone)}` : 'Move'; })()}
+          {movingPlanIds.has(planId) ? 'Moving…' : (() => { const preview = resolveMoveDestination(moveSelection, currentStartIso, new Date(), effectiveTimezone); return preview.ok ? `Move to ${formatMoveTime(preview.newStartAt, effectiveTimezone)}${moveSelection.day === 'TOMORROW' ? ' tomorrow' : ''}` : 'Move'; })()}
         </PrimaryButton>
         <TextButton onClick={closeMovePicker} disabled={movingPlanIds.has(planId)} style={{ minHeight: 44, padding: '0 8px' }} color={tokens.textSecondary}>
           Cancel
         </TextButton>
       </div>
+      )}
       {visibleCompletionError(moveError, planId) && (
         <div role="alert" style={{ color: tokens.danger, fontSize: rem(12) }}>{visibleCompletionError(moveError, planId)}</div>
       )}
@@ -1561,8 +1695,7 @@ export function HomeDashboard({
     const summary = summarizeSkipAllOutcome(outcomes);
     const { succeeded } = summary;
     if (outcomes.length > 0 && outcomes.every((o) => o === 'STALE')) return; // the originating session ended: nothing
-    if (skipped.length > 0) offerUndo('SKIPPED', skipped);
-    else setUndoable(null);
+    if (skipped.length > 0) offerUndo('SKIPPED', skipped.map((planId) => ({ planId, title: titleOf(planId) })), skipped.length === 1 ? `${titleOf(skipped[0])} skipped.` : `${skipped.length} missed activities skipped.`);
     setSkipAllMissedNotice(summary);
     keepFocus(yourDayElement, from);
     if (succeeded > 0 || summary.unconfirmed) {
@@ -1611,6 +1744,40 @@ export function HomeDashboard({
     setSkipAllConfirming(false);
     setTimeout(() => document.getElementById('home-skip-all-missed')?.focus(), 0);
   };
+  // HPG4-3 -- role="alert" only for the genuine all-failed outcome (zero successes, matching DayPlanPreview.tsx's own
+  // alert-vs-status convention); success and partial-success stay role="status", unchanged.
+  const skipAllNotice = skipAllMissedNotice && (
+    <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={UNDO_TEXT_STYLE}>
+      {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
+        ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
+        : skipAllMissedNotice.succeeded === 0
+          ? "Couldn't skip those. Try again."
+          : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
+    </span>
+  );
+  /** One change with its Undo -- or why it was not undone, and what can be done instead. */
+  const renderUndoRow = (entry: UndoEntry, said?: React.ReactNode) => (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm }}>
+      {said ?? <span role="status" style={UNDO_TEXT_STYLE}>{entry.said}</span>}
+      {entry.issue && <div role="alert" data-home-undo-issue style={{ ...typography.caption, color: tokens.textPrimary, flex: '1 1 100%', overflowWrap: 'anywhere' }}>{entry.issue.text}</div>}
+      {!entry.issue?.final && (
+        <TextButton onClick={() => void handleUndo(entry, entry.issue?.overlap === true)} disabled={undoBusy} ariaLabel={`${entry.issue?.overlap ? 'Undo anyway' : 'Undo'}: ${entry.said}`} style={DAY_ACTION_PILL_STYLE}>
+          {undoBusy ? 'Undoing…' : entry.issue?.overlap ? 'Undo anyway' : 'Undo'}
+        </TextButton>
+      )}
+      {entry.issue?.final && entry.issue.other && onOpenAgendaItem && (
+        <TextButton onClick={() => openOtherPlan(entry.issue!.other!)} style={DAY_ACTION_PILL_STYLE}>Open my plans</TextButton>
+      )}
+      {entry.issue && <TextButton onClick={() => keepAsIs(entry)} color={tokens.textSecondary} style={{ minHeight: 44, padding: '0 8px' }}>Keep as is</TextButton>}
+    </div>
+  );
+  const openOtherPlan = (other: UndoOtherPlan) => onOpenAgendaItem?.({ id: `plan:${other.planId}`, type: 'PLAN', title: other.title, icon: null, startAt: other.plannedStartAt, endAt: other.plannedEndAt, status: 'UPCOMING', target: { type: 'PLAN', id: other.planId } });
+  const latestUndo = undoSaid ? undefined : undos[undos.length - 1];
+  const earlierUndos = undoSaid ? undos : undos.slice(0, -1);
+  const keepAsIs = (entry: UndoEntry) => {
+    setUndos((current) => current.filter((each) => each.id !== entry.id));
+    keepFocus(yourDayElement, document.activeElement);
+  };
   const dayNotice = (
     <>
       {skipAllConfirming && missedSkipEligibleCount >= 2 && (
@@ -1627,33 +1794,17 @@ export function HomeDashboard({
           <TextButton onClick={cancelSkipAll} color={tokens.textSecondary} style={{ minHeight: 44, padding: '0 8px' }}>Keep them</TextButton>
         </div>
       )}
-      {(undoable || skipAllMissedNotice) && (
-        <div data-home-undo style={DAY_NOTICE_STYLE}>
-          {skipAllMissedNotice ? (
-            // HPG4-3 -- role="alert" only for the genuine all-failed
-            // outcome (zero successes, matching DayPlanPreview.tsx's own
-            // alert-vs-status convention); success and partial-success
-            // stay role="status", unchanged.
-            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.body, color: tokens.textPrimary, flex: '1 1 160px' }}>
-              {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
-                ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
-                : skipAllMissedNotice.succeeded === 0
-                  ? "Couldn't skip those. Try again."
-                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
-            </span>
-          ) : undoable && (
-            <span role="status" style={{ ...typography.body, color: tokens.textPrimary, flex: '1 1 160px', overflowWrap: 'anywhere' }}>
-              {undoable.restored
-                ? `${undoable.plans.length === 1 ? `${undoable.plans[0].title} is` : `${undoable.plans.length} plans are`} back in your day.`
-                : `${undoable.plans.length === 1 ? undoable.plans[0].title : `${undoable.plans.length} plans`} ${undoable.outcome === 'DONE' ? 'marked done.' : 'skipped.'}`}
-            </span>
-          )}
-          {undoable && !undoable.restored && (
-            <TextButton onClick={() => void handleUndo()} disabled={undoBusy} ariaLabel={`Undo: ${undoable.plans.length === 1 ? undoable.plans[0].title : `${undoable.plans.length} plans`} ${undoable.outcome === 'DONE' ? 'marked done' : 'skipped'}`} style={DAY_ACTION_PILL_STYLE}>
-              {undoBusy ? 'Undoing…' : 'Undo'}
+      {(undos.length > 0 || undoSaid || skipAllMissedNotice) && (
+        <div data-home-undo style={{ ...DAY_NOTICE_STYLE, flexDirection: 'column', alignItems: 'stretch' }}>
+          {skipAllMissedNotice && !latestUndo ? skipAllNotice : undoSaid ? (
+            <span role="status" style={UNDO_TEXT_STYLE}>{undoSaid}</span>
+          ) : latestUndo && renderUndoRow(latestUndo, skipAllMissedNotice ? skipAllNotice : undefined)}
+          {earlierUndos.length > 0 && (
+            <TextButton onClick={() => setEarlierUndosOpen((open) => !open)} aria-expanded={earlierUndosOpen} color={tokens.textSecondary} style={{ minHeight: 44, padding: 0, alignSelf: 'flex-start' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Earlier changes ({earlierUndos.length})<span aria-hidden="true" style={{ display: 'inline-flex', transform: earlierUndosOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
             </TextButton>
           )}
-          {undoable?.message && <div role="alert" style={{ ...typography.caption, color: tokens.danger, width: '100%' }}>{undoable.message}</div>}
+          {earlierUndosOpen && [...earlierUndos].reverse().map((entry) => <div key={entry.id} data-home-undo-earlier>{renderUndoRow(entry)}</div>)}
         </div>
       )}
     </>
@@ -1676,7 +1827,7 @@ export function HomeDashboard({
           {missedSkipEligibleCount >= 2 && !skipAllConfirming && (reviewAllMissed || skipAllMissedBusy) && (
           <TextButton
             id="home-skip-all-missed"
-            onClick={() => { setSkipAllConfirming(true); setTimeout(() => document.querySelector<HTMLElement>('[data-home-skip-all-confirm]')?.focus(), 0); }}
+            onClick={() => { setSkipAllConfirming(true); setTimeout(() => document.querySelector<HTMLElement>('[data-home-skip-all-confirm]')?.focus({ preventScroll: true }), 0); revealPanel('[data-home-skip-all-confirm]'); }}
             disabled={skipAllMissedBusy}
             ariaLabel="Skip all missed activities"
             color={tokens.textSecondary}
@@ -1902,7 +2053,6 @@ export function HomeDashboard({
         throw saveErr;
       }
       opportunityIdentities.current.settle(item.id, 'success');
-      setUndoable((current) => (current?.outcome === 'SKIPPED' ? null : current)); // the new plan may use the freed time
       if (source === 'GUIDANCE') { setPlannedGreenLightId(item.id); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
@@ -1936,7 +2086,6 @@ export function HomeDashboard({
       await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
       opportunityIdentities.current.settle(pending.itemId, 'success');
-      setUndoable((current) => (current?.outcome === 'SKIPPED' ? null : current)); // the new plan may use the freed time
       if (pending.source === 'GUIDANCE') { setPlannedGreenLightId(pending.itemId); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
@@ -2166,6 +2315,17 @@ export function HomeDashboard({
                     {completingPlanIds.has(completablePlanIdNow) ? 'Saving…' : 'Done'}
                   </SecondaryButton>
   ));
+  const skipNowButton = spotlightItem && skippablePlanIdNow && (
+                  <TextButton
+                    onClick={() => void handleSkipRightNow(skippablePlanIdNow)}
+                    disabled={skippingPlanIds.has(skippablePlanIdNow) || completingPlanIds.has(skippablePlanIdNow) || movingPlanIds.has(skippablePlanIdNow) || recompositionAccepting}
+                    ariaLabel={`Skip "${spotlightItem.title}"`}
+                    color={tokens.textSecondary}
+                    style={{ minHeight: 44, padding: '0 8px' }}
+                  >
+                    {skippingPlanIds.has(skippablePlanIdNow) ? 'Skipping…' : 'Skip'}
+                  </TextButton>
+                );
   const spotlightBlock = spotlightItem && (
             <div>
               {/* Finding E -- PLANNED != RECOMMENDED OPTION: an ACTIVE_PLAN/
@@ -2229,19 +2389,7 @@ export function HomeDashboard({
                 {/* Finding E §4.C -- OPPORTUNITY supports the existing Plan
                  * action, the same canonical CHECK-then-save path
                  * HomeTimeline's own Opportunity rows already use. */}
-                {startsLater ? moveNowButton : doneNowButton}
-                {skippablePlanIdNow && (
-                  <TextButton
-                    onClick={() => void handleSkipRightNow(skippablePlanIdNow)}
-                    disabled={skippingPlanIds.has(skippablePlanIdNow) || completingPlanIds.has(skippablePlanIdNow) || movingPlanIds.has(skippablePlanIdNow) || recompositionAccepting}
-                    ariaLabel={`Skip "${spotlightItem.title}"`}
-                    color={tokens.textSecondary}
-                    style={{ minHeight: 44, padding: '0 8px' }}
-                  >
-                    {skippingPlanIds.has(skippablePlanIdNow) ? 'Skipping…' : 'Skip'}
-                  </TextButton>
-                )}
-                {startsLater ? doneNowButton : moveNowButton}
+                {startsLater ? <>{moveNowButton}{doneNowButton}{skipNowButton}</> : <>{doneNowButton}{skipNowButton}{moveNowButton}</>}
                 {rightNowState.kind === 'OPPORTUNITY' && (
                   <PrimaryButton
                     onClick={() => handlePlanOpportunity(spotlightItem)}
@@ -3392,6 +3540,8 @@ const DAY_ACTION_PILL_STYLE: React.CSSProperties = {
 
 /** A short confirmation or result under Your Day's actions. */
 const DAY_NOTICE_STYLE: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, padding: `${spacing.xs}px ${spacing.md}px`, marginBottom: spacing.md, borderRadius: theme.radius.md, background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}` };
+
+const UNDO_TEXT_STYLE: React.CSSProperties = { ...typography.body, color: tokens.textPrimary, flex: '1 1 160px', overflowWrap: 'anywhere' };
 
 const LEAD_LABEL_STYLE: React.CSSProperties = { ...typography.sectionEyebrow, marginBottom: 2 };
 
