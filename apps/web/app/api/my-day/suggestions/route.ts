@@ -72,7 +72,7 @@ export async function GET(req: NextRequest) {
     ]);
     const behavioralDurationByActivityId = activityDurationByActivityId(behavioralProfile);
     const preferredDurationMap = preferredDurationByActivityId(preferences);
-    suggestions = await buildIntentionalDaySuggestions({ user, agenda, minuteOfDay, now, preferredDurationByActivityId: preferredDurationMap, behavioralDurationByActivityId });
+    suggestions = await buildIntentionalDaySuggestions({ volunteeredOnHome: true, user, agenda, minuteOfDay, now, preferredDurationByActivityId: preferredDurationMap, behavioralDurationByActivityId });
   }
   const durationMs = Date.now() - startedAt;
 

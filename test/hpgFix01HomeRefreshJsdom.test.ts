@@ -1,8 +1,8 @@
 /**
  * AURA-HPG-FIX-01 (V1-09 + V1-05 rendering) -- real React 18 + jsdom.
  *
- * V1-09 staging repro: after "Plan remaining 2" -> accept 1 -> Done, Home's
- * rhythm card still read "2 sessions remaining... Plan remaining 2" until a
+ * V1-09 staging repro: after "Plan the 2 left" -> accept 1 -> Done, Home's
+ * rhythm card still read "2 left... Plan the 2 left" until a
  * full reload. Root cause: app/page.tsx fetched goal-rhythm suggestions only
  * on sign-in (useEffect on user?.id); no plan-changing path refreshed them,
  * and the weekly review's close had no callback at all.
@@ -32,7 +32,7 @@ function suggestion(overrides: Partial<HomeGoalRhythmSuggestion> & { goalActivit
     activityId: null,
     remainingThisWeek: 2,
     targetPerWeek: 3,
-    progressLabel: '2 sessions remaining this week (of 3)',
+    progressLabel: 'This week: 0 done · 1 planned · 2 left',
     planHandoff: { fromGoal: 'goal-1', activities: overrides.goalActivityId },
     ...overrides,
   };
@@ -61,22 +61,22 @@ async function main() {
   {
     const h = await mount(React.createElement(GoalRhythmSuggestionsCard, { suggestions: [suggestion({ goalActivityId: 'ga-free' })], dismissedIds: new Set(), onDismiss: () => {}, timezone: 'Asia/Kolkata' }));
     const texts = buttonsText(h.container);
-    check('1. not scheduled today: "Just today" offered (unchanged)', texts.includes('Just today'));
-    check('1. not scheduled today: "Plan remaining 2" offered (unchanged)', texts.includes('Plan remaining 2'));
+    check('1. not scheduled today: "Plan one today" offered (unchanged)', texts.includes('Plan one today'));
+    check('1. not scheduled today: "Plan the 2 left" offered (unchanged)', texts.includes('Plan the 2 left'));
     check('1. not scheduled today: no "already planned" note', !(h.container.textContent ?? '').includes("Today's session is already planned."));
     await h.unmount();
   }
   {
     const h = await mount(React.createElement(GoalRhythmSuggestionsCard, { suggestions: [suggestion({ goalActivityId: 'ga-today', scheduledToday: true })], dismissedIds: new Set(), onDismiss: () => {}, timezone: 'Asia/Kolkata' }));
     const texts = buttonsText(h.container);
-    check('1. scheduled today: "Just today" NOT offered', !texts.includes('Just today'));
+    check('1. scheduled today: "Plan one today" NOT offered', !texts.includes('Plan one today'));
     check('1. scheduled today: "Plan it" (a today handoff) NOT offered', !texts.includes('Plan it'));
-    check('1. scheduled today: weekly review still offered', texts.includes('Plan remaining 2'));
+    check('1. scheduled today: weekly review still offered', texts.includes('Plan the 2 left'));
     check('1. scheduled today: explanatory note rendered', (h.container.textContent ?? '').includes("Today's session is already planned."));
     await h.unmount();
   }
   {
-    const h = await mount(React.createElement(GoalRhythmSuggestionsCard, { suggestions: [suggestion({ goalActivityId: 'ga-one', remainingThisWeek: 1, progressLabel: '1 session remaining this week (of 3)', scheduledToday: true })], dismissedIds: new Set(), onDismiss: () => {}, timezone: 'Asia/Kolkata' }));
+    const h = await mount(React.createElement(GoalRhythmSuggestionsCard, { suggestions: [suggestion({ goalActivityId: 'ga-one', remainingThisWeek: 1, progressLabel: 'This week: 1 done · 1 planned · 1 left', scheduledToday: true })], dismissedIds: new Set(), onDismiss: () => {}, timezone: 'Asia/Kolkata' }));
     const texts = buttonsText(h.container);
     check('1. scheduled today, 1 remaining: "Plan another day" instead of "Plan it"', texts.includes('Plan another day') && !texts.includes('Plan it'));
     await h.unmount();
@@ -94,7 +94,7 @@ async function main() {
         closedCount += 1;
       },
     }));
-    await click(findButton(h.container, 'Plan remaining 2')!);
+    await click(findButton(h.container, 'Plan the 2 left')!);
     await flush();
     await flush();
     const closeButton = findButton(document.body, 'Close');
@@ -119,7 +119,9 @@ async function main() {
   check('3. Plan-tab saves/logs/moves/skips (handlePlanLogged) refresh rhythm', /const refreshAfterPlanWrite = useCallback\(async \(\) => \{[\s\S]{0,600}refreshGoalRhythmSuggestions\(\)/.test(page) && /refresh: \(\) => refreshAfterPlanWriteRef\.current\(\)/.test(page) && /const handlePlanLogged = useCallback\(async \(\) => \{\s*await planWriteRefresh\.current!\.confirmedWrite\(\);/.test(page));
   check('3. Home complete/skip/move/skip-all (handleHomePlanCompleted) refresh rhythm', bodyOf('handleHomePlanCompleted').includes('refreshGoalRhythmSuggestions()'));
   check('3. My Day / Day Builder changes (handleMyDayOrGuidanceChanged) refresh rhythm', /const handleMyDayOrGuidanceChanged = useCallback\(\(\) => \{[\s\S]{0,200}refreshGoalRhythmSuggestions\(\)/.test(page));
-  check('3. weekly-review close is wired page -> Home -> card', page.includes('onGoalRhythmChanged={handleMyDayOrGuidanceChanged}') && home.includes('onWeeklyReviewClosed={onGoalRhythmChanged}'));
+  // AURA-UX-02-I2: "Your rhythm this week" moved from Home to You -> My Rhythm; the same refresh is wired there.
+  const myRhythm = fs.readFileSync(path.join(__dirname, '../apps/web/components/MyRhythmView.tsx'), 'utf8');
+  check('3. weekly-review close is wired page -> My Rhythm -> card', /<MyRhythmView[\s\S]{0,400}onWeeklyReviewClosed=\{handleMyDayOrGuidanceChanged\}/.test(page) && myRhythm.includes('onWeeklyReviewClosed={onWeeklyReviewClosed}') && !home.includes('GoalRhythmSuggestionsCard'));
   check('3. post-change refresh keeps last-known-good on failure (no blanking)', page.includes('loadGoalRhythmSuggestions({ preserveOnFailure: true })'));
   check('3. no full-page reload introduced for the refresh', !/refreshGoalRhythmSuggestions[\s\S]{0,200}location\.reload/.test(page));
 

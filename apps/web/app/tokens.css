@@ -29,6 +29,11 @@
   --as-surface-raised: #1b2350;
   --as-surface-selected: rgba(74, 222, 128, 0.14);
   --as-surface-subtle: rgba(255, 255, 255, 0.03);
+  /* SurfaceCard (UX-02-I2): the quiet card. Legacy = the exact previous
+   * surface-subtle fill / border-subtle edge / no shadow. */
+  --as-card-bg: rgba(255, 255, 255, 0.03);
+  --as-card-border: rgba(148, 163, 184, 0.14);
+  --as-card-shadow: none;
   --as-control-bg: rgba(15, 23, 42, 0.6);
   --as-back-bg: rgba(15, 23, 42, 0.75);
   --as-cell-bg: rgba(2, 6, 23, 0.4);
@@ -85,6 +90,11 @@
   --as-traditional-border: rgba(167, 139, 250, 0.25);
   --as-neutral-border: rgba(148, 163, 184, 0.25);
   --as-danger-outline: rgba(251, 107, 107, 0.35);
+  /* Amber notice (plan overlap) -- exact previous literals. */
+  --as-amber: #fbbf24;
+  --as-amber-border: rgba(251, 191, 36, 0.45);
+  --as-amber-border-strong: rgba(251, 191, 36, 0.55);
+  --as-amber-soft: rgba(251, 191, 36, 0.08);
 
   /* Navigation dock -- slate in every scope, so the one dock reads
    * correctly over both legacy dark and calm screens. */
@@ -95,6 +105,25 @@
   --as-dock-indicator: #c7a46b;
   --as-dock-ask-bg: #dce7dc;
   --as-dock-ask-ink: #345547;
+  --as-dock-ask-ring: 0 0 0 2px var(--as-dock-indicator);
+  --as-dock-ask-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+
+  /* Type roles (UX-02-I2). Legacy = the exact previous values: page titles
+   * in the body face at 900, section labels in uppercase mono. */
+  --as-title-font: inherit;
+  --as-title-weight: 900;
+  --as-control-weight: 850;
+  --as-strong-weight: 750;
+  --as-heading-size: 11px;
+  --as-chip-height: 38px;
+  --as-heading-ink: var(--as-text-faint);
+  --as-eyebrow-font: var(--as-font-mono);
+  --as-eyebrow-size: 11px;
+  --as-caption-size: 11px;
+  --as-badge-size: 10px;
+  --as-eyebrow-weight: 900;
+  --as-eyebrow-transform: uppercase;
+  --as-eyebrow-tracking: 0.05em;
 
   --as-skeleton: rgba(148, 163, 184, 0.14);
   --as-skeleton-highlight: rgba(148, 163, 184, 0.26);
@@ -151,6 +180,9 @@
   --as-surface-raised: #ffffff;
   --as-surface-selected: #dce7dc;
   --as-surface-subtle: rgba(48, 61, 72, 0.03);
+  --as-card-bg: #ffffff;
+  --as-card-border: rgba(48, 61, 72, 0.08);
+  --as-card-shadow: 0 1px 2px rgba(48, 61, 72, 0.05), 0 6px 20px -14px rgba(48, 61, 72, 0.18);
   --as-control-bg: #ffffff;
   --as-back-bg: #ffffff;
   --as-cell-bg: #f1eee5;
@@ -172,7 +204,7 @@
   --as-border-focus: #345547;
 
   --as-accent: #345547;
-  --as-accent-secondary: #2b5f86;
+  --as-accent-secondary: #345547;
   --as-accent-border: rgba(52, 85, 71, 0.35);
   --as-accent-dim: rgba(52, 85, 71, 0.08);
   --as-on-accent: #f7f5ef;
@@ -183,8 +215,9 @@
   --as-danger: #a1382f;
   --as-danger-alt: #a1382f;
   --as-danger-soft: rgba(161, 56, 47, 0.1);
-  --as-info: #2b5f86;
-  --as-info-soft: rgba(43, 95, 134, 0.1);
+  /* Calm links and information read in forest (one accent family). */
+  --as-info: #345547;
+  --as-info-soft: rgba(52, 85, 71, 0.08);
   --as-relationship: #983e66;
   --as-relationship-soft: rgba(152, 62, 102, 0.1);
   --as-traditional: #7a5a1f;
@@ -192,11 +225,15 @@
   --as-positive-border: rgba(47, 107, 79, 0.3);
   --as-caution-border: rgba(133, 90, 0, 0.3);
   --as-danger-border: rgba(161, 56, 47, 0.3);
-  --as-info-border: rgba(43, 95, 134, 0.3);
+  --as-info-border: rgba(52, 85, 71, 0.3);
   --as-relationship-border: rgba(152, 62, 102, 0.3);
   --as-traditional-border: rgba(122, 90, 31, 0.3);
   --as-neutral-border: rgba(48, 61, 72, 0.2);
   --as-danger-outline: rgba(161, 56, 47, 0.4);
+  --as-amber: #855a00;
+  --as-amber-border: rgba(133, 90, 0, 0.35);
+  --as-amber-border-strong: rgba(133, 90, 0, 0.5);
+  --as-amber-soft: rgba(199, 164, 107, 0.16);
 
   --as-abhijit: #2f6b4f;
   --as-abhijit-dim: #dce7dc;
@@ -207,6 +244,33 @@
   --as-yama: #855a00;
   --as-yama-dim: #f1e6cf;
   --as-neutral-arc: #e2ded3;
+
+  /* Calm dock (UX-02-I2): light, quiet surface; forest marks the current section. */
+  --as-dock-bg: #ffffff;
+  --as-dock-border: rgba(48, 61, 72, 0.12);
+  --as-dock-ink: #57636b;
+  --as-dock-ink-active: #303d48;
+  --as-dock-indicator: #345547;
+  --as-dock-ask-bg: #345547;
+  --as-dock-ask-ink: #f7f5ef;
+  --as-dock-ask-ring: 0 0 0 2px var(--as-dock-bg), 0 0 0 4px var(--as-dock-indicator);
+  --as-dock-ask-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+
+  /* Calm type: display face for titles, quiet sentence-case section labels. */
+  --as-title-font: var(--as-font-display);
+  --as-title-weight: 700;
+  --as-control-weight: 600;
+  --as-strong-weight: 600;
+  --as-heading-size: 1.0625rem;
+  --as-chip-height: 44px;
+  --as-heading-ink: var(--as-text);
+  --as-eyebrow-font: var(--as-font-body);
+  --as-eyebrow-size: 0.8125rem;
+  --as-caption-size: 0.75rem;
+  --as-badge-size: 0.75rem;
+  --as-eyebrow-weight: 500;
+  --as-eyebrow-transform: none;
+  --as-eyebrow-tracking: 0;
 
   --as-skeleton: rgba(48, 61, 72, 0.08);
   --as-skeleton-highlight: rgba(48, 61, 72, 0.14);
@@ -274,6 +338,12 @@ textarea {
   outline-offset: 2px;
 }
 
+/* AURA-UX-02-I2 -- on the calm screens nothing focused or scrolled to ends up under the fixed dock (WCAG 2.4.11). */
+html[data-as-theme='calm'] {
+  scroll-padding-top: 12px;
+  scroll-padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+}
+
 /* AURA-UX-02-I1 -- loading placeholder (components/Skeleton.tsx). */
 .as-skeleton {
   background: linear-gradient(90deg, var(--as-skeleton) 0%, var(--as-skeleton-highlight) 50%, var(--as-skeleton) 100%);
@@ -307,4 +377,19 @@ textarea {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* AURA-UX-02-I2 -- Home disclosures: one chevron that points down when closed and up when open. */
+summary [data-disclosure-chevron] {
+  display: inline-flex;
+  transition: transform 160ms ease;
+}
+details[open] > summary [data-disclosure-chevron] {
+  transform: rotate(180deg);
+}
+
+/* AURA-UX-02-I2 -- placeholders keep text contrast (browser defaults fall below 4.5:1 on ivory). */
+[data-as-theme='calm'] ::placeholder {
+  color: var(--as-text-faint);
+  opacity: 1;
 }

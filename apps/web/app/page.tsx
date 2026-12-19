@@ -51,11 +51,16 @@ import { AskAuraView } from '../components/AskAuraView';
 import { CalendarViewSection, LoggedEntryItem } from '../components/CalendarViewSection';
 import { InsightsView } from '../components/InsightsView';
 import { NavDock, navSectionForTab, type NavSection } from '../components/NavDock';
+import { useThemeScope } from '../components/useThemeScope';
+import { calmThemeForTab, THEME_HINT_KEY } from '../lib/uxThemeScope';
+import { workHoursFromUser, type HomeWorkHours, type UserWorkHoursFields } from '../lib/homeLayout';
+import { LoadingBlock } from '../components/Skeleton';
 import { WindowShiftToast } from '../components/WindowShiftToast';
 import { LocationTrustBanner } from '../components/LocationTrustBanner';
 import { OnboardingJourney } from '../components/OnboardingJourney';
 import { PlanWithAuraView } from '../components/PlanWithAuraView';
 import { YouView } from '../components/YouView';
+import { MyRhythmView } from '../components/MyRhythmView';
 import { PanchangCalendarView, type PanchangFindTimeHandoff } from '../components/PanchangCalendarView';
 import { MuhurthamFinderView } from '../components/MuhurthamFinderView';
 import { PeopleView } from '../components/PeopleView';
@@ -96,7 +101,8 @@ import {
   type AlertPermission,
 } from '../lib/windowNotifications';
 
-interface SessionUser {
+// The work-hour fields are display-only here: they decide when Home's evening begins.
+interface SessionUser extends UserWorkHoursFields {
   id: string;
   email: string;
   cityName: string;
@@ -421,7 +427,8 @@ function HomeApp() {
   });
   const [mounted, setMounted] = useSessionState(false);
   const [auraUpdates, setAuraUpdates] = useSessionState<AuraUpdatesResponse | null>(null);
-  const [myDay, setMyDay] = useSessionState<{ agenda: DailyAgenda; story: DailyStory; reflection: DailyReflection | null; tomorrowPreview: TomorrowPreview | null } | null>(null);
+  const [myDayUnavailable, setMyDayUnavailable] = useSessionState(false);
+  const [myDay, setMyDay] = useSessionState<{ agenda: DailyAgenda; story: DailyStory; reflection: DailyReflection | null; tomorrowPreview: TomorrowPreview | null; workHours?: HomeWorkHours | null } | null>(null);
   // New Aura Home V1 -- the "Best For You" section's own guidance fetch
   // state. Reset to 'loading' on every user?.id change (stricter than
   // several legacy Home slices, which only ever overwrite on the next
@@ -436,6 +443,8 @@ function HomeApp() {
   const [goalRhythmSuggestions, setGoalRhythmSuggestions] = useSessionState<readonly HomeGoalRhythmSuggestion[]>([]);
   // AURA-MR2 -- paused rhythms (shown as paused, never suggested).
   const [pausedGoalRhythms, setPausedGoalRhythms] = useSessionState<readonly HomePausedGoalRhythm[]>([]);
+  /** AURA-UX-02-I2 -- My Rhythm must not call a loading or failed read "no rhythms". */
+  const [goalRhythmStatus, setGoalRhythmStatus] = useSessionState<'loading' | 'loaded' | 'error'>('loading');
   // HOME-INTENT-1 -- Home's own "What would you like to do?" input hands a
   // free-text request off into the existing Ask Aura tab/pipeline exactly
   // once (see homeAskAuraHandoff.ts). `null` once consumed by AskAuraView
@@ -474,7 +483,7 @@ function HomeApp() {
   // still opens it -- back (and the dock's current section) follow the origin.
   const [insightsReturnTo, setInsightsReturnTo] = useSessionState<'you' | 'home'>('you');
 
-  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
+  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'rhythm' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
   // AURA-PALM-01-I1 launch gate: in a production build the Palmistry tab is
   // only reachable once its content has qualified human approval (see
   // isPalmistryAvailable in components/PalmistryView.tsx). AURA-PALM-01-P1:
@@ -484,7 +493,7 @@ function HomeApp() {
   // AURA-NUM-03-I1: same launch-gate shape -- the numerology tab is refused in
   // a production build until packages/numerology/src/review-status.json is APPROVED.
   const numerologyAvailable = isNumerologyAvailable();
-  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
+  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
   // Recipient Conversion V1 (brief section 16/33) -- an already-signed-in
   // visitor who lands on /find (e.g. via "Find your own moment" on a Moment
   // they received) is redirected to `/?tab=plan` rather than the guest
@@ -508,27 +517,38 @@ function HomeApp() {
   useAndroidBackButton(activeTab, setActiveTab, Boolean(user));
   // AURA-UX-02-I1 -- a dock selection moves keyboard/screen-reader focus to
   // the start of the newly shown section (the content region, tabIndex -1)
-  // instead of leaving it on the dock; scroll position is not changed.
+  // instead of leaving it on the dock, and the section opens at its top.
   const mainContentRef = useRef<HTMLDivElement>(null);
+  // AURA-UX-02-I2 -- modernized screens render in the calm theme (scope on <html>, so banners,
+  // sheets and modals opened from them match); every other tab keeps the legacy theme.
+  useThemeScope(user === undefined ? 'inherit' : user && calmThemeForTab(activeTab) ? 'calm' : 'legacy');
+  useEffect(() => {
+    if (user === undefined) return;
+    try {
+      window.localStorage.setItem(THEME_HINT_KEY, user ? 'calm' : 'legacy');
+    } catch {
+      // storage unavailable: the theme still applies after hydration
+    }
+  }, [user]);
+  // A newly opened section starts at its top, with focus on its own heading (named for assistive tech), else on
+  // the content region. rAF lets the section render first; jsdom has none.
+  const showSectionFromTop = useCallback(() => {
+    const move = () => {
+      const region = mainContentRef.current;
+      if (!region) return;
+      window.scrollTo?.(0, 0);
+      const heading = region.querySelector<HTMLElement>('h1');
+      if (heading && !heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
+      (heading ?? region).focus({ preventScroll: true });
+    };
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(move);
+    else window.setTimeout(move, 0);
+  }, []);
   const handleNavSelect = useCallback((section: NavSection) => {
     if (!authFenceRef.current.usable) return;
     setActiveTab(section);
-    // Focus the shown section's own heading (named for assistive tech), else
-    // the content region. rAF lets the section render first; jsdom has none.
-    const moveFocus = () => {
-      const region = mainContentRef.current;
-      if (!region) return;
-      const heading = region.querySelector<HTMLElement>('h1');
-      if (heading) {
-        if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
-        heading.focus({ preventScroll: true });
-      } else {
-        region.focus({ preventScroll: true });
-      }
-    };
-    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(moveFocus);
-    else window.setTimeout(moveFocus, 0);
-  }, [setActiveTab]);
+    showSectionFromTop();
+  }, [setActiveTab, showSectionFromTop]);
   const [panchangDateJump, setPanchangDateJump] = useSessionState<{ date: string; key: number } | null>(null);
   const [muhurthamActivityJump, setMuhurthamActivityJump] = useSessionState<{ activityId: string; key: number } | null>(null);
 
@@ -1061,6 +1081,7 @@ function HomeApp() {
   const loadGoalRhythmSuggestions = useCallback(async (options?: { preserveOnFailure?: boolean }) => {
     const onFailure = () => {
       if (!options?.preserveOnFailure) {
+        setGoalRhythmStatus('error');
         setGoalRhythmSuggestions([]);
         setPausedGoalRhythms([]);
       }
@@ -1075,6 +1096,7 @@ function HomeApp() {
       if (result.status === 'OK') {
         setGoalRhythmSuggestions(buildHomeGoalRhythmSuggestions(result));
         setPausedGoalRhythms(result.pausedRhythms ?? []);
+        setGoalRhythmStatus('loaded');
       }
       else onFailure();
     } catch (err) {
@@ -1093,6 +1115,7 @@ function HomeApp() {
   useEffect(() => {
     setGoalRhythmSuggestions([]);
     setPausedGoalRhythms([]);
+    setGoalRhythmStatus('loading');
     if (!user) return;
     loadGoalRhythmSuggestions();
   }, [user?.id, loadGoalRhythmSuggestions]);
@@ -1123,16 +1146,26 @@ function HomeApp() {
   // fetch leaves the previous key in place so a later natural lifecycle
   // event retries instead of silently giving up (brief section 17).
   const lastLoadedMyDayDateKeyRef = useRef<string | null>(null);
+  // Reads can overlap (a Done and its Undo each refresh): an older answer never replaces a newer one.
+  const myDayReadSeq = useRef({ sent: 0, shown: 0 });
   const loadMyDay = useCallback(async () => {
+    const seq = ++myDayReadSeq.current.sent;
+    const isOlder = () => seq < myDayReadSeq.current.shown;
     try {
       const res = await authFetch('/api/my-day');
       if (res.ok) {
         const data = await res.json();
-        setMyDay({ agenda: data.agenda, story: data.story, reflection: data.reflection ?? null, tomorrowPreview: data.tomorrowPreview ?? null });
+        if (isOlder()) return;
+        myDayReadSeq.current.shown = seq;
+        setMyDay({ agenda: data.agenda, story: data.story, reflection: data.reflection ?? null, tomorrowPreview: data.tomorrowPreview ?? null, workHours: data.workHours ?? null });
         lastLoadedMyDayDateKeyRef.current = data.agenda.localDate;
+        setMyDayUnavailable(false);
+      } else if (!isOlder()) {
+        setMyDayUnavailable(true);
       }
     } catch {
-      // Best-effort -- Home already degrades gracefully with myDay null.
+      // Best-effort -- Home degrades with myDay null and offers a retry (AURA-UX-02-I2).
+      if (!isOlder()) setMyDayUnavailable(true);
     }
   }, []);
 
@@ -1322,6 +1355,7 @@ function HomeApp() {
       sessionOp.openWindow(`${window.location.origin}/moment/${item.target.id}`, '_blank', 'noopener,noreferrer');
     } else {
       setActiveTab('plan');
+      showSectionFromTop();
     }
   }, [myDay]);
 
@@ -2185,6 +2219,7 @@ function HomeApp() {
     const withDates = Boolean(handoff.startDate && handoff.endDate);
     setPlanPrefill({ activity: activity.title, activityId: activity.id, key: Date.now(), horizon: withDates ? 'CUSTOM' : undefined, personId: handoff.personId, startDate: handoff.startDate, endDate: handoff.endDate });
     setActiveTab('plan');
+    showSectionFromTop();
   }, []);
 
   const handleOpenPlan = useCallback((activity?: string, activityId?: string) => {
@@ -2193,6 +2228,7 @@ function HomeApp() {
       setPlanPrefill({ activity: cleanActivity, activityId, key: Date.now() });
     }
     setActiveTab('plan');
+    showSectionFromTop();
   }, []);
 
   // HOME-INTENT-1 -- Home's new input only ever calls this with
@@ -2204,6 +2240,7 @@ function HomeApp() {
     askAuraHandoffKeyRef.current += 1;
     setPendingAskAuraHandoff(createAskAuraHandoff(text, () => askAuraHandoffKeyRef.current));
     setActiveTab('ask');
+    showSectionFromTop();
   }, []);
 
   const handleAskAuraHandoffConsumed = useCallback(() => {
@@ -2221,6 +2258,7 @@ function HomeApp() {
     sessionOp.track('TOMORROW_PLAN_STARTED', resolvedActivityId ? { metadata: { activityId: resolvedActivityId } } : undefined);
     setPlanPrefill({ activity: activityTitle?.trim() ?? '', key: Date.now(), horizon: 'TOMORROW' });
     setActiveTab('plan');
+    showSectionFromTop();
   }, []);
 
   // AURA-PANCHANG-EXPLORE-01 PX-1 -- Panchang Selected Day -> Find a Time.
@@ -2231,6 +2269,7 @@ function HomeApp() {
     const activity = handoff.activityId ? FULL_ACTIVITY_CATALOG.find((a) => a.id === handoff.activityId) : undefined;
     setPlanPrefill({ activity: activity?.title ?? '', activityId: activity?.id, key: Date.now(), horizon: 'CUSTOM', startDate: handoff.date, endDate: handoff.date });
     setActiveTab('plan');
+    showSectionFromTop();
   }, []);
 
   const handleViewFullPanchang = useCallback((dateStr: string) => {
@@ -2278,7 +2317,7 @@ function HomeApp() {
 
   if (user === undefined) {
     return (
-      <main style={{ minHeight: '100vh', background: 'var(--as-bg)', color: 'var(--as-text-muted)', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center' }}>
+      <main style={{ minHeight: '100vh', background: 'var(--as-bg)', color: 'var(--as-text-muted)', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: sessionUnavailable ? 'center' : 'flex-start', padding: 'calc(env(safe-area-inset-top, 0px) + 16px) 16px 16px', textAlign: 'center' }}>
         {sessionUnavailable ? (
           <>
             <span>Aura can&apos;t confirm your sign-in right now. Retrying…</span>
@@ -2287,7 +2326,35 @@ function HomeApp() {
             </button>
           </>
         ) : (
-          'Loading...'
+          <div style={{ width: '100%', maxWidth: 560, display: 'grid', gap: 20, alignSelf: 'stretch', margin: '0 auto', paddingTop: 8 }}>
+            <LoadingBlock label="Loading..." lines={1} />
+            {/* Right Now: label, headline, time, guidance, the disclosure. */}
+            <div aria-hidden="true" style={{ display: 'grid', gap: 10, padding: 20, borderRadius: 16, border: '1px solid var(--as-card-border)', background: 'var(--as-card-bg)' }}>
+              <div className="as-skeleton" style={{ height: 12, width: '28%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 22, width: '62%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 12, width: '50%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 12, width: '92%', marginTop: 8, borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 12, width: '60%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 12, width: '34%', margin: '16px 0 4px', borderRadius: 6 }} />
+            </div>
+            {/* Your Day: heading, actions, rows. */}
+            <div aria-hidden="true" style={{ display: 'grid', gap: 12 }}>
+              <div className="as-skeleton" style={{ height: 18, width: '30%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 44, width: '42%', borderRadius: 22 }} />
+              <div style={{ padding: '0 16px', borderRadius: 16, border: '1px solid var(--as-card-border)', background: 'var(--as-card-bg)' }}>
+                {['52%', '64%', '40%', '48%'].map((width) => (
+                  <div key={width} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: 56 }}>
+                    <div className="as-skeleton" style={{ height: 14, width, borderRadius: 6 }} />
+                    <div className="as-skeleton" style={{ height: 12, width: 56, borderRadius: 6 }} />
+                  </div>
+                ))}
+              </div>
+            </div>
+            {/* AURA-UX-02-I2 -- the dock's place is held while loading, so it does not appear late. */}
+            <div aria-hidden="true" style={{ position: 'fixed', left: 0, right: 0, bottom: 0, height: 'calc(60px + env(safe-area-inset-bottom, 0px))', background: 'var(--as-dock-bg)', borderTop: '1px solid var(--as-dock-border)', display: 'flex', justifyContent: 'space-around', alignItems: 'center', boxSizing: 'border-box', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+              {[0, 1, 2, 3, 4].map((slot) => <div key={slot} className="as-skeleton" style={{ width: 28, height: 28, borderRadius: 14 }} />)}
+            </div>
+          </div>
         )}
       </main>
     );
@@ -2511,6 +2578,11 @@ function HomeApp() {
             startingSoonReminders={auraUpdates?.upcoming}
             onOpenReminder={handleOpenReminder}
             myDayAgenda={myDay?.agenda}
+            myDayUnavailable={myDayUnavailable}
+            myDayLoading={!myDay && !myDayUnavailable}
+            // Known from the session before My Day answers (or if it fails), so Home never flips daypart after load.
+            workHours={myDay ? myDay.workHours ?? null : workHoursFromUser(user)}
+            onRetryMyDay={() => { setMyDayUnavailable(false); void loadMyDay(); }}
             myDayStory={myDay?.story}
             myDayReflection={myDay?.reflection}
             myDayTomorrowPreview={myDay?.tomorrowPreview}
@@ -2522,9 +2594,6 @@ function HomeApp() {
             onGuidanceStale={refreshStaleGuidance}
             onPlanCompleted={handleHomePlanCompleted}
             guidance={guidance}
-            goalRhythmSuggestions={goalRhythmSuggestions}
-            pausedGoalRhythms={pausedGoalRhythms}
-            onGoalRhythmChanged={handleMyDayOrGuidanceChanged}
             onOpenBirthProfile={() => setActiveTab('chart')}
             onOpenAgendaItem={handleOpenAgendaItem}
             onPlanTomorrow={handlePlanTomorrow}
@@ -2601,6 +2670,19 @@ function HomeApp() {
           />
         )}
 
+        {/* AURA-UX-02-I2 -- You -> My Rhythm ("Your rhythm this week", moved from Home). */}
+        {activeTab === 'rhythm' && (
+          <MyRhythmView
+            suggestions={goalRhythmSuggestions}
+            pausedRhythms={pausedGoalRhythms}
+            timezone={userTz}
+            onBack={() => setActiveTab('you')}
+            onWeeklyReviewClosed={handleMyDayOrGuidanceChanged}
+            status={goalRhythmStatus}
+            onRetry={() => { setGoalRhythmStatus('loading'); void loadGoalRhythmSuggestions(); }}
+          />
+        )}
+
         {activeTab === 'insights' && (
           <InsightsView
             backLabel={insightsReturnTo === 'home' ? 'Home' : 'You'}
@@ -2666,6 +2748,7 @@ function HomeApp() {
             onOpenChart={() => setActiveTab('chart')}
             onOpenActivityLog={() => setActiveTab('activity')}
             onOpenInsights={() => { setInsightsReturnTo('you'); setActiveTab('insights'); }}
+            onOpenMyRhythm={() => setActiveTab('rhythm')}
             onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
             onOpenSharedMoments={handleOpenMomentsFromYou}
             onSignOut={handleLogout}

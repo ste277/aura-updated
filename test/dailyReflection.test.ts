@@ -57,7 +57,15 @@ function habitLog(overrides: Partial<HabitLogRow> = {}): HabitLogRow {
   const agenda = buildDailyAgenda({ now: NOW, localDate: LOCAL_DATE, timezone: TZ, plans: [], moments: [], momentIdsWithSuccessor: new Set(), habitLogs: [] });
   const reflection = buildDailyReflection(agenda);
   check('Quiet day -> all buckets empty', reflection.completed.length === 0 && reflection.missed.length === 0 && reflection.loggedActivities.length === 0 && reflection.meaningfulMoments.length === 0);
-  check('Quiet day -> summary is calm, not fabricated', reflection.summary === "Today was quieter than most. Nothing logged, and that's alright.");
+  check('Quiet day -> summary is calm, not fabricated', reflection.summary === "Nothing is logged for today, and that's alright.");
+}
+
+{
+  // AURA-UX-02-I2: nothing is concluded about a day whose plans still wait for an answer.
+  const at = (id: string) => plan({ id, plannedStartAt: new Date('2026-08-24T07:00:00.000Z'), plannedEndAt: new Date('2026-08-24T08:00:00.000Z') });
+  const summary = (plans: PlannedActivity[]) => buildDailyReflection(buildDailyAgenda({ now: NOW, localDate: LOCAL_DATE, timezone: TZ, plans, moments: [], momentIdsWithSuccessor: new Set(), habitLogs: [] })).summary;
+  check('Plans still unanswered -> says so neutrally, never "nothing logged"', summary([at('a'), at('b')]) === '2 missed activities from today. Review them whenever you like.' && summary([at('a')]) === '1 missed activity from today. Review it whenever you like.');
+  check('...but what was done is still what the day is about', /^You made time for 1 planned thing today\.$/.test(summary([at('a'), plan({ id: 'd', status: 'LOGGED' })])));
 }
 
 // ============================================================

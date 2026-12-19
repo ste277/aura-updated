@@ -44,8 +44,9 @@ function main() {
       /<TextInput\s+id="home-ask-aura-input"/.test(home)
     );
     check(
-      '2a. [STRUCTURAL] the input carries the exact placeholder "What would you like to do?"',
-      /placeholder="What would you like to do\?"/.test(home)
+      // AURA-UX-02-I2: the full question is the input's label; the placeholder is short enough to fit 320px and large text.
+      '2a. [STRUCTURAL] the input carries the short placeholder "Ask or plan…" and keeps "What would you like to do?" as its label',
+      /placeholder="Ask or plan…"/.test(home) && /htmlFor="home-ask-aura-input" visuallyHidden>\s*What would you like to do\?/.test(home)
     );
     check(
       '2b. [STRUCTURAL] a real <FieldLabel htmlFor="home-ask-aura-input"> association exists (not placeholder-only)',
@@ -291,7 +292,7 @@ function main() {
     const home = read('apps/web/components/HomeDashboard.tsx');
     check(
       '17. [STRUCTURAL] the "Ideas" PROMPT_CHIPS still call onPlanClick?.(chip) directly and unchanged, as the separate explicit Plan-navigation path',
-      /PROMPT_CHIPS\.map\(\(chip\) => \(\s*<ActivityChip key=\{chip\} label=\{chip\} onClick=\{\(\) => onPlanClick\?\.\(chip\)\} \/>/.test(home)
+      /PROMPT_CHIPS(?:\.filter\(\(chip\) => allowWork \|\| [^\n]*?\))?\.map\(\(chip\) => \(\s*<ActivityChip key=\{chip\} label=\{chip\} onClick=\{\(\) => onPlanClick\?\.\(chip\)\} \/>/.test(home)
     );
   }
 
@@ -308,7 +309,7 @@ function main() {
     const page = read('apps/web/app/page.tsx');
     check(
       "18. [STRUCTURAL] handleHomeAskAuraSubmit creates a handoff and navigates to 'ask' -- never an unconditional 'plan' redirect",
-      /const handleHomeAskAuraSubmit = useCallback\(\(text: string\) => \{\s*askAuraHandoffKeyRef\.current \+= 1;\s*setPendingAskAuraHandoff\(createAskAuraHandoff\(text, \(\) => askAuraHandoffKeyRef\.current\)\);\s*setActiveTab\('ask'\);\s*\}, \[\]\);/.test(page)
+      /const handleHomeAskAuraSubmit = useCallback\(\(text: string\) => \{\s*askAuraHandoffKeyRef\.current \+= 1;\s*setPendingAskAuraHandoff\(createAskAuraHandoff\(text, \(\) => askAuraHandoffKeyRef\.current\)\);\s*setActiveTab\('ask'\);\s*showSectionFromTop\(\);\s*\}, \[\]\);/.test(page)
     );
   }
 }

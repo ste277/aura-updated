@@ -267,12 +267,16 @@ async function home() {
     };
     defaults();
     const { h, root } = await freshPageWith({ 'GET /api/plans': () => ({ status: 200, body: plans() }), 'GET /api/my-day': () => ({ status: 200, body: { agenda: agenda(), story: null, reflection: null, tomorrowPreview: null } }) });
+    // AURA-UX-02-I2: Skip all sits with the plans it affects, one tap into the review.
+    await click(btn(root, 'Review 2 missed')!);
     const skipAll = btn(root, 'Skip all missed');
     check('H2 setup: Home offers Skip all missed for two missed plans', !!skipAll);
     if (skipAll) {
       handlers.set('POST /api/plans/:id/skip', () => json(502, { error: 'Bad gateway' }));
       const mark = calls.length;
       await click(skipAll);
+      check('H2 Skip all asks first: nothing is sent yet', calls.length === mark && /Skip 2 missed activities\?/.test(root.textContent ?? ''));
+      await click(btn(root, 'Skip 2')!);
       await settle(60);
       const notice = (root.querySelector('[data-testid="home-skip-all-notice"]')?.textContent ?? '').trim();
       check('H2 gateway 502 on every item: "Couldn\'t confirm 2; check before trying again", never a failure or "Skipped 0 missed"', /Couldn't confirm 2; check before trying again\./.test(notice) && !/Couldn't skip those|Skipped 0 missed/.test(notice), notice);

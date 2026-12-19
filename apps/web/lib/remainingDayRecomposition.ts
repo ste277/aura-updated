@@ -154,7 +154,8 @@ export interface RemainingDayRecompositionProposal {
 
 export type RemainingDayRecompositionResult =
   | { status: 'READY'; proposal: RemainingDayRecompositionProposal }
-  | { status: 'NO_USABLE_CAPACITY' }
+  /** `protectedPlans`: the same explanation a proposal carries (which plans Aura, or the user, may not move). */
+  | { status: 'NO_USABLE_CAPACITY'; protectedPlans?: ProtectedPlan[] }
   | { status: 'TIMEZONE_MISSING' }
   | { status: 'INVALID_REQUEST'; reason: string }
   | { status: 'TIMING_FAILED'; reason: string };
@@ -204,8 +205,8 @@ export interface ClassifiedPlans {
  *   non-UPCOMING          history (LOGGED / SKIPPED / MOVED / CANCELLED): never a candidate, never listed
  *   end < now             MISSED (derived; Missed Recovery owns it)
  *   start <= now          ACTIVE
- *   not explicit FLEXIBLE FIXED / NULL / unknown (F1 `hasFlexibleScheduling`, never truthiness)
  *   active AuraMoment     HAS_ACTIVE_MOMENT
+ *   not explicit FLEXIBLE FIXED / NULL / unknown (F1 `hasFlexibleScheduling`, never truthiness)
  *   not inside today      OUTSIDE_TODAY
  *   end - start != duration  INCONSISTENT_DURATION (fail closed)
  * Manual-Move eligibility is deliberately not consulted: a FIXED plan may still be moved by the user, but Aura may
@@ -222,8 +223,9 @@ export function classifyPlansForRecomposition(plans: readonly PlannedActivity[],
     const protect = (reason: RecompositionProtectionReason) => protectedPlans.push({ planId: plan.id, title: plan.title, reason });
     if (end < now.getTime()) protect('MISSED');
     else if (start <= now.getTime()) protect('ACTIVE');
-    else if (!hasFlexibleScheduling(plan)) protect('SCHEDULING_MODE_NOT_FLEXIBLE');
+    // Shared is named first: it is why even the user's own Move would be refused (planMove HAS_LINKED_MOMENT).
     else if (planIdsWithActiveMoment.has(plan.id)) protect('HAS_ACTIVE_MOMENT');
+    else if (!hasFlexibleScheduling(plan)) protect('SCHEDULING_MODE_NOT_FLEXIBLE');
     else if (start < dayBounds.from.getTime() || end > dayBounds.to.getTime()) protect('OUTSIDE_TODAY');
     else if (!Number.isFinite(plan.durationMinutes) || plan.durationMinutes <= 0 || end - start !== plan.durationMinutes * MINUTE_MS) protect('INCONSISTENT_DURATION');
     else eligible.push(plan);
@@ -285,7 +287,7 @@ export async function recomposeRemainingDay(input: { timezone: string; now: Date
   });
   const fail = (result: Exclude<OrchestrateConstructDayResult, { status: 'READY' }>): RemainingDayRecompositionResult => {
     switch (result.status) {
-      case 'NO_USABLE_CAPACITY': return { status: 'NO_USABLE_CAPACITY' };
+      case 'NO_USABLE_CAPACITY': return { status: 'NO_USABLE_CAPACITY', protectedPlans };
       case 'TIMEZONE_MISSING': return { status: 'TIMEZONE_MISSING' };
       case 'TIMING_SEARCH_FAILED': return { status: 'TIMING_FAILED', reason: result.reason };
       case 'INVALID_REQUEST': return { status: 'INVALID_REQUEST', reason: result.reason };

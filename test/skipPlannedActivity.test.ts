@@ -104,7 +104,7 @@ check("15. both source-link UPDATEs may replace a link only over a CANCELLED or 
 const homeFiles = ['homeCompletion.ts', 'homeRefresh.ts', 'reminderConsistency.ts'].map((f) => read(`../apps/web/lib/${f}`)).join('\n');
 const homeCompletionSrc = read('../apps/web/lib/homeCompletion.ts');
 // AURA-PLAN-WRITE-01: "expecting LOGGED" is now the acceptLoggedPlan validator chosen for the log action.
-check("49. Done semantics stay separate from Skip in Home: the refresh module never mentions SKIPPED, and Done is still exactly POST .../log expecting LOGGED (Skip UX lives in C2's own executor entry)", !/SKIPPED|skipPlannedActivity/.test(read('../apps/web/lib/homeRefresh.ts')) && /complete: \(planId: string\): Promise<CompletePlanResult> => run\(planId, 'log', 'DONE'\)/.test(homeCompletionSrc) && /action === 'log' \? acceptLoggedPlan\(planId\) : acceptSkippedPlan\(planId\)/.test(homeCompletionSrc));
+check("49. Done semantics stay separate from Skip in Home: the refresh module never mentions SKIPPED, and Done is still exactly POST .../log expecting LOGGED (Skip UX lives in C2's own executor entry)", !/SKIPPED|skipPlannedActivity/.test(read('../apps/web/lib/homeRefresh.ts')) && /complete: \(planId: string\): Promise<CompletePlanResult> => run\(planId, 'log', 'DONE'\)/.test(homeCompletionSrc) && /action === 'log' \? acceptLoggedPlan\(planId\) : \(body: unknown, status: number\) => \{\s*const plan = acceptSkippedPlan\(planId\)\(body, status\);/.test(homeCompletionSrc));
 
 if (!allPassed) { console.error('SOME SKIP CHECKS FAILED'); process.exit(1); }
 console.log('ALL SKIP CHECKS PASSED');

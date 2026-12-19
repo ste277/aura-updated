@@ -1,10 +1,12 @@
 'use client';
 
 import React from 'react';
+import { panchangDisplayName } from '../lib/panchangDisplayName';
+import { Icon } from './Icon';
 import type { HomeTimelineItem, HomeTimelineStatus } from '../lib/homeTimelineTypes';
 import type { PendingActivityPresentationItem } from '../lib/myDayPendingOverlay';
 import { formatActivityDuration } from '../lib/activityDuration';
-import { colors, spacing, radius, typography } from './theme';
+import { radius, spacing, tokens, typography, rem } from './theme';
 import { SectionHeader, TextButton, PrimaryButton, EmptyState, StatusBadge, type StatusTone } from './ui';
 
 /**
@@ -30,6 +32,10 @@ function statusTone(status: HomeTimelineStatus): StatusTone {
   return 'caution'; // 'Caution'
 }
 
+/** Marker, content, time; ROW_INDENT lines secondary content up with the title. */
+const ROW_GRID = '20px minmax(0, 1fr) auto';
+const ROW_INDENT = 20 + spacing.sm;
+
 function formatItemTime(iso: string, timezone: string): string {
   return new Date(iso).toLocaleTimeString('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' });
 }
@@ -46,9 +52,9 @@ function markerFor(item: HomeTimelineItem): string {
 }
 
 function markerColor(item: HomeTimelineItem, isSpotlighted: boolean): string {
-  if (item.kind === 'OPPORTUNITY') return colors.textMuted;
-  if (item.metadata?.agendaStatus === 'COMPLETED') return colors.positive;
-  if (item.metadata?.agendaStatus === 'MISSED' || item.metadata?.agendaStatus === 'SKIPPED' || item.metadata?.agendaStatus === 'MOVED') return colors.textMuted;
+  if (item.kind === 'OPPORTUNITY') return tokens.textMuted;
+  if (item.metadata?.agendaStatus === 'COMPLETED') return tokens.positive;
+  if (item.metadata?.agendaStatus === 'MISSED' || item.metadata?.agendaStatus === 'SKIPPED' || item.metadata?.agendaStatus === 'MOVED') return tokens.textMuted;
   // HOME-RHYTHM-01-I1-F1 -- only the row that IS the Right Now hero's own
   // spotlight (HomeDashboard.tsx's spotlightItem, compared by stable id,
   // never by the generic isCurrent flag) is a genuine duplicate of content
@@ -58,9 +64,9 @@ function markerColor(item: HomeTimelineItem, isSpotlighted: boolean): string {
   // anywhere else on screen, so it keeps its original accent-color cue --
   // de-emphasizing it would remove its only remaining visibility, not
   // reduce a duplicate.
-  if (item.metadata?.isCurrent) return isSpotlighted ? colors.textMuted : colors.info;
-  if (item.metadata?.agendaStatus === 'WAITING') return colors.caution;
-  return colors.textMuted;
+  if (item.metadata?.isCurrent) return isSpotlighted ? tokens.textMuted : tokens.info;
+  if (item.metadata?.agendaStatus === 'WAITING') return tokens.caution;
+  return tokens.textMuted;
 }
 
 /** Matches YourDayTimeline.tsx's own statusLabel wording exactly -- 'Confirmed' (never 'Planned') for an accepted shared Moment, since "Planned" is ambiguous with a Plan. */
@@ -110,6 +116,14 @@ export interface HomeTimelineProps {
    * reused unchanged) -- this component owns no intent-setting logic of
    * its own. */
   emptyStateExtra?: React.ReactNode;
+  /** AURA-UX-02-I2 (C) -- rows to keep in the page but not show (collapsed missed plans). */
+  hiddenItemIds?: ReadonlySet<string>;
+  /** AURA-UX-02-I2 -- replaces the "Your day is open" empty state (e.g. when My Day failed to load). */
+  emptyStateOverride?: React.ReactNode;
+  /** AURA-UX-02-I2 -- evening wording for an open day. */
+  isEvening?: boolean;
+  /** Extra facts shown beside a row (e.g. its caution overlap), spoken as part of the row's own name. */
+  describeItem?: (item: HomeTimelineItem) => string;
   /** The same canonical "what's next" id `DailyAgenda.nextItem` already
    * computes (`YourDayTimeline.tsx`'s own `nextItemId`, carried over
    * unchanged) -- never recomputed here, only used to flag which row gets
@@ -143,6 +157,10 @@ export function HomeTimeline({
   onQuickCapture,
   quickCaptureSlot,
   emptyStateExtra,
+  emptyStateOverride,
+  isEvening = false,
+  describeItem,
+  hiddenItemIds,
   pendingActivities = [],
   nextItemId,
   recoverySlot,
@@ -150,32 +168,45 @@ export function HomeTimeline({
 }: HomeTimelineProps) {
   const addSomethingAction = onQuickCapture ? (
     <span data-home-add-something>
-      <TextButton onClick={onQuickCapture}>+ Add something</TextButton>
+      <TextButton onClick={onQuickCapture} style={{ minHeight: 44, margin: '-12px 0' }}>+ Add something</TextButton>
     </span>
   ) : onAddSomething ? (
-    <TextButton onClick={onAddSomething}>+ Add something</TextButton>
+    <TextButton onClick={onAddSomething} style={{ minHeight: 44, margin: '-12px 0' }}>+ Add something</TextButton>
   ) : undefined;
 
-  if (items.length === 0 && pendingActivities.length === 0) {
+  // AURA-UX-02-I2 -- Panchang context bands alone (no plans) read as an empty day, not a
+  // list of dividers; the windows themselves stay on Right Now and Explore.
+  const hasOwnItems = items.some((item) => item.kind !== 'CONTEXT_WINDOW');
+  if (!hasOwnItems && pendingActivities.length === 0) {
     return (
-      <section data-home-timeline-region tabIndex={-1} style={{ outline: 'none' }}>
+      <section data-home-timeline-region tabIndex={-1}>
         <SectionHeader label="Your Day" right={addSomethingAction} />
         {quickCaptureSlot}
+        {emptyStateOverride ?? (
+        emptyStateExtra ? (
+          // Ideas follow directly below, so the open day is one line, not another invitation.
+          <p style={{ ...typography.body, color: tokens.textSecondary, margin: `0 0 ${spacing.md}px` }}>{isEvening ? 'Your evening is open.' : 'Your day is open.'}</p>
+        ) : (
         <EmptyState
-          title="Your day is open"
+          title={isEvening ? 'Your evening is open' : 'Your day is open'}
           description="Aura can help you make room for something meaningful."
           action={onAddSomething ? <TextButton onClick={onAddSomething}>Plan your day →</TextButton> : undefined}
         />
+        )
+        )}
         {emptyStateExtra}
       </section>
     );
   }
 
   return (
-    <section data-home-timeline-region tabIndex={-1} style={{ outline: 'none' }}>
+    <section data-home-timeline-region tabIndex={-1}>
       <SectionHeader label="Your Day" right={addSomethingAction} />
       {quickCaptureSlot}
-      <div style={{ background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px` }}>
+      {/* Hidden (not empty) when every row is a collapsed missed plan. */}
+      <div hidden={(pendingActivities.length === 0 && items.every((item) => hiddenItemIds?.has(item.id))) || undefined} style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px`, overflow: 'hidden', ...timelinePanelTheme }}>
+        {/* The last row's divider is clipped at the card's edge. */}
+        <div style={{ marginBottom: -1 }}>
         {/* Pending Activity My Day Visibility V1 -- its own clearly-separated
          * section, never interleaved into the composer's own ordering. */}
         {pendingActivities.map((item) => (
@@ -198,9 +229,12 @@ export function HomeTimeline({
               isNext={item.id === nextItemId}
               isSpotlighted={spotlightItemId !== undefined && item.id === spotlightItemId}
               recovery={recoverySlot?.(item)}
+              hidden={hiddenItemIds?.has(item.id) ?? false}
+              details={describeItem?.(item)}
             />
           )
         )}
+        </div>
       </div>
       {emptyStateExtra}
     </section>
@@ -211,14 +245,14 @@ export function HomeTimeline({
 function PendingActivityRow({ item, timezone }: { item: PendingActivityPresentationItem; timezone: string }) {
   const time = item.loggedAt.toLocaleTimeString('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' });
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '24px 1fr auto', alignItems: 'center', gap: spacing.md, width: '100%', padding: `${spacing.sm}px 0`, borderBottom: `1px solid ${colors.borderSubtle}`, minHeight: 44 }}>
-      <span aria-hidden="true" style={{ fontSize: 15, textAlign: 'center' }}>⏳</span>
+    <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'center', gap: spacing.sm, width: '100%', padding: `${spacing.sm}px 0`, borderBottom: `1px solid ${tokens.borderSubtle}`, minHeight: 44 }}>
+      <span aria-hidden="true" style={{ fontSize: rem(15), textAlign: 'center' }}>⏳</span>
       <span style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
-        <span style={{ ...typography.bodyStrong, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.activityTitle}</span>
+        <span style={{ ...typography.bodyStrong, fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>{item.activityTitle}</span>
         <StatusBadge label="Not confirmed" tone="caution" />
       </span>
       <span style={{ textAlign: 'right', flexShrink: 0 }}>
-        <div style={{ ...typography.meta, color: colors.textMuted }}>{time}</div>
+        <div style={{ ...typography.meta, color: tokens.textMuted }}>{time}</div>
       </span>
     </div>
   );
@@ -226,25 +260,16 @@ function PendingActivityRow({ item, timezone }: { item: PendingActivityPresentat
 
 function ContextBand({ item, timezone }: { item: HomeTimelineItem; timezone: string }) {
   return (
-    <div
-      style={{
-        padding: `${spacing.sm}px 0`,
-        borderBottom: `1px solid ${colors.borderSubtle}`,
-        display: 'flex',
-        alignItems: 'center',
-        gap: spacing.sm,
-        opacity: 0.75,
-      }}
-    >
-      <div style={{ flex: 1, height: 1, background: colors.borderDefault }} />
-      <div style={{ textAlign: 'center', minWidth: 0 }}>
-        <div style={{ ...typography.meta, color: colors.textMuted }}>
-          {formatItemTime(item.start, timezone)}
-          {item.end ? ` – ${formatItemTime(item.end, timezone)}` : ''}
-        </div>
-        <div style={{ ...typography.bodyStrong, fontWeight: 800, fontSize: 13, color: item.status === 'Caution' ? colors.caution : colors.textSecondary }}>{item.title}</div>
-      </div>
-      <div style={{ flex: 1, height: 1, background: colors.borderDefault }} />
+    // AURA-UX-02-I2: one quiet line on the rows' own grid (name, then time).
+    <div style={{ display: 'grid', gridTemplateColumns: '20px minmax(0, 1fr)', alignItems: 'center', gap: spacing.sm, minHeight: 36, padding: '2px 0', marginLeft: 2, borderBottom: `1px solid ${tokens.borderSubtle}` }}>
+      <span aria-hidden="true" style={{ justifySelf: 'center', width: 3, height: 18, borderRadius: 2, background: item.status === 'Caution' ? tokens.caution : tokens.borderDefault }} />
+      <span style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.sm }}>
+      <span style={{ ...typography.meta, fontWeight: 600, color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{panchangDisplayName(item.title)}{item.status === 'Caution' && <span style={{ fontWeight: 400 }}> · Caution</span>}</span>
+      <span style={{ ...typography.meta, color: tokens.textMuted, whiteSpace: 'nowrap' }}>
+        {formatItemTime(item.start, timezone)}
+        {item.end ? ` – ${formatItemTime(item.end, timezone)}` : ''}
+      </span>
+      </span>
     </div>
   );
 }
@@ -261,6 +286,8 @@ function TimelineRow({
   isNext,
   isSpotlighted,
   recovery,
+  hidden = false,
+  details,
 }: {
   item: HomeTimelineItem;
   timezone: string;
@@ -273,6 +300,8 @@ function TimelineRow({
   isNext?: boolean;
   isSpotlighted?: boolean;
   recovery?: React.ReactNode;
+  hidden?: boolean;
+  details?: string;
 }) {
   const isOpportunity = item.kind === 'OPPORTUNITY';
   const subdued = item.metadata?.agendaStatus === 'COMPLETED' || item.metadata?.agendaStatus === 'MISSED' || item.metadata?.agendaStatus === 'SKIPPED' || item.metadata?.agendaStatus === 'MOVED';
@@ -307,89 +336,108 @@ function TimelineRow({
   // always listed.
   const goalContext = item.metadata?.goalContext;
   const isCompleted = item.metadata?.agendaStatus === 'COMPLETED';
+  // Only a short last word is kept unbroken, so a very long word can still wrap.
+  const lastSpace = item.title.lastIndexOf(' ');
+  const splitAt = lastSpace > 0 && item.title.length - lastSpace <= 16 ? lastSpace + 1 : item.title.length;
+  const titleHead = item.title.slice(0, splitAt);
+  const titleTail = item.title.slice(splitAt);
 
   return (
     <div
       data-timeline-item-id={item.id}
       tabIndex={-1}
+      hidden={hidden || undefined}
       style={{
-        outline: 'none',
-        padding: `${spacing.sm}px 0`,
-        borderBottom: `1px solid ${colors.borderSubtle}`,
-        borderLeft: isNext ? `2px solid ${colors.info}` : '2px solid transparent',
-        paddingLeft: isNext ? spacing.sm - 2 : 0,
-        opacity: isOpportunity ? 0.85 : subdued ? 0.6 : 1,
+        // The next commitment is its own soft block; the rest are compact rows.
+        padding: isNext ? `${spacing.md}px ${spacing.sm}px ${spacing.md}px` : `${spacing.sm}px 0 ${recovery ? spacing.sm : 2}px 2px`,
+        margin: isNext ? `6px -${spacing.sm}px` : undefined,
+        background: isNext ? tokens.positiveSoft : undefined,
+        borderRadius: isNext ? radius.md : undefined,
+        borderBottom: isNext ? undefined : `1px solid ${tokens.borderSubtle}`,
+        position: 'relative',
+        // AURA-UX-02-I2: past rows recede by colour/weight (AA contrast), not by fading the whole row.
+        opacity: isOpportunity ? 0.85 : 1,
       }}
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '24px 1fr auto', alignItems: 'center', gap: spacing.md, minHeight: 44 }}>
-        <span aria-hidden="true" style={{ color: markerColor(item, Boolean(isSpotlighted)), fontSize: item.metadata?.isCurrent || item.metadata?.agendaStatus === 'WAITING' ? 10 : 15, textAlign: 'center' }}>
-          {markerFor(item)}
+      <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'start', gap: spacing.sm, minHeight: isNext ? 0 : 44 }}>
+        <span aria-hidden="true" style={{ height: rem(20), display: 'flex', alignItems: 'center', justifyContent: 'center', color: markerColor(item, Boolean(isSpotlighted)), fontSize: item.metadata?.isCurrent || item.metadata?.agendaStatus === 'WAITING' ? 10 : 15 }}>
+          {item.metadata?.agendaStatus === 'COMPLETED' ? <Icon name="check" size={18} /> : markerFor(item)}
         </span>
         <button
           type="button"
           onClick={() => (isOpportunity || item.rank !== undefined ? onToggleExpand() : onOpen?.(item))}
-          style={{ background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', padding: 0, minWidth: 0 }}
+          style={{ background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', padding: 0, minWidth: 0, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start' }}
         >
-          {isNext && <div style={{ ...typography.caption, color: colors.info, fontWeight: 900, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
           <div
             style={{
               ...typography.bodyStrong,
-              fontWeight: emphasized ? 850 : 700,
+              ...(isNext ? { fontSize: rem(16) } : {}),
+              fontWeight: emphasized ? 600 : subdued ? 400 : 500,
               textDecoration: item.metadata?.agendaStatus === 'COMPLETED' ? 'line-through' : 'none',
-              textDecorationColor: colors.borderDefault,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              fontStyle: isOpportunity ? 'normal' : 'normal',
-              color: isOpportunity ? colors.textSecondary : colors.textPrimary,
+              textDecorationColor: tokens.borderDefault,
+              overflowWrap: 'anywhere',
+              color: isOpportunity || subdued ? tokens.textSecondary : tokens.textPrimary,
             }}
           >
-            {item.title}
+            {/* The chevron stays with the title's last word when the title wraps. */}
+            {titleHead}
+            <span style={{ whiteSpace: 'nowrap' }}>
+              {titleTail}
+              {isCompleted && <span style={VISUALLY_HIDDEN}> (done)</span>}
+              {!isOpportunity && item.rank === undefined && onOpen && <span aria-hidden="true" style={{ display: 'inline-flex', verticalAlign: '-3px', marginLeft: 4, color: tokens.textMuted }}><Icon name="chevronRight" size={16} /></span>}
+            </span>
           </div>
+          {/* AURA-UX-02-I2 -- duration sits under the title (one compact row). */}
+          {item.metadata?.durationMinutes !== undefined && (
+            <span style={{ display: 'block', ...typography.caption, color: tokens.textMuted, marginTop: 2 }}>{formatActivityDuration({ durationMinutes: item.metadata.durationMinutes })}</span>
+          )}
+          {/* The time, state and overlap shown beside the row belong to its name too. */}
+          <span style={VISUALLY_HIDDEN}>{[` ${formatItemTime(item.start, timezone)}`, isNext ? 'next' : '', label ?? '', details ?? ''].filter(Boolean).join(', ')}</span>
         </button>
-        <span style={{ textAlign: 'right', flexShrink: 0 }}>
-          <div style={{ ...typography.meta, color: emphasized ? colors.info : colors.textMuted }}>{formatItemTime(item.start, timezone)}</div>
-          {label && <div style={{ ...typography.caption, color: item.metadata?.agendaStatus === 'WAITING' ? colors.caution : item.metadata?.agendaStatus === 'MISSED' ? colors.textMuted : colors.positive, marginTop: 2 }}>{label}</div>}
+        <span style={{ textAlign: 'right', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+          <div aria-hidden="true" style={{ ...typography.meta, color: emphasized ? tokens.accent : tokens.textMuted, whiteSpace: 'nowrap' }}>{formatItemTime(item.start, timezone)}</div>
+          {isNext && <div aria-hidden="true" style={{ ...typography.caption, color: tokens.accent, fontWeight: 600, letterSpacing: 0.4, marginTop: 2 }}>NEXT</div>}
+          {label && <div aria-hidden="true" style={{ ...typography.caption, color: item.metadata?.agendaStatus === 'WAITING' ? tokens.caution : item.metadata?.agendaStatus === 'CONFIRMED' ? tokens.positive : tokens.textMuted, marginTop: 2 }}>{label}</div>}
+          {/* AURA-UX-02-I2 -- where tapping the title already opens the plan, a chevron replaces the repeated "View". */}
+          {!isOpportunity && item.primaryAction && onOpen && item.rank !== undefined && (
+            <TextButton onClick={() => onOpen(item)} style={{ minHeight: 32, fontSize: rem(13), padding: 0 }}>
+              {item.primaryAction.label}
+            </TextButton>
+          )}
         </span>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md, paddingLeft: 24 + spacing.md, marginTop: 2 }}>
-        {item.metadata?.durationMinutes !== undefined && (
-          <span style={{ ...typography.caption, color: colors.textMuted }}>{formatActivityDuration({ durationMinutes: item.metadata.durationMinutes })}</span>
-        )}
-        {item.status && <StatusBadge label={item.status} tone={statusTone(item.status)} />}
-        {hasExplanation && (
-          <button type="button" onClick={onToggleExpand} aria-expanded={isExpanded} aria-controls={panelId} style={{ ...typography.caption, color: 'var(--as-gulika)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-            Why?
-          </button>
-        )}
-        {!isOpportunity && item.primaryAction && onOpen && (
-          <TextButton onClick={() => onOpen(item)} style={{ marginLeft: 'auto' }}>
-            {item.primaryAction.label}
-          </TextButton>
-        )}
-      </div>
+      {(item.status || hasExplanation) && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md, paddingLeft: ROW_INDENT, marginTop: 2 }}>
+          {item.status && <StatusBadge label={item.status} tone={statusTone(item.status)} />}
+          {hasExplanation && (
+            <button type="button" onClick={onToggleExpand} aria-expanded={isExpanded} aria-controls={panelId} style={WHY_BUTTON_STYLE}>
+              Why?
+            </button>
+          )}
+        </div>
+      )}
       {/* Goal Continuity on Home V1 (DR4-C) -- secondary to the title and
           status above (own row, caption-sized, muted), present for every
           lifecycle state that carries a real goalContext, including
           COMPLETED -- never fabricated when no association exists. */}
       {goalContext && (
-        <div style={{ paddingLeft: 24 + spacing.md, marginTop: 2, ...typography.caption, color: colors.textMuted }}>
+        <div style={{ paddingLeft: ROW_INDENT, marginTop: 2, ...typography.caption, color: tokens.textMuted }}>
           {isCompleted ? `Completed · Supports ${goalContext.goal.title}` : `Supports ${goalContext.goal.title}`}
         </div>
       )}
-      {recovery && <div style={{ paddingLeft: 24 + spacing.md, marginTop: spacing.xs }}>{recovery}</div>}
+      {recovery && <div style={{ paddingLeft: ROW_INDENT, marginTop: spacing.xs }}>{recovery}</div>}
       {isOpportunity && (
-        <div style={{ paddingLeft: 24 + spacing.md, marginTop: spacing.sm }}>
-          <PrimaryButton onClick={() => onPlan?.(item)} disabled={isPlanning} style={{ padding: '6px 16px', fontSize: 13 }}>
+        <div style={{ paddingLeft: ROW_INDENT, marginTop: spacing.sm }}>
+          <PrimaryButton onClick={() => onPlan?.(item)} disabled={isPlanning} style={{ padding: '6px 16px', fontSize: rem(13) }}>
             {isPlanning ? 'Planning…' : 'Plan'}
           </PrimaryButton>
         </div>
       )}
       {isExpanded && hasExplanation && (
-        <div id={panelId} style={{ paddingLeft: 24 + spacing.md, marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ ...typography.caption, color: colors.textMuted, fontWeight: 800 }}>Why this time?</div>
+        <div id={panelId} style={{ paddingLeft: ROW_INDENT, marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 600 }}>Why this time?</div>
           {explanationLines.map((line, index) => (
-            <div key={index} style={{ ...typography.caption, color: colors.textSecondary }}>
+            <div key={index} style={{ ...typography.caption, color: tokens.textSecondary }}>
               {line}
             </div>
           ))}
@@ -398,3 +446,15 @@ function TimelineRow({
     </div>
   );
 }
+
+/** AURA-UX-02-I2 -- the timeline panel reads as one card (the quiet card's
+ * fill, edge and shadow; legacy values are identical to the previous panel). */
+const timelinePanelTheme: React.CSSProperties = {
+  background: tokens.cardBg,
+  border: `1px solid ${tokens.cardBorder}`,
+  boxShadow: tokens.cardShadow,
+};
+
+const WHY_BUTTON_STYLE: React.CSSProperties = { ...typography.caption, color: 'var(--as-gulika)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 };
+
+const VISUALLY_HIDDEN: React.CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 };

@@ -160,7 +160,7 @@ check('14. the goal line sits after the duration/status/Why row and before the r
   return statusRowIdx !== -1 && goalLineIdx !== -1 && recoveryIdx !== -1 && statusRowIdx < goalLineIdx && goalLineIdx < recoveryIdx;
 })());
 check('15. no new sort/filter/reorder was added to the items rendering path -- `items` is still only ever `.map`-ed, matching this file\'s own MERGE-CRITICAL ordering contract', !/items\.sort\(|items\.filter\(|items\.reverse\(/.test(src));
-check('16. the goal line uses caption-sized, muted typography (typography.caption / colors.textMuted) -- no new font size/weight scale introduced, no large height increase', /\{goalContext && \([\s\S]{0,200}typography\.caption[\s\S]{0,80}colors\.textMuted/.test(src));
+check('16. the goal line uses caption-sized, muted typography (typography.caption / tokens.textMuted) -- no new font size/weight scale introduced, no large height increase', /\{goalContext && \([\s\S]{0,200}typography\.caption[\s\S]{0,80}tokens\.textMuted/.test(src));
 
 // ============================================================
 // 17. No migration was added -- this is a pure read-model projection and

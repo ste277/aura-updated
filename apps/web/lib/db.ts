@@ -5463,7 +5463,7 @@ function errorTag(err: unknown): string {
  * ROLLBACK fails, a TransactionRollbackError is thrown instead and the connection is
  * destroyed (pg: release(err)), never returned to the pool in an unknown state.
  */
-async function inReadCommitted<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function inReadCommitted<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   let discard: Error | undefined;
   try {

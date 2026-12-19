@@ -12,6 +12,7 @@
  * (title, date, start-end) and the existing plan -- and the override button
  * carries the exact proposed time.
  */
+import { tokens } from './theme';
 import React, { type CSSProperties, type Ref } from 'react';
 import type { PlanOverlapProposedPresentation } from '../lib/schedulingEligibilityPresentation';
 import { SecondaryButton } from './ui';
@@ -29,20 +30,22 @@ export interface PlanOverlapConflictPanelProps {
   /** True while THIS panel's override is the save in flight. */
   saving: boolean;
   chooseAnotherTimeLabel?: string;
+  /** The override's busy text (a Move says "Moving…"). */
+  savingLabel?: string;
   testId?: string;
 }
 
 const buttonBase: CSSProperties = { minHeight: 44, padding: '0 14px', borderRadius: 10, fontSize: 13, fontWeight: 700, maxWidth: '100%', whiteSpace: 'normal', textAlign: 'center' };
 
-export function PlanOverlapConflictPanel({ idPrefix, presentation, headingRef, onChooseAnotherTime, onSaveAnyway, saveDisabled, saving, chooseAnotherTimeLabel = 'Choose another time', testId = 'plan-overlap-conflict' }: PlanOverlapConflictPanelProps) {
+export function PlanOverlapConflictPanel({ idPrefix, presentation, headingRef, onChooseAnotherTime, onSaveAnyway, saveDisabled, saving, chooseAnotherTimeLabel = 'Choose another time', savingLabel = 'Saving…', testId = 'plan-overlap-conflict' }: PlanOverlapConflictPanelProps) {
   const headingId = `${idPrefix}-heading`;
   const detailId = `${idPrefix}-detail`;
   return (
-    <div role="alert" aria-labelledby={headingId} aria-describedby={detailId} data-testid={testId} style={{ padding: 12, borderRadius: 10, border: '1px solid rgba(251,191,36,0.45)', background: 'rgba(251,191,36,0.08)', boxSizing: 'border-box', maxWidth: '100%', overflowWrap: 'anywhere' }}>
-      <div id={headingId} ref={headingRef} tabIndex={-1} style={{ color: '#fbbf24', fontSize: 14, fontWeight: 700, outline: 'none' }}>
+    <div role="alert" aria-labelledby={headingId} aria-describedby={detailId} data-testid={testId} style={{ padding: 12, borderRadius: 10, border: '1px solid var(--as-amber-border)', background: 'var(--as-amber-soft)', boxSizing: 'border-box', maxWidth: '100%', overflowWrap: 'anywhere' }}>
+      <div id={headingId} ref={headingRef} tabIndex={-1} style={{ color: 'var(--as-amber)', fontSize: 14, fontWeight: 700, outline: 'none' }}>
         {presentation.headline}
       </div>
-      <div id={detailId} style={{ color: '#dbe7f4', fontSize: 13, marginTop: 4, lineHeight: 1.4 }}>
+      <div id={detailId} style={{ color: tokens.textSecondary, fontSize: 13, marginTop: 4, lineHeight: 1.4 }}>
         <div data-testid={`${testId}-proposed`}>{presentation.proposedLine}</div>
         <div data-testid={`${testId}-existing`} style={{ marginTop: 2 }}>{presentation.conflictLine}</div>
       </div>
@@ -56,9 +59,9 @@ export function PlanOverlapConflictPanel({ idPrefix, presentation, headingRef, o
             onClick={onSaveAnyway}
             disabled={saveDisabled}
             aria-label={presentation.saveAnywayLabel}
-            style={{ ...buttonBase, border: '1px solid rgba(251,191,36,0.55)', background: 'transparent', color: '#fbbf24', cursor: saveDisabled ? 'default' : 'pointer', opacity: saveDisabled ? 0.6 : 1 }}
+            style={{ ...buttonBase, border: '1px solid var(--as-amber-border-strong)', background: 'transparent', color: 'var(--as-amber)', cursor: saveDisabled ? 'default' : 'pointer', opacity: saveDisabled ? 0.6 : 1 }}
           >
-            {saving ? 'Saving…' : presentation.saveAnywayText}
+            {saving ? savingLabel : presentation.saveAnywayText}
           </button>
         )}
       </div>

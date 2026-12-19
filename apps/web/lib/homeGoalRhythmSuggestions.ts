@@ -66,8 +66,8 @@ export interface HomeGoalRhythmSuggestion {
   remainingThisWeek: number;
   /** Carried verbatim from GoalDemandCandidate.rhythm.targetPerWeek -- never re-derived. */
   targetPerWeek: number;
-  /** Factual-only progress copy, e.g. "2 sessions remaining this week" -- built
-   * exclusively from the two fields above, never from a guessed/estimated count. */
+  /** Factual-only progress copy, "This week: 1 done · 1 planned · 1 left" -- built
+   * exclusively from the candidate's own counts, never from a guessed/estimated one. */
   progressLabel: string;
   /** The exact `?fromGoal=&activities=` pair for the existing Plan My Day
    * handoff -- a component builds its own URLSearchParams/href from this,
@@ -120,11 +120,15 @@ export type GoalRhythmHomeResponse =
     }
   | { status: 'LOAD_FAILED' };
 
-/** Pure, no DB, no Date.now() -- exported so a test can exercise the exact
- * singular/plural boundary without constructing a full candidate. */
-export function formatRhythmRemainingLabel(remainingThisWeek: number, targetPerWeek: number): string {
-  const sessionWord = remainingThisWeek === 1 ? 'session' : 'sessions';
-  return `${remainingThisWeek} ${sessionWord} remaining this week (of ${targetPerWeek})`;
+/**
+ * AURA-UX-02-I2 -- this week's sessions, always the same three parts, each session in exactly one of them:
+ *   done     completed this week
+ *   planned  has a plan that is not completed yet
+ *   left     neither done nor planned: still to be planned
+ * Together they make up the weekly target. The counts are computeGoalActivityRhythmEligibility's own, never re-derived.
+ */
+export function formatRhythmWeekLabel(week: { completedThisWeek: number; committedThisWeek: number; remainingThisWeek: number }): string {
+  return `This week: ${week.completedThisWeek} done · ${week.committedThisWeek} planned · ${week.remainingThisWeek} left`;
 }
 
 /**
@@ -144,7 +148,7 @@ export function mapGoalDemandToHomeRhythmSuggestions(candidates: readonly GoalDe
     activityId: candidate.activityId,
     remainingThisWeek: candidate.remainingThisWeek,
     targetPerWeek: candidate.rhythm.targetPerWeek,
-    progressLabel: formatRhythmRemainingLabel(candidate.remainingThisWeek, candidate.rhythm.targetPerWeek),
+    progressLabel: formatRhythmWeekLabel({ completedThisWeek: candidate.rhythm.completedThisWeek, committedThisWeek: candidate.rhythm.committedThisWeek, remainingThisWeek: candidate.remainingThisWeek }),
     planHandoff: { fromGoal: candidate.goalId, activities: candidate.goalActivityId },
     ...(candidate.scheduledOnPlanningDate === true ? { scheduledToday: true } : {}),
   }));
@@ -192,14 +196,14 @@ export function buildHomeGoalRhythmSuggestions(response: Extract<GoalRhythmHomeR
   return [...current, ...nextOnly];
 }
 
-/** AURA-MR2 -- "Next: Tue, Nov 25 · 7:10 AM · Confirmed". Always says
- * Confirmed, because a nextOccurrence is only ever a real UPCOMING plan; a
- * suggestion never reaches this label. Pure (explicit timezone). */
+/** AURA-MR2 -- "Next planned: Tue, Nov 25 · 7:10 AM": one of the "planned"
+ * sessions (a nextOccurrence is only ever a real UPCOMING plan; a suggestion
+ * never reaches this label). Pure (explicit timezone). */
 export function formatNextOccurrenceLabel(next: GoalRhythmNextOccurrence, timezone: string): string {
   const start = new Date(next.start);
   const day = start.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: timezone });
   const time = start.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: timezone });
-  return `Next: ${day} · ${time} · Confirmed`;
+  return `Next planned: ${day} · ${time}`;
 }
 
 /** AURA-MR2 -- one paused rhythm's Home line, e.g. "Evening walk · Paused". */
@@ -308,7 +312,7 @@ export function resolveGoalRhythmCardActions(suggestion: Pick<HomeGoalRhythmSugg
     return {
       todayHandoff: null,
       weeklyReview: true,
-      primaryLabel: suggestion.remainingThisWeek === 1 ? 'Plan this week' : `Plan remaining ${suggestion.remainingThisWeek}`,
+      primaryLabel: suggestion.remainingThisWeek === 1 ? 'Plan this week' : `Plan the ${suggestion.remainingThisWeek} left`,
       scheduledTodayNote: "Today isn't one of this rhythm's days.",
       ...offerNextWeek,
     };
@@ -317,13 +321,13 @@ export function resolveGoalRhythmCardActions(suggestion: Pick<HomeGoalRhythmSugg
     return {
       todayHandoff: null,
       weeklyReview: true,
-      primaryLabel: suggestion.remainingThisWeek === 1 ? 'Plan another day' : `Plan remaining ${suggestion.remainingThisWeek}`,
+      primaryLabel: suggestion.remainingThisWeek === 1 ? 'Plan another day' : `Plan the ${suggestion.remainingThisWeek} left`,
       scheduledTodayNote: "Today's session is already planned.",
       ...offerNextWeek,
     };
   }
   if (offerWeeklyReviewByCount) {
-    return { todayHandoff: 'JUST_TODAY', weeklyReview: true, primaryLabel: `Plan remaining ${suggestion.remainingThisWeek}`, scheduledTodayNote: null, ...offerNextWeek };
+    return { todayHandoff: 'JUST_TODAY', weeklyReview: true, primaryLabel: `Plan the ${suggestion.remainingThisWeek} left`, scheduledTodayNote: null, ...offerNextWeek };
   }
   return { todayHandoff: 'PLAN_IT', weeklyReview: false, primaryLabel: 'Plan it', scheduledTodayNote: null, ...offerNextWeek };
 }

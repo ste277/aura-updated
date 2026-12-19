@@ -40,6 +40,9 @@ export interface DailyAgendaItem {
    * never fabricated, never inferred from title/history. See db.ts's
    * PlanGoalContext for exactly what it carries and why. */
   goalContext?: PlanGoalContext;
+  /** AURA-UX-02-I2 -- a PLAN saved for its own event location: the profile location's Panchang windows do not
+   * describe it. Absent otherwise. */
+  hasEventLocation?: true;
 }
 
 export interface DailyAgenda {
@@ -108,6 +111,7 @@ export function planToAgendaItem(plan: PlannedActivity, now: Date, goalContext?:
     windowType: plan.windowType,
     target: { type: 'PLAN', id: plan.id },
     ...(goalContext ? { goalContext } : {}),
+    ...(plan.eventTimezone || plan.eventLocationName ? { hasEventLocation: true as const } : {}),
   };
 }
 

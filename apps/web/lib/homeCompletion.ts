@@ -13,7 +13,7 @@ import type { HomeTimelineItem } from './homeTimelineTypes';
 import type { RightNowState } from './rightNowSelection';
 import type { DailyAgenda, DailyAgendaItem } from './dailyAgenda';
 import { parseMoveResponse, type MoveOutcome } from './homeMove';
-import { acceptLoggedPlan, acceptMovedPlan, acceptSkippedPlan, sendPlanWrite, type PlanWriteResult } from './planWriteOutcome';
+import { acceptLoggedPlan, acceptMovedPlan, acceptRestoredPlan, acceptSkippedPlan, sendPlanWrite, type PlanWriteResult } from './planWriteOutcome';
 
 /** DailyAgenda projects a plan as `plan:<PlannedActivity.id>` (dailyAgenda.ts). Returns null for anything else. */
 export function planIdFromTimelineItem(item: HomeTimelineItem): string | null {
@@ -31,9 +31,9 @@ export function completablePlanId(state: RightNowState): string | null {
 /** Daily Experience V1 PR C2 -- the server-CONFIRMED execution outcome of a plan, held by Home until the authoritative refresh catches up (or fails). Deliberately two values, not a generic "resolved": Done and Skip stay distinct facts. */
 export type ExecutionOutcome = 'COMPLETED' | 'SKIPPED' | 'MOVED';
 
-/** Skip is offered only for the committed plan that is happening NOW (Right Now's absolute-instant ACTIVE_PLAN). Never for an imminent plan, an Opportunity, the context state, or anything already resolved. */
+/** Skip is offered for the committed plan that is happening now or about to start (PM decision, AURA-UX-02-I2: deciding against a plan need not wait for its time). Never for an Opportunity, the context state, or anything already resolved. */
 export function skippablePlanId(state: RightNowState): string | null {
-  if (state.kind !== 'ACTIVE_PLAN') return null;
+  if (state.kind !== 'ACTIVE_PLAN' && state.kind !== 'IMMINENT_PLAN') return null;
   return planIdFromTimelineItem(state.item);
 }
 
@@ -106,6 +106,16 @@ export function visibleCompletionError(error: CompletionError | null, currentPla
 export type UnresolvedPlanWrite = 'UNCONFIRMED' | 'NOT_SENT' | 'STALE';
 export type CompletePlanResult = 'DONE' | 'FAILED' | 'BUSY' | UnresolvedPlanWrite;
 export type SkipPlanResult = 'SKIPPED' | 'FAILED' | 'BUSY' | UnresolvedPlanWrite;
+/** What is being undone: a Move names the plan it created. `allowOverlap`: the user accepted a plan now at that time. */
+export type UndoRequest = { outcome: 'DONE' | 'SKIPPED' | 'MOVED'; successorId?: string; allowOverlap?: boolean };
+/** REFUSED: an attested refusal, nothing changed; `code` is planUndo.ts's reason and `other` the plan in the way. */
+export type UndoPlanResult = { status: 'RESTORED' } | { status: 'REFUSED'; code: string | null; other: UndoOtherPlan | null } | { status: 'BUSY' | UnresolvedPlanWrite };
+export interface UndoOtherPlan {
+  planId: string;
+  title: string;
+  plannedStartAt: string;
+  plannedEndAt: string;
+}
 
 function unresolved(kind: PlanWriteResult<unknown>['kind']): UnresolvedPlanWrite | null {
   if (kind === 'unconfirmed') return 'UNCONFIRMED';
@@ -125,11 +135,17 @@ function unresolved(kind: PlanWriteResult<unknown>['kind']): UnresolvedPlanWrite
  */
 export function createPlanExecutor(fetchImpl: typeof fetch = ambientApiFetch) {
   const inFlight = new Set<string>();
+  // What each Skip said the plan was linked to; its Undo sends it back so the server can tell if that changed.
+  const skipLinks = new Map<string, unknown>();
   const run = async <R extends string>(planId: string, action: 'log' | 'skip', success: R): Promise<R | 'FAILED' | 'BUSY' | UnresolvedPlanWrite> => {
     if (inFlight.has(planId)) return 'BUSY';
     inFlight.add(planId);
     try {
-      const accept = action === 'log' ? acceptLoggedPlan(planId) : acceptSkippedPlan(planId);
+      const accept = action === 'log' ? acceptLoggedPlan(planId) : (body: unknown, status: number) => {
+        const plan = acceptSkippedPlan(planId)(body, status);
+        if (plan) skipLinks.set(planId, (body as { links?: unknown }).links);
+        return plan;
+      };
       const outcome = await sendPlanWrite(fetchImpl, `/api/plans/${encodeURIComponent(planId)}/${action}`, { method: 'POST' }, accept);
       if (outcome.kind === 'success') return success;
       if (outcome.kind === 'rejected') return 'FAILED';
@@ -144,15 +160,33 @@ export function createPlanExecutor(fetchImpl: typeof fetch = ambientApiFetch) {
     isBusy: (planId: string) => inFlight.has(planId),
     complete: (planId: string): Promise<CompletePlanResult> => run(planId, 'log', 'DONE'),
     skip: (planId: string): Promise<SkipPlanResult> => run(planId, 'skip', 'SKIPPED'),
+    /** False when the server could not say what the skipped plan was for (a repeated Skip): its Undo would be refused. */
+    canUndoSkip: (planId: string) => Boolean(skipLinks.get(planId)),
+    /** AURA-UX-02-I2 -- restores the plan whose Done, Skip or Move was just confirmed; same per-plan guard. */
+    undo: async (planId: string, { outcome, successorId, allowOverlap }: UndoRequest): Promise<UndoPlanResult> => {
+      if (inFlight.has(planId)) return { status: 'BUSY' };
+      inFlight.add(planId);
+      try {
+        const body = { outcome, ...(outcome === 'SKIPPED' ? { links: skipLinks.get(planId) } : {}), ...(successorId ? { successorId } : {}), ...(allowOverlap ? { allowOverlap: true } : {}) };
+        const answer = await sendPlanWrite(fetchImpl, `/api/plans/${encodeURIComponent(planId)}/undo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, acceptRestoredPlan(planId));
+        if (answer.kind === 'success') return { status: 'RESTORED' };
+        if (answer.kind === 'rejected') return { status: 'REFUSED', code: answer.code, other: parseOtherPlan((answer.body as { other?: unknown } | null)?.other) };
+        return { status: unresolved(answer.kind) ?? 'UNCONFIRMED' };
+      } catch {
+        return { status: 'UNCONFIRMED' };
+      } finally {
+        inFlight.delete(planId);
+      }
+    },
     /** Move shares the SAME synchronous per-plan guard as Done and Skip. */
-    move: async (planId: string, newStartAt: string): Promise<MoveOutcome | { status: 'BUSY' } | { status: UnresolvedPlanWrite }> => {
+    move: async (planId: string, newStartAt: string, allowOverlap = false): Promise<MoveOutcome | { status: 'BUSY' } | { status: UnresolvedPlanWrite }> => {
       if (inFlight.has(planId)) return { status: 'BUSY' };
       inFlight.add(planId);
       try {
         const outcome = await sendPlanWrite(
           fetchImpl,
           `/api/plans/${encodeURIComponent(planId)}/move`,
-          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ newStartAt }) },
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(allowOverlap ? { newStartAt, allowOverlap: true } : { newStartAt }) },
           (body) => {
             const parsed = acceptMovedPlan(planId)(body, 200);
             return parsed ? parseMoveResponse(planId, true, body) : null;
@@ -168,6 +202,13 @@ export function createPlanExecutor(fetchImpl: typeof fetch = ambientApiFetch) {
       }
     },
   };
+}
+
+function parseOtherPlan(value: unknown): UndoOtherPlan | null {
+  const other = value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+  return other && typeof other.planId === 'string' && typeof other.title === 'string' && typeof other.plannedStartAt === 'string' && typeof other.plannedEndAt === 'string'
+    ? { planId: other.planId, title: other.title, plannedStartAt: other.plannedStartAt, plannedEndAt: other.plannedEndAt }
+    : null;
 }
 
 /** PR B's completion-only submitter form, backed by the shared executor. */

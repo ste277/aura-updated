@@ -13,8 +13,10 @@ import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcom
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { trackEvent } from '../lib/trackEvent';
-import { colors, spacing, radius, typography } from './theme';
-import { PrimaryButton, SecondaryButton, TextButton, StatusBadge } from './ui';
+import { radius, spacing, tokens, typography, rem } from './theme';
+import { SecondaryButton, TextButton, StatusBadge } from './ui';
+import { Icon } from './Icon';
+import { activityIconForActivityId } from './activityIcon';
 import { captureAccountBinding, type AccountBinding } from '../lib/accountBoundFetch';
 
 /**
@@ -86,6 +88,7 @@ export function DayBuilderCard({
   const sessionOp = useSessionOperation();
   const [suggestions, setSuggestions] = useSessionState<IntentionalDaySuggestion[] | null>(null);
   const [visibleIds, setVisibleIds] = useSessionState<string[]>([]);
+  const [showAllIdeas, setShowAllIdeas] = useSessionState(false);
   const [stateById, setStateById] = useSessionState<Record<string, SuggestionState>>({});
   // "Show me less like this" -- a quiet, ephemeral follow-up to the MOST
   // RECENT dismissal only (not per-card state, since the dismissed card
@@ -353,20 +356,26 @@ export function DayBuilderCard({
     setLastDismissed(null);
   };
 
+  // AURA-UX-02-I2 -- one idea at a time on Home: the first suggestion is
+  // shown, the rest of the SAME visible set sit behind "More ideas" (nothing
+  // is dropped or re-ranked; Add / Not today / Another idea are unchanged).
+  const shownSuggestions = showAllIdeas ? visible : visible.slice(0, 1);
+  const hiddenIdeaCount = visible.length - shownSuggestions.length;
+
   return (
     <section
       style={{
-        background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(13, 28, 62, 0.82))',
-        border: '1px solid rgba(96, 165, 250, 0.18)',
+        background: tokens.panelBg,
+        border: `1px solid ${tokens.panelBorder}`,
         borderRadius: radius.lg,
-        padding: spacing.xxl,
+        padding: spacing.lg,
       }}
     >
       <div style={{ ...typography.sectionEyebrow }}>Make room for what matters</div>
-      <h2 style={{ ...typography.pageTitle, fontSize: 19, margin: '6px 0 0' }}>{dayPhase === 'MORNING' ? 'Shape your day' : 'What would make today feel worthwhile?'}</h2>
+      <h2 style={{ ...typography.bodyStrong, fontSize: rem(16), margin: '4px 0 0' }}>{dayPhase === 'MORNING' ? 'Shape your day' : dayPhase === 'EVENING' ? 'Something for this evening?' : 'What would make today feel worthwhile?'}</h2>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.md, marginTop: spacing.lg }}>
-        {visible.map((suggestion) => {
+        {shownSuggestions.map((suggestion) => {
           const state = stateFor(suggestion.id);
           const candidates = suggestion.candidate.candidates;
           const selectedIndex = Math.min(state.selectedCandidateIndex, candidates.length - 1);
@@ -387,11 +396,12 @@ export function DayBuilderCard({
               data-testid="day-builder-suggestion"
               data-activity-id={suggestion.activityId}
               data-group-id={suggestion.groupId}
-              style={{ border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.md, padding: spacing.lg }}
+              style={{ borderTop: `1px solid ${tokens.borderSubtle}`, paddingTop: spacing.md }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
                 <div style={{ ...typography.bodyStrong }}>
-                  {suggestion.icon} {suggestion.label}
+                  <span aria-hidden="true" style={{ display: 'inline-flex', verticalAlign: '-4px', marginRight: 6, color: tokens.accent }}><Icon name={activityIconForActivityId(suggestion.activityId)} size={18} /></span>
+                  {suggestion.label}
                   {sharedCandidate ? ` with ${sharedCandidate.person.name}` : ''}
                 </div>
                 <StatusBadge label={fitLabel} tone={isShared ? 'relationship' : 'positive'} />
@@ -410,57 +420,58 @@ export function DayBuilderCard({
                     aria-pressed={index === selectedIndex}
                     onClick={() => selectCandidate(suggestion, index)}
                     style={{
-                      border: `1px solid ${index === selectedIndex ? colors.accentBorder : colors.borderSubtle}`,
+                      border: `1px solid ${index === selectedIndex ? tokens.positive : tokens.accentBorder}`,
                       borderRadius: radius.sm,
-                      background: index === selectedIndex ? colors.positiveSoft : 'transparent',
-                      color: index === selectedIndex ? colors.positive : colors.textSecondary,
-                      fontSize: 12.5,
-                      fontWeight: index === selectedIndex ? 850 : 700,
-                      padding: '6px 10px',
+                      background: index === selectedIndex ? tokens.positiveSoft : 'transparent',
+                      color: index === selectedIndex ? tokens.positive : tokens.textSecondary,
+                      fontSize: rem(12.5),
+                      fontWeight: 600,
+                      minHeight: 44,
+                      padding: '0 12px',
                       cursor: 'pointer',
                     }}
                   >
                     {formatTimeRange(c.start, c.end)}
-                    {index === 0 && candidates.length > 1 ? ' · Best' : ''}
+                    {index === 0 && candidates.length > 1 ? ' · Best of these' : ''}
                   </button>
                 ))}
                 {!state.showOtherTimes && candidates.length > 2 && (
-                  <TextButton onClick={() => setState(suggestion.id, { showOtherTimes: true })} color={colors.textMuted}>
+                  <TextButton onClick={() => setState(suggestion.id, { showOtherTimes: true })} color={tokens.textMuted} style={{ minHeight: 44 }}>
                     Other times →
                   </TextButton>
                 )}
               </div>
 
-              <p style={{ ...typography.caption, color: colors.textFaint, marginTop: 8, lineHeight: 1.4 }}>{suggestion.reason}</p>
+              <p style={{ ...typography.caption, color: tokens.textFaint, marginTop: 8, lineHeight: 1.4 }}>{suggestion.reason}</p>
 
-              {state.error && <div style={{ color: colors.danger, fontSize: 12, marginTop: 6 }}>{state.error}</div>}
+              {state.error && <div style={{ color: tokens.danger, fontSize: rem(12), marginTop: 6 }}>{state.error}</div>}
 
               <div style={{ display: 'flex', gap: spacing.sm, marginTop: spacing.md, flexWrap: 'wrap', alignItems: 'center' }}>
                 {state.addStatus === 'DONE' ? (
                   <StatusBadge label="✓ Added to your day" tone="positive" />
                 ) : (
-                  <PrimaryButton onClick={() => handleAdd(suggestion)} disabled={state.addStatus === 'SAVING'}>
+                  <SecondaryButton onClick={() => handleAdd(suggestion)} disabled={state.addStatus === 'SAVING'} style={{ minHeight: 44 }}>
                     {state.addStatus === 'SAVING' ? 'Adding…' : '+ Add'}
-                  </PrimaryButton>
+                  </SecondaryButton>
                 )}
 
                 {sharedCandidate &&
                   (state.inviteStatus === 'DONE' ? (
                     <StatusBadge label="✓ Invite sent" tone="relationship" />
                   ) : (
-                    <SecondaryButton onClick={() => handleInvite(suggestion)} disabled={state.inviteStatus === 'SAVING'}>
+                    <SecondaryButton onClick={() => handleInvite(suggestion)} disabled={state.inviteStatus === 'SAVING'} style={{ minHeight: 44 }}>
                       {state.inviteStatus === 'SAVING' ? 'Sending…' : `Invite ${sharedCandidate.person.name}`}
                     </SecondaryButton>
                   ))}
 
                 {state.addStatus !== 'DONE' && (
-                  <TextButton onClick={() => handleDismiss(suggestion)} color={colors.textFaint}>
+                  <TextButton onClick={() => handleDismiss(suggestion)} color={tokens.textFaint} style={{ minHeight: 44 }}>
                     {state.dismissStatus === 'SAVING' ? 'Dismissing…' : 'Not today'}
                   </TextButton>
                 )}
 
                 {reserve.length > 0 && state.addStatus !== 'DONE' && (
-                  <TextButton onClick={() => swap(suggestion)} color={colors.textMuted}>
+                  <TextButton onClick={() => swap(suggestion)} color={tokens.textMuted} style={{ minHeight: 44 }}>
                     Another idea →
                   </TextButton>
                 )}
@@ -488,10 +499,15 @@ export function DayBuilderCard({
             </div>
           );
         })}
+        {hiddenIdeaCount > 0 && (
+          <TextButton onClick={() => setShowAllIdeas(true)} color={tokens.textSecondary} style={{ alignSelf: 'flex-start', minHeight: 44 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{`More ideas (${hiddenIdeaCount})`}<Icon name="chevronDown" size={16} /></span>
+          </TextButton>
+        )}
 
         {lastDismissed && onMuteGroup && (
           <div style={{ marginTop: 2 }}>
-            <TextButton onClick={handleMuteGroup} color={colors.textFaint}>
+            <TextButton onClick={handleMuteGroup} color={tokens.textFaint}>
               Show me less like this
             </TextButton>
           </div>

@@ -89,7 +89,9 @@ async function runDomSection() {
     await noCautionHarness.unmount();
     check('T1a. [REAL DOM] No caution: Good Right Now card renders its normal title', noCautionText.includes('Heavy lifting or a hard training session'));
     check('T1b. [REAL DOM] No caution: Good Right Now card renders its normal description, unprefixed', noCautionText.includes('Peak solar window — best alignment for maximum physical output.'));
-    check('T1c. [REAL DOM] No caution: no "Caution" badge/prefix text anywhere near Good Right Now', !noCautionText.includes('⚠ Caution') && !noCautionText.includes('Caution: '));
+    // AURA-UX-02-I2 (A, PM-authorized): the separate "⚠ Caution" pill was consolidated; the outcome checked is the
+    // activity-specific caution line (same text, same live source) plus Right Now's own caution statement.
+    check('T1c. [REAL DOM] No caution: no caution line/prefix anywhere near Good Right Now, and Right Now states no caution period', !noCautionText.includes('also active — hold off starting anything important') && !noCautionText.includes('Caution: ') && !noCautionText.includes('Caution period active'));
 
     // T2 -- a genuine caution overlap IS active right now (mirrors the
     // PANCH-OVERLAP-01-I1 Friday Rahu Kalam fixture): the Good Right Now
@@ -100,7 +102,7 @@ async function runDomSection() {
     })));
     const cautionText = cautionHarness.container.textContent || '';
     await cautionHarness.unmount();
-    check('T2a. [REAL DOM, THE FIX] Caution overlap active now: Good Right Now shows the caution badge', cautionText.includes('⚠ Caution'));
+    check('T2a. [REAL DOM, THE FIX] Caution overlap active now: Good Right Now carries its caution line and Right Now states the caution period (never an unconditional recommendation)', cautionText.includes('also active — hold off starting anything important') && cautionText.includes('Caution: Rahu Kalam'));
     check('T2b. [REAL DOM, THE FIX] Caution overlap active now: Good Right Now names the real overlapping window (Rahu Kalam) on its own dedicated line', cautionText.includes('Rahu Kalam also active'));
     check('T2c. [REAL DOM] Caution overlap active now: the original favorable title is still present as fact (PD-03, not erased)', cautionText.includes('Heavy lifting or a hard training session'));
     check('T2d. [REAL DOM] Caution overlap active now: the primary action control is still present (PD-02, qualified not blocked)', cautionText.includes('Start now') || cautionText.includes('Log now') || cautionText.includes('Do now') || cautionText.includes('Plan'));
@@ -149,20 +151,20 @@ async function runDomSection() {
       liveCommencementCaution: { activeNow: false, activeCautionWindows: [] },
     })));
     const beforeText = liveHarness.container.textContent || '';
-    check('T4a. [REAL DOM, LONG-MOUNTED, dailyBriefing FROZEN] Before caution starts: no badge renders', !beforeText.includes('⚠ Caution'));
+    check('T4a. [REAL DOM, LONG-MOUNTED, dailyBriefing FROZEN] Before caution starts: no caution line renders', !beforeText.includes('also active — hold off starting anything important'));
 
     await liveHarness.rerender(React.createElement(HomeDashboard, propsWithFrozenBriefing({
       liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Yama Gandam', windowType: 'YAMA' }] },
     })));
     const duringText = liveHarness.container.textContent || '';
-    check('T4b. [REAL DOM, LONG-MOUNTED, dailyBriefing FROZEN] Caution becomes active purely from liveCommencementCaution changing -- the caution line names Yama Gandam', duringText.includes('⚠ Caution') && duringText.includes('Yama Gandam also active'));
+    check('T4b. [REAL DOM, LONG-MOUNTED, dailyBriefing FROZEN] Caution becomes active purely from liveCommencementCaution changing -- the caution line names Yama Gandam', duringText.includes('Caution: Yama Gandam') && duringText.includes('Yama Gandam also active'));
 
     await liveHarness.rerender(React.createElement(HomeDashboard, propsWithFrozenBriefing({
       liveCommencementCaution: { activeNow: false, activeCautionWindows: [] },
     })));
     const afterText = liveHarness.container.textContent || '';
     await liveHarness.unmount();
-    check('T4c. [REAL DOM, LONG-MOUNTED, dailyBriefing FROZEN] Caution clears once it genuinely ends, purely from the live value changing', !afterText.includes('⚠ Caution') && !afterText.includes('Yama Gandam'));
+    check('T4c. [REAL DOM, LONG-MOUNTED, dailyBriefing FROZEN] Caution clears once it genuinely ends, purely from the live value changing', !afterText.includes('also active — hold off starting anything important') && !afterText.includes('Yama Gandam'));
 
     // T4d -- the actual "no refetch" proof: every props object built above
     // received the exact same dailyBriefing reference, never a new one.

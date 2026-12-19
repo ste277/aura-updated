@@ -7,6 +7,8 @@
  *   plans today -> listPlannedActivitiesOverlappingRange (non-cancelled)
  *   evaluation  -> runConstrainedTimingSearch (Find a Time)
  */
+import { hasWorkPriority, isWorkActivity, mayVolunteerWorkAt, mayVolunteerWorkLaterToday } from './volunteeredWork';
+import { workHoursFromUser } from './homeLayout';
 import type { User } from './db';
 import { listPlannedActivitiesOverlappingRange } from './db';
 import type { DailyAssistantContext } from '../../../packages/recommendation/src/dailyAssistant';
@@ -47,5 +49,7 @@ export function createRealDailyGreenLightDeps(user: User, now: Date, context: Da
     },
     // A recommendation Aura volunteers: work hours are REQUIRED (H2), as for Best For You.
     constrainedTimingSearch: (request) => runConstrainedTimingSearch(user, { ...request, context }, now, constraintDeps, { workHours: 'REQUIRE' }),
+    mayVolunteer: (activityId, start) => !isWorkActivity(activityId)
+      || (start ? mayVolunteerWorkAt(new Date(start), user.timezone, workHoursFromUser(user), hasWorkPriority(user.dayBuilderPriorities)) : mayVolunteerWorkLaterToday(now, user.timezone, workHoursFromUser(user), hasWorkPriority(user.dayBuilderPriorities))),
   };
 }

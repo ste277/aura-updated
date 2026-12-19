@@ -85,7 +85,7 @@ check('G2.2.3: applyMoveWrites never references currentValue -- Move must not re
 check('G2.2.3: applyMoveWrites never references source -- moving a plan is not a progress observation', !/"source"/.test(applyMoveWritesBody));
 check('G2.2.3: applyMoveWrites contains no INSERT INTO "GoalActivityExecution" -- Move never creates an execution row', !/INSERT INTO "GoalActivityExecution"/.test(applyMoveWritesBody));
 check('G2.2.3: applyMoveWrites contains no DELETE FROM "GoalActivityExecution" -- Move never deletes an execution row', !/DELETE FROM "GoalActivityExecution"/.test(applyMoveWritesBody));
-check('G2.2.3: movePlannedActivity\'s public input shape (MovePlanInput) still carries only newStartAt -- no new client-supplied executionId/goalActivityId/currentValue/completionRequirement field', /export interface MovePlanInput \{\s*newStartAt: Date;\s*\}/.test(planMoveSrc));
+check('G2.2.3: movePlannedActivity\'s public input shape (MovePlanInput) carries exactly newStartAt and allowOverlap (the user accepting a clash, AURA-UX-02-I2) -- no client-supplied executionId/goalActivityId/currentValue/completionRequirement field', /export interface MovePlanInput \{\s*newStartAt: Date;\s*(?:\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*)?allowOverlap\?: boolean;\s*\}/.test(planMoveSrc));
 check('homeCompletion.ts (Home/Right Now) does not reference GoalActivityExecution -- no UX change in G2.2.2/G2.2.3', !/GoalActivityExecution/.test(read('apps/web/lib/homeCompletion.ts')));
 check('dailyAgenda.ts does not reference GoalActivityExecution', !/GoalActivityExecution/.test(read('apps/web/lib/dailyAgenda.ts')));
 // Insights V1 PR3 -- re-scoped from a whole-file string search to

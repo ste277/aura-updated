@@ -110,7 +110,7 @@ async function main() {
     check('Chennai 05:17: the rendered Right Now badge reads "Best Time", not "Unavailable"', badgeText === 'Best Time', badgeText);
     check('Chennai 05:17: badge styling is not the neutral/unavailable tone', badge?.memoizedProps?.tone && badge.memoizedProps.tone !== 'neutral', badge?.memoizedProps);
     check('Chennai 05:17: Home never claims solar timing could not be computed', !SOLAR_FAILURE_COPY.test(text) && !/Timing Unavailable|Rating Unavailable/.test(text));
-    check('Chennai 05:17: the Brahma window is still presented (4:43 AM - 5:31 AM)', /4:43 AM\s*-\s*5:31 AM/.test(text), (text.match(/\d{1,2}:\d{2} [AP]M\s*-\s*\d{1,2}:\d{2} [AP]M/g) ?? []).slice(0, 6));
+    check('Chennai 05:17: the Brahma window is still presented (4:43 AM – 5:31 AM)', /4:43 AM\s*–\s*5:31 AM/.test(text), (text.match(/\d{1,2}:\d{2} [AP]M\s*–\s*\d{1,2}:\d{2} [AP]M/g) ?? []).slice(0, 6));
     check('Chennai 05:17: the Brahma hero headline is shown', text.includes('Quiet time for clarity and reflection'));
     await h.unmount();
     clock.restore();

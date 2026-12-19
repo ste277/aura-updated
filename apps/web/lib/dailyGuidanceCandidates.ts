@@ -181,9 +181,11 @@ export async function resolveDayBuilderCandidates(
   preferredDurationByActivityId?: Readonly<Record<string, number>>,
   behavioralDurationByActivityId?: Readonly<Record<string, number>>,
   /** AURA-HOME-FIX-02 (H2) -- injectable reads/evaluation (tests only). */
-  deps?: Partial<IntentionalDaySuggestionDeps>
+  deps?: Partial<IntentionalDaySuggestionDeps>,
+  /** AURA-UX-02-I2 -- see buildIntentionalDaySuggestions; set only when the result is for Home. */
+  volunteeredOnHome?: boolean
 ): Promise<ConcreteGuidanceCandidate[]> {
-  const suggestions = await buildIntentionalDaySuggestions({ user, agenda: discovery.agenda, minuteOfDay: discovery.minuteOfDay, now, preferredDurationByActivityId, behavioralDurationByActivityId, deps });
+  const suggestions = await buildIntentionalDaySuggestions({ user, agenda: discovery.agenda, minuteOfDay: discovery.minuteOfDay, now, preferredDurationByActivityId, behavioralDurationByActivityId, deps, volunteeredOnHome });
 
   // AURA-HOME-FIX-02 (H2) -- a SOLO suggestion's timing now comes from the
   // ONE shared constrained search (buildIntentionalDaySuggestions ->

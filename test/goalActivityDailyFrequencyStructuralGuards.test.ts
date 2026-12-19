@@ -40,8 +40,11 @@ const production = [...listTs(path.join(root, 'apps/web/lib')), ...listTs(path.j
 // legitimately extends (db.ts, planMove.ts) -- nowhere else.
 // ============================================================
 const NEW_COLUMN_NAMES = ['dailyFrequencyKind', 'dailyFrequencyLimit', 'scheduledLocalDate', 'scheduledLocalTimezone'];
-const EXPECTED_COLUMN_REFERENCING_FILES = ['apps/web/lib/db.ts', 'apps/web/lib/planMove.ts'];
+const COLUMN_WRITERS = ['apps/web/lib/db.ts', 'apps/web/lib/planMove.ts'];
+// Undo (AURA-UX-02-I2) puts a session back on its day, so it writes the two session columns Move writes -- and neither frequency column.
+const SESSION_COLUMNS = ['scheduledLocalDate', 'scheduledLocalTimezone'];
 for (const column of NEW_COLUMN_NAMES) {
+  const EXPECTED_COLUMN_REFERENCING_FILES = SESSION_COLUMNS.includes(column) ? [...COLUMN_WRITERS, 'apps/web/lib/planUndo.ts'] : COLUMN_WRITERS;
   const referencingFiles = production.filter((x) => x.src.includes(`"${column}"`)).map((x) => x.f);
   check(`1. "${column}" appears ONLY in ${EXPECTED_COLUMN_REFERENCING_FILES.join(', ')} -- no other production file references it`, referencingFiles.length > 0 && referencingFiles.every((f) => EXPECTED_COLUMN_REFERENCING_FILES.includes(f)));
 }

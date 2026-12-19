@@ -15,6 +15,7 @@
  * Requires DATABASE_URL. Builds apps/web unless REL04_SKIP_BUILD=1 and a build exists. Synthetic accounts; 127.0.0.1.
  */
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { revealRightNowOptions } from './ux02RightNowOptions';
 import { v2BrowserCookie, v2CookieHeader, V2_PROD_COOKIE } from './rel04V2BrowserSession';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -65,6 +66,7 @@ async function main() {
       const user = await prisma.user.create({ data: { email, cityName: 'Chennai', latitude: 13.08, longitude: 80.27, timezone: 'Asia/Kolkata', onboardingResolvedAt: new Date() } });
       users.push(user.id);
       const ctx = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'Asia/Kolkata' });
+      await revealRightNowOptions(ctx); // AURA-UX-02-I2: open Right Now's "Other options" (Good Right Now) as a user would
       await ctx.addCookies([await v2BrowserCookie(user.id, origin)]);
       const rows = async () => (await pg.query('select id, "userId", "clientRequestId", "activityTitle", "logTimestamp", "durationMinutes", "logSource" from "HabitLog" where "userId" = $1 order by "logTimestamp", id', [user.id])).rows;
       const posts: Record<string, any[]> = { a: [], b: [] };
@@ -89,6 +91,41 @@ async function main() {
       await p.clock.setFixedTime(new Date(FIXED));
       await p.goto(origin);
       await startButton(p).waitFor({ timeout: 20000 });
+    }
+    // AURA-UX-02-I2 -- without the helper above: a user opens Right Now's disclosure and reaches Start now.
+    {
+      const s = await session('manual');
+      const ctx = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'Asia/Kolkata', viewport: { width: 390, height: 844 } });
+      await ctx.addCookies([await v2BrowserCookie(s.user.id, origin)]);
+      const p = await ctx.newPage();
+      await p.clock.setFixedTime(new Date(FIXED));
+      // The server runs on the real clock and the page on FIXED, so the briefing's suggestion is set relative to FIXED.
+      await p.route('**/api/daily-assistant/briefing', async (r: any) => {
+        const response = await r.fetch();
+        const body = await response.json();
+        const iso = (minutes: number) => new Date(FIXED + minutes * 60_000).toISOString();
+        if (body.briefing) body.briefing.greenLight = { status: 'SUGGESTED', activityId: 'deep-work', title: 'Deep Work', source: 'RECOMMENDED', durationMinutes: 30, opportunity: { start: iso(60), end: iso(90), label: 'GOOD', score: 7, windowType: 'ABHIJIT', windowLabel: 'Abhijit', cautionOverlaps: [] } };
+        await r.fulfill({ response, json: body });
+      });
+      await p.goto(origin);
+      // Once the briefing has arrived the personal suggestion is the first idea in the closed disclosure, and the general
+      // activity is folded behind it in a second one.
+      await p.locator('[data-home-right-now-more] [data-home-green-light]').waitFor({ state: 'attached', timeout: 30000 });
+      const start = p.locator('details[data-home-right-now-more] button').filter({ hasText: /^Start now$/ }).first();
+      const hiddenAtFirst = (await start.count()) === 1 && !(await start.isVisible());
+      await p.locator('details[data-home-right-now-more] > summary').focus();
+      await p.keyboard.press('Enter');
+      await p.locator('[data-home-green-light]').waitFor({ timeout: 5000 });
+      const foldedBehind = !(await start.isVisible());
+      await p.locator('details[data-home-right-now-general-option] > summary').focus();
+      await p.keyboard.press('Enter');
+      await start.waitFor({ timeout: 5000 });
+      await start.click();
+      const picker = p.getByRole('button', { name: 'Start now for 30 minutes', exact: true }).first();
+      await picker.waitFor({ timeout: 5000 });
+      check('UX Right Now: Start now is behind the personal suggestion and reachable by hand with the keyboard', hiddenAtFirst && foldedBehind && (await picker.isVisible()));
+      await ctx.close();
+      await s.ctx.close();
     }
     async function logOnce(p: any) {
       await startButton(p).click();

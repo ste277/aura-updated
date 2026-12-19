@@ -84,7 +84,7 @@ check(
   "B4. The new nextAction line and the new greenLight line are two separate conditionals, not one merged block (kept visually/semantically distinct)",
   // AURA-HOME-FIX-02: the suggestion line is gated on the evaluated
   // greenLight (`suggestion`), still a separate conditional from nextAction.
-  /dailyBriefing\.nextAction &&/.test(homeDashboardSrc) && /\{suggestion && greenLightItem &&/.test(homeDashboardSrc)
+  /dailyBriefing\.nextAction &&/.test(homeDashboardSrc) && /const renderGreenLight = \(ActionButton: typeof PrimaryButton \| typeof SecondaryButton\) => greenLightShowable && suggestion && greenLightItem &&/.test(homeDashboardSrc)
 );
 check(
   "B5. The nextAction line has no onClick/button attached to it directly (informational only -- never implies an already-scheduled commitment)",
@@ -133,7 +133,7 @@ check(
   "C2 (superseded by D.* below -- see HOME-RHYTHM-01-I1-F1). markerColor now takes isSpotlighted and only mutes a current row when it IS the spotlighted item -- otherwise keeps the original accent color",
   (() => {
     const match = homeTimelineSrc.match(/function markerColor[\s\S]*?\n\}/);
-    return !!match && /if \(item\.metadata\?\.isCurrent\) return isSpotlighted \? colors\.textMuted : colors\.info;/.test(match[0]);
+    return !!match && /if \(item\.metadata\?\.isCurrent\) return isSpotlighted \? tokens\.textMuted : tokens\.info;/.test(match[0]);
   })()
 );
 check(
@@ -141,8 +141,8 @@ check(
   /if \(item\.metadata\?\.isCurrent\) return '●';/.test(homeTimelineSrc)
 );
 check(
-  "C4. isNext still independently drives its own 'NEXT' badge and left-border treatment -- untouched by the isCurrent de-emphasis change",
-  /isNext && <div[\s\S]{0,200}>NEXT<\/div>/.test(homeTimelineSrc) && /borderLeft: isNext \?/.test(homeTimelineSrc)
+  "C4. isNext still independently drives its own 'NEXT' badge and highlight treatment -- untouched by the isCurrent de-emphasis change",
+  /isNext && <div[\s\S]{0,200}>NEXT<\/div>/.test(homeTimelineSrc) && /background: isNext \? tokens\.positiveSoft/.test(homeTimelineSrc)
 );
 
 // ============================================================
@@ -159,7 +159,7 @@ check(
 check("D2. LocationTrustBanner's conditional early-return (`if (locationConfirmed) return null;`) is unchanged -- the banner's visibility logic was not touched, only its own padding", /if \(locationConfirmed\) return null;/.test(locationTrustBannerSrc));
 check('D3. LocationTrustBanner padding was reduced from spacing.lg to spacing.md', /padding: spacing\.md,/.test(locationTrustBannerSrc) && !/padding: spacing\.lg,\s*\n\s*marginBottom/.test(locationTrustBannerSrc));
 check("D4. Home's top-level section gap was reduced from spacing.xxl to spacing.xl (applies uniformly, not a mobile-only hack)", /gap: spacing\.xl, paddingBottom: spacing\.xxl/.test(homeDashboardSrc));
-check('D5. The Right Now SurfaceCard padding was reduced from spacing.xxl to spacing.xl', /<SurfaceCard elevated accentColor=\{tone\.color\} padding=\{spacing\.xl\}>/.test(homeDashboardSrc));
+check('D5. The Right Now SurfaceCard padding was reduced from spacing.xxl to spacing.xl', /<SurfaceCard elevated accentColor=\{toneColor\} padding=\{spacing\.xl\}>/.test(homeDashboardSrc));
 
 // ============================================================
 // E. PA-3C safety -- the hardcoded `safeNextShift` fallback (score: 7.8)
@@ -284,8 +284,14 @@ check(
     // AURA-HOME-FIX-02: the suggestion has its OWN validity -- its CTA renders
     // only while the evaluated opportunity has not ended.
     // (FIX-02 H2: also suppressed when Right Now already spotlights it.)
-    const match = homeDashboardSrc.match(/\{suggestion && greenLightItem && !\(rightNowState\.kind === 'OPPORTUNITY'[^\n]*\) && \(plannedGreenLightId === greenLightItem\.id \? Date\.parse\(suggestion\.opportunity\.end\) > Date\.now\(\) : Date\.parse\(suggestion\.opportunity\.start\) > Date\.now\(\)\) && \(([\s\S]*?)\n            \)\}/);
-    return !!match && /handlePlanOpportunity\(greenLightItem\)/.test(match[1]);
+    // AURA-UX-02-I2: the gate is now named (greenLightShowable) and guards the one
+    // renderer that holds both the text and the CTA, wherever it is placed.
+    const gate = homeDashboardSrc.match(/const greenLightShowable = ([^\n]*);/)?.[1] ?? '';
+    const body = homeDashboardSrc.match(/const renderGreenLight = \(ActionButton: typeof PrimaryButton \| typeof SecondaryButton\) => greenLightShowable && suggestion && greenLightItem && \(([\s\S]*?)\n              \);/)?.[1] ?? '';
+    return /!greenLightIsSpotlight/.test(gate)
+      && /plannedGreenLightId === greenLightItem\.id \? Date\.parse\(suggestion\.opportunity\.end\) > Date\.now\(\) : Date\.parse\(suggestion\.opportunity\.start\) > Date\.now\(\)/.test(gate)
+      && /suggestion\.title/.test(body) && /handlePlanOpportunity\(greenLightItem\)/.test(body)
+      && (homeDashboardSrc.match(/handlePlanOpportunity\(greenLightItem\)/g) ?? []).length === (body.match(/handlePlanOpportunity\(greenLightItem\)/g) ?? []).length;
   })()
 );
 check(
@@ -451,7 +457,7 @@ function evalMarkerColor(isCurrent: boolean, isSpotlighted: boolean): string {
   const item = { kind: 'PLAN', metadata: { isCurrent } };
   const colorsStub = { textMuted: textMutedValue, info: infoValue, positive: '', caution: '' };
   // eslint-disable-next-line no-new-func -- evaluating source text extracted above, not user input
-  const fn = new Function('item', 'isSpotlighted', 'colors', markerColorBody);
+  const fn = new Function('item', 'isSpotlighted', 'tokens', markerColorBody);
   return fn(item, isSpotlighted, colorsStub);
 }
 check(

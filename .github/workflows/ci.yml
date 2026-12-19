@@ -367,6 +367,16 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/askAuraFix01ComponentJsdom.test.ts
       - name: Run AURA-UX-02-I1 design foundation test (one token source, calm contrast, five-section navigation, icons, bottom sheet)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I1DesignFoundation.test.ts
+      - name: Run AURA-UX-02-I2 contextual Home test (calm Home, time-of-day order, My Rhythm under You)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I2ContextualHome.test.ts
+      - name: Run AURA-UX-02-I2 volunteered-work test (no generic work in the evening; configured hours and goals respected)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/volunteeredWork.test.ts
+      - name: Run AURA-UX-02-I2 rendered Home test (real HomeDashboard at pinned clocks; leads, suggestion, missed plans, work hours)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I2HomeRendered.test.ts
+      - name: Run Home rhythm structure test (suggestion gate, markers, briefing expiry; in CI since AURA-UX-02-I2)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/homeRhythm01I1.test.ts
+      - name: Run PANCH-334 Good Right Now caution safeguard test (jsdom; outcome-based after UX-02-I2 caution consolidation)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/panchFollowup334GoodRightNow.test.ts
       # AURA-ASK-FIX-02 -- F2 (request titles are the activity phrase, never the sentence; a request
       # naming no activity asks which one; window questions answer from the day's windows; CHECK's
       # Plan this saves the checked time) and F3 (the plain-language summary never contradicts the
@@ -2528,6 +2538,8 @@ jobs:
         run: npx ts-node test/missedRecoveryDb.test.ts
       - name: Run Skip planned activity DB test
         run: npx ts-node test/skipPlannedActivityDb.test.ts
+      - name: Run Undo planned activity DB test (AURA-UX-02-I2)
+        run: npx ts-node test/undoPlannedActivityDb.test.ts
       # AURA-PLAN-WRITE-01-I1 -- the Plan write routes against this job's Postgres: attested refusals (rollback-gated),
       # idempotent cancel / explicit remove, save identity replay, lost-answer and failed-ROLLBACK fault injection.
       - name: Run Plan write lifecycle DB test (PLAN-WRITE-01-I1)

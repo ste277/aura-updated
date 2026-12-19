@@ -35,10 +35,12 @@ import { getActivityDiscoveryCards } from '../../../packages/recommendation/src/
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { getActivityDefinition } from '../../../packages/recommendation/src/activityDefinitions';
 import { isSuitableOpportunity } from './constrainedTimingSearch';
+import { isWorkActivity } from './volunteeredWork';
 
 /** Bounded work: at most this many constrained searches per briefing. */
 export const MAX_GREEN_LIGHT_EVALUATIONS = 4;
 const DISCOVERY_POOL = 8;
+const WORK_SEARCH_LIMIT = 24;
 
 export interface DailyGreenLightDeps {
   /** Activity ids of the user's personal goals still due this week
@@ -50,6 +52,9 @@ export interface DailyGreenLightDeps {
   loadPlannedActivityIdsToday: () => Promise<string[]>;
   /** Find a Time's constrained evaluation for this user. */
   constrainedTimingSearch: (request: TimingSearchRequest) => Promise<TimingSearchResponse>;
+  /** AURA-UX-02-I2 -- whether Aura may volunteer this activity at a time (omitted time: at any time left today).
+   * Applies to recommendations only, never to the user's own goals. Absent = no restriction. */
+  mayVolunteer?: (activityId: string, start?: string) => boolean;
 }
 
 export interface DailyGreenLightInput {
@@ -102,7 +107,7 @@ export async function selectDailyGreenLight(input: DailyGreenLightInput, deps: D
   const planned = new Set(plannedToday);
   const eligible = (id: string) => isKnownActivity(id) && isEverydayActivity(id) && !planned.has(id);
   const goals = [...new Set(goalIds)].filter(eligible).sort((a, b) => rankIndex(a) - rankIndex(b));
-  const recommended = ranked.filter((id) => eligible(id) && !goals.includes(id)).slice(0, DISCOVERY_POOL);
+  const recommended = ranked.filter((id) => eligible(id) && !goals.includes(id) && (deps.mayVolunteer?.(id) ?? true)).slice(0, DISCOVERY_POOL);
   const queue: Array<{ activityId: string; source: 'GOAL' | 'RECOMMENDED' }> = [
     ...goals.map((activityId) => ({ activityId, source: 'GOAL' as const })),
     ...recommended.map((activityId) => ({ activityId, source: 'RECOMMENDED' as const })),
@@ -121,7 +126,8 @@ export async function selectDailyGreenLight(input: DailyGreenLightInput, deps: D
         durationMinutes,
         horizon: 'TODAY',
         context: input.context,
-        limit: 3,
+        // Work may be limited to part of the day, so look further than the first three times for it.
+        limit: source === 'RECOMMENDED' && deps.mayVolunteer && isWorkActivity(activityId) ? WORK_SEARCH_LIMIT : 3,
       });
     } catch {
       // A failed read/evaluation (e.g. the database) makes the suggestion
@@ -132,7 +138,7 @@ export async function selectDailyGreenLight(input: DailyGreenLightInput, deps: D
     if (result.unavailable) continue;
     anyEvaluated = true;
     evaluatedTitles.push(activity.title);
-    const best = result.candidates.find((c) => isSuitableOpportunity(c) && Date.parse(c.start) >= input.context.now.getTime());
+    const best = result.candidates.find((c) => isSuitableOpportunity(c) && Date.parse(c.start) >= input.context.now.getTime() && (source === 'GOAL' || (deps.mayVolunteer?.(activityId, c.start) ?? true)));
     if (!best) continue;
     return {
       status: 'SUGGESTED',

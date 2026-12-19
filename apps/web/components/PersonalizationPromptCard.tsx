@@ -3,8 +3,19 @@
 import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useRef, useState } from 'react';
 import { USER_PRIORITY_GROUPS, UserPriorityGroup } from '../lib/dayBuilder';
+import { Icon, type IconName } from './Icon';
+
+// AURA-UX-02-I2 (D) -- shared line icons for the priority groups (the groups' own data is unchanged).
+const PRIORITY_ICON: Partial<Record<UserPriorityGroup, IconName>> = {
+  RELATIONSHIPS: 'reflection',
+  WORK: 'briefcase',
+  WELLBEING: 'dumbbell',
+  PERSONAL_GROWTH: 'leaf',
+  ENJOYMENT: 'sun',
+  ROUTINE: 'cup',
+};
 import { trackEvent } from '../lib/trackEvent';
-import { colors, spacing, radius, typography } from './theme';
+import { radius, spacing, tokens, typography } from './theme';
 import { PrimaryButton, TextButton, ActivityChip } from './ui';
 
 /**
@@ -69,24 +80,28 @@ export function PersonalizationPromptCard({
   };
 
   return (
-    <section style={{ background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg }}>
-      <div style={{ ...typography.bodyStrong }}>What matters most lately?</div>
-      <p style={{ ...typography.caption, color: colors.textFaint, marginTop: 4, lineHeight: 1.4 }}>
-        Pick up to 3 — Aura will lean toward these when suggesting what to make room for.
+    // AURA-UX-02-I2 -- optional, so it is one row until the user opens it.
+    <details style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px` }}>
+      <summary style={{ minHeight: 52, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, cursor: 'pointer', listStyle: 'none' }}>
+        <span style={{ ...typography.bodyStrong }}>What matters most lately?</span>
+        <span style={{ ...typography.caption, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6 }}>Pick up to 3 <span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={16} /></span></span>
+      </summary>
+      <p style={{ ...typography.caption, color: tokens.textFaint, marginTop: 4, lineHeight: 1.4 }}>
+        Aura will lean toward these when suggesting what to make room for.
       </p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
         {USER_PRIORITY_GROUPS.map((g) => (
-          <ActivityChip key={g.id} label={g.label} icon={g.icon} selected={selected.has(g.id)} onClick={() => toggle(g.id)} />
+          <ActivityChip key={g.id} label={g.label} icon={<Icon name={PRIORITY_ICON[g.id] ?? 'ask'} size={16} />} selected={selected.has(g.id)} onClick={() => toggle(g.id)} />
         ))}
       </div>
-      <div style={{ display: 'flex', gap: spacing.sm, marginTop: spacing.md, alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: spacing.sm, marginTop: spacing.md, marginBottom: spacing.lg, alignItems: 'center' }}>
         <PrimaryButton onClick={handleSave} disabled={saving || selected.size === 0}>
           {saving ? 'Saving…' : 'Save preferences'}
         </PrimaryButton>
-        <TextButton onClick={handleMaybeLater} color={colors.textMuted}>
+        <TextButton onClick={handleMaybeLater} color={tokens.textMuted}>
           Maybe later
         </TextButton>
       </div>
-    </section>
+    </details>
   );
 }

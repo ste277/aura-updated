@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
 
   const now = resolveRequestNow(req);
-  const result = await buildPersonalDailyGuidance(user, now);
+  const result = await buildPersonalDailyGuidance(user, now, { volunteeredOnHome: true });
 
   return NextResponse.json(result);
 }
