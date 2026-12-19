@@ -112,6 +112,7 @@ const NavDockButton = React.memo(function NavDockButton({
         fontSize: 'min(0.6875rem, 13px)', // grows with the text size, up to what five labels can hold
         fontWeight: active ? 700 : 500,
         letterSpacing: '0.01em',
+        whiteSpace: 'nowrap',
         WebkitTapHighlightColor: 'transparent',
       }}
     >

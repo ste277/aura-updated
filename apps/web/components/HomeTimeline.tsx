@@ -348,7 +348,7 @@ function TimelineRow({
           <div
             style={{
               ...typography.bodyStrong,
-              fontWeight: emphasized ? 800 : subdued ? 500 : 650,
+              fontWeight: emphasized ? 700 : subdued ? 500 : 650,
               textDecoration: item.metadata?.agendaStatus === 'COMPLETED' ? 'line-through' : 'none',
               textDecorationColor: tokens.borderDefault,
               overflowWrap: 'anywhere',

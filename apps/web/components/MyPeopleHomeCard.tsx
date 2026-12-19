@@ -3,7 +3,7 @@ import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { spacing, tokens } from './theme';
+import { spacing, tokens, rem } from './theme';
 import { SurfaceCard, PrimaryButton, TextButton } from './ui';
 import { isMyPeoplePresentationEnabled } from '../lib/myPeopleGate';
 import {
@@ -78,8 +78,8 @@ export function MyPeopleHomeCard({ onPlan, onOpenMyPeople }: { onPlan: (handoff:
         <div style={{ display: 'flex', gap: spacing.md, alignItems: 'flex-start' }}>
           <span aria-hidden style={{ fontSize: 22, lineHeight: '26px' }}>{KIND_ICON[item.kind]}</span>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 15, fontWeight: 800, color: tokens.textPrimary }}>{homeOccasionHeadline(item)}</div>
-            <div style={{ fontSize: 12, color: tokens.textSecondary, marginTop: 2 }}>
+            <div style={{ fontSize: rem(15), fontWeight: 700, color: tokens.textPrimary }}>{homeOccasionHeadline(item)}</div>
+            <div style={{ fontSize: rem(12), color: tokens.textSecondary, marginTop: 2 }}>
               {formatCivilDay(item.date)}{item.observedFromLeapDay ? ' (for 29 Feb)' : ''}{turning ? ` · ${turning}` : ''}
             </div>
           </div>
@@ -90,7 +90,7 @@ export function MyPeopleHomeCard({ onPlan, onOpenMyPeople }: { onPlan: (handoff:
           <TextButton onClick={() => dismiss('NOT_THIS_YEAR')} disabled={busy}>Not this year</TextButton>
           {moreCount > 0 && <TextButton onClick={onOpenMyPeople}>+{moreCount} more</TextButton>}
         </div>
-        {error && <div role="alert" style={{ fontSize: 12, color: tokens.danger }}>{error}</div>}
+        {error && <div role="alert" style={{ fontSize: rem(12), color: tokens.danger }}>{error}</div>}
       </section>
     </SurfaceCard>
   );

@@ -261,7 +261,7 @@ function firstSentence(text: string): string {
 function BriefingSection({ label, text, last }: { label: string; text: string; last?: boolean }) {
   return (
     <div style={{ marginBottom: last ? 0 : spacing.md }}>
-      <div style={{ ...typography.meta, color: tokens.traditional, fontWeight: 800, marginBottom: 2 }}>{label}</div>
+      <div style={{ ...typography.meta, color: tokens.traditional, fontWeight: 700, marginBottom: 2 }}>{label}</div>
       <p style={{ ...typography.body, margin: 0, lineHeight: 1.45 }}>{text}</p>
     </div>
   );

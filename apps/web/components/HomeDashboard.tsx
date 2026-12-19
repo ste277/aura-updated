@@ -3061,8 +3061,9 @@ const voiceButtonStyle: React.CSSProperties = {
   border: `1px solid ${tokens.borderDefault}`,
   background: tokens.neutralSoft,
   color: tokens.textPrimary,
-  fontSize: rem(22),
-  fontWeight: 700,
+  display: 'grid',
+  placeItems: 'center',
+  padding: 0,
   cursor: 'pointer',
 };
 
@@ -3161,7 +3162,7 @@ const RECOVERY_PILL_QUIET_STYLE: React.CSSProperties = {
 };
 
 // A bulk change, so it does not look like the Review / Hide toggle beside it.
-const SKIP_ALL_STYLE: React.CSSProperties = { minHeight: 44, padding: '0 8px', fontSize: rem(13), textDecoration: 'underline', textUnderlineOffset: 3 };
+const SKIP_ALL_STYLE: React.CSSProperties = { minHeight: 44, padding: '0 4px', fontSize: rem(13), textDecoration: 'underline', textUnderlineOffset: 3 };
 
 const DAY_ACTION_PILL_STYLE: React.CSSProperties = {
   minHeight: 44,

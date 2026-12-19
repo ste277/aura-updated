@@ -133,7 +133,7 @@ export function GoalRhythmSuggestionsCard({
                     </TextButton>
                   </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexShrink: 0, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, maxWidth: '100%', flexWrap: 'wrap' }}>
                   <TextButton onClick={() => onDismiss(suggestion.goalActivityId)} style={{ minHeight: 44, padding: '0 8px' }}>
                     Not now
                   </TextButton>

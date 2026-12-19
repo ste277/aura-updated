@@ -425,7 +425,7 @@ export function DayBuilderCard({
                       background: index === selectedIndex ? tokens.positiveSoft : 'transparent',
                       color: index === selectedIndex ? tokens.positive : tokens.textSecondary,
                       fontSize: rem(12.5),
-                      fontWeight: index === selectedIndex ? 850 : 700,
+                      fontWeight: 700,
                       padding: '6px 10px',
                       cursor: 'pointer',
                     }}
