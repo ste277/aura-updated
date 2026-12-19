@@ -40,6 +40,7 @@ import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
 import { eveningStartMinute, homeDaypart, type HomeWorkHours } from '../lib/homeLayout';
 import { Icon } from './Icon';
+import { LoadingBlock } from './Skeleton';
 import { panchangDisplayName, panchangKey } from '../lib/panchangDisplayName';
 import { activityIconForCategory } from './activityIcon';
 import { selectRightNowState, withoutStaleOpportunities, isStaleOpportunity } from '../lib/rightNowSelection';
@@ -203,6 +204,8 @@ interface HomeDashboardProps {
   workHours?: HomeWorkHours | null;
   /** AURA-UX-02-I2 -- /api/my-day failed (Home shows a retry, never an empty day). */
   myDayUnavailable?: boolean;
+  /** AURA-UX-02-I2 -- My Day has not answered yet: Home shows a placeholder, never an empty day. */
+  myDayLoading?: boolean;
   onRetryMyDay?: () => void;
   /** Home UI V2 -- only `.phase` is still read (Day Builder's own
    * `dayPhase` prop); the narrative fields (`headline`/`narrative`/
@@ -537,6 +540,7 @@ export function HomeDashboard({
   onOpenReminder,
   myDayAgenda,
   myDayUnavailable = false,
+  myDayLoading = false,
   workHours = null,
   onRetryMyDay,
   myDayStory,
@@ -1283,11 +1287,10 @@ export function HomeDashboard({
     if (planId === null) return null;
     // AURA-UX-02-I2 (C) -- using any missed plan's actions opens the review: if another plan is missed
     // meanwhile, the rows do not collapse under the user (open Move picker, pending save or error included).
-    const keepReviewOpen = () => setReviewAllMissed(true);
     const busy = completingPlanIds.has(planId) || skippingPlanIds.has(planId) || movingPlanIds.has(planId) || recompositionAccepting;
     const error = visibleCompletionError(completeError, planId) ?? visibleCompletionError(skipError, planId);
     return (
-      <div role="group" aria-label={`What happened with "${item.title}"?`} data-missed-recovery={planId} onFocusCapture={keepReviewOpen} onClickCapture={keepReviewOpen}>
+      <MissedRecoveryGroup role="group" aria-label={`What happened with "${item.title}"?`} planId={planId} onUse={() => setReviewAllMissed(true)}>
         {/* AURA-UX-02-I2 -- compact pills; the group's own label carries "What happened with …?". */}
         <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
           <TextButton onClick={() => void handleCompleteRightNow(planId, 'TIMELINE')} disabled={busy} ariaLabel={`Mark "${item.title}" done`} style={{ ...RECOVERY_PILL_STYLE, minHeight: 44 }}>
@@ -1313,7 +1316,7 @@ export function HomeDashboard({
           </div>
         )}
         {movePickerFor === planId && renderMovePicker(planId, item.title, item.start, item.metadata?.durationMinutes)}
-      </div>
+      </MissedRecoveryGroup>
     );
   };
   const spotlightExplanation = spotlightItem ? explanationsById[spotlightItem.id] : undefined;
@@ -1805,15 +1808,16 @@ export function HomeDashboard({
   const rightNowHasMore = Boolean(dailyBriefingStatus === 'available' && dailyBriefing) || (generalInOptions && Boolean(goodRightNow[0]));
   const renderGreenLight = (asLead: boolean) => greenLightShowable && suggestion && greenLightItem && (
                 <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: asLead ? 'center' : 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  <p style={asLead ? { margin: 0, color: tokens.textPrimary, fontSize: 15, fontWeight: 600, lineHeight: 1.4, flex: '1 1 200px' } : { margin: 0, color: tokens.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
+                  <p style={asLead ? { margin: 0, color: tokens.textPrimary, fontSize: 14, fontWeight: 600, lineHeight: 1.4, flex: '1 1 160px' } : { margin: 0, color: tokens.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
                     {/* The label belongs to the suggestion itself; as the lead it sits on its own line and replaces the section heading. */}
                     <span style={asLead ? { ...typography.sectionEyebrow, display: 'block', marginBottom: spacing.xs } : { color: tokens.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
-                    {suggestion.title}
-                    {' · '}<span style={{ whiteSpace: 'nowrap' }}>{formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}</span>
+                    {asLead ? <span style={{ display: 'block', fontSize: 16, fontWeight: 700 }}>{suggestion.title}<span style={VISUALLY_HIDDEN}>{' · '}</span></span> : <>{suggestion.title}{' · '}</>}<span style={{ whiteSpace: 'nowrap' }}>{formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}</span>
                     {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
-                    {suggestion.opportunity.cautionOverlaps.length > 0
-                      ? ` · overlaps ${formatCautionOverlapList(suggestion.opportunity.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}`
-                      : ''}
+                    {suggestion.opportunity.cautionOverlaps.length > 0 && (
+                      <span style={asLead ? { display: 'block', color: tokens.caution } : undefined}>
+                        {asLead && <span style={VISUALLY_HIDDEN}>{' · '}</span>}{`${asLead ? '' : ' · '}overlaps ${formatCautionOverlapList(suggestion.opportunity.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}`}
+                      </span>
+                    )}
                   </p>
                   {plannedGreenLightId === greenLightItem.id ? (
                     <span data-home-green-light-planned style={{ color: tokens.positive, fontSize: 12, fontWeight: 800 }}>Planned ✓</span>
@@ -2127,7 +2131,7 @@ export function HomeDashboard({
            * page for assistive tech). The suggestion keeps its own label ("Suggested for you" / "For your
            * goal") so personal, schedule-checked guidance stays distinct from general Panchang guidance. */}
           {rightNowHasMore && (
-            <details data-home-right-now-more>
+            <details data-home-right-now-more style={{ marginBottom: -spacing.sm }}>
               <summary style={RIGHT_NOW_MORE_SUMMARY_STYLE}>
                 <span aria-hidden="true">ⓘ</span> {generalInOptions && goodRightNow[0] ? 'Other options and timing' : greenLightShowable ? 'Timing details and other options' : 'Timing details'}
               </summary>
@@ -2341,7 +2345,7 @@ export function HomeDashboard({
             type="button"
             data-home-plan-tomorrow-row
             onClick={() => onPlanTomorrow()}
-            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, paddingTop: spacing.md, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
+            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, padding: `${spacing.md}px 0 0`, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
           >
             <span style={typography.bodyStrong}>Plan tomorrow</span>
             <span style={{ ...typography.caption, color: tokens.textSecondary }}>Get ahead of the morning →</span>
@@ -2353,7 +2357,7 @@ export function HomeDashboard({
             type="button"
             data-home-plan-day-row
             onClick={onPlanDay}
-            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, paddingTop: spacing.md, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
+            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, padding: `${spacing.md}px 0 0`, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
           >
             <span style={typography.bodyStrong}>{daypart === 'evening' ? 'Rework the rest of today' : 'Plan my day'}</span>
             <span style={{ ...typography.caption, color: tokens.textSecondary }}>{daypart === 'evening' ? 'Move or drop what is left →' : <>Arrange today&rsquo;s tasks together →</>}</span>
@@ -2406,7 +2410,7 @@ export function HomeDashboard({
           </>
         }
         emptyStateExtra={isTimelineEmpty ? dayBuilderBlock : showDayBuilder ? dayBuilderBlock : undefined}
-        emptyStateOverride={myDayUnavailable && !myDayAgenda ? myDayUnavailableNotice : undefined}
+        emptyStateOverride={myDayAgenda ? undefined : myDayUnavailable ? myDayUnavailableNotice : myDayLoading ? <SurfaceCard><LoadingBlock label="Loading your day" lines={2} /></SurfaceCard> : undefined}
         hiddenItemIds={collapsedMissedItemIds}
       />
     </>
@@ -3102,3 +3106,14 @@ const REFLECTION_SUMMARY_STYLE: React.CSSProperties = {
   listStyle: 'none',
 };
 
+const VISUALLY_HIDDEN: React.CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 };
+
+/** AURA-UX-02-I2 (C) -- a missed plan's action group. Using it (focus or click, so also where a tap does not
+ * focus buttons) reports back, and Home keeps the missed review open around the user. */
+function MissedRecoveryGroup({ planId, onUse, children, ...group }: { role: 'group'; 'aria-label': string; planId: string; onUse: () => void; children: React.ReactNode }) {
+  return (
+    <div {...group} data-missed-recovery={planId} onFocusCapture={onUse} onClickCapture={onUse}>
+      {children}
+    </div>
+  );
+}

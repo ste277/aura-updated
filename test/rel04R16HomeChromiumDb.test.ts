@@ -110,7 +110,7 @@ async function main() {
       await start.click();
       const picker = p.getByRole('button', { name: 'Start now for 30 minutes', exact: true }).first();
       await picker.waitFor({ timeout: 5000 });
-      check('UX Right Now: Start now is inside the closed disclosure and reachable by hand with the keyboard', hiddenAtFirst && (await picker.isVisible()), { hiddenAtFirst });
+      check('UX Right Now: Start now is inside the closed disclosure and reachable by hand with the keyboard', hiddenAtFirst && (await picker.isVisible()));
       await ctx.close();
       await s.ctx.close();
     }

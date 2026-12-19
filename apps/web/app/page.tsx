@@ -2559,6 +2559,7 @@ function HomeApp() {
             onOpenReminder={handleOpenReminder}
             myDayAgenda={myDay?.agenda}
             myDayUnavailable={myDayUnavailable}
+            myDayLoading={!myDay && !myDayUnavailable}
             // Known from the session before My Day answers (or if it fails), so Home never flips daypart after load.
             workHours={myDay ? myDay.workHours ?? null : workHoursFromUser(user)}
             onRetryMyDay={() => { void loadMyDay(); }}

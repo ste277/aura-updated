@@ -132,6 +132,17 @@ async function main() {
     clock.restore();
   }
 
+  await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'loading', myDayLoading: true }, (h) => {
+    const day = txt(q(h, '[data-home-timeline-region]'));
+    check('D1 while My Day is loading Home says so and never claims the day is open', /Loading your day/.test(day) && !/Your day is open/.test(txt(h.container)) && /\+ Add something/.test(day), day);
+  });
+  await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayUnavailable: true }, (h) => {
+    check('D2 a failed My Day says so and never claims the day is open', /Couldn’t load your plans for today/.test(txt(h.container)) && !/Your day is open|Loading your day/.test(txt(h.container)));
+  });
+  await at('13:00', { myDayAgenda: agenda('13:00', []) }, (h) => {
+    check('D3 only a loaded, empty day is called open', /Your day is open/.test(txt(h.container)));
+  });
+
   // ---------- R / W. Reflection row and the evening boundary ----------
   await at('13:00', {}, (h) => {
     const d = q(h, 'details[data-home-reflection-compact]') as HTMLDetailsElement | null;
