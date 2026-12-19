@@ -292,7 +292,7 @@ const SUGGESTION_LABEL: Record<'EXCELLENT' | 'VERY_GOOD' | 'GOOD' | 'USABLE', st
 
 export function formatSuggestionTime(startIso: string, endIso: string, timezone: string): string {
   const fmt = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: timezone });
-  return `${fmt(startIso)}–${fmt(endIso)}`;
+  return `${fmt(startIso)} – ${fmt(endIso)}`;
 }
 
 function joinTitles(titles: readonly string[]): string {
@@ -1432,10 +1432,7 @@ export function HomeDashboard({
   // upcoming, nothing conflicting running); whether anything can actually change is F2's call, never Home's.
   const recompositionCardVisible = recomposition.phase !== 'IDLE' || recomposition.updated;
   const planMutationRunning = completingPlanIds.size > 0 || skippingPlanIds.size > 0 || movingPlanIds.size > 0;
-  const recompositionFacts = { agendaLocalDate: myDayAgenda?.localDate, now: new Date(), timezone: effectiveTimezone, items: homeTimeline };
-  const offerRecomposition = !recompositionCardVisible && shouldOfferRecomposition({ ...recompositionFacts, mutationInFlight: planMutationRunning });
-  // The same fact without the in-flight guard, so nothing on Home moves while a Done, Skip or Move is being saved.
-  const dayIsReorganizable = shouldOfferRecomposition({ ...recompositionFacts, mutationInFlight: false });
+  const offerRecomposition = !recompositionCardVisible && shouldOfferRecomposition({ agendaLocalDate: myDayAgenda?.localDate, now: new Date(), timezone: effectiveTimezone, items: homeTimeline, mutationInFlight: planMutationRunning });
   const handleRecompositionDismiss = () => {
     recompositionStore.dismiss();
     setTimeout(() => document.getElementById('home-recomposition-entry')?.focus(), 0);
@@ -1473,7 +1470,7 @@ export function HomeDashboard({
             disabled={skipAllMissedBusy}
             ariaLabel="Skip all missed activities"
             color={tokens.textSecondary}
-            style={DAY_ACTION_PILL_STYLE}
+            style={SKIP_ALL_STYLE}
           >
             {skipAllMissedBusy ? 'Skipping…' : 'Skip all missed'}
           </TextButton>
@@ -1780,10 +1777,17 @@ export function HomeDashboard({
     return text ? <div data-home-opportunity-overlap style={{ color: tokens.caution, fontSize: rem(12), marginTop: spacing.xs }}>⚠ Overlaps {text}</div> : null;
   };
 
+  // AURA-UX-02-I2 -- the same plain fact for a plan that is still ahead; nothing about the plan changes.
+  const planOverlapNote = (item: HomeTimelineItem) => {
+    if (item.kind !== 'PLAN' || !item.end || item.metadata?.isPast || (item.metadata?.agendaStatus && !['UPCOMING', 'STARTING_SOON', 'CONFIRMED', 'WAITING'].includes(item.metadata.agendaStatus)) || Date.parse(item.start) <= Date.now()) return null;
+    const text = describeIntervalCautionOverlaps(item.start, item.end, effectiveTimezone, dayWindows ?? []);
+    return text ? <div data-home-plan-overlap style={{ color: tokens.caution, fontSize: rem(12), fontWeight: 600 }}>Overlaps {text}</div> : null;
+  };
+
   const renderTimelineRowExtras = (item: HomeTimelineItem) => {
     const recovery = renderMissedRecovery(item);
     const overlap = renderHomeOverlap(item.id, 'TIMELINE');
-    const cautionNote = opportunityOverlapNote(item);
+    const cautionNote = opportunityOverlapNote(item) ?? planOverlapNote(item);
     return recovery || overlap || cautionNote ? <>{cautionNote}{recovery}{overlap}</> : null;
   };
 
@@ -1830,10 +1834,10 @@ export function HomeDashboard({
   const suggestionLabel = suggestion?.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: ';
   const renderGreenLight = (asLead: boolean) => greenLightShowable && suggestion && greenLightItem && (
                 <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: asLead ? 'center' : 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  <p style={asLead ? { margin: 0, color: tokens.textPrimary, fontSize: rem(14), fontWeight: 600, lineHeight: 1.4, flex: '1 1 160px' } : { margin: 0, color: tokens.textSecondary, fontSize: rem(12), lineHeight: 1.4 }}>
+                  <p style={asLead ? { margin: 0, color: tokens.textSecondary, fontSize: rem(14), lineHeight: 1.4, flex: '1 1 160px' } : { margin: 0, color: tokens.textSecondary, fontSize: rem(12), lineHeight: 1.4 }}>
                     {/* The label belongs to the suggestion itself; as the lead it sits on its own line and replaces the section heading. */}
                     <span style={asLead ? { ...typography.sectionEyebrow, display: 'block', marginBottom: spacing.xs } : { color: tokens.textPrimary, fontWeight: 700 }}>{suggestionLabel.slice(0, -2)}<span style={asLead ? VISUALLY_HIDDEN : undefined}>{': '}</span></span>
-                    {asLead ? <span style={{ display: 'block', fontSize: rem(16), fontWeight: 700 }}>{suggestion.title}<span style={VISUALLY_HIDDEN}>{' · '}</span></span> : <>{suggestion.title}{' · '}</>}<span style={{ whiteSpace: 'nowrap' }}>{formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}</span>
+                    {asLead ? <span style={{ display: 'block', color: tokens.textPrimary, fontSize: rem(17), fontWeight: 700 }}>{suggestion.title}<span style={VISUALLY_HIDDEN}>{' · '}</span></span> : <>{suggestion.title}{' · '}</>}<span style={{ whiteSpace: 'nowrap' }}>{formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}</span>
                     {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
                     {suggestion.opportunity.cautionOverlaps.length > 0 && (
                       <span style={asLead ? { display: 'block', color: tokens.caution } : undefined}>
@@ -1880,11 +1884,11 @@ export function HomeDashboard({
           </div>
   );
   // During a caution period the general activity is never headed as "good".
-  const generalHeading = cautionAppliesNow ? 'If you do something now' : 'Good Right Now';
+  const generalHeading = cautionAppliesNow ? 'If you do something now' : eveningLead ? 'If you still want to do something' : 'Good Right Now';
   // Caution and missing timing are always explained in the open; only an ordinary window's explanation may wait.
   const descriptionInOpen = cautionAppliesNow || !rightNowHasMore || tone.pill === 'Caution' || tone.pill === 'Unavailable';
   const rightNowDescription = (
-        <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: rem(14), lineHeight: 1.45 }}>{tone.description}</p>
+        <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: rem(14), lineHeight: 1.45 }}>{!descriptionInOpen && daypart === 'evening' && currentWindow?.boundaryIsTomorrow && <span style={{ color: tokens.textPrimary, fontWeight: 600 }}>{currentWindowLabel}: </span>}{tone.description}</p>
   );
   // Retrying replaces the notice, so focus moves to Right Now's label instead of being lost.
   const handleRetryMyDay = () => {
@@ -1901,6 +1905,12 @@ export function HomeDashboard({
           </div>
         </SurfaceCard>
   );
+  // One colour for caution everywhere on Home (the timeline's); other tones keep their own.
+  const toneColor = tone.pill === 'Caution' ? tokens.caution : toneToken(tone.color);
+  // The ring shows how much of the current named window is left (the "46m left" beside it in words); a gap
+  // between named windows has no such span and shows a full ring.
+  const ringWindow = (dayWindows ?? []).find((w) => formatWindowName(w.name) === currentWindowLabel && w.startMinute <= currentMinuteOfDay && currentMinuteOfDay < w.endMinute);
+  const windowLeft = energyScore === null ? null : ringWindow ? (ringWindow.endMinute - currentMinuteOfDay) / (ringWindow.endMinute - ringWindow.startMinute) : 1;
   const rightNowSection = (
     <>
       {/* ============================================================
@@ -1911,9 +1921,9 @@ export function HomeDashboard({
        * headline + pill + timing line + description), so its own padding
        * is the highest-leverage, lowest-risk trim available without
        * touching the FlowRing/typography/content it wraps. */}
-      <SurfaceCard elevated accentColor={toneToken(tone.color)} padding={spacing.xl}>
+      <SurfaceCard elevated accentColor={toneColor} padding={spacing.xl}>
         <div style={{ display: 'grid', gridTemplateColumns: '52px minmax(0, 1fr)', gap: spacing.md, alignItems: 'center' }}>
-          <FlowRing score={energyScore} color={toneToken(tone.color)} />
+          <FlowRing left={windowLeft} color={toneColor} />
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
               <div data-home-right-now-label tabIndex={-1} style={{ ...typography.sectionEyebrow, outline: 'none' }}>● Right Now</div>
@@ -1925,12 +1935,13 @@ export function HomeDashboard({
         </div>
             {/* AURA-UX-02-I2 -- one meta line: the period, its time and what is left (the overnight countdown is
              * dropped in the evening). */}
-            <div style={{ marginTop: spacing.md, color: tokens.textSecondary, fontSize: rem(14), fontWeight: 650, display: 'flex', flexWrap: 'wrap', columnGap: spacing.sm }}>
-              <span>{currentWindowLabel}</span>
+            <div style={{ marginTop: spacing.md, color: tokens.textSecondary, fontSize: rem(14), display: 'flex', flexWrap: 'wrap', columnGap: spacing.sm }}>
+              {/* With no time to show, the badge and headline already name an ordinary gap; its name opens the timing details. */}
               {!(daypart === 'evening' && currentWindow?.boundaryIsTomorrow) && (
                 <>
+                  <span style={{ fontWeight: 600 }}>{currentWindowLabel}</span>
                   <span style={{ whiteSpace: 'nowrap' }}>{currentTimeRange}</span>
-                  <span style={{ whiteSpace: 'nowrap', color: toneToken(tone.color) }}>{remainingText}</span>
+                  <span style={{ whiteSpace: 'nowrap', fontWeight: 600, color: toneColor }}>{remainingText}</span>
                 </>
               )}
             </div>
@@ -2137,16 +2148,8 @@ export function HomeDashboard({
             morningLead ? (
               <div data-home-right-now-morning-lead>
                 <p style={{ ...typography.body, color: tokens.textSecondary }}>
-                  {upcomingPlansToday.length === 1 ? '1 plan ahead today' : `${upcomingPlansToday.length} plans ahead today`}
+                  {upcomingPlansToday.length === 1 ? '1 plan ahead. ' : `${upcomingPlansToday.length} plans ahead. `}Next is <span style={{ color: tokens.textPrimary, fontWeight: 600, overflowWrap: 'anywhere' }}>{upcomingPlansToday[0].title}</span> at {new Date(upcomingPlansToday[0].start).toLocaleTimeString('en-US', { timeZone: effectiveTimezone, hour: 'numeric', minute: '2-digit' })}.
                 </p>
-                <ul style={{ listStyle: 'none', margin: `${spacing.sm}px 0 0`, padding: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 6 }}>
-                  {upcomingPlansToday.slice(0, 2).map((item) => (
-                    <li key={item.id} style={{ display: 'flex', gap: spacing.md, alignItems: 'baseline' }}>
-                      <span style={{ ...typography.meta, color: tokens.textMuted, whiteSpace: 'nowrap', minWidth: 64 }}>{new Date(item.start).toLocaleTimeString('en-US', { timeZone: effectiveTimezone, hour: 'numeric', minute: '2-digit' })}</span>
-                      <span style={{ ...typography.bodyStrong, fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>{item.title}</span>
-                    </li>
-                  ))}
-                </ul>
                 {onPlanDay && <PrimaryButton onClick={onPlanDay} style={{ marginTop: spacing.md }}>Plan my day</PrimaryButton>}
               </div>
             ) : eveningLead ? (
@@ -2374,19 +2377,26 @@ export function HomeDashboard({
             style={promptInputStyle}
           />
           <button type="button" onClick={handleHomeAskAuraSubmit} style={voiceButtonStyle} aria-label="Ask Aura" disabled={!homeAskAuraInput.trim()}>
-            →
+            <Icon name="arrowRight" size={20} />
           </button>
         </div>
-        {askAuraIdeasOpen ? (
+        {/* AURA-UX-02-I2 -- Ideas and Plan my day share one row (the morning "Today" lead carries Plan my day instead). */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
+          <button type="button" onClick={() => setAskAuraIdeasOpen((open) => !open)} aria-expanded={askAuraIdeasOpen} style={ideasDisclosureStyle}>
+            {askAuraIdeasOpen ? 'Hide ideas' : 'Ideas'}
+          </button>
+          {onPlanDay && !morningLead && (
+            <button type="button" data-home-plan-day-row onClick={onPlanDay} style={ideasDisclosureStyle}>
+              {daypart === 'evening' ? 'Plan my evening' : 'Plan my day'}
+            </button>
+          )}
+        </div>
+        {askAuraIdeasOpen && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
             {PROMPT_CHIPS.map((chip) => (
               <ActivityChip key={chip} label={chip} onClick={() => onPlanClick?.(chip)} />
             ))}
           </div>
-        ) : (
-          <button type="button" onClick={() => setAskAuraIdeasOpen(true)} aria-expanded={false} style={ideasDisclosureStyle}>
-            Ideas
-          </button>
         )}
         {/* AURA-UX-02-I2 (B) -- evenings with a plan in Right Now still offer tomorrow here. */}
         {onPlanTomorrow && daypart === 'evening' && !eveningLead && !myDayTomorrowPreview && (
@@ -2400,22 +2410,10 @@ export function HomeDashboard({
             <span style={{ ...typography.caption, color: tokens.textSecondary }}>Get ahead of the morning →</span>
           </button>
         )}
-        {/* AURA-UX-02-I2 -- Plan my day is one row in the quick-entry card (the morning "Today" lead carries it instead). */}
-        {onPlanDay && !morningLead && (askAuraIdeasOpen || !dayIsReorganizable) && (
-          <button
-            type="button"
-            data-home-plan-day-row
-            onClick={onPlanDay}
-            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, padding: `${spacing.md}px 0 0`, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
-          >
-            <span style={typography.bodyStrong}>{daypart === 'evening' ? 'Plan my evening' : 'Plan my day'}</span>
-            <span style={{ ...typography.caption, color: tokens.textSecondary }}>{daypart === 'evening' ? <>Arrange what&rsquo;s left together →</> : <>Arrange today&rsquo;s tasks together →</>}</span>
-          </button>
-        )}
       </SurfaceCard>
     </>
   );
-  const myDayNotice = myDayAgenda ? undefined : myDayUnavailable ? <p style={{ ...typography.body, color: tokens.textSecondary }}>Your plans for today haven&rsquo;t loaded.</p> : myDayLoading ? <SurfaceCard><LoadingBlock label="Loading your day" lines={2} /></SurfaceCard> : undefined;
+  const myDayNotice = myDayAgenda ? undefined : myDayUnavailable ? <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm }}><span style={{ ...typography.body, color: tokens.textSecondary }}>Your plans for today haven&rsquo;t loaded.</span>{onRetryMyDay && <TextButton onClick={handleRetryMyDay} style={{ minHeight: 44 }}>Try again</TextButton>}</div> : myDayLoading ? <SurfaceCard><LoadingBlock label="Loading your day" lines={2} /></SurfaceCard> : undefined;
   const yourDaySection = (
     <>
       {/* ============================================================
@@ -2506,8 +2504,8 @@ export function HomeDashboard({
                 <ReflectionButton label="Balanced" icon="moodBalanced" disabled={isSavingReflection} onClick={() => handleReflection('MODERATE')} />
                 <ReflectionButton label="Strong" icon="moodStrong" disabled={isSavingReflection} onClick={() => handleReflection('PEAK_FLOW')} />
               </div>
-              {isSavingReflection && <div style={{ color: tokens.textFaint, fontSize: rem(12), marginTop: spacing.sm }}>Saving check-in...</div>}
-              {reflectionError && <div style={{ color: tokens.danger, fontSize: rem(12), marginTop: spacing.sm }}>{reflectionError}</div>}
+              {isSavingReflection && <div role="status" style={{ color: tokens.textFaint, fontSize: rem(12), marginTop: spacing.sm }}>Saving check-in...</div>}
+              {reflectionError && <div role="alert" style={{ color: tokens.danger, fontSize: rem(12), marginTop: spacing.sm }}>{reflectionError}</div>}
             </>
           )}
 
@@ -2607,16 +2605,16 @@ export function HomeDashboard({
   );
 }
 
-function FlowRing({ score, color }: { score: number | null; color: string }) {
+function FlowRing({ left, color }: { left: number | null; color: string }) {
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
   // PA-3C-C1B-01: score is null for an unavailable/unrecognized
   // classification -- draw only the empty background track, never a
   // fabricated fill percentage (0% would misleadingly read as "worst",
   // not "unknown").
-  const normalized = score === null ? null : score <= 10 ? score * 10 : score;
+  const normalized = left === null ? null : left * 100;
   return (
-    <div style={{ position: 'relative', width: 52, height: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <div aria-hidden="true" style={{ position: 'relative', width: 52, height: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       <svg width="52" height="52" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
         <circle cx="60" cy="60" r={radius} style={{ stroke: tokens.neutralSoft }} strokeWidth="10" fill="none" />
         {normalized !== null && (
@@ -2943,7 +2941,7 @@ function GoodRightNowCard({
         <span
           style={{
             marginTop: 4,
-            color: tokens.danger,
+            color: tokens.caution,
             fontSize: rem(12),
             fontWeight: 650,
             lineHeight: 1.35,
@@ -2999,7 +2997,7 @@ function DurationPicker({ options, onSelect, onCancel }: { options: number[]; on
 
 function ReflectionButton({ label, icon, disabled, onClick }: { label: string; icon: IconName; disabled?: boolean; onClick: () => void }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '8px 4px', minWidth: 0, minHeight: 64, borderRadius: 10, border: `1px solid ${tokens.borderDefault}`, background: tokens.cellBg, color: tokens.textPrimary, fontSize: rem(13), fontWeight: 700, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
+    <button type="button" disabled={disabled} onClick={onClick} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '8px 2px', minWidth: 0, minHeight: 64, borderRadius: 10, border: `1px solid ${tokens.borderDefault}`, background: tokens.cellBg, color: tokens.textPrimary, fontSize: 'min(0.8125rem, 4vw)', fontWeight: 700, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
       <span aria-hidden="true" style={{ display: 'inline-flex', color: label === 'Strong' ? tokens.positive : label === 'Balanced' ? tokens.caution : tokens.info }}><Icon name={icon} size={24} /></span>
       {label}
     </button>
@@ -3044,7 +3042,6 @@ const promptInputStyle: React.CSSProperties = {
 
 // AURA-UX-02-I2 -- "Ideas" reads as a control (chip), not an orphan label.
 const ideasDisclosureStyle: React.CSSProperties = {
-  marginTop: spacing.md,
   minHeight: 44,
   border: `1px solid ${tokens.borderDefault}`,
   borderRadius: 999,
@@ -3119,10 +3116,10 @@ const goodRightNowCardStyle: React.CSSProperties = {
 };
 
 const goodRightNowActionButtonStyle: React.CSSProperties = {
-  width: '100%',
+  padding: '0 20px',
   minHeight: 44,
   border: `1px solid ${tokens.accentBorder}`,
-  borderRadius: theme.radius.sm,
+  borderRadius: 999,
   background: tokens.positiveSoft,
   color: tokens.positive,
   fontSize: rem(13),
@@ -3148,7 +3145,7 @@ const goodRightNowSecondaryLinkStyle: React.CSSProperties = {
 // AURA-UX-02-I2 -- missed-plan recovery as compact pills (40px targets).
 const RECOVERY_PILL_STYLE: React.CSSProperties = {
   minHeight: 44,
-  padding: '0 16px',
+  padding: '0 clamp(10px, 3.6vw, 16px)',
   borderRadius: 999,
   background: tokens.positiveSoft,
   color: tokens.positive,
@@ -3162,8 +3159,11 @@ const RECOVERY_PILL_QUIET_STYLE: React.CSSProperties = {
   color: tokens.textSecondary,
 };
 
+// A bulk change, so it does not look like the Review / Hide toggle beside it.
+const SKIP_ALL_STYLE: React.CSSProperties = { minHeight: 44, padding: '0 8px', fontSize: rem(13), textDecoration: 'underline', textUnderlineOffset: 3 };
+
 const DAY_ACTION_PILL_STYLE: React.CSSProperties = {
-  minHeight: 40,
+  minHeight: 44,
   padding: '0 12px',
   borderRadius: 999,
   border: `1px solid ${tokens.borderDefault}`,
@@ -3181,7 +3181,7 @@ const RIGHT_NOW_MORE_SUMMARY_STYLE: React.CSSProperties = {
   cursor: 'pointer',
   color: tokens.textSecondary,
   fontSize: rem(13),
-  fontWeight: 650,
+  fontWeight: 500,
   listStyle: 'none',
 };
 

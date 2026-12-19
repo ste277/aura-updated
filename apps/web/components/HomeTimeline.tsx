@@ -32,6 +32,10 @@ function statusTone(status: HomeTimelineStatus): StatusTone {
   return 'caution'; // 'Caution'
 }
 
+/** Marker, content, time; ROW_INDENT lines secondary content up with the title. */
+const ROW_GRID = '20px minmax(0, 1fr) auto';
+const ROW_INDENT = 20 + spacing.sm;
+
 function formatItemTime(iso: string, timezone: string): string {
   return new Date(iso).toLocaleTimeString('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' });
 }
@@ -229,7 +233,7 @@ export function HomeTimeline({
 function PendingActivityRow({ item, timezone }: { item: PendingActivityPresentationItem; timezone: string }) {
   const time = item.loggedAt.toLocaleTimeString('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' });
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '24px 1fr auto', alignItems: 'center', gap: spacing.md, width: '100%', padding: `${spacing.sm}px 0`, borderBottom: `1px solid ${tokens.borderSubtle}`, minHeight: 44 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'center', gap: spacing.sm, width: '100%', padding: `${spacing.sm}px 0`, borderBottom: `1px solid ${tokens.borderSubtle}`, minHeight: 44 }}>
       <span aria-hidden="true" style={{ fontSize: rem(15), textAlign: 'center' }}>⏳</span>
       <span style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
         <span style={{ ...typography.bodyStrong, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.activityTitle}</span>
@@ -244,25 +248,14 @@ function PendingActivityRow({ item, timezone }: { item: PendingActivityPresentat
 
 function ContextBand({ item, timezone }: { item: HomeTimelineItem; timezone: string }) {
   return (
-    <div
-      style={{
-        padding: `${spacing.sm}px 0`,
-        borderBottom: `1px solid ${tokens.borderSubtle}`,
-        display: 'flex',
-        alignItems: 'center',
-        gap: spacing.sm,
-        // AURA-UX-02-I2: no wrapper opacity -- the band's text keeps AA contrast.
-      }}
-    >
-      <div style={{ flex: 1, height: 1, background: tokens.borderDefault }} />
-      <div style={{ textAlign: 'center', minWidth: 0 }}>
-        <div style={{ ...typography.meta, color: tokens.textMuted }}>
-          {formatItemTime(item.start, timezone)}
-          {item.end ? ` – ${formatItemTime(item.end, timezone)}` : ''}
-        </div>
-        <div style={{ ...typography.bodyStrong, fontWeight: 700, fontSize: rem(13), color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{panchangDisplayName(item.title)}</div>
-      </div>
-      <div style={{ flex: 1, height: 1, background: tokens.borderDefault }} />
+    // AURA-UX-02-I2: one quiet line on the rows' own grid (name, then time).
+    <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'center', gap: spacing.sm, minHeight: 36, padding: '2px 0', marginLeft: 2, borderBottom: `1px solid ${tokens.borderSubtle}` }}>
+      <span aria-hidden="true" style={{ justifySelf: 'center', width: 3, height: 18, borderRadius: 2, background: item.status === 'Caution' ? tokens.caution : tokens.borderDefault }} />
+      <span style={{ ...typography.meta, fontWeight: 600, color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{panchangDisplayName(item.title)}</span>
+      <span style={{ ...typography.meta, color: tokens.textMuted, textAlign: 'right' }}>
+        {formatItemTime(item.start, timezone)}
+        {item.end ? ` – ${formatItemTime(item.end, timezone)}` : ''}
+      </span>
     </div>
   );
 }
@@ -342,9 +335,9 @@ function TimelineRow({
         opacity: isOpportunity ? 0.85 : 1,
       }}
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '24px 1fr auto', alignItems: 'center', gap: spacing.md, minHeight: 44 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'center', gap: spacing.sm, minHeight: 44 }}>
         <span aria-hidden="true" style={{ color: markerColor(item, Boolean(isSpotlighted)), fontSize: item.metadata?.isCurrent || item.metadata?.agendaStatus === 'WAITING' ? 10 : 15, textAlign: 'center' }}>
-          {markerFor(item)}
+          {item.metadata?.agendaStatus === 'COMPLETED' ? <Icon name="check" size={18} /> : markerFor(item)}
         </span>
         <button
           type="button"
@@ -365,7 +358,7 @@ function TimelineRow({
               color: isOpportunity || subdued ? tokens.textSecondary : tokens.textPrimary,
             }}
           >
-            <span style={{ minWidth: 0 }}>{item.title}</span>
+            <span style={{ minWidth: 0 }}>{item.title}{isCompleted && <span style={VISUALLY_HIDDEN}> (done)</span>}</span>
             {!isOpportunity && item.rank === undefined && onOpen && <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0, color: tokens.textMuted }}><Icon name="chevronRight" size={16} /></span>}
           </div>
           {/* AURA-UX-02-I2 -- duration sits under the title (one compact row). */}
@@ -385,7 +378,7 @@ function TimelineRow({
         </span>
       </div>
       {(item.status || hasExplanation) && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md, paddingLeft: 24 + spacing.md, marginTop: 2 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md, paddingLeft: ROW_INDENT, marginTop: 2 }}>
           {item.status && <StatusBadge label={item.status} tone={statusTone(item.status)} />}
           {hasExplanation && (
             <button type="button" onClick={onToggleExpand} aria-expanded={isExpanded} aria-controls={panelId} style={WHY_BUTTON_STYLE}>
@@ -399,20 +392,20 @@ function TimelineRow({
           lifecycle state that carries a real goalContext, including
           COMPLETED -- never fabricated when no association exists. */}
       {goalContext && (
-        <div style={{ paddingLeft: 24 + spacing.md, marginTop: 2, ...typography.caption, color: tokens.textMuted }}>
+        <div style={{ paddingLeft: ROW_INDENT, marginTop: 2, ...typography.caption, color: tokens.textMuted }}>
           {isCompleted ? `Completed · Supports ${goalContext.goal.title}` : `Supports ${goalContext.goal.title}`}
         </div>
       )}
-      {recovery && <div style={{ paddingLeft: 24 + spacing.md, marginTop: spacing.xs }}>{recovery}</div>}
+      {recovery && <div style={{ paddingLeft: ROW_INDENT, marginTop: spacing.xs }}>{recovery}</div>}
       {isOpportunity && (
-        <div style={{ paddingLeft: 24 + spacing.md, marginTop: spacing.sm }}>
+        <div style={{ paddingLeft: ROW_INDENT, marginTop: spacing.sm }}>
           <PrimaryButton onClick={() => onPlan?.(item)} disabled={isPlanning} style={{ padding: '6px 16px', fontSize: rem(13) }}>
             {isPlanning ? 'Planning…' : 'Plan'}
           </PrimaryButton>
         </div>
       )}
       {isExpanded && hasExplanation && (
-        <div id={panelId} style={{ paddingLeft: 24 + spacing.md, marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div id={panelId} style={{ paddingLeft: ROW_INDENT, marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 700 }}>Why this time?</div>
           {explanationLines.map((line, index) => (
             <div key={index} style={{ ...typography.caption, color: tokens.textSecondary }}>
@@ -434,3 +427,5 @@ const timelinePanelTheme: React.CSSProperties = {
 };
 
 const WHY_BUTTON_STYLE: React.CSSProperties = { ...typography.caption, color: 'var(--as-gulika)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 };
+
+const VISUALLY_HIDDEN: React.CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 };

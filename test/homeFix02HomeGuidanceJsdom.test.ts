@@ -160,7 +160,7 @@ async function main() {
       const suggestion = text(root.querySelector('[data-home-green-light]'));
       check('G1 peak line: Abhijit 11:38 AM–12:24 PM', peak.includes('Abhijit Muhurtham (11:38 AM–12:24 PM)'), peak);
       check('G1 peak line names BOTH overlaps with partial coverage', peak.includes('Gulika Kalam (24 min, partial) and Rahu Kalam (22 min, partial)'), peak);
-      check('G2 suggestion: the goal workout at its evaluated evening time', /For your goal: Workout · 9:0\d PM–9:3\d PM · (Workable|Good|Best)/.test(suggestion), suggestion);
+      check('G2 suggestion: the goal workout at its evaluated evening time', /For your goal: Workout · 9:0\d PM – 9:3\d PM · (Workable|Good|Best)/.test(suggestion), suggestion);
       check('G2 no static "heavy lifting" / "lower-stakes" green light anywhere', !/heavy lifting|still fine for lower-stakes/i.test(root.textContent ?? ''));
       const planThis = [...root.querySelectorAll('[data-home-green-light] button')].find((b) => /Plan this/.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
       check('G2 "Plan this" is offered on the evaluated suggestion', !!planThis);

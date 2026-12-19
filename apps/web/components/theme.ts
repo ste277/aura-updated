@@ -167,7 +167,7 @@ export const rem = (px: number): string => `${px / 16}rem`;
  * GOOD RIGHT NOW / STARTING SOON) -- never applied to real headings, so
  * the app doesn't read like a terminal. */
 export const typography: Record<string, CSSProperties> = {
-  pageTitle: { margin: 0, fontFamily: 'var(--as-title-font)', fontSize: rem(26), lineHeight: 1.1, fontWeight: 'var(--as-title-weight)' as unknown as number, color: tokens.textPrimary, letterSpacing: 0 },
+  pageTitle: { margin: 0, fontFamily: 'var(--as-title-font)', fontSize: 'min(1.625rem, 7.4vw)', lineHeight: 1.1, fontWeight: 'var(--as-title-weight)' as unknown as number, color: tokens.textPrimary, letterSpacing: 0 },
   pageSubtitle: { margin: '6px 0 0', fontSize: rem(14), lineHeight: 1.4, color: tokens.textFaint },
   sectionTitle: { margin: 0, fontSize: rem(18), lineHeight: 1.25, fontWeight: 800, color: tokens.textPrimary },
   sectionEyebrow: { margin: 0, fontFamily: 'var(--as-eyebrow-font)', fontSize: 'var(--as-eyebrow-size)', fontWeight: 'var(--as-eyebrow-weight)' as unknown as number, textTransform: 'var(--as-eyebrow-transform)' as CSSProperties['textTransform'], letterSpacing: 'var(--as-eyebrow-tracking)', color: tokens.textFaint },

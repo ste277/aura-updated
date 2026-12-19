@@ -6,7 +6,7 @@ import { computeGoalRhythmHomeView, type HomeGoalRhythmSuggestion, type HomePaus
 import { LoadingBlock } from './Skeleton';
 import { GoalRhythmSuggestionsCard } from './GoalRhythmSuggestionsCard';
 import { spacing, typography } from './theme';
-import { BackLink, EmptyState, PageHeader, SurfaceCard, TextButton } from './ui';
+import { BackLink, EmptyState, PageHeader, SurfaceCard, PrimaryButton, TextButton } from './ui';
 
 /**
  * AURA-UX-02-I2 -- You -> My Rhythm. "Your rhythm this week" moved here from
@@ -77,7 +77,7 @@ export function MyRhythmView({
           <EmptyState
             title="No weekly rhythms yet"
             description="Add a rhythm to a goal, like a walk three times a week, and its progress shows here."
-            action={<TextButton onClick={() => { sessionOp.navigate('/goals'); }}>Open Goals →</TextButton>}
+            action={<PrimaryButton onClick={() => { sessionOp.navigate('/goals'); }}>Open Goals</PrimaryButton>}
           />
         </SurfaceCard>
       )}

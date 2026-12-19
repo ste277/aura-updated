@@ -223,14 +223,26 @@ async function main() {
   }
 
   await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', [plan('a', '09:00', '09:30'), plan('c', '20:00', '20:30')]) }, async (h) => {
-    const row2 = () => !!q(h, '[data-home-plan-day-row]');
-    const before = row2();
+    const planMyDay = () => q(h, '[data-home-plan-day-row]');
+    const before = !!planMyDay();
+    const order = [...h.container.querySelectorAll('button')].map(txt).join('|');
     await click(byText(h, /^Skip$/)!);
     await pause();
-    const during = row2();
-    await click(byText(h, /^Ideas$/)!);
-    check('M8 with a planned day Plan my day waits under Ideas, and nothing appears above the list while a Skip is being saved', !before && !during && row2());
+    check('M8 Plan my day stays visible beside Ideas on a planned day, also while a Skip is being saved', before && !!planMyDay() && /Ideas\|Plan my day/.test(order));
+    const ideas = byText(h, /^Ideas$/)!;
+    await click(ideas);
+    check('M9 Ideas toggles in place: the same button stays and reports its state', ideas.isConnected && ideas.getAttribute('aria-expanded') === 'true' && /Hide ideas/.test(txt(ideas)));
   });
+
+  {
+    const yama = [{ name: 'YAMA', type: 'YAMA', startMinute: 15 * 60, endMinute: 16 * 60 + 30 }];
+    const done = { ...plan('d', '09:00', '09:30'), status: 'LOGGED', loggedAt: ist('09:30') };
+    await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', dayWindows: yama, myDayAgenda: agenda('13:00', [done, plan('x', '14:30', '15:30'), plan('y', '18:00', '18:30')]) }, (h) => {
+      const note = (id: string) => txt(row(h, id)!.querySelector('[data-home-plan-overlap]'));
+      check('T1 a planned row that crosses a caution period says so; one that does not stays plain', /^Overlaps Yama Gandam/.test(note('x')) && note('y') === '', { x: note('x'), y: note('y') });
+      check('T2 a completed row says done in words for screen readers', /\(done\)/.test(txt(row(h, 'd'))), txt(row(h, 'd')));
+    });
+  }
 
   await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'loading', myDayLoading: true }, (h) => {
     const day = txt(q(h, '[data-home-timeline-region]'));

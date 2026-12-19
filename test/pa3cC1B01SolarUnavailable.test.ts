@@ -166,7 +166,7 @@ check('F3: existing FRICTION (RAHU_KALAM) weight is unchanged at 0.0', insightsW
   const homeSrc = fs.readFileSync('apps/web/components/HomeDashboard.tsx', 'utf8');
   check('HomeDashboard: getWindowTone has an explicit UNAVAILABLE branch before any numeric score comparison', /cleanWindow\.includes\('UNAVAILABLE'\)[\s\S]{0,100}Timing Unavailable/.test(homeSrc));
   check('HomeDashboard: getHeroHeadline has an explicit UNAVAILABLE branch, not the favorable default', /cleanWindow\.includes\('UNAVAILABLE'\)\) return 'Solar timing unavailable/.test(homeSrc));
-  check('HomeDashboard: FlowRing accepts a null score and skips drawing a fabricated fill arc', /score === null \? null[\s\S]{0,400}normalized !== null &&/.test(homeSrc));
+  check('HomeDashboard: FlowRing accepts a null score and skips drawing a fabricated fill arc', /const windowLeft = energyScore === null \? null : /.test(homeSrc) && /left === null \? null[\s\S]{0,400}normalized !== null &&/.test(homeSrc));
 }
 
 // ============================================================

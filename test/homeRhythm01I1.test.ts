@@ -159,7 +159,7 @@ check(
 check("D2. LocationTrustBanner's conditional early-return (`if (locationConfirmed) return null;`) is unchanged -- the banner's visibility logic was not touched, only its own padding", /if \(locationConfirmed\) return null;/.test(locationTrustBannerSrc));
 check('D3. LocationTrustBanner padding was reduced from spacing.lg to spacing.md', /padding: spacing\.md,/.test(locationTrustBannerSrc) && !/padding: spacing\.lg,\s*\n\s*marginBottom/.test(locationTrustBannerSrc));
 check("D4. Home's top-level section gap was reduced from spacing.xxl to spacing.xl (applies uniformly, not a mobile-only hack)", /gap: spacing\.xl, paddingBottom: spacing\.xxl/.test(homeDashboardSrc));
-check('D5. The Right Now SurfaceCard padding was reduced from spacing.xxl to spacing.xl', /<SurfaceCard elevated accentColor=\{toneToken\(tone\.color\)\} padding=\{spacing\.xl\}>/.test(homeDashboardSrc));
+check('D5. The Right Now SurfaceCard padding was reduced from spacing.xxl to spacing.xl', /<SurfaceCard elevated accentColor=\{toneColor\} padding=\{spacing\.xl\}>/.test(homeDashboardSrc));
 
 // ============================================================
 // E. PA-3C safety -- the hardcoded `safeNextShift` fallback (score: 7.8)

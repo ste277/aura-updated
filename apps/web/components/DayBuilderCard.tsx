@@ -14,7 +14,7 @@ import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { trackEvent } from '../lib/trackEvent';
 import { radius, spacing, tokens, typography, rem } from './theme';
-import { PrimaryButton, SecondaryButton, TextButton, StatusBadge } from './ui';
+import { SecondaryButton, TextButton, StatusBadge } from './ui';
 import { Icon } from './Icon';
 import { activityIconForActivityId } from './activityIcon';
 import { captureAccountBinding, type AccountBinding } from '../lib/accountBoundFetch';
@@ -449,9 +449,9 @@ export function DayBuilderCard({
                 {state.addStatus === 'DONE' ? (
                   <StatusBadge label="✓ Added to your day" tone="positive" />
                 ) : (
-                  <PrimaryButton onClick={() => handleAdd(suggestion)} disabled={state.addStatus === 'SAVING'}>
+                  <SecondaryButton onClick={() => handleAdd(suggestion)} disabled={state.addStatus === 'SAVING'}>
                     {state.addStatus === 'SAVING' ? 'Adding…' : '+ Add'}
-                  </PrimaryButton>
+                  </SecondaryButton>
                 )}
 
                 {sharedCandidate &&
@@ -500,7 +500,7 @@ export function DayBuilderCard({
         })}
         {hiddenIdeaCount > 0 && (
           <TextButton onClick={() => setShowAllIdeas(true)} color={tokens.textSecondary} style={{ alignSelf: 'flex-start', minHeight: 44 }}>
-            {`More ideas (${hiddenIdeaCount})`}
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{`More ideas (${hiddenIdeaCount})`}<Icon name="chevronDown" size={16} /></span>
           </TextButton>
         )}
 
