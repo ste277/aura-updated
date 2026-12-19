@@ -393,10 +393,38 @@ async function main() {
     clock.restore();
   }
   {
+    // The last plan of the day ends while the activity in the disclosure is being saved.
+    let clock = pinClock(ist('13:00').getTime());
+    let settle!: (v: string) => void;
+    const onLogActivity = () => new Promise((r) => { settle = r as never; });
+    const planned = { ...off, onLogActivity, myDayAgenda: agenda('13:00', [plan('a', '13:40', '14:10')]) };
+    const h = await mount(React.createElement(HomeDashboard, props('13:00', planned)));
+    await click(buttons(h).find((b) => /^Start now$/.test(txt(b)))!);
+    await click(buttons(h).find((b) => /^30/.test(txt(b)))!);
+    const open = React.createElement(HomeDashboard, props('13:01', { ...off, onLogActivity, myDayAgenda: agenda('13:01', []) }));
+    clock.restore();
+    clock = pinClock(ist('13:01').getTime());
+    await h.rerender(open);
+    const stays = !!q(h, '[data-home-right-now-general-option]') && !q(h, '[data-home-right-now-general-lead]');
+    settle('confirmed');
+    await pause();
+    await h.rerender(open);
+    check('N8b nor does the day becoming open move it; its confirmation is kept', stays && /Logged at/.test(txt(q(h, '[data-home-right-now-general-option]'))) && !buttons(h).some((b) => /^Start now$/.test(txt(b))), { stays });
+    await h.unmount();
+    clock.restore();
+  }
+  await at('19:30', { ...off, onSubmitReflection: async () => undefined, myDayAgenda: agenda('19:30', []) }, async (h) => {
+    const answer = byText(h, /^Balanced$/)!;
+    await React.act(async () => { answer.focus(); });
+    await click(answer);
+    await pause();
+    check('N12 after answering the reflection focus is on the result, not lost', document.activeElement === q(h, '[data-home-reflection-result]') && /Today feels Balanced/.test(txt(document.activeElement)), txt(document.activeElement).slice(0, 80));
+  });
+  {
     const start = ist('13:10').toISOString();
-    const reminder = { id: 'PLAN:a', type: 'STARTING_SOON', scheduledItemType: 'PLAN', scheduledItemId: 'a', activityTitle: 'Plan a', activityIcon: null, startAt: start, endAt: ist('13:40').toISOString(), timezone: TZ, reminderAt: ist('13:00').toISOString(), minutesUntilStart: 10, target: { type: 'PLAN', id: 'a' } };
+    const reminder = { id: 'PLAN:a', type: 'STARTING_SOON', scheduledItemType: 'PLANNED_ACTIVITY', scheduledItemId: 'a', activityTitle: 'Plan a', activityIcon: null, startAt: start, endAt: ist('13:40').toISOString(), timezone: TZ, reminderAt: ist('13:00').toISOString(), minutesUntilStart: 10, target: { type: 'PLAN', id: 'a' } };
     await at('13:00', { ...off, startingSoonReminders: [reminder], myDayAgenda: agenda('13:00', [plan('a', '13:10', '13:40')]) }, (h) => { check('N9 a starting-soon reminder is not repeated in Right Now when Your Day shows that plan', !!planNowCard(h) && !/Plan a/.test(txt(rightNow(h))), txt(rightNow(h))); });
-    await at('13:00', { ...off, startingSoonReminders: [{ ...reminder, activityTitle: 'Shared tea' }], myDayAgenda: agenda('13:00', []) }, (h) => { check('N10 a reminder for something Your Day does not show is still there', /Shared tea/.test(txt(rightNow(h))), txt(rightNow(h))); });
+    await at('13:00', { ...off, startingSoonReminders: [{ ...reminder, scheduledItemId: 'other', activityTitle: 'Shared tea' }], myDayAgenda: agenda('13:00', []) }, (h) => { check('N10 a reminder for something Your Day does not show is still there', /Shared tea/.test(txt(rightNow(h))), txt(rightNow(h))); });
   }
   await at('13:00', { ...off, myDayAgenda: agenda('13:00', [plan('b', '18:00', '18:30')]) }, async (h) => {
     await React.act(async () => { (q(h, '#home-ask-aura-input') as HTMLInputElement).focus(); });

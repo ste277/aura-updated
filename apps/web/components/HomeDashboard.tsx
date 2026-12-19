@@ -42,7 +42,7 @@ import { eveningStartMinute, homeDaypart, type HomeWorkHours, homeSectionOrder, 
 import { Icon, type IconName } from './Icon';
 import { getDatePartsInTimezone } from '../lib/timezone';
 import { hasWorkPriority, isWorkActivity, mayVolunteerWorkAt } from '../lib/volunteeredWork';
-import { LoadingBlock } from './Skeleton';
+import { LoadingBlock, Skeleton } from './Skeleton';
 import { panchangDisplayName, panchangKey } from '../lib/panchangDisplayName';
 import { activityIconForCategory } from './activityIcon';
 import { selectRightNowState, withoutStaleOpportunities, isStaleOpportunity } from '../lib/rightNowSelection';
@@ -521,6 +521,10 @@ function visiblePlanElement(planId: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-home-plan-now="plan:${planId}"]`)
     ?? document.querySelector<HTMLElement>(`[data-timeline-item-id="plan:${planId}"]:not([hidden])`);
 }
+/** The suggestion's button becomes "Planned": focus follows it, unless the user has already moved on. */
+function focusPlannedSuggestion(): void {
+  setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>('[data-home-green-light-planned]')?.focus(); }, 50);
+}
 function focusYourDay(): void {
   (document.querySelector<HTMLElement>('[data-home-plan-now]') ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus();
 }
@@ -796,6 +800,7 @@ export function HomeDashboard({
   // AURA-UX-02-I2 -- whether Home may volunteer work now. Not re-decided while the general activity is in use, so
   // the activity never changes under an open duration picker or a save.
   const generalBusyRef = useRef(false);
+  const generalPlaceRef = useRef<'lead' | 'options' | null>(null);
   const dayFirstRef = useRef(true);
   const [generalInUse, setGeneralInUse] = useSessionState(false);
   const reportGeneralBusy = useCallback((busy: boolean) => { generalBusyRef.current = busy; setGeneralInUse(busy); }, [setGeneralInUse]);
@@ -843,10 +848,6 @@ export function HomeDashboard({
   const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
   const [reviewAllMissed, setReviewAllMissed] = useSessionState(false);
   const [adjustDayOpen, setAdjustDayOpen] = useSessionState(false);
-  // AURA-UX-02-I2 -- while the general activity is the lead and busy (duration picker open, saving, or showing an
-  // outcome that is not settled yet, or just confirmed), neither an arriving suggestion nor a new daypart takes its place.
-  const [generalLeadInUse, setGeneralLeadInUse] = useSessionState(false);
-  const reportGeneralLeadBusy = useCallback((busy: boolean) => { reportGeneralBusy(busy); setGeneralLeadInUse(busy); }, [reportGeneralBusy, setGeneralLeadInUse]);
   // A confirmed log outlives the card that made it: wherever that activity is shown next in the same window, it
   // still reads "Logged at", never a fresh Start now.
   const [generalLogged, setGeneralLogged] = useSessionState<{ key: string; at: string } | null>(null);
@@ -1618,7 +1619,7 @@ export function HomeDashboard({
   };
 
   const startingSoonReminder = selectVisibleStartingSoonReminder(startingSoonReminders, executionFacts);
-  const reminderShownInYourDay = Boolean(planNow && startingSoonReminder && planNow.start === new Date(startingSoonReminder.startAt).toISOString() && planNow.title === startingSoonReminder.activityTitle);
+  const reminderShownInYourDay = Boolean(planNow && startingSoonReminder?.scheduledItemType === 'PLANNED_ACTIVITY' && planNow.id === `plan:${startingSoonReminder.scheduledItemId}`);
   const nextThing = deriveNextMeaningfulThing({ topMomentUpdate, startingSoonReminder: reminderShownInYourDay ? null : startingSoonReminder, agenda: agendaWithoutResolvedNext(agendaForHome, executionFacts) });
 
   const handleReflection = async (outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW') => {
@@ -1631,6 +1632,8 @@ export function HomeDashboard({
       setReflectionSaved(true);
       setIsEditingReflection(false);
       triggerHaptic('success');
+      // The answer buttons are gone: focus moves to the result instead of being lost.
+      setTimeout(() => document.querySelector<HTMLElement>('[data-home-reflection-result]')?.focus(), 0);
     } catch (err) {
       console.error('Failed to save reflection:', err);
       setReflectionError('Could not save check-in. Try again.');
@@ -1743,7 +1746,7 @@ export function HomeDashboard({
         throw saveErr;
       }
       opportunityIdentities.current.settle(item.id, 'success');
-      if (source === 'GUIDANCE') setPlannedGreenLightId(item.id);
+      if (source === 'GUIDANCE') { setPlannedGreenLightId(item.id); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
@@ -1776,7 +1779,7 @@ export function HomeDashboard({
       await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
       opportunityIdentities.current.settle(pending.itemId, 'success');
-      if (pending.source === 'GUIDANCE') setPlannedGreenLightId(pending.itemId);
+      if (pending.source === 'GUIDANCE') { setPlannedGreenLightId(pending.itemId); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
@@ -1876,16 +1879,20 @@ export function HomeDashboard({
   // The card itself reports when it is busy, so the hold ends when its picker closes or its save settles.
   const descriptionInOpenAlways = cautionAppliesNow || tone.pill === 'Caution' || tone.pill === 'Unavailable';
   const generalCardKey = `${getDatePartsInTimezone(effectiveTimezone, new Date()).dateStr}|${goodRightNow[0]?.activityId ?? goodRightNow[0]?.title ?? ''}|${activeWindowName}`;
-  const holdGeneralLead = generalLeadInUse && Boolean(goodRightNow[0]);
   // Offered only while its start is ahead (planned: until its end), re-evaluated every minute tick. The lead,
   // its provenance line and the disclosure label all use this ONE fact, so Right Now can never lead with nothing.
   const greenLightShowable = Boolean(dailyBriefingStatus === 'available' && dailyBriefing && suggestion && greenLightItem) && !greenLightIsSpotlight && Boolean(suggestion && greenLightItem && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()));
-  const opportunityLead = rightNowState.kind === 'OPPORTUNITY' && Boolean(spotlightItem);
-  const personalLead = !opportunityLead && !dayLeads && greenLightShowable && !holdGeneralLead;
-  const generalLead = Boolean(goodRightNow[0]) && !opportunityLead && !personalLead && (holdGeneralLead || !dayLeads);
-  // Nothing is suggested "for now" while a plan is happening or about to start -- except an activity already in
-  // use there (its picker, save or confirmation), which is never taken away.
-  const generalInOptions = !generalLead && !opportunityLead && (!planNow || generalInUse);
+  // Where the general activity is shown: leading, in the disclosure, or (while a plan is happening or about to
+  // start) not at all. While it is in use -- its picker, save or fresh confirmation -- it stays exactly where it is,
+  // so nothing that changes around it can close it or bring back a fresh Start now.
+  const opportunityNow = rightNowState.kind === 'OPPORTUNITY' && Boolean(spotlightItem);
+  const naturalGeneralPlace = !goodRightNow[0] || opportunityNow ? null : !dayLeads && !greenLightShowable ? 'lead' : !planNow ? 'options' : null;
+  const generalPlace = generalInUse && goodRightNow[0] && generalPlaceRef.current ? generalPlaceRef.current : naturalGeneralPlace;
+  generalPlaceRef.current = generalPlace;
+  const generalLead = generalPlace === 'lead';
+  const generalInOptions = generalPlace === 'options';
+  const opportunityLead = opportunityNow && !generalLead;
+  const personalLead = !opportunityNow && !dayLeads && greenLightShowable && !generalLead;
   // The disclosure exists whenever it has something to hold -- also without a briefing (loading, error, no
   // solar event) -- so general guidance and its Start/Log/Plan action are never lost behind a missing briefing.
   const rightNowHasMore = Boolean(dailyBriefingStatus === 'available' && dailyBriefing) || (generalInOptions && Boolean(goodRightNow[0])) || !descriptionInOpenAlways;
@@ -1904,7 +1911,7 @@ export function HomeDashboard({
                     )}
                   </div>
                   {plannedGreenLightId === greenLightItem.id ? (
-                    <span data-home-green-light-planned style={{ color: tokens.positive, fontSize: rem(12), fontWeight: 600 }}>Planned ✓</span>
+                    <span data-home-green-light-planned role="status" tabIndex={-1} style={{ outline: 'none', color: tokens.positive, fontSize: rem(12), fontWeight: 600 }}>Planned ✓</span>
                   ) : onTimingSearch && (
                     <ActionButton
                       onClick={() => {
@@ -2205,7 +2212,7 @@ export function HomeDashboard({
                 <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
                   General Panchang guidance for this window · not checked against your schedule
                 </div>
-                <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} loggedAt={generalLogged?.key === generalCardKey ? generalLogged.at : undefined} cardKey={generalCardKey} onConfirmed={(key, at) => setGeneralLogged({ key, at })} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} onBusyChange={reportGeneralLeadBusy} />
+                <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} loggedAt={generalLogged?.key === generalCardKey ? generalLogged.at : undefined} cardKey={generalCardKey} onConfirmed={(key, at) => setGeneralLogged({ key, at })} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} onBusyChange={reportGeneralBusy} />
               </div>
                 </>
               )}
@@ -2428,7 +2435,13 @@ export function HomeDashboard({
       </div>
     </>
   );
-  const myDayNotice = myDayAgenda ? undefined : myDayUnavailable ? myDayUnavailableNotice : myDayLoading ? <SurfaceCard><LoadingBlock label="Loading your day" lines={2} /></SurfaceCard> : undefined;
+  const myDayNotice = myDayAgenda ? undefined : myDayUnavailable ? myDayUnavailableNotice : myDayLoading ? (
+    // About the height of a short day, so what is below does not jump when the plans arrive.
+    <div style={{ display: 'grid', gap: spacing.md }}>
+      <Skeleton width="45%" height={44} rounded={22} />
+      <SurfaceCard><LoadingBlock label="Loading your day" lines={5} /></SurfaceCard>
+    </div>
+  ) : undefined;
   const yourDaySection = (
     <>
       {/* ============================================================
@@ -2522,7 +2535,7 @@ export function HomeDashboard({
           </div>
           {reflectionSaved && !isEditingReflection ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginTop: spacing.lg }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: tokens.textSecondary, fontSize: rem(13.5), fontWeight: 600 }}>
+              <div data-home-reflection-result role="status" tabIndex={-1} style={{ outline: 'none', display: 'flex', alignItems: 'center', gap: 8, color: tokens.textSecondary, fontSize: rem(13.5), fontWeight: 600 }}>
                 <span aria-hidden="true" style={{ fontSize: rem(12) }}>{selectedReflection === 'PEAK_FLOW' ? '🟢' : selectedReflection === 'LOW' ? '🔵' : '🟡'}</span>
                 Today feels {selectedReflection ? formatReflectionLabel(selectedReflection) : 'logged'}
               </div>
