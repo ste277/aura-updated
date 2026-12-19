@@ -1,7 +1,7 @@
 import React from 'react';
 import { spacing, tokens, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, TextButton } from './ui';
-import { keepSummary, noChangesText, presentMove, unresolvedText, type RecompositionUnresolvedRow, type RecompositionState, type RecompositionView } from '../lib/homeRecomposition';
+import { keepSummary, noChangesReasons, noChangesText, presentMove, unresolvedText, type RecompositionUnresolvedRow, type RecompositionState, type RecompositionView } from '../lib/homeRecomposition';
 import { presentSchedulingEligibilityError } from '../lib/schedulingEligibilityPresentation';
 
 /**
@@ -18,6 +18,9 @@ export interface RecompositionCardProps {
   onDismiss: () => void;
   /** "Try again" / "Check again": a fresh proposal request. */
   onRetry: () => void;
+  /** AURA-UX-02-I2 -- plans still ahead today that the user can move themselves; opens Home's own Move picker. */
+  movablePlans?: ReadonlyArray<{ planId: string; title: string }>;
+  onMovePlan?: (planId: string) => void;
 }
 
 const visuallyHidden: React.CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 };
@@ -28,7 +31,7 @@ const tap: React.CSSProperties = { minHeight: 44 };
 /** kind-only heading/labels: no internal vocabulary (tiers, decisions, scheduling modes) ever reaches the user. */
 const HEADING_ID = 'home-recomposition-heading';
 
-export function RecompositionCard({ state, timezone, acceptBlocked = false, onAccept, onDismiss, onRetry }: RecompositionCardProps) {
+export function RecompositionCard({ state, timezone, acceptBlocked = false, onAccept, onDismiss, onRetry, movablePlans = [], onMovePlan }: RecompositionCardProps) {
   if (state.phase === 'IDLE' && !state.updated) return null;
 
   const accepting = state.phase === 'ACCEPTING';
@@ -44,6 +47,21 @@ export function RecompositionCard({ state, timezone, acceptBlocked = false, onAc
     <SecondaryButton onClick={onRetry} style={{ ...tap, padding: '0 16px' }}>
       {label}
     </SecondaryButton>
+  );
+
+  const sharedIds = new Set(view?.kind === 'NO_CHANGES' ? (view.fixed ?? []).filter((row) => row.why === 'SHARED').map((row) => row.planId) : []);
+  const movable = onMovePlan ? movablePlans.filter((plan) => !sharedIds.has(plan.planId)) : [];
+  const manualMove = movable.length === 0 ? null : (
+    <div data-recomposition-manual-move style={{ display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
+      <p style={typography.body}>You can still choose a new time yourself:</p>
+      <div style={actionsStyle}>
+        {movable.slice(0, 4).map((plan) => (
+          <SecondaryButton key={plan.planId} onClick={() => onMovePlan?.(plan.planId)} style={{ ...tap, maxWidth: '100%', padding: '6px 14px', whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'left' }}>
+            Move {plan.title}
+          </SecondaryButton>
+        ))}
+      </div>
+    </div>
   );
 
   let body: React.ReactNode;
@@ -94,7 +112,7 @@ export function RecompositionCard({ state, timezone, acceptBlocked = false, onAc
       </>
     );
   } else if (view) {
-    body = renderView(view, state, { timezone, acceptBlocked, accepting, onAccept, closeButton });
+    body = renderView(view, state, { timezone, acceptBlocked, accepting, onAccept, closeButton, manualMove });
   }
 
   return (
@@ -112,7 +130,7 @@ export function RecompositionCard({ state, timezone, acceptBlocked = false, onAc
 function renderView(
   view: RecompositionView,
   state: Extract<RecompositionState, { phase: 'PROPOSAL' | 'ACCEPTING' }>,
-  ctx: { timezone: string; acceptBlocked: boolean; accepting: boolean; onAccept: () => void; closeButton: (label: string) => React.ReactNode }
+  ctx: { timezone: string; acceptBlocked: boolean; accepting: boolean; onAccept: () => void; closeButton: (label: string) => React.ReactNode; manualMove: React.ReactNode }
 ): React.ReactNode {
   const unresolvedList = (rows: RecompositionUnresolvedRow[]) =>
     rows.length === 0 ? null : (
@@ -135,6 +153,7 @@ function renderView(
         <p role="status" style={typography.bodyStrong}>
           There isn&apos;t any usable time left today to rearrange.
         </p>
+        {ctx.manualMove}
         <div style={actionsStyle}>{ctx.closeButton('Close')}</div>
       </>
     );
@@ -145,7 +164,9 @@ function renderView(
         <p role="status" style={typography.bodyStrong}>
           {noChangesText(view.keepCount)}
         </p>
-        <div style={actionsStyle}>{ctx.closeButton('Done')}</div>
+        {noChangesReasons(view).map((reason) => <p key={reason} data-recomposition-reason style={typography.body}>{reason}</p>)}
+        {ctx.manualMove}
+        <div style={actionsStyle}>{ctx.closeButton('Close')}</div>
       </>
     );
   }
@@ -155,6 +176,7 @@ function renderView(
         <p style={typography.bodyStrong}>A few things need your decision first.</p>
         {unresolvedList(view.unresolved)}
         {keep && <p style={typography.meta}>{keep}</p>}
+        {ctx.manualMove}
         <div style={actionsStyle}>{ctx.closeButton('Close')}</div>
       </>
     );

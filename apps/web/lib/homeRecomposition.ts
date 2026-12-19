@@ -44,8 +44,16 @@ export interface RecompositionUnresolvedRow {
   atIso: string;
 }
 
+/** AURA-UX-02-I2 -- why Aura leaves a plan alone: the user's own saved time, or a time shared with someone. */
+export interface RecompositionFixedRow {
+  planId: string;
+  title: string;
+  why: 'SAVED_TIME' | 'SHARED';
+}
+
 export type RecompositionView =
-  | { kind: 'NO_CHANGES'; keepCount: number }
+  /** `fixed`: plans ahead that Aura may not move by itself, and why (absent when none). */
+  | { kind: 'NO_CHANGES'; keepCount: number; fixed?: RecompositionFixedRow[] }
   | { kind: 'CHANGES_PROPOSED'; proposalToken: string; moves: RecompositionMoveRow[]; unresolved: RecompositionUnresolvedRow[]; keepCount: number }
   | { kind: 'NEEDS_ATTENTION'; unresolved: RecompositionUnresolvedRow[]; keepCount: number }
   | { kind: 'NO_USABLE_CAPACITY' };
@@ -72,10 +80,20 @@ function parseGoalContext(value: unknown): RecompositionGoalContext | null | und
   return { goal: { id: value.goal.id, title: value.goal.title } };
 }
 
+/** The protected plans worth explaining. Purely explanatory, so anything unreadable is left out, never an error. */
+function parseFixedPlans(value: unknown): RecompositionFixedRow[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((row): RecompositionFixedRow[] => {
+    if (!isObject(row) || !isNonEmptyString(row.planId) || !isNonEmptyString(row.title)) return [];
+    const why = row.reason === 'SCHEDULING_MODE_NOT_FLEXIBLE' ? 'SAVED_TIME' : row.reason === 'HAS_ACTIVE_MOMENT' ? 'SHARED' : null;
+    return why ? [{ planId: row.planId, title: row.title, why }] : [];
+  });
+}
+
 /**
  * F2 response -> what Home may show. Only fields Home actually presents are read (ids, titles, times, the summary
- * state and the token); evidence, timing tiers and protected-plan reasons are never copied, so they cannot leak into
- * the UI. Anything inconsistent fails closed to ERROR -- a proposal is never half-trusted. Goals V2 G3.5 --
+ * state and the token); evidence and timing tiers are never copied, so they cannot leak into the UI. Protected-plan
+ * reasons are read only to say why nothing can be rearranged (parseFixedPlans). Anything inconsistent fails closed to ERROR -- a proposal is never half-trusted. Goals V2 G3.5 --
  * decision.goalContext is read ONLY for a MOVE decision (Recomposition's own presentation scope, this ticket's
  * section 10 -- KEEP is never itemised in the card at all, and UNRESOLVED rows stay exactly as before).
  */
@@ -117,7 +135,8 @@ export function parseRecomposeResponse(httpOk: boolean, body: unknown): Recompos
   // Only CHANGES_PROPOSED may carry an acceptance token: a token attached to any other summary is a contract
   // violation, not something to silently drop -- fail closed rather than accept a proposal whose shape is wrong.
   const hasToken = body.proposalToken !== undefined && body.proposalToken !== null;
-  if (state === 'NO_CHANGES') return moves.length === 0 && unresolved.length === 0 && !hasToken ? { kind: 'VIEW', view: { kind: 'NO_CHANGES', keepCount } } : { kind: 'ERROR' };
+  const fixed = parseFixedPlans(proposal.protectedPlans);
+  if (state === 'NO_CHANGES') return moves.length === 0 && unresolved.length === 0 && !hasToken ? { kind: 'VIEW', view: { kind: 'NO_CHANGES', keepCount, ...(fixed.length > 0 ? { fixed } : {}) } } : { kind: 'ERROR' };
   if (state === 'NEEDS_ATTENTION') return moves.length === 0 && unresolved.length > 0 && !hasToken ? { kind: 'VIEW', view: { kind: 'NEEDS_ATTENTION', unresolved, keepCount } } : { kind: 'ERROR' };
   if (moves.length === 0 || !isNonEmptyString(body.proposalToken)) return { kind: 'ERROR' };
   return { kind: 'VIEW', view: { kind: 'CHANGES_PROPOSED', proposalToken: body.proposalToken, moves, unresolved, keepCount } };
@@ -497,6 +516,24 @@ export function unresolvedText(row: RecompositionUnresolvedRow, timezone: string
  */
 export function noChangesText(keepCount: number): string {
   return keepCount > 0 ? 'Nothing needs to move.' : "There's nothing Aura can rearrange right now.";
+}
+
+const joinTitles = (titles: string[]): string => {
+  const shown = titles.length > 3 ? [...titles.slice(0, 2), `${titles.length - 2} more`] : titles;
+  return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
+};
+
+/** Why nothing was rearranged, one plain sentence per reason. */
+export function noChangesReasons(view: { keepCount: number; fixed?: RecompositionFixedRow[] }): string[] {
+  const titles = (why: RecompositionFixedRow['why']) => (view.fixed ?? []).filter((row) => row.why === why).map((row) => row.title);
+  const saved = titles('SAVED_TIME');
+  const shared = titles('SHARED');
+  const reasons: string[] = [];
+  if (view.keepCount > 0) reasons.push(view.keepCount === 1 ? 'Aura checked 1 flexible plan and found no better time for it today.' : `Aura checked ${view.keepCount} flexible plans and found no better times for them today.`);
+  if (saved.length > 0) reasons.push(`${joinTitles(saved)} ${saved.length === 1 ? 'has a time' : 'have times'} you saved, so Aura won't move ${saved.length === 1 ? 'it' : 'them'} on its own.`);
+  if (shared.length > 0) reasons.push(`${joinTitles(shared)} ${shared.length === 1 ? 'is' : 'are'} shared with someone, so the time is agreed together.`);
+  if (reasons.length === 0) reasons.push('No plan still ahead today can be moved automatically.');
+  return reasons;
 }
 
 /**

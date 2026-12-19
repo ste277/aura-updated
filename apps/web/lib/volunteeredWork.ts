@@ -12,8 +12,8 @@ import { getDatePartsInTimezone, getMinuteOfDayInTimezone } from './timezone';
  *   and overnight hours included.
  * - No work hours configured: not in the evening or at night, unless the user chose Work as a Day Builder
  *   priority, which allows it in the evening.
- * - A day off from configured hours: not in the evening or at night, whatever the priority (a priority is
- *   never permission to disregard configured hours).
+ * - A day off from configured hours: not at all, whatever the priority (PM decision on working days; a
+ *   priority is never permission to disregard them). The end of last night's shift still counts.
  *
  * This is selection on Home only. It never scores, ranks or rates timing,
  * and it never touches what the user asked for: plans, goals, Ask Aura, Find
@@ -57,8 +57,8 @@ export function mayVolunteerWorkAt(at: Date, timezone: string, workHours: HomeWo
       // Overnight hours: this evening's shift, or the end of last night's.
       if (worksToday && minute >= start) return true;
       if (minute < end && workHours.days.includes(getWeekdayForDateStr(previousDateStr(today)))) return true;
-      if (worksToday) return false;
     }
+    return false;
   }
   const lastMinute = workPriority && !workHours ? 24 * 60 : DEFAULT_EVENING_START_MINUTE;
   return minute >= DEFAULT_DAY_START_MINUTE && minute < lastMinute;

@@ -2210,6 +2210,60 @@ export async function skipPlannedActivity(userId: string, planId: string): Promi
   throw new PlanSkipError('INVALID_STATE', 'Plan cannot be skipped.');
 }
 
+/** How long after a Done or Skip it can be undone: correcting a mis-tap, never rewriting older history. */
+export const PLAN_UNDO_WINDOW_HOURS = 24;
+
+/**
+ * AURA-UX-02-I2 -- Undo of a plan's own Done or Skip: the plan is UPCOMING again, at its unchanged time, and
+ * everything that outcome wrote is reversed in the same transaction. `outcome` is the one the user saw; any
+ * other current status is refused and nothing changes. A repeat on an already restored plan returns it unchanged.
+ *
+ * Done wrote exactly (logPlannedActivity): the plan's status/loggedAt/habitLogId, its HabitLog, the linked
+ * Capture's completedAt (same instant; an earlier completion is kept) and, for a goal activity, its
+ * GoalActivityExecution (plannedActivityId is unique, and Done is its only creator). Goal progress is derived from
+ * those rows and the plan's status, so it is correct again as soon as they are gone; a later Done writes new ones.
+ * Skip wrote only the plan's status/skippedAt.
+ *
+ * Lock order is logPlannedActivity's: the plan row, then (goal-linked only) the goal-evidence lock.
+ */
+export async function undoPlannedActivityOutcome(userId: string, planId: string, outcome: 'DONE' | 'SKIPPED'): Promise<PlannedActivity> {
+  return inReadCommitted(async (client) => {
+    const found = await client.query(
+      `SELECT *, (COALESCE("loggedAt", "skippedAt") >= now() - make_interval(hours => $3)) AS "undoable"
+         FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2 FOR UPDATE`,
+      [planId, userId, PLAN_UNDO_WINDOW_HOURS]
+    );
+    if (found.rows.length === 0) throw new PlanNotChangedError('Plan not found.', 'NOT_FOUND');
+    const { undoable, ...plan } = found.rows[0] as PlannedActivity & { undoable: boolean | null };
+    if (plan.status === 'UPCOMING') return plan as PlannedActivity;
+    if (plan.status !== (outcome === 'DONE' ? 'LOGGED' : 'SKIPPED')) throw new PlanNotChangedError('This plan has changed since.');
+    if (!undoable) throw new PlanNotChangedError('This was recorded too long ago to undo.');
+
+    if (outcome === 'DONE') {
+      const evidence = await client.query(`SELECT 1 FROM "GoalActivityExecution" WHERE "plannedActivityId" = $1 AND "userId" = $2`, [planId, userId]);
+      if (evidence.rows.length > 0) {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`goal-evidence:${userId}`]);
+        await client.query(`DELETE FROM "GoalActivityExecution" WHERE "plannedActivityId" = $1 AND "userId" = $2`, [planId, userId]);
+      }
+      await client.query(
+        `UPDATE "Capture" SET "completedAt" = NULL, "updatedAt" = now()
+          WHERE "plannedActivityId" = $1 AND "userId" = $2
+            AND "completedAt" = (SELECT "loggedAt" FROM "PlannedActivity" WHERE id = $1)`,
+        [planId, userId]
+      );
+      if (plan.habitLogId) await client.query(`DELETE FROM "HabitLog" WHERE id = $1 AND "userId" = $2`, [plan.habitLogId, userId]);
+    }
+    const restored = await client.query(
+      `UPDATE "PlannedActivity"
+          SET status = 'UPCOMING', "loggedAt" = NULL, "skippedAt" = NULL, "habitLogId" = NULL, "updatedAt" = now()
+        WHERE id = $1 AND "userId" = $2
+        RETURNING *`,
+      [planId, userId]
+    );
+    return restored.rows[0];
+  });
+}
+
 /** Permanently removes a plan from the list -- scoped to LOGGED/CANCELLED
  * only, never UPCOMING (that's what cancelPlannedActivity is for). Lets the
  * user actually clear old completed plans instead of them only ever

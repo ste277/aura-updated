@@ -114,7 +114,8 @@ function main() {
   // HomeDashboard.tsx / page.tsx -- Home entry, + Add something preserved (22-27)
   // ============================================================
   // AURA-UX-02-I2: Plan my day is one of Your Day's actions, whatever the time of day.
-  check('22. HomeDashboard exposes exactly one onPlanDay-driven CTA', occurrences(homeDashboardSource, 'onClick={onPlanDay}') === 1
+  check('22. HomeDashboard exposes one onPlanDay-driven action, and the open day\'s main button in its place (never both: rendered O2, W7, V8)', occurrences(homeDashboardSource, 'onClick={onPlanDay}') === 2
+    && /\(planDayAction && !openDay\)/.test(homeDashboardSource)
     && /const planDayAction = offerPlanDay \? \(\s*<TextButton onClick=\{onPlanDay\}/.test(homeDashboardSource));
   check('23. the CTA renders the locked product name "Plan my day" verbatim', homeDashboardSource.includes('Plan my day'));
   {

@@ -2538,6 +2538,8 @@ jobs:
         run: npx ts-node test/missedRecoveryDb.test.ts
       - name: Run Skip planned activity DB test
         run: npx ts-node test/skipPlannedActivityDb.test.ts
+      - name: Run Undo planned activity DB test (AURA-UX-02-I2)
+        run: npx ts-node test/undoPlannedActivityDb.test.ts
       # AURA-PLAN-WRITE-01-I1 -- the Plan write routes against this job's Postgres: attested refusals (rollback-gated),
       # idempotent cancel / explicit remove, save identity replay, lost-answer and failed-ROLLBACK fault injection.
       - name: Run Plan write lifecycle DB test (PLAN-WRITE-01-I1)

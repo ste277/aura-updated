@@ -81,7 +81,7 @@ check(
 // ============================================================
 
 check('E: heading is "Happening now" for ACTIVE_PLAN', /rightNowState\.kind === 'ACTIVE_PLAN' \? 'Happening now'/.test(source));
-check('E: heading is "Coming up" for IMMINENT_PLAN', /: 'Coming up'\}/.test(source));
+check('E: heading is "Next, starting soon" for IMMINENT_PLAN', /: 'Next, starting soon'\}/.test(source));
 check('E: heading stays "Best option right now" for OPPORTUNITY (unchanged copy)', /<h2 style=\{LEAD_LABEL_STYLE\}>Best option right now<\/h2>/.test(source));
 check('E: ACTIVE_PLAN body copy says "is happening now.", never "is a strong option"', /\$\{spotlightItem\.title\} is happening now\.`/.test(source));
 check('E: IMMINENT_PLAN body copy says "starts soon.", never "is a strong option"', /\$\{spotlightItem\.title\} starts soon\.`/.test(source));

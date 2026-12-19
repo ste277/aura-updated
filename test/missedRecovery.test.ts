@@ -180,7 +180,7 @@ async function main() {
   const block = dash.slice(dash.indexOf('const renderMissedRecovery'), dash.indexOf('const spotlightExplanation'));
   check('6. Missed Recovery offers Done, Skip and Move -- and NO Cancel', /Mark "\$\{item\.title\}" done/.test(block) && /Skip "\$\{item\.title\}"/.test(block) && /Move "\$\{item\.title\}"/.test(block) && !/cancel/i.test(block));
   check('7/10/12/20. recovery calls the SAME shared handlers (one executor / one guard / one fact map): no second executor, no new request code', /handleCompleteRightNow\(planId, 'TIMELINE'\)/.test(block) && /handleSkipRightNow\(planId, 'TIMELINE'\)/.test(block) && /openMovePicker\(planId\)/.test(block) && !/fetch\(|createPlanExecutor|new Map|setExecutionFacts/.test(block) && (dash.match(/createPlanExecutor\(/g) ?? []).length === 1);
-  check('12/15. exactly ONE Move picker exists, shared by Right Now and Missed Recovery; one default-selection call site (no forked picker/default)', /const renderMovePicker = /.test(dash) && (dash.match(/<form\b/g) ?? []).length === 1 && (dash.match(/renderMovePicker\(/g) ?? []).length === 2 && (dash.match(/defaultMoveSelection\(/g) ?? []).length === 1);
+  check('12/15. exactly ONE Move picker exists, shared by Right Now, Missed Recovery and a manual Move from Reorganize; one default-selection call site (no forked picker/default)', /const renderMovePicker = /.test(dash) && (dash.match(/<form\b/g) ?? []).length === 1 && (dash.match(/renderMovePicker\(/g) ?? []).length === 3 && (dash.match(/defaultMoveSelection\(/g) ?? []).length === 1);
   check('14. timezone: recovery + dashboard never use the legacy total function; Move stays on the strict resolver via resolveMoveDestination', !/localDateTimeToUTC/.test(dash) && !/localDateTimeToUTC/.test(lib) && /resolveMoveDestination\(moveSelection, currentStartIso/.test(dash));
   check('3/4/78. MISSED is derived, not persisted: no migration directory\'s own contents reference missedAt/missed_at (count-independent -- holds regardless of how many unrelated migrations exist), no missedAt anywhere in source, no MISSED status written by the plan domain', (() => { const dirs = fs.readdirSync(path.join(__dirname, '../apps/web/prisma/migrations')).filter((d) => /^\d{4}_/.test(d)); const dbSrc = strip(read('../apps/web/lib/db.ts')); const src = [dbSrc, lib, dash, strip(read('../apps/web/lib/planMove.ts'))].join('\n'); return dirs.every((d) => !/missedAt|missed_at/i.test(fs.readFileSync(path.join(__dirname, '../apps/web/prisma/migrations', d, 'migration.sql'), 'utf8'))) && !/missedAt|missed_at/i.test(src) && !/status\s*=\s*'MISSED'|SET status = 'MISSED'|'MISSED'\s*,\s*'?LOGGED/.test(dbSrc); })());
   check('16/18. the Timeline places recovery beneath the derived-MISSED row through a render slot, shows the calm "Missed" label, and owns no lifecycle logic', /recoverySlot\?: \(item: HomeTimelineItem\) => React\.ReactNode/.test(tl) && /agendaStatus === 'MISSED'\) return 'Missed'/.test(tl) && !/fetch\(|planExecutor|handleComplete|handleSkip/.test(tl));
@@ -189,7 +189,7 @@ async function main() {
   check('47/48. focus: Done/Skip from the Timeline focus the resolved row (fallback: the Timeline region); Move keeps D3 behavior; row and region are programmatically focusable', /focusTimelineRow\(planId\)/.test(dash) && /data-timeline-item-id=\{item\.id\}\s+tabIndex=\{-1\}/.test(tl) && /data-home-timeline-region tabIndex=\{-1\}/.test(tl) && /home-move-trigger-\$\{moveTriggerPlanRef\.current\}/.test(dash));
   check('21. no optimistic lifecycle: in every handler the confirmed fact is written only after the FAILED/non-MOVED branch has returned', ['handleCompleteRightNow', 'handleSkipRightNow', 'handleMoveRightNow'].every((h) => { const s = dash.slice(dash.indexOf(`const ${h}`)); const body = s.slice(0, s.indexOf('\n  };')); const guard = h === 'handleMoveRightNow' ? "result.status !== 'MOVED'" : "result === 'FAILED'"; return body.indexOf(guard) > 0 && body.indexOf('setExecutionFacts') > body.indexOf(guard); }));
   check('51/52/53/54/55. no automatic recovery, recomposition, Timing Search, Constructor, Day Review or analytics in the recovery path', !/timingSearch|Constructor|recompos|DayReview|analytics|missedRate|streak|bulk/i.test(lib + block.replace(/ \|\| recompositionAccepting/g, '')));  // F4: the ONLY recomposition reference allowed here is the disabled-while-a-batch-is-saving guard
-  check('81. no new plan route / lifecycle endpoint: the plan routes remain log, move, skip', fs.readdirSync(path.join(__dirname, '../apps/web/app/api/plans/[planId]')).filter((d) => d !== 'route.ts').sort().join() === 'log,move,skip');
+  check('81. the plan routes are log, move, skip and (PM-authorised, AURA-UX-02-I2) undo; nothing else', fs.readdirSync(path.join(__dirname, '../apps/web/app/api/plans/[planId]')).filter((d) => d !== 'route.ts').sort().join() === 'log,move,skip,undo');
   check('56. the recovery helper is small and pure: it imports only the agenda derivation and Home id helpers, no DB', /from '\.\/dailyAgenda'/.test(read('../apps/web/lib/homeMissedRecovery.ts')) && !/from '\.\/db'|from 'pg'/.test(read('../apps/web/lib/homeMissedRecovery.ts')));
 
   // ============================================================
@@ -343,7 +343,7 @@ async function main() {
   // previously unconditionally role="status" even when every attempt
   // failed.
   // ============================================================
-  const noticeBlockHome = dashSrc.slice(dashSrc.indexOf('missedSkipEligibleCount >= 2'), dashSrc.indexOf('missedSkipEligibleCount >= 2') + 1300);
+  const noticeBlockHome = dashSrc.slice(dashSrc.indexOf('const dayNotice = ('), dashSrc.indexOf('const recompositionSlot = ('));
   check(
     'HPG4-3. Home: the outcome notice\'s role is conditional on succeeded === 0 (alert for all-failed, status otherwise) -- the exact literal expression, not a reimplementation',
     /role=\{skipAllMissedNotice\.succeeded === 0 \? 'alert' : 'status'\}/.test(noticeBlockHome)
@@ -354,7 +354,7 @@ async function main() {
       /Couldn't skip those\. Try again\./.test(noticeBlockHome) &&
       /Skipped \$\{skipAllMissedNotice\.succeeded\} of \$\{skipAllMissedNotice\.succeeded \+ skipAllMissedNotice\.failed\}\./.test(noticeBlockHome)
   );
-  check('HPG4-3. Home: no confirmation dialog was added alongside the accessibility or guard-cleanup fixes', !/ModalShell|window\.confirm|confirm\(/i.test(noticeBlockHome) && !/ModalShell|window\.confirm|confirm\(/i.test(skipAllBlock));
+  check('HPG4-3 / AURA-UX-02-I2. Home: the confirmation is inline (PM-authorised), never a modal or browser dialog', !/ModalShell|window\.confirm|confirm\(/i.test(noticeBlockHome) && !/ModalShell|window\.confirm|confirm\(/i.test(skipAllBlock));
 
   console.log(allPassed ? '\nALL MISSED RECOVERY CHECKS PASSED' : '\nSOME MISSED RECOVERY CHECKS FAILED');
   process.exit(allPassed ? 0 : 1);

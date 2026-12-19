@@ -13,7 +13,7 @@ import type { HomeTimelineItem } from './homeTimelineTypes';
 import type { RightNowState } from './rightNowSelection';
 import type { DailyAgenda, DailyAgendaItem } from './dailyAgenda';
 import { parseMoveResponse, type MoveOutcome } from './homeMove';
-import { acceptLoggedPlan, acceptMovedPlan, acceptSkippedPlan, sendPlanWrite, type PlanWriteResult } from './planWriteOutcome';
+import { acceptLoggedPlan, acceptMovedPlan, acceptRestoredPlan, acceptSkippedPlan, sendPlanWrite, type PlanWriteResult } from './planWriteOutcome';
 
 /** DailyAgenda projects a plan as `plan:<PlannedActivity.id>` (dailyAgenda.ts). Returns null for anything else. */
 export function planIdFromTimelineItem(item: HomeTimelineItem): string | null {
@@ -106,6 +106,7 @@ export function visibleCompletionError(error: CompletionError | null, currentPla
 export type UnresolvedPlanWrite = 'UNCONFIRMED' | 'NOT_SENT' | 'STALE';
 export type CompletePlanResult = 'DONE' | 'FAILED' | 'BUSY' | UnresolvedPlanWrite;
 export type SkipPlanResult = 'SKIPPED' | 'FAILED' | 'BUSY' | UnresolvedPlanWrite;
+export type UndoPlanResult = 'RESTORED' | 'FAILED' | 'BUSY' | UnresolvedPlanWrite;
 
 function unresolved(kind: PlanWriteResult<unknown>['kind']): UnresolvedPlanWrite | null {
   if (kind === 'unconfirmed') return 'UNCONFIRMED';
@@ -125,12 +126,13 @@ function unresolved(kind: PlanWriteResult<unknown>['kind']): UnresolvedPlanWrite
  */
 export function createPlanExecutor(fetchImpl: typeof fetch = ambientApiFetch) {
   const inFlight = new Set<string>();
-  const run = async <R extends string>(planId: string, action: 'log' | 'skip', success: R): Promise<R | 'FAILED' | 'BUSY' | UnresolvedPlanWrite> => {
+  const run = async <R extends string>(planId: string, action: 'log' | 'skip' | 'undo', success: R, undoing?: 'DONE' | 'SKIPPED'): Promise<R | 'FAILED' | 'BUSY' | UnresolvedPlanWrite> => {
     if (inFlight.has(planId)) return 'BUSY';
     inFlight.add(planId);
     try {
-      const accept = action === 'log' ? acceptLoggedPlan(planId) : acceptSkippedPlan(planId);
-      const outcome = await sendPlanWrite(fetchImpl, `/api/plans/${encodeURIComponent(planId)}/${action}`, { method: 'POST' }, accept);
+      const accept = action === 'log' ? acceptLoggedPlan(planId) : action === 'skip' ? acceptSkippedPlan(planId) : acceptRestoredPlan(planId);
+      const init: RequestInit = undoing ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ outcome: undoing }) } : { method: 'POST' };
+      const outcome = await sendPlanWrite(fetchImpl, `/api/plans/${encodeURIComponent(planId)}/${action}`, init, accept);
       if (outcome.kind === 'success') return success;
       if (outcome.kind === 'rejected') return 'FAILED';
       return unresolved(outcome.kind) ?? 'UNCONFIRMED';
@@ -144,6 +146,8 @@ export function createPlanExecutor(fetchImpl: typeof fetch = ambientApiFetch) {
     isBusy: (planId: string) => inFlight.has(planId),
     complete: (planId: string): Promise<CompletePlanResult> => run(planId, 'log', 'DONE'),
     skip: (planId: string): Promise<SkipPlanResult> => run(planId, 'skip', 'SKIPPED'),
+    /** AURA-UX-02-I2 -- restores the plan whose Done or Skip was just confirmed; same per-plan guard. */
+    undo: (planId: string, outcome: 'DONE' | 'SKIPPED'): Promise<UndoPlanResult> => run(planId, 'undo', 'RESTORED', outcome),
     /** Move shares the SAME synchronous per-plan guard as Done and Skip. */
     move: async (planId: string, newStartAt: string): Promise<MoveOutcome | { status: 'BUSY' } | { status: UnresolvedPlanWrite }> => {
       if (inFlight.has(planId)) return { status: 'BUSY' };

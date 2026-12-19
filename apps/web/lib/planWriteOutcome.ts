@@ -177,6 +177,11 @@ export function acceptSkippedPlan(planId: string): PlanRecordAccept<Json> {
   return (body) => (isObject(body) ? planWith(body.plan, 'SKIPPED', planId) : null);
 }
 
+/** POST /api/plans/:id/undo: { plan: UPCOMING again (this id) }. */
+export function acceptRestoredPlan(planId: string): PlanRecordAccept<Json> {
+  return (body) => (isObject(body) ? planWith(body.plan, 'UPCOMING', planId) : null);
+}
+
 /** DELETE /api/plans/:id: 200 with the CANCELLED plan (this id), or a bodyless 204 (permanently removed). */
 export function acceptRemovedPlan(planId: string): PlanRecordAccept<'CANCELLED' | 'REMOVED'> {
   return (body, status) => (status === 204 ? 'REMOVED' : status === 200 && planWith(body, 'CANCELLED', planId) ? 'CANCELLED' : null);

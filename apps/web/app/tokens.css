@@ -338,6 +338,12 @@ textarea {
   outline-offset: 2px;
 }
 
+/* AURA-UX-02-I2 -- on the calm screens nothing focused or scrolled to ends up under the fixed dock (WCAG 2.4.11). */
+html[data-as-theme='calm'] {
+  scroll-padding-top: 12px;
+  scroll-padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+}
+
 /* AURA-UX-02-I1 -- loading placeholder (components/Skeleton.tsx). */
 .as-skeleton {
   background: linear-gradient(90deg, var(--as-skeleton) 0%, var(--as-skeleton-highlight) 50%, var(--as-skeleton) 100%);

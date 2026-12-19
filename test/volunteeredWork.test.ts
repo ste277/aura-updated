@@ -32,7 +32,7 @@ async function main() {
   check('R1 no work hours: daytime yes, 16:59 yes, 17:00 / 19:30 / 21:00 / 00:30 no', may(MON, '10:00', null) && may(MON, '16:59', null) && !['17:00', '19:30', '21:00', '00:30'].some((t) => may(MON, t, null)));
   const office = hours('09:00', '18:00');
   check('R2 configured workday: only inside the hours (17:30 yes, 18:00 and 08:59 no)', may(MON, '17:30', office) && may(MON, '09:00', office) && !may(MON, '18:00', office) && !may(MON, '08:59', office));
-  check('R3 a day off follows the default: no evening work', may(SUN, '10:00', office) && !may(SUN, '17:30', office));
+  check('R3 on a day off from configured hours no work is volunteered, day or evening', !may(SUN, '10:00', office) && !may(SUN, '17:30', office));
   const evening = hours('14:00', '23:00');
   check('R4 a configured evening schedule is preserved (21:00 yes, 10:00 no)', may(MON, '21:00', evening) && !may(MON, '10:00', evening));
   const night = hours('22:00', '06:00');

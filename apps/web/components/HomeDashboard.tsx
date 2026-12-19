@@ -51,10 +51,10 @@ import { buildWhyAuraExplanation } from '../lib/whyAuraViewModel';
 import type { GuidanceUiState } from '../lib/bestForYouViewModel';
 import { HomeQuickCapture } from './HomeQuickCapture';
 import { planSaveErrorMessage, planWriteMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
-import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId, overlayExecutionFacts, agendaWithoutResolvedNext, visibleCompletionError, type CompletionError, type ExecutionOutcome } from '../lib/homeCompletion';
+import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId, overlayExecutionFacts, planIdFromTimelineItem, agendaWithoutResolvedNext, visibleCompletionError, type CompletionError, type ExecutionOutcome } from '../lib/homeCompletion';
 import { selectVisibleStartingSoonReminder } from '../lib/reminderConsistency';
 import { createSuccessorFocusController, successorOnAgendaDay, type SuccessorFocusController } from '../lib/homeSuccessorFocus';
-import { missedRecoveryPlanId, overlayElapsedMissed, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes, skipAllUnresolvedText } from '../lib/homeMissedRecovery';
+import { missedRecoveryPlanId, overlayElapsedMissed, overlayRestoredPlans, isResolvedOutcome, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes, skipAllUnresolvedText } from '../lib/homeMissedRecovery';
 import { formatActivityDuration } from '../lib/activityDuration';
 import { applyConfirmedSuccessors, hideMovedTimelineItems, defaultMoveSelection, resolveMoveDestination, moveDestinationMessage, moveFailureMessage, formatMoveTime, type MoveSelection } from '../lib/homeMove';
 import type { PlannedActivity } from '../lib/db';
@@ -511,6 +511,14 @@ export function selectGoodRightNowCards(
   return [...kept, ...alternatives.slice(0, stillNeeded)];
 }
 
+/** A confirmed Done / Skip that can still be undone, or (`restored`) just was. */
+interface UndoableOutcome {
+  outcome: 'DONE' | 'SKIPPED';
+  plans: { planId: string; title: string }[];
+  restored?: boolean;
+  message?: string;
+}
+
 /** A plan or shared Moment that is still ahead and unresolved. */
 function isUpcomingToday(item: HomeTimelineItem): boolean {
   return (item.kind === 'PLAN' || item.kind === 'MOMENT') && Date.parse(item.start) > Date.now() && item.metadata?.agendaStatus !== 'COMPLETED' && item.metadata?.agendaStatus !== 'SKIPPED' && item.metadata?.agendaStatus !== 'MOVED';
@@ -529,8 +537,17 @@ function focusIfLost(selector: string): void {
 function focusPlannedSuggestion(): void {
   setTimeout(() => focusIfLost('[data-home-green-light-planned]'), 50);
 }
+function yourDayElement(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[data-home-plan-now]') ?? document.querySelector<HTMLElement>('[data-home-timeline-region]');
+}
 function focusYourDay(): void {
-  (document.querySelector<HTMLElement>('[data-home-plan-now]') ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus();
+  yourDayElement()?.focus();
+}
+/** After a Done, Skip or Undo: focus `find()`, and again if the update just made removes it (the card of the current
+ * plan gives way to its row, or back). Over within a second, and never away from where the user went. */
+function keepFocus(find: () => HTMLElement | null): void {
+  setTimeout(() => find()?.focus(), 0);
+  for (const ms of [80, 250, 700]) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) find()?.focus(); }, ms);
 }
 
 export function HomeDashboard({
@@ -645,8 +662,6 @@ export function HomeDashboard({
   // AURA-HOME-FIX-02 -- the evaluated suggestion this Home visit already
   // planned (so it shows as planned instead of offering "Plan this" again).
   const [plannedGreenLightId, setPlannedGreenLightId] = useSessionState<string | null>(() => null);
-  // Start of the suggestion just planned, until focus has settled (see the effect after the timeline is composed).
-  const plannedFocusRef = useRef<string | null>(null);
   // AURA-HPG5-V2-I3 (I3-B) -- a Home "Plan" refused at save time (409
   // PLAN_OVERLAP: another plan now overlaps it). Holds the EXACT refused
   // save (candidate + duration + options) so "Save anyway" re-sends it with
@@ -806,10 +821,11 @@ export function HomeDashboard({
   // AURA-UX-02-I2 -- whether Home may volunteer work now. Not re-decided while the general activity is in use, so
   // the activity never changes under an open duration picker or a save.
   const generalBusyRef = useRef(false);
-  const generalPlaceRef = useRef<'lead' | 'options' | null>(null);
   const dayFirstRef = useRef(true);
   const [generalInUse, setGeneralInUse] = useSessionState(false);
-  const reportGeneralBusy = useCallback((busy: boolean) => { generalBusyRef.current = busy; setGeneralInUse(busy); }, [setGeneralInUse]);
+  // null: folded behind a personal suggestion, open without one; a tap decides from then on.
+  const [generalOpen, setGeneralOpen] = useSessionState<boolean | null>(null);
+  const reportGeneralBusy = useCallback((busy: boolean) => { generalBusyRef.current = busy; setGeneralInUse(busy); if (busy) setGeneralOpen(true); }, [setGeneralInUse, setGeneralOpen]);
   const allowWorkRef = useRef(true);
   if (!generalBusyRef.current) allowWorkRef.current = mayVolunteerWorkAt(new Date(), effectiveTimezone, workHours, hasWorkPriority(dayBuilderPriorities));
   const allowWork = allowWorkRef.current;
@@ -838,6 +854,11 @@ export function HomeDashboard({
   // (COMPLETED) and Skip (SKIPPED). One map, keyed by plan id, never a generic
   // "resolved" state: presentation keeps the outcome distinct.
   const [executionFacts, setExecutionFacts] = useSessionState<ReadonlyMap<string, ExecutionOutcome>>(new Map());
+  // AURA-UX-02-I2 -- plans whose Done or Skip the server CONFIRMED undone, until the refreshed agenda shows it too.
+  const [restoredPlanIds, setRestoredPlanIds] = useSessionState<ReadonlySet<string>>(new Set());
+  // The last confirmed Done, Skip or Skip all, with its Undo. Stays until the next such action (never timed out).
+  const [undoable, setUndoable] = useSessionState<UndoableOutcome | null>(null);
+  const [undoBusy, setUndoBusy] = useSessionState(false);
   // One shared execution guard per plan: Done and Skip can never race each other from this client.
   const planExecutor = useRef(createPlanExecutor(apiFetch));
   const opportunityIdentities = useRef(new PlanSaveIdentities('home-opportunity'));
@@ -852,6 +873,7 @@ export function HomeDashboard({
   // not catch; the paired state value only drives the button's own label.
   const skipAllMissedRunningRef = useRef(false);
   const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
+  const [skipAllConfirming, setSkipAllConfirming] = useSessionState(false);
   const [reviewAllMissed, setReviewAllMissed] = useSessionState(false);
   const [adjustDayOpen, setAdjustDayOpen] = useSessionState(false);
   // A confirmed log outlives the card that made it: wherever that activity is shown next in the same window, it
@@ -876,7 +898,7 @@ export function HomeDashboard({
   onPlanCompletedRef.current = onPlanCompleted;
   // Read fresh on every render (the store below is created once, so its own closures cannot see later renders' state).
   const mutationInFlightRef = useRef(false);
-  mutationInFlightRef.current = completingPlanIds.size > 0 || skippingPlanIds.size > 0 || movingPlanIds.size > 0;
+  mutationInFlightRef.current = undoBusy || completingPlanIds.size > 0 || skippingPlanIds.size > 0 || movingPlanIds.size > 0;
   const recompositionStoreRef = useRef<RecompositionStore | null>(null);
   if (recompositionStoreRef.current === null) {
     recompositionStoreRef.current = createRecompositionStore({
@@ -952,7 +974,14 @@ export function HomeDashboard({
   );
   // Daily Experience V1 PR E -- an elapsed, unresolved plan reads as MISSED against the live clock (same rule as the agenda's own derivation); confirmed execution facts are overlaid AFTER, so a stale MISSED never beats a server-confirmed outcome.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const homeTimeline: HomeTimelineItem[] = useMemo(() => hideMovedTimelineItems(overlayExecutionFacts(overlayElapsedMissed(composedTimeline, new Date()), executionFacts)), [composedTimeline, executionFacts, currentMinuteOfDay]);
+  const homeTimeline: HomeTimelineItem[] = useMemo(() => hideMovedTimelineItems(overlayExecutionFacts(overlayElapsedMissed(overlayRestoredPlans(composedTimeline, restoredPlanIds, new Date()), new Date()), executionFacts)), [composedTimeline, restoredPlanIds, executionFacts, currentMinuteOfDay]);
+  useEffect(() => {
+    // The agenda has caught up (or the plan left the day): its own status is the truth again.
+    setRestoredPlanIds((current) => {
+      const still = new Set([...current].filter((id) => composedTimeline.some((item) => item.id === `plan:${id}` && isResolvedOutcome(item))));
+      return still.size === current.size ? current : still;
+    });
+  }, [composedTimeline, setRestoredPlanIds]);
 
   // Home UI V2 -- Why Aura lines, resolved once here (never inside
   // HomeTimeline itself) by matching each annotated item back to its
@@ -1095,7 +1124,7 @@ export function HomeDashboard({
   const nextActionExpired = dailyBriefing?.briefingState === 'ACTIVE' && greenLightExpired;
 
   // `origin` only chooses where focus lands afterwards (Right Now region vs the resolved Timeline row); the lifecycle path is identical.
-  const focusTimelineRow = (planId: string) => setTimeout(() => (visiblePlanElement(planId) ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus(), 0);
+  const focusTimelineRow = (planId: string) => keepFocus(() => visiblePlanElement(planId) ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'));
   // AURA-PLAN-WRITE-01 -- after an UNCONFIRMED Plan write: the existing read-only Home refresh (GET only,
   // last-known-good on failure, lib/homeRefresh.ts) shows what the server actually holds. Never a write.
   const reconcileAfterUnconfirmed = async () => {
@@ -1103,6 +1132,48 @@ export function HomeDashboard({
       await onPlanCompleted?.();
     } catch {
       // last valid Home stays
+    }
+  };
+  const offerUndo = (outcome: 'DONE' | 'SKIPPED', planIds: string[]) => {
+    setRestoredPlanIds((current) => new Set([...current].filter((id) => !planIds.includes(id))));
+    setSkipAllMissedNotice(null);
+    setUndoable({ outcome, plans: planIds.map((planId) => ({ planId, title: homeTimeline.find((item) => item.id === `plan:${planId}`)?.title ?? 'That plan' })) });
+  };
+  // Undo is its own server write (POST /api/plans/[id]/undo): never optimistic, never retried. The server reverses
+  // the plan, its log, goal evidence and linked capture together, so progress is right again once Home refreshes.
+  const handleUndo = async () => {
+    if (!undoable || undoBusy || recompositionStore.isAccepting()) return;
+    setUndoBusy(true);
+    const { outcome, plans } = undoable;
+    const restored: string[] = [];
+    const left: UndoableOutcome['plans'] = [];
+    let message: string | undefined;
+    for (const plan of plans) {
+      const result = await planExecutor.current.undo(plan.planId, outcome);
+      if (result === 'RESTORED') { restored.push(plan.planId); continue; }
+      if (result === 'STALE') { setUndoBusy(false); return; }
+      left.push(plan);
+      message = result === 'FAILED' ? `Couldn't undo. ${plan.title} may have changed since.`
+        : result === 'BUSY' ? 'That plan is still being saved. Try again in a moment.'
+        : planWriteMessage(result === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'undone', '')!;
+    }
+    setUndoBusy(false);
+    if (restored.length > 0) {
+      setExecutionFacts((current) => new Map([...current].filter(([id]) => !restored.includes(id))));
+      setRestoredPlanIds((current) => new Set([...current, ...restored]));
+      setSkipAllMissedNotice(null);
+      recompositionStore.invalidate();
+      // A restored plan whose time has passed is a missed plan again: keep it in view.
+      setReviewAllMissed(true);
+    }
+    setUndoable(left.length > 0 ? { outcome, plans: left, message } : { outcome, plans, restored: true });
+    if (restored.length > 0) focusTimelineRow(restored[0]);
+    if (restored.length > 0 || left.length > 0) {
+      try {
+        await onPlanCompleted?.();
+      } catch {
+        // last valid Home stays
+      }
     }
   };
   const handleCompleteRightNow = async (planId: string, origin: 'RIGHT_NOW' | 'TIMELINE' = 'RIGHT_NOW') => {
@@ -1137,7 +1208,10 @@ export function HomeDashboard({
     setExecutionFacts((current) => new Map(current).set(planId, 'COMPLETED'));
     recompositionStore.invalidate(); // the day changed: any open proposal is obsolete
     setCompleteError((current) => (current?.planId === planId ? null : current));
+    offerUndo('DONE', [planId]);
+    // The Done button unmounts on success: focus stays in Your Day.
     if (origin === 'TIMELINE') focusTimelineRow(planId);
+    else keepFocus(yourDayElement);
     // Reconciliation is secondary and can never fail the completion: the refresh
     // keeps last-known-good state on any failure (lib/homeRefresh.ts).
     try {
@@ -1175,10 +1249,11 @@ export function HomeDashboard({
     }
     setExecutionFacts((current) => new Map(current).set(planId, 'SKIPPED'));
     recompositionStore.invalidate();
+    offerUndo('SKIPPED', [planId]);
     setSkipError((current) => (current?.planId === planId ? null : current));
     // The Skip button unmounts on success: hand focus to the stable, updated Right Now region rather than <body>.
     if (origin === 'TIMELINE') focusTimelineRow(planId);
-    else setTimeout(focusYourDay, 0);
+    else keepFocus(yourDayElement);
     try {
       await onPlanCompleted?.();
     } catch {
@@ -1190,7 +1265,7 @@ export function HomeDashboard({
   // for conflicts, lifecycle state and linked Moments; Home is never optimistic.
   // The trigger is found by plan id (Right Now's Move and each missed row's Move can coexist).
   const moveTriggerPlanRef = useRef<string | null>(null);
-  const focusMoveTrigger = () => setTimeout(() => document.getElementById(`home-move-trigger-${moveTriggerPlanRef.current}`)?.focus(), 0);
+  const focusMoveTrigger = () => setTimeout(() => (document.getElementById(`home-move-trigger-${moveTriggerPlanRef.current}`) ?? (moveTriggerPlanRef.current ? visiblePlanElement(moveTriggerPlanRef.current) : null))?.focus(), 0);
   const openMovePicker = (planId: string) => {
     setMoveError(null);
     // No default (null) leaves the time empty so the user must choose a valid one.
@@ -1274,6 +1349,7 @@ export function HomeDashboard({
     setExecutionFacts((current) => new Map(current).set(planId, 'MOVED'));
     setConfirmedSuccessors((current) => new Map(current).set(planId, successor));
     recompositionStore.invalidate();
+    setUndoable(null);
     setMovePickerFor(null);
     setMoveError(null);
     // Focus the successor when it is on today's list, otherwise the stable Right Now region.
@@ -1303,7 +1379,7 @@ export function HomeDashboard({
       <div style={{ ...typography.caption, color: tokens.textSecondary }}>
         Same activity{durationMinutes ? `, still ${durationMinutes} min` : ''} — pick a new start time.
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: spacing.sm }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 8rem), 1fr))', gap: spacing.sm }}>
         <div>
           <FieldLabel htmlFor="home-move-day">Day</FieldLabel>
           <SelectInput id="home-move-day" ref={moveDayRef} value={moveSelection.day} onChange={(event) => setMoveSelection((current) => ({ ...current, day: event.target.value as MoveSelection['day'] }))} disabled={movingPlanIds.has(planId)}>
@@ -1390,6 +1466,8 @@ export function HomeDashboard({
   // shape, matching every other My Day slice's existing convention.
   // AURA-UX-02-I2 -- matches HomeTimeline: context bands alone are an empty day (Day Builder may offer ideas).
   const isTimelineEmpty = !homeTimeline.some((item) => item.kind !== 'CONTEXT_WINDOW');
+  // Loaded, with nothing on it yet: Plan my day and quick entry lead, everything else waits under "More ways to start".
+  const openDay = Boolean(myDayAgenda) && isTimelineEmpty && myDayPendingActivities.length === 0;
 
   // HPG4-2 -- "Skip all missed": a deliberate, user-triggered action distinct
   // from any automatic/recomposition-style recovery (Missed Recovery's own
@@ -1428,7 +1506,9 @@ export function HomeDashboard({
     if (eligible.length < 2) return;
     skipAllMissedRunningRef.current = true;
     setSkipAllMissedBusy(true);
+    setSkipAllConfirming(false);
     setSkipAllMissedNotice(null);
+    const skipped: string[] = [];
     // HPG4-3 -- explicit cleanup: the guard must release even if the skip
     // implementation unexpectedly throws (previously relied only on
     // planExecutor.current.skip() being guaranteed never to throw -- an
@@ -1449,6 +1529,7 @@ export function HomeDashboard({
           });
           if (result === 'SKIPPED') {
             setExecutionFacts((current) => new Map(current).set(planId, 'SKIPPED'));
+            skipped.push(planId);
           }
           return result;
         },
@@ -1462,7 +1543,10 @@ export function HomeDashboard({
     const summary = summarizeSkipAllOutcome(outcomes);
     const { succeeded } = summary;
     if (outcomes.length > 0 && outcomes.every((o) => o === 'STALE')) return; // the originating session ended: nothing
+    if (skipped.length > 0) offerUndo('SKIPPED', skipped);
+    else setUndoable(null);
     setSkipAllMissedNotice(summary);
+    keepFocus(yourDayElement);
     if (succeeded > 0 || summary.unconfirmed) {
       recompositionStore.invalidate();
       try {
@@ -1486,6 +1570,7 @@ export function HomeDashboard({
   const handleToggleMissedReview = () => {
     const opening = !reviewAllMissed;
     setReviewAllMissed(opening);
+    setSkipAllConfirming(false);
     if (opening) setTimeout(() => document.querySelector('[data-missed-recovery]')?.closest('[data-timeline-item-id]')?.scrollIntoView?.({ block: 'center' }), 0);
   };
   const dayPart = homeDaypart(new Date(), effectiveTimezone, workHours);
@@ -1504,10 +1589,61 @@ export function HomeDashboard({
       <span data-home-plan-day-row>{dayPart === 'evening' ? 'Plan my evening' : 'Plan my day'}</span>
     </TextButton>
   ) : null;
+  const cancelSkipAll = () => {
+    setSkipAllConfirming(false);
+    setTimeout(() => document.getElementById('home-skip-all-missed')?.focus(), 0);
+  };
+  const dayNotice = (
+    <>
+      {skipAllConfirming && missedSkipEligibleCount >= 2 && (
+        <div
+          role="group"
+          data-home-skip-all-confirm
+          tabIndex={-1}
+          aria-label={`Skip ${missedSkipEligibleCount} missed activities?`}
+          onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); cancelSkipAll(); } }}
+          style={DAY_NOTICE_STYLE}
+        >
+          <span style={{ ...typography.body, color: tokens.textPrimary, flex: '1 1 160px' }}>Skip {missedSkipEligibleCount} missed activities? You can undo this.</span>
+          <TextButton onClick={() => void handleSkipAllMissed()} style={DAY_ACTION_PILL_STYLE}>Skip {missedSkipEligibleCount}</TextButton>
+          <TextButton onClick={cancelSkipAll} color={tokens.textSecondary} style={{ minHeight: 44, padding: '0 8px' }}>Keep them</TextButton>
+        </div>
+      )}
+      {(undoable || skipAllMissedNotice) && (
+        <div data-home-undo style={DAY_NOTICE_STYLE}>
+          {skipAllMissedNotice ? (
+            // HPG4-3 -- role="alert" only for the genuine all-failed
+            // outcome (zero successes, matching DayPlanPreview.tsx's own
+            // alert-vs-status convention); success and partial-success
+            // stay role="status", unchanged.
+            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.body, color: tokens.textPrimary, flex: '1 1 160px' }}>
+              {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
+                ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
+                : skipAllMissedNotice.succeeded === 0
+                  ? "Couldn't skip those. Try again."
+                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
+            </span>
+          ) : undoable && (
+            <span role="status" style={{ ...typography.body, color: tokens.textPrimary, flex: '1 1 160px', overflowWrap: 'anywhere' }}>
+              {undoable.restored
+                ? `${undoable.plans.length === 1 ? `${undoable.plans[0].title} is` : `${undoable.plans.length} plans are`} back in your day.`
+                : `${undoable.plans.length === 1 ? undoable.plans[0].title : `${undoable.plans.length} plans`} ${undoable.outcome === 'DONE' ? 'marked done.' : 'skipped.'}`}
+            </span>
+          )}
+          {undoable && !undoable.restored && (
+            <TextButton onClick={() => void handleUndo()} disabled={undoBusy} ariaLabel={`Undo: ${undoable.plans.length === 1 ? undoable.plans[0].title : `${undoable.plans.length} plans`} ${undoable.outcome === 'DONE' ? 'marked done' : 'skipped'}`} style={DAY_ACTION_PILL_STYLE}>
+              {undoBusy ? 'Undoing…' : 'Undo'}
+            </TextButton>
+          )}
+          {undoable?.message && <div role="alert" style={{ ...typography.caption, color: tokens.danger, width: '100%' }}>{undoable.message}</div>}
+        </div>
+      )}
+    </>
+  );
   const recompositionSlot = (
     <>
       {/* AURA-UX-02-I2 -- Your Day's two day-level actions share one row under the header. */}
-      {(groupDayActions || reorganizeAction || planDayAction || missedRecoveryIds.length > 0) && (
+      {(groupDayActions || reorganizeAction || (planDayAction && !openDay) || missedRecoveryIds.length > 0) && (
         <div data-home-day-actions style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', marginBottom: spacing.md }}>
           {missedRecoveryIds.length > 0 && (
             <TextButton
@@ -1519,10 +1655,10 @@ export function HomeDashboard({
               {reviewAllMissed ? 'Hide missed' : `Review ${missedRecoveryIds.length} missed`}
             </TextButton>
           )}
-          {missedSkipEligibleCount >= 2 && (reviewAllMissed || skipAllMissedBusy || missedRecoveryIds.length < 2) && (
-          <span data-home-skip-all-row style={{ display: 'contents' }}>
+          {missedSkipEligibleCount >= 2 && !skipAllConfirming && (reviewAllMissed || skipAllMissedBusy) && (
           <TextButton
-            onClick={() => void handleSkipAllMissed()}
+            id="home-skip-all-missed"
+            onClick={() => { setSkipAllConfirming(true); setTimeout(() => document.querySelector<HTMLElement>('[data-home-skip-all-confirm]')?.focus(), 0); }}
             disabled={skipAllMissedBusy}
             ariaLabel="Skip all missed activities"
             color={tokens.textSecondary}
@@ -1530,24 +1666,10 @@ export function HomeDashboard({
           >
             {skipAllMissedBusy ? 'Skipping…' : 'Skip all missed'}
           </TextButton>
-          {skipAllMissedNotice && (
-            // HPG4-3 -- role="alert" only for the genuine all-failed
-            // outcome (zero successes, matching DayPlanPreview.tsx's own
-            // alert-vs-status convention); success and partial-success
-            // stay role="status", unchanged.
-            <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.caption, color: tokens.textMuted }}>
-              {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
-                ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
-                : skipAllMissedNotice.succeeded === 0
-                  ? "Couldn't skip those. Try again."
-                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
-            </span>
-          )}
-          </span>
           )}
           {groupDayActions ? (
             <TextButton onClick={() => setAdjustDayOpen((open) => !open)} aria-expanded={adjustDayOpen} style={DAY_ACTION_PILL_STYLE}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Adjust my day<span aria-hidden="true" style={{ display: 'inline-flex', transform: adjustDayOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span>Adjust<span style={VISUALLY_HIDDEN}> my day</span></span><span aria-hidden="true" style={{ display: 'inline-flex', transform: adjustDayOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
             </TextButton>
           ) : reorganizeAction || planDayAction}
           {groupDayActions && (
@@ -1562,6 +1684,11 @@ export function HomeDashboard({
         onAccept={() => void recompositionStore.accept()}
         onDismiss={handleRecompositionDismiss}
         onRetry={() => void recompositionStore.request()}
+        movablePlans={homeTimeline.flatMap((item) => {
+          const planId = planIdFromTimelineItem(item);
+          return planId && item.kind === 'PLAN' && ['UPCOMING', 'STARTING_SOON'].includes(item.metadata?.agendaStatus ?? '') && Date.parse(item.start) > Date.now() ? [{ planId, title: item.title }] : [];
+        })}
+        onMovePlan={(planId) => { recompositionStore.dismiss(); openMovePicker(planId); }}
       />
     </>
   );
@@ -1619,8 +1746,11 @@ export function HomeDashboard({
     setCaptureConfirmed(true);
     focusAddSomethingOpener();
   };
+  // The field, and what opens under it, clear of the dock (html scroll-padding in the calm theme).
+  const revealQuickEntry = () => setTimeout(() => document.querySelector('[data-home-quick-entry]')?.scrollIntoView?.({ block: 'nearest' }), 0);
   const handleSeeSuggestions = () => {
     setCaptureOpen(false);
+    if (openDay) return; // the ideas are already listed right below
     handleAddSomething();
   };
 
@@ -1754,7 +1884,7 @@ export function HomeDashboard({
         throw saveErr;
       }
       opportunityIdentities.current.settle(item.id, 'success');
-      if (source === 'GUIDANCE') { setPlannedGreenLightId(item.id); plannedFocusRef.current = item.start; focusPlannedSuggestion(); }
+      if (source === 'GUIDANCE') { setPlannedGreenLightId(item.id); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
@@ -1787,7 +1917,7 @@ export function HomeDashboard({
       await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
       opportunityIdentities.current.settle(pending.itemId, 'success');
-      if (pending.source === 'GUIDANCE') { setPlannedGreenLightId(pending.itemId); plannedFocusRef.current = pending.itemStart; focusPlannedSuggestion(); }
+      if (pending.source === 'GUIDANCE') { setPlannedGreenLightId(pending.itemId); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
     } catch (err) {
@@ -1849,18 +1979,25 @@ export function HomeDashboard({
   // AURA-UX-02-I2 -- the same plain fact for a plan that is ahead or under way; nothing about the plan changes. Once
   // it has started the line stays for as long as a caution period still touches what is left of the plan.
   // A plan with its own event location is left alone: these windows are the profile location's.
-  const planOverlapNote = (item: HomeTimelineItem) => {
-    if (item.kind !== 'PLAN' || !item.end || item.metadata?.hasEventLocation || item.metadata?.isPast || (item.metadata?.agendaStatus && !['UPCOMING', 'STARTING_SOON', 'CURRENT'].includes(item.metadata.agendaStatus)) || Date.parse(item.end) <= Date.now()) return null;
-    if (Date.parse(item.start) <= Date.now() && !describeIntervalCautionOverlaps(new Date().toISOString(), item.end, effectiveTimezone, dayWindows ?? [])) return null;
+  const planOverlapText = (item: HomeTimelineItem): string => {
+    if (item.kind !== 'PLAN' || !item.end || item.metadata?.hasEventLocation || item.metadata?.isPast || (item.metadata?.agendaStatus && !['UPCOMING', 'STARTING_SOON', 'CURRENT'].includes(item.metadata.agendaStatus)) || Date.parse(item.end) <= Date.now()) return '';
+    if (Date.parse(item.start) <= Date.now() && !describeIntervalCautionOverlaps(new Date().toISOString(), item.end, effectiveTimezone, dayWindows ?? [])) return '';
     const text = describeIntervalCautionOverlaps(item.start, item.end, effectiveTimezone, dayWindows ?? []);
-    return text ? <div data-home-plan-overlap style={{ color: tokens.caution, fontSize: rem(12), fontWeight: 600 }}>Overlaps {text}</div> : null;
+    return text ? `Overlaps ${text}` : '';
+  };
+  const planOverlapNote = (item: HomeTimelineItem) => {
+    const text = planOverlapText(item);
+    return text ? <div data-home-plan-overlap style={{ color: tokens.caution, fontSize: rem(12), fontWeight: 600 }}>{text}</div> : null;
   };
 
   const renderTimelineRowExtras = (item: HomeTimelineItem) => {
     const recovery = renderMissedRecovery(item);
     const overlap = renderHomeOverlap(item.id, 'TIMELINE');
     const cautionNote = opportunityOverlapNote(item) ?? planOverlapNote(item);
-    return recovery || overlap || cautionNote ? <>{cautionNote}{recovery}{overlap}</> : null;
+    // Moving an upcoming plan from the reorganize card: the one Move picker, in that plan's own row.
+    const planId = planIdFromTimelineItem(item);
+    const picker = !recovery && item.id !== planNow?.id && planId !== null && movePickerFor === planId ? renderMovePicker(planId, item.title, item.start, item.metadata?.durationMinutes) : null;
+    return recovery || overlap || cautionNote || picker ? <>{cautionNote}{recovery}{overlap}{picker}</> : null;
   };
 
   // AURA-UX-02-I2 -- Home is ordered for the time of day (lib/homeLayout.ts):
@@ -1882,27 +2019,18 @@ export function HomeDashboard({
     </>
   );
   const greenLightIsSpotlight = Boolean(suggestion && rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start);
-  // AURA-UX-02-I2 -- Right Now is timing only. An idea leads it just when nothing is planned ahead and it is not
-  // the evening; otherwise the day itself is the main content (Your Day) and ideas wait in the disclosure.
   const hasCommitments = Boolean(planNow) || homeTimeline.some(isUpcomingToday);
-  const dayLeads = hasCommitments || (myDayLoading && !myDayAgenda) || daypart === 'evening';
   // The card itself reports when it is busy, so the hold ends when its picker closes or its save settles.
   const descriptionInOpenAlways = cautionAppliesNow || tone.pill === 'Caution' || tone.pill === 'Unavailable';
   const generalCardKey = `${getDatePartsInTimezone(effectiveTimezone, new Date()).dateStr}|${goodRightNow[0]?.activityId ?? goodRightNow[0]?.title ?? ''}|${activeWindowName}`;
   // Offered only while its start is ahead (planned: until its end), re-evaluated every minute tick. The lead,
   // its provenance line and the disclosure label all use this ONE fact, so Right Now can never lead with nothing.
   const greenLightShowable = Boolean(dailyBriefingStatus === 'available' && dailyBriefing && suggestion && greenLightItem) && !greenLightIsSpotlight && Boolean(suggestion && greenLightItem && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()));
-  // Where the general activity is shown: leading, in the disclosure, or (while a plan is happening or about to
-  // start) not at all. While it is in use -- its picker, save or fresh confirmation -- it stays exactly where it is,
-  // so nothing that changes around it can close it or bring back a fresh Start now.
   const opportunityNow = rightNowState.kind === 'OPPORTUNITY' && Boolean(spotlightItem);
-  const naturalGeneralPlace = !goodRightNow[0] || opportunityNow ? null : !dayLeads && !greenLightShowable ? 'lead' : !planNow ? 'options' : null;
-  const generalPlace = generalInUse && goodRightNow[0] && generalPlaceRef.current ? generalPlaceRef.current : naturalGeneralPlace;
-  generalPlaceRef.current = generalPlace;
-  const generalLead = generalPlace === 'lead';
-  const generalInOptions = generalPlace === 'options';
-  const opportunityLead = opportunityNow && !generalLead;
-  const personalLead = !opportunityNow && !dayLeads && greenLightShowable && !generalLead;
+  // Ideas wait in Right Now's disclosure, the personal one first, so an open day starts with Plan my day and quick
+  // entry. While the general activity is in use (picker, save or fresh confirmation) it stays in the page, whatever
+  // plan becomes current around it.
+  const generalInOptions = Boolean(goodRightNow[0]) && (generalInUse || (!opportunityNow && !planNow));
   // The disclosure exists whenever it has something to hold -- also without a briefing (loading, error, no
   // solar event) -- so general guidance and its Start/Log/Plan action are never lost behind a missing briefing.
   const rightNowHasMore = Boolean(dailyBriefingStatus === 'available' && dailyBriefing) || (generalInOptions && Boolean(goodRightNow[0])) || !descriptionInOpenAlways;
@@ -1921,7 +2049,7 @@ export function HomeDashboard({
                     )}
                   </div>
                   {plannedGreenLightId === greenLightItem.id ? (
-                    <span data-home-green-light-planned role="status" tabIndex={-1} style={{ outline: 'none', color: tokens.positive, fontSize: rem(12), fontWeight: 600 }}>Planned ✓</span>
+                    <span data-home-green-light-planned tabIndex={-1} style={{ color: tokens.positive, fontSize: rem(12), fontWeight: 600 }}>Planned ✓</span>
                   ) : onTimingSearch && (
                     <ActionButton
                       onClick={() => {
@@ -1937,19 +2065,6 @@ export function HomeDashboard({
                   {renderHomeOverlap(greenLightItem.id, 'GUIDANCE')}
                 </div>
               );
-  // On an open day the planned suggestion steps aside once its plan is part of the day, taking "Planned" (and focus)
-  // with it: focus then moves to the new plan in Your Day. Never when the user has already moved on.
-  useEffect(() => {
-    if (!plannedFocusRef.current) return;
-    const active = document.activeElement;
-    if (active && active !== document.body && !active.matches('[data-home-green-light-planned]')) { plannedFocusRef.current = null; return; }
-    const planned = document.querySelector('[data-home-green-light-planned]');
-    const disclosure = planned?.closest('details');
-    if (planned && (!disclosure || disclosure.open)) return;
-    const added = homeTimeline.find((item) => item.kind === 'PLAN' && Date.parse(item.start) === Date.parse(plannedFocusRef.current!));
-    const element = added && visiblePlanElement(added.id.replace(/^plan:/, ''));
-    if (element) { plannedFocusRef.current = null; element.focus(); }
-  }, [homeTimeline, plannedGreenLightId, dayLeads]);
   // The disclosure's "Timing" group: true when at least one of its lines below has something to say.
   const hasTimingLines = Boolean(dailyBriefingStatus === 'available' && dailyBriefing && (
     (dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow)
@@ -1969,7 +2084,7 @@ export function HomeDashboard({
           </div>
   );
   // During a caution period the general activity is never headed as "good".
-  const generalHeading = cautionAppliesNow ? 'If you do something now' : daypart === 'evening' ? 'If you still want to do something' : 'Good Right Now';
+  const generalHeading = cautionAppliesNow ? 'If you do something now' : daypart === 'evening' ? 'If you still want to do something' : 'Good for this time';
   // Caution and missing timing are always explained in the open; only an ordinary window's explanation may wait.
   const descriptionInOpen = descriptionInOpenAlways || !rightNowHasMore;
   const rightNowDescription = (
@@ -1996,6 +2111,41 @@ export function HomeDashboard({
   // everywhere else). Nothing is drawn where no such span is known: a gap, no day windows, unavailable timing.
   const spanWindow = (dayWindows ?? []).find((w) => formatWindowName(w.name) === currentWindowLabel && currentWindow?.startTime !== null && w.startMinute <= currentMinuteOfDay && currentMinuteOfDay <= w.endMinute);
   const windowLeft = energyScore === null ? null : spanWindow ? (spanWindow.endMinute - currentMinuteOfDay) / Math.max(1, spanWindow.endMinute - spanWindow.startMinute) : 0;
+  // A plan that has not started: changing its time comes first. Done stays available (it records the activity as
+  // done now, as it always has), quieter, and can be undone.
+  const startsLater = rightNowState.kind === 'IMMINENT_PLAN';
+  const moveNowButton = spotlightItem && moveablePlanIdNow && (
+                  <TextButton
+                    id={`home-move-trigger-${moveablePlanIdNow}`}
+                    onClick={() => (movePickerFor === moveablePlanIdNow ? closeMovePicker() : openMovePicker(moveablePlanIdNow))}
+                    disabled={movingPlanIds.has(moveablePlanIdNow) || completingPlanIds.has(moveablePlanIdNow) || skippingPlanIds.has(moveablePlanIdNow) || recompositionAccepting}
+                    ariaLabel={`Move "${spotlightItem.title}"`}
+                    color={startsLater ? undefined : tokens.textSecondary}
+                    style={startsLater ? { ...RECOVERY_PILL_STYLE, background: tokens.positiveSoft, marginLeft: 'auto' } : { minHeight: 44, padding: '0 8px' }}
+                  >
+                    Move
+                  </TextButton>
+                );
+  const doneNowButton = spotlightItem && completablePlanIdNow && (startsLater ? (
+                  <TextButton
+                    onClick={() => void handleCompleteRightNow(completablePlanIdNow)}
+                    disabled={completingPlanIds.has(completablePlanIdNow) || skippingPlanIds.has(completablePlanIdNow) || movingPlanIds.has(completablePlanIdNow) || recompositionAccepting}
+                    ariaLabel={`Mark "${spotlightItem.title}" done`}
+                    color={tokens.textSecondary}
+                    style={{ minHeight: 44, padding: '0 8px' }}
+                  >
+                    {completingPlanIds.has(completablePlanIdNow) ? 'Saving…' : 'Done'}
+                  </TextButton>
+  ) : (
+                  <SecondaryButton
+                    onClick={() => void handleCompleteRightNow(completablePlanIdNow)}
+                    disabled={completingPlanIds.has(completablePlanIdNow) || skippingPlanIds.has(completablePlanIdNow) || movingPlanIds.has(completablePlanIdNow) || recompositionAccepting}
+                    ariaLabel={`Mark "${spotlightItem.title}" done`}
+                    style={{ padding: '6px 16px', fontSize: rem(13), marginLeft: 'auto' }}
+                  >
+                    {completingPlanIds.has(completablePlanIdNow) ? 'Saving…' : 'Done'}
+                  </SecondaryButton>
+  ));
   const spotlightBlock = spotlightItem && (
             <div>
               {/* Finding E -- PLANNED != RECOMMENDED OPTION: an ACTIVE_PLAN/
@@ -2004,7 +2154,7 @@ export function HomeDashboard({
                * genuine, unplanned OPPORTUNITY). */}
               <div style={{ ...typography.bodyStrong, fontSize: rem(15) }}>
                 {planNow && (
-                  <button type="button" onClick={() => handleOpenTimelineItem(planNow)} style={{ display: 'block', width: '100%', minHeight: 44, padding: 0, border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', overflowWrap: 'anywhere' }}>
+                  <button type="button" onClick={() => handleOpenTimelineItem(planNow)} aria-describedby="home-plan-now-details" style={{ display: 'block', width: '100%', minHeight: 44, padding: 0, border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', overflowWrap: 'anywhere' }}>
                     {rightNowState.kind === 'ACTIVE_PLAN' && `${spotlightItem.title} is happening now.`}
                     {rightNowState.kind === 'IMMINENT_PLAN' && `${spotlightItem.title} starts soon.`}
                     <span aria-hidden="true" style={{ display: 'inline-flex', verticalAlign: '-3px', marginLeft: 4, color: tokens.textMuted }}><Icon name="chevronRight" size={16} /></span>
@@ -2059,16 +2209,7 @@ export function HomeDashboard({
                 {/* Finding E §4.C -- OPPORTUNITY supports the existing Plan
                  * action, the same canonical CHECK-then-save path
                  * HomeTimeline's own Opportunity rows already use. */}
-                {completablePlanIdNow && (
-                  <SecondaryButton
-                    onClick={() => void handleCompleteRightNow(completablePlanIdNow)}
-                    disabled={completingPlanIds.has(completablePlanIdNow) || skippingPlanIds.has(completablePlanIdNow) || movingPlanIds.has(completablePlanIdNow) || recompositionAccepting}
-                    ariaLabel={`Mark "${spotlightItem.title}" done`}
-                    style={{ padding: '6px 16px', fontSize: rem(13), marginLeft: 'auto' }}
-                  >
-                    {completingPlanIds.has(completablePlanIdNow) ? 'Saving…' : 'Done'}
-                  </SecondaryButton>
-                )}
+                {startsLater ? moveNowButton : doneNowButton}
                 {skippablePlanIdNow && (
                   <TextButton
                     onClick={() => void handleSkipRightNow(skippablePlanIdNow)}
@@ -2080,18 +2221,7 @@ export function HomeDashboard({
                     {skippingPlanIds.has(skippablePlanIdNow) ? 'Skipping…' : 'Skip'}
                   </TextButton>
                 )}
-                {moveablePlanIdNow && (
-                  <TextButton
-                    id={`home-move-trigger-${moveablePlanIdNow}`}
-                    onClick={() => (movePickerFor === moveablePlanIdNow ? closeMovePicker() : openMovePicker(moveablePlanIdNow))}
-                    disabled={movingPlanIds.has(moveablePlanIdNow) || completingPlanIds.has(moveablePlanIdNow) || skippingPlanIds.has(moveablePlanIdNow) || recompositionAccepting}
-                    ariaLabel={`Move "${spotlightItem.title}"`}
-                    color={tokens.textSecondary}
-                    style={{ minHeight: 44, padding: '0 8px' }}
-                  >
-                    Move
-                  </TextButton>
-                )}
+                {startsLater ? doneNowButton : moveNowButton}
                 {rightNowState.kind === 'OPPORTUNITY' && (
                   <PrimaryButton
                     onClick={() => handlePlanOpportunity(spotlightItem)}
@@ -2218,27 +2348,10 @@ export function HomeDashboard({
         )}
 
         <div>
-          {(opportunityLead || personalLead || generalLead) && (
+          {opportunityNow && (
             <div style={{ marginTop: spacing.md, paddingTop: spacing.md, borderTop: `1px solid ${tokens.borderSubtle}` }}>
-              {opportunityLead ? (
-                <>
-                  <h2 style={LEAD_LABEL_STYLE}>Best option right now</h2>
-                  {spotlightBlock}
-                </>
-              ) : personalLead ? (
-                <div data-home-right-now-personal-lead>{renderGreenLight(PrimaryButton)}</div>
-              ) : (
-                <>
-                  <h2 style={LEAD_LABEL_STYLE}>{generalHeading}</h2>
-              <div data-home-right-now-general-lead>
-                {/* AURA-HOME-FIX-02 (H2) -- general guidance, never presented as personalised. */}
-                <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
-                  General Panchang guidance for this window · not checked against your schedule
-                </div>
-                <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} loggedAt={generalLogged?.key === generalCardKey ? generalLogged.at : undefined} cardKey={generalCardKey} onConfirmed={(key, at) => setGeneralLogged({ key, at })} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} onBusyChange={reportGeneralBusy} />
-              </div>
-                </>
-              )}
+              <h2 style={LEAD_LABEL_STYLE}>Best option right now</h2>
+              {spotlightBlock}
             </div>
           )}
         {/* AURA-UX-02-I2 (E) -- one lead recommendation above; the timing narrative (Next / Coming up)
@@ -2248,25 +2361,16 @@ export function HomeDashboard({
           {rightNowHasMore && (
             <details data-home-right-now-more style={{ marginBottom: -spacing.sm }}>
               <summary style={RIGHT_NOW_MORE_SUMMARY_STYLE}>
-                {(generalInOptions && goodRightNow[0]) || (!personalLead && greenLightShowable) ? 'Ideas and timing' : 'Timing'}
+                {generalInOptions || greenLightShowable ? 'Ideas and timing' : 'Timing'}
                 <DisclosureChevron />
               </summary>
             <div style={{ paddingBottom: spacing.sm }}>
               {!descriptionInOpen && <div style={{ marginBottom: spacing.lg }}>{rightNowDescription}</div>}
-              {!personalLead && greenLightShowable && <div style={RIGHT_NOW_GROUP_STYLE}>{renderGreenLight(SecondaryButton)}</div>}
+              {greenLightShowable && <div style={RIGHT_NOW_GROUP_STYLE}>{renderGreenLight(SecondaryButton)}</div>}
               {greenLightShowable && (
                 <p data-home-right-now-provenance style={{ ...typography.caption, fontSize: rem(13), color: tokens.textSecondary, margin: `${spacing.xs}px 0 0` }}>
                   Your suggestion is checked against your plans, availability, work hours and today&apos;s Panchang.
                 </p>
-              )}
-              {generalInOptions && goodRightNow[0] && (
-                <div data-home-right-now-general-option style={RIGHT_NOW_GROUP_STYLE}>
-                  <div style={{ ...typography.sectionEyebrow, margin: `0 0 ${spacing.xs}px` }}>{generalHeading}</div>
-                  <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
-                    General Panchang guidance for this window · not checked against your schedule
-                  </div>
-                  <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} loggedAt={generalLogged?.key === generalCardKey ? generalLogged.at : undefined} cardKey={generalCardKey} onConfirmed={(key, at) => setGeneralLogged({ key, at })} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} onBusyChange={reportGeneralBusy} />
-                </div>
               )}
               {dailyBriefingStatus === 'available' && dailyBriefing && hasTimingLines && (
               <div data-home-right-now-timing style={RIGHT_NOW_GROUP_STYLE}>
@@ -2347,6 +2451,22 @@ export function HomeDashboard({
               )}
               </div>
               )}
+              {/* A personal suggestion comes first; general guidance is folded behind it, and open when it is all there is. */}
+              {generalInOptions && goodRightNow[0] && (
+                <details data-home-right-now-general-option open={generalOpen ?? (generalInUse || !greenLightShowable)} style={{ ...RIGHT_NOW_GROUP_STYLE, paddingTop: 0 }}>
+                  <summary
+                    style={RIGHT_NOW_MORE_SUMMARY_STYLE}
+                    onClick={(event) => { event.preventDefault(); setGeneralOpen((current) => !(current ?? (generalInUse || !greenLightShowable))); }}
+                  >
+                    {generalHeading}
+                    <DisclosureChevron />
+                  </summary>
+                  <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
+                    General Panchang guidance for this window · not checked against your schedule
+                  </div>
+                  <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} loggedAt={generalLogged?.key === generalCardKey ? generalLogged.at : undefined} cardKey={generalCardKey} onConfirmed={(key, at) => setGeneralLogged({ key, at })} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} onBusyChange={reportGeneralBusy} />
+                </details>
+              )}
                 {rightNowLinks}
           </div>
             </details>
@@ -2399,6 +2519,14 @@ export function HomeDashboard({
       </SurfaceCard>
     </div>
   );
+  const captureSlot = captureOpen ? (
+            <HomeQuickCapture onClose={handleCloseCapture} onSaved={handleCaptureSaved} onSeeSuggestions={handleSeeSuggestions} />
+          ) : captureConfirmed ? (
+            <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginBottom: spacing.md }}>
+              <span style={{ ...typography.body, color: tokens.textSecondary }}>Added to Things you want to do</span>
+              <TextButton onClick={() => { sessionOp.navigate('/captures'); }}>View →</TextButton>
+            </div>
+          ) : null;
   const askSection = (
     <>
       {/* ============================================================
@@ -2415,7 +2543,7 @@ export function HomeDashboard({
        * the separate, already-explicit, unchanged way to jump straight
        * into Plan with a fixed suggestion.
        * ============================================================ */}
-      <div data-home-quick-entry tabIndex={-1} style={{ outline: 'none' }}>
+      <div data-home-quick-entry tabIndex={-1}>
         {/* A plain <div>, not a <form> -- HomeDashboard.tsx's existing
          * Move picker is the file's one legitimate <form> (missedRecovery
          * guard check 12/15 asserts exactly one, proving no forked picker
@@ -2431,7 +2559,7 @@ export function HomeDashboard({
             type="text"
             value={homeAskAuraInput}
             onChange={(e) => setHomeAskAuraInput(e.target.value)}
-            onFocus={() => setAskAuraIdeasOpen(true)}
+            onFocus={() => { if (!openDay) setAskAuraIdeasOpen(true); revealQuickEntry(); }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -2445,8 +2573,8 @@ export function HomeDashboard({
             <Icon name="arrowRight" size={20} />
           </button>
         </div>
-        {(askAuraIdeasOpen || !hasCommitments) && <TextButton onClick={() => { if (askAuraIdeasOpen) document.querySelector<HTMLElement>('[data-home-quick-entry]')?.focus(); setAskAuraIdeasOpen((open) => !open); }} aria-expanded={askAuraIdeasOpen} color={tokens.textSecondary} style={{ minHeight: 44, padding: 0 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{askAuraIdeasOpen ? 'Hide quick starts' : 'Quick starts'}<span aria-hidden="true" style={{ display: 'inline-flex', transform: askAuraIdeasOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
+        {(askAuraIdeasOpen || !hasCommitments) && <TextButton onClick={() => { if (askAuraIdeasOpen && hasCommitments) document.querySelector<HTMLElement>('[data-home-quick-entry]')?.focus(); setAskAuraIdeasOpen((open) => !open); }} aria-expanded={askAuraIdeasOpen} color={tokens.textSecondary} style={{ minHeight: 44, padding: 0 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{openDay ? 'More ways to start' : askAuraIdeasOpen ? 'Hide quick starts' : 'Quick starts'}<span aria-hidden="true" style={{ display: 'inline-flex', transform: askAuraIdeasOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
         </TextButton>}
         {askAuraIdeasOpen && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
@@ -2455,14 +2583,26 @@ export function HomeDashboard({
             ))}
           </div>
         )}
+        {openDay && askAuraIdeasOpen && (
+          <div data-home-more-ways style={{ marginTop: spacing.sm, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: spacing.md }}>
+            <span data-home-add-something>
+              <TextButton onClick={() => { setCaptureConfirmed(false); setCaptureOpen(true); }} style={{ minHeight: 44 }}>+ Add something for later</TextButton>
+            </span>
+            {captureSlot && <div style={{ alignSelf: 'stretch' }}>{captureSlot}</div>}
+            {dayBuilderBlock && <div style={{ alignSelf: 'stretch' }}>{dayBuilderBlock}</div>}
+          </div>
+        )}
       </div>
     </>
   );
+  // The day's first load: its placeholder fills the screen, so the sections after it would be out of sight, and
+  // would then jump into view under a finger. They arrive with the day (or with its error) instead.
+  const dayPending = myDayLoading && !myDayAgenda && !myDayUnavailable;
   const myDayNotice = myDayAgenda ? undefined : myDayUnavailable ? myDayUnavailableNotice : myDayLoading ? (
-    // About the height of a short day, so what is below does not jump when the plans arrive.
-    <div style={{ display: 'grid', gap: spacing.md }}>
+    // Fills the screen down to the dock; what comes after Your Day is added with the plans (see `sections`).
+    <div key="loading" style={{ display: 'grid', gap: spacing.md }}>
       <Skeleton width="45%" height={44} rounded={22} />
-      <SurfaceCard><LoadingBlock label="Loading your day" lines={5} /></SurfaceCard>
+      <SurfaceCard style={{ minHeight: 'max(280px, 60vh)' }}><LoadingBlock label="Loading your day" lines={9} /></SurfaceCard>
     </div>
   ) : undefined;
   const yourDaySection = (
@@ -2483,16 +2623,19 @@ export function HomeDashboard({
         onOpenItem={handleOpenTimelineItem}
         onPlanOpportunity={handlePlanOpportunity}
         planningId={planningOpportunityId}
-        onAddSomething={handleAddSomething}
-        onQuickCapture={() => { setCaptureConfirmed(false); setCaptureOpen(true); }}
+        onAddSomething={openDay ? undefined : handleAddSomething}
+        onQuickCapture={openDay ? undefined : () => { setCaptureConfirmed(false); setCaptureOpen(true); }}
+        describeItem={planOverlapText}
         quickCaptureSlot={
           <>
             {recompositionSlot}
+            {dayNotice}
             {planNow && (
               <div data-home-plan-now={planNow.id} tabIndex={-1} style={PLAN_NOW_STYLE}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.sm }}>
-                  <h3 style={LEAD_LABEL_STYLE}>{rightNowState.kind === 'ACTIVE_PLAN' ? 'Happening now' : 'Coming up'}</h3>
-                  <span style={{ ...typography.meta, color: tokens.textSecondary }}>
+                  <h3 style={LEAD_LABEL_STYLE}>{rightNowState.kind === 'ACTIVE_PLAN' ? 'Happening now' : 'Next, starting soon'}</h3>
+                  <span id="home-plan-now-details" style={{ ...typography.meta, color: tokens.textSecondary }}>
+                    {planOverlapText(planNow) && <span style={VISUALLY_HIDDEN}>{planOverlapText(planNow)}. </span>}
                     {planNow.end ? formatSuggestionTime(planNow.start, planNow.end, effectiveTimezone) : new Date(planNow.start).toLocaleTimeString('en-US', { timeZone: effectiveTimezone, hour: 'numeric', minute: '2-digit' })}
                     {planNow.metadata?.durationMinutes !== undefined && ` · ${formatActivityDuration({ durationMinutes: planNow.metadata.durationMinutes })}`}
                   </span>
@@ -2503,23 +2646,20 @@ export function HomeDashboard({
             )}
             {/* With other rows already shown, missing plans are still named as loading or failed. */}
             {(!isTimelineEmpty || myDayPendingActivities.length > 0) && myDayNotice && <div style={{ marginBottom: spacing.md }}>{myDayNotice}</div>}
-            {captureOpen ? (
-            <HomeQuickCapture onClose={handleCloseCapture} onSaved={handleCaptureSaved} onSeeSuggestions={handleSeeSuggestions} />
-          ) : captureConfirmed ? (
-            <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginBottom: spacing.md }}>
-              <span style={{ ...typography.body, color: tokens.textSecondary }}>Added to Things you want to do</span>
-              <TextButton onClick={() => { sessionOp.navigate('/captures'); }}>View →</TextButton>
-            </div>
-          ) : null}
+            {!openDay && captureSlot}
           </>
         }
-        emptyStateExtra={isTimelineEmpty ? dayBuilderBlock : showDayBuilder ? dayBuilderBlock : undefined}
+        emptyStateExtra={openDay
+          ? (!offerPlanDay ? undefined : daypart === 'evening' ? planDayAction : (
+            <PrimaryButton onClick={onPlanDay}><span data-home-plan-day-row>Plan my day</span></PrimaryButton>
+          ))
+          : showDayBuilder ? dayBuilderBlock : undefined}
         emptyStateOverride={myDayNotice}
         isEvening={daypart === 'evening'}
         hiddenItemIds={collapsedMissedItemIds}
       />
       {/* The evening's one main action: set up tomorrow (the night preview in Daily Reflection has its own). */}
-      {daypart === 'evening' && onPlanTomorrow && !myDayTomorrowPreview && (
+      {daypart === 'evening' && onPlanTomorrow && !myDayTomorrowPreview && !dayPending && (
         <div data-home-plan-tomorrow style={{ marginTop: spacing.md }}><PrimaryButton onClick={() => onPlanTomorrow()}>Plan tomorrow</PrimaryButton></div>
       )}
     </>
@@ -2558,7 +2698,7 @@ export function HomeDashboard({
           </div>
           {reflectionSaved && !isEditingReflection ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginTop: spacing.lg }}>
-              <div data-home-reflection-result role="status" tabIndex={-1} style={{ outline: 'none', display: 'flex', alignItems: 'center', gap: 8, color: tokens.textSecondary, fontSize: rem(13.5), fontWeight: 600 }}>
+              <div data-home-reflection-result tabIndex={-1} style={{ display: 'flex', alignItems: 'center', gap: 8, color: tokens.textSecondary, fontSize: rem(13.5), fontWeight: 600 }}>
                 <span aria-hidden="true" style={{ fontSize: rem(12) }}>{selectedReflection === 'PEAK_FLOW' ? '🟢' : selectedReflection === 'LOW' ? '🔵' : '🟡'}</span>
                 Today feels {selectedReflection ? formatReflectionLabel(selectedReflection) : 'logged'}
               </div>
@@ -2633,7 +2773,8 @@ export function HomeDashboard({
     </details>
   );
 
-  const sections: Record<HomeSection, React.ReactNode> = { rightNow: rightNowSection, yourDay: yourDaySection, ask: askSection, people: peopleSection, briefing: briefingSection, reflection: reflectionSection };
+  const allSections: Record<HomeSection, React.ReactNode> = { rightNow: rightNowSection, yourDay: yourDaySection, ask: askSection, people: peopleSection, briefing: briefingSection, reflection: reflectionSection };
+  const sections = dayPending ? { ...allSections, ask: null, people: null, briefing: null, reflection: null } : allSections;
   // Your Day comes before quick entry once there is a day to show. The order is kept while quick entry is in use,
   // so it never moves under someone typing.
   const askInUse = askAuraIdeasOpen || homeAskAuraInput.trim().length > 0;
@@ -3227,6 +3368,9 @@ const DAY_ACTION_PILL_STYLE: React.CSSProperties = {
   fontWeight: 600,
 };
 
+/** A short confirmation or result under Your Day's actions. */
+const DAY_NOTICE_STYLE: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, padding: `${spacing.xs}px ${spacing.md}px`, marginBottom: spacing.md, borderRadius: theme.radius.md, background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}` };
+
 const LEAD_LABEL_STYLE: React.CSSProperties = { ...typography.sectionEyebrow, marginBottom: 2 };
 
 /** The plan happening now or about to start, at the top of Your Day. */
@@ -3236,6 +3380,7 @@ const PLAN_NOW_STYLE: React.CSSProperties = { background: tokens.cardBg, border:
 const RIGHT_NOW_GROUP_STYLE: React.CSSProperties = { marginTop: spacing.md, paddingTop: spacing.md, borderTop: `1px solid ${tokens.borderSubtle}` };
 
 const RIGHT_NOW_MORE_SUMMARY_STYLE: React.CSSProperties = {
+  outlineOffset: -4,
   minHeight: 44,
   display: 'flex',
   alignItems: 'center',

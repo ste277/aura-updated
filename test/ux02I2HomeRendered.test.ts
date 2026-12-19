@@ -59,12 +59,11 @@ async function main() {
   const day = { myDayAgenda: agenda('08:00', [plan('p', '10:00', '10:30')]) };
   for (const [part, now, lead, extra] of [
     ['morning with plans', '08:00', '[data-timeline-item-id]:not([hidden])', day],
-    ['afternoon', '13:00', null, {}],
+    ['afternoon, open day', '13:00', '[data-home-plan-day-row]', { myDayAgenda: agenda('13:00', []) }],
     ['evening', '18:00', '[data-home-plan-tomorrow]', {}],
   ] as const) for (const status of ['available', 'loading', 'error', 'unavailable'] as const) {
     await at(now, { ...extra, dailyBriefingStatus: status, dailyBriefing: status === 'available' ? briefing('19:00', '19:30') : null }, (h) => {
-      const expected = lead ?? (status === 'available' ? '[data-home-right-now-personal-lead]' : '[data-home-right-now-general]');
-      check(`L ${part}, briefing ${status}: the lead is shown, with content`, txt(q(h, expected)).length > 10, { expected });
+      check(`L ${part}, briefing ${status}: the lead is shown, with content`, txt(q(h, lead)).length > 10, { lead });
       check(`L ${part}, briefing ${status}: general guidance and its action stay available`, !!q(h, '[data-home-right-now-general]') && action(h));
       check(`L ${part}, briefing ${status}: View full day timeline is available once`, buttons(h).filter((b) => /^View full day timeline/.test(txt(b))).length === 1);
     });
@@ -72,19 +71,19 @@ async function main() {
 
   // ---------- S. The personal suggestion ----------
   await at('13:00', { dailyBriefing: briefing('14:00', '14:30') }, (h) => {
-    const lead = q(h, '[data-home-right-now-personal-lead]');
-    check('S1 ahead of its start it leads, labelled once, with one primary "Plan this"', /^Suggested for you: Deep Work/.test(txt(lead)) && (txt(h.container).match(/Suggested for you/g) ?? []).length === 1 && [...lead!.querySelectorAll('button')].map(txt).join() === 'Plan this');
+    const lead = q(h, '[data-home-right-now-more] [data-home-green-light]');
+    check('S1 ahead of its start it is the first idea, labelled once, with one "Plan this"', !!(lead!.compareDocumentPosition(q(h, '[data-home-right-now-general-option]')!) & 4) && !(q(h, '[data-home-right-now-general-option]') as HTMLDetailsElement).open && /^Suggested for you: Deep Work/.test(txt(lead)) && (txt(h.container).match(/Suggested for you/g) ?? []).length === 1 && [...lead!.querySelectorAll('button')].map(txt).join() === 'Plan this');
     check('S2b the explanation of an ordinary window is one tap away, once', !!q(h, '[data-home-right-now-more] [data-home-right-now-description]') && h.container.querySelectorAll('[data-home-right-now-description]').length === 1);
     const timing = q(h, '[data-home-right-now-timing]');
     check('S2c the Timing group shows only with a line of its own', !timing || txt(timing).replace(/^Timing/, '').length > 0, txt(timing));
-    check('S1b its label is a heading', q(h, '[data-home-right-now-personal-lead] [role="heading"]')?.textContent?.startsWith('Suggested for you') === true);
+    check('S1b its label is a heading', q(h, '[data-home-green-light] [role="heading"]')?.textContent?.startsWith('Suggested for you') === true);
     check('S2 its provenance and the general alternative are in the disclosure, labelled as general', !!q(h, '[data-home-right-now-more] [data-home-right-now-provenance]') && /not checked against your schedule/.test(txt(q(h, '[data-home-right-now-more] [data-home-right-now-general]'))));
   });
   await at('14:10', { dailyBriefing: briefing('14:00', '14:30') }, (h) => {
-    check('S3 (B1) once its start has passed Right Now falls back to general guidance in the open, never an empty lead', !q(h, '[data-home-right-now-personal-lead]') && !q(h, '[data-home-right-now-provenance]') && !!q(h, '[data-home-right-now-general]') && !q(h, '[data-home-right-now-general]')!.closest('details') && !/Suggested for you/.test(txt(h.container)));
+    check('S3 (B1) once its start has passed Right Now falls back to general guidance, unfolded, never an empty idea', !q(h, '[data-home-green-light]') && !q(h, '[data-home-right-now-provenance]') && !!q(h, '[data-home-right-now-general]') && (q(h, '[data-home-right-now-general-option]') as HTMLDetailsElement).open && !/Suggested for you/.test(txt(h.container)));
   });
   await at('13:00', { dailyBriefing: briefing('14:00', '14:30', [{ label: 'Gulika Kalam', coverage: 'FULL', overlapMinutes: 30, windowType: 'GULIKA' }]) }, (h) => {
-    check('S4 a suggestion that overlaps a caution period always says so beside its action', /Overlaps Gulika Kalam/.test(txt(q(h, '[data-home-right-now-personal-lead]'))), txt(q(h, '[data-home-right-now-personal-lead]')));
+    check('S4 a suggestion that overlaps a caution period always says so beside its action', /Overlaps Gulika Kalam/.test(txt(q(h, '[data-home-green-light]'))), txt(q(h, '[data-home-green-light]')));
   });
   await at('13:00', { liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
     const t = txt(h.container);
@@ -99,13 +98,14 @@ async function main() {
   {
     const clock = pinClock(ist('13:00').getTime());
     const h = await mount(React.createElement(HomeDashboard, props('13:00', { dailyBriefing: null, dailyBriefingStatus: 'loading' })));
-    const start = () => buttons(h).find((b) => /^(Start now|Log now|Do now|Plan)$/.test(txt(b)) && !!b.closest('[data-home-right-now-general-lead]'));
-    await click(start()!);
+    const option = () => q(h, '[data-home-right-now-general-option]') as HTMLDetailsElement;
+    const unfolded = option().open;
+    await click(buttons(h).find((b) => /^(Start now|Log now|Do now|Plan)$/.test(txt(b)) && option().contains(b))!);
     await h.rerender(React.createElement(HomeDashboard, props('13:00', { dailyBriefing: briefing('14:00', '14:30') })));
-    const inLead = () => !!q(h, '[data-home-right-now-general-lead]') && !q(h, '[data-home-right-now-personal-lead]');
-    check('S7 a suggestion arriving while the general activity is in use waits under Other options (picker kept)', inLead() && buttons(h).some((b) => /^Cancel$/.test(txt(b))) && /Suggested for you: Deep Work/.test(txt(q(h, '[data-home-right-now-more]'))));
+    check('S7 a suggestion arriving while the general activity is in use comes first but does not fold it (picker kept)', unfolded && option().open && buttons(h).some((b) => /^Cancel$/.test(txt(b))) && !!(q(h, '[data-home-green-light]')!.compareDocumentPosition(option()) & 4));
     await click(buttons(h).find((b) => /^Cancel$/.test(txt(b)))!);
-    check('S8 ...and leads as soon as the picker is closed', !!q(h, '[data-home-right-now-personal-lead]') && !q(h, '[data-home-right-now-general-lead]'));
+    await click(option().querySelector('summary')!);
+    check('S8 ...and the user can fold it', !option().open);
     await h.unmount();
     clock.restore();
   }
@@ -113,19 +113,19 @@ async function main() {
   {
     let clock = pinClock(ist('16:50').getTime());
     const h = await mount(React.createElement(HomeDashboard, props('16:50', { dailyBriefing: null, dailyBriefingStatus: 'error' })));
-    await click(buttons(h).find((b) => /^(Start now|Log now|Do now)$/.test(txt(b)) && !!b.closest('[data-home-right-now-general-lead]'))!);
+    await click(buttons(h).find((b) => /^(Start now|Log now|Do now)$/.test(txt(b)))!);
     clock.restore();
     clock = pinClock(ist('17:01').getTime());
     await h.rerender(React.createElement(HomeDashboard, props('17:01', { dailyBriefing: null, dailyBriefingStatus: 'error' })));
-    const held = !!q(h, '[data-home-right-now-general-lead]') && buttons(h).some((b) => /^Cancel$/.test(txt(b)));
+    const held = buttons(h).some((b) => /^Cancel$/.test(txt(b)));
     await click(buttons(h).find((b) => /^Cancel$/.test(txt(b)))!);
-    check('S9 the evening starting does not close an open picker; the evening layout follows once it is closed', held && !q(h, '[data-home-right-now-general-lead]') && !!q(h, '[data-home-plan-tomorrow]'));
+    check('S9 the evening starting does not close an open picker; the evening layout is there', held && !!q(h, '[data-home-plan-tomorrow]'));
     await h.unmount();
     clock.restore();
   }
 
   await at('13:00', { dailyBriefing: briefing('14:00', '14:30'), liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
-    check('S2d with nothing to add (caution active, peak over, suggestion leading) there is no Timing heading', !!q(h, '[data-home-right-now-personal-lead]') && !q(h, '[data-home-right-now-timing]'));
+    check('S2d with nothing to add (caution active, peak over, a suggestion shown) there is no Timing heading', !!q(h, '[data-home-green-light]') && !q(h, '[data-home-right-now-timing]'));
   });
   for (const outcome of ['confirmed', 'pending', 'unresolved'] as const) {
     const clock = pinClock(ist('13:00').getTime());
@@ -141,10 +141,11 @@ async function main() {
     await h.rerender(loaded);
     const said = outcome === 'confirmed' ? /Logged at/ : outcome === 'pending' ? /Not confirmed yet/ : /Check again/;
     const noRepeat = () => !buttons(h).some((b) => /^Start now$/.test(txt(b)));
-    check(`S10 a log that settles as ${outcome} says so in the open while a suggestion waits`, said.test(txt(q(h, '[data-home-right-now-general-lead]'))) && noRepeat());
+    check(`S10 a log that settles as ${outcome} says so, unfolded, beside a suggestion`, said.test(txt(q(h, '[data-home-right-now-general-option][open]'))) && noRepeat());
     if (outcome === 'confirmed') {
-      for (let i = 0; i < 100 && !q(h, '[data-home-right-now-personal-lead]'); i++) { await new Promise((r) => setTimeout(r, 100)); await h.rerender(loaded); }
-      check('S11 once read, the suggestion leads and the logged activity still reads Logged, never Start now', !!q(h, '[data-home-right-now-personal-lead]') && /Logged at/.test(txt(q(h, '[data-home-right-now-more]'))) && noRepeat());
+      await new Promise((r) => setTimeout(r, 50));
+      await h.rerender(loaded);
+      check('S11 the logged activity still reads Logged later, never Start now', !!q(h, '[data-home-green-light]') && /Logged at/.test(txt(q(h, '[data-home-right-now-more]'))) && noRepeat());
     }
     await h.unmount();
     clock.restore();
@@ -157,7 +158,7 @@ async function main() {
     const onLogActivity = () => new Promise((r) => { settle = r as never; });
     const h = await mount(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity })));
     const begin = async () => { await click(buttons(h).find((b) => /^Start now$/.test(txt(b)))!); await click(buttons(h).find((b) => /^30/.test(txt(b)))!); };
-    const general = () => txt(q(h, '[data-home-right-now-general-lead]'));
+    const general = () => txt(q(h, '[data-home-right-now-general-option]'));
     await begin();
     await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity, activeWindowName: 'NEUTRAL' })));
     settle('confirmed');
@@ -183,7 +184,7 @@ async function main() {
     const operations = (status: string) => ({ r1: { clientRequestId: 'r1', status, activityTitle: card.title, activityId: card.activityId, logSource: 'AURA_DO_NOW', at: Date.now() - 1000, retryable: true } });
     const home = (windowName: string, ops?: unknown) => React.createElement(HomeDashboard, props('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', activeWindowName: windowName, operations: ops }));
     const h = await mount(home(first));
-    const general = () => txt(q(h, '[data-home-right-now-general-lead]'));
+    const general = () => txt(q(h, '[data-home-right-now-general-option]'));
     for (let i = 0; i < 2; i++) { await h.rerender(home('ABHIJIT', operations('pending'))); await pause(); }
     const pending = /Not confirmed yet/.test(general());
     for (let i = 0; i < 3; i++) { await h.rerender(home('ABHIJIT', operations('confirmed'))); await pause(); }
@@ -298,10 +299,10 @@ async function main() {
   });
   await at('08:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('08:00', [plan('a', '07:00', '07:30'), plan('b', '10:00', '10:30')]) }, (h) => {
     check('W6 Right Now says nothing about plans; Your Day marks the next one and has the one missed review', !/Plan b|missed/i.test(txt(q(h, '[data-home-right-now-label]')!.closest('[data-home-section]'))) && /NEXT/.test(txt(row(h, 'b'))) && row(h, 'a')!.hidden && buttons(h).filter((b) => /missed/.test(txt(b))).length === 1 && !!byText(h, /^Review 1 missed$/));
-    check('W7 no plan has a filled button competing with it, and Plan my day is offered once', [...h.container.querySelectorAll('[data-home-plan-day-row]')].length === 1 && !q(h, '[data-home-right-now-personal-lead]'));
+    check('W7 no plan has a filled button competing with it, and Plan my day is offered once', [...h.container.querySelectorAll('[data-home-plan-day-row]')].length === 1);
   });
   // ---------- V. No volunteered work in the evening (lib/volunteeredWork.ts; the rule itself: volunteeredWork.test.ts) ----------
-  const general = (h: H) => txt(q(h, '[data-home-right-now-general-option], [data-home-right-now-general-lead]'));
+  const general = (h: H) => txt(q(h, '[data-home-right-now-general-option]'));
   const off = { dailyBriefing: null, dailyBriefingStatus: 'error', activeWindowName: 'NEUTRAL' };
   await at('13:00', off, (h) => { check('V1 in the afternoon the general activity is unchanged', /Regular work block/.test(general(h)), general(h)); });
   await at('19:30', { ...off, workHours: null }, (h) => { check('V2 in the evening, with no work hours, it is not work and can still be started', !/Regular work block/.test(general(h)) && general(h).length > 60 && action(h), general(h)); });
@@ -321,11 +322,11 @@ async function main() {
     clock.restore();
   }
 
-  await at('19:30', { ...off, workHours: null }, async (h) => {
-    await click(byText(h, /^Quick starts$/)!);
+  await at('19:30', { ...off, workHours: null, myDayAgenda: agenda('19:30', []) }, async (h) => {
+    await click(byText(h, /^More ways to start$/)!);
     check('V5 evening quick starts offer no work either; the rest stay', !byText(h, /^Deep work$/) && !!byText(h, /^Workout$/) && !!byText(h, /^Date night$/));
   });
-  await at('13:00', off, async (h) => { await click(byText(h, /^Quick starts$/)!); check('V6 by day every quick start is there', ['Workout', 'Deep work', 'Study', 'Date night'].every((t) => !!byText(h, new RegExp(`^${t}$`)))); });
+  await at('13:00', { ...off, myDayAgenda: agenda('13:00', []) }, async (h) => { await click(byText(h, /^More ways to start$/)!); check('V6 by day every quick start is there', ['Workout', 'Deep work', 'Study', 'Date night'].every((t) => !!byText(h, new RegExp(`^${t}$`)))); });
   await at('19:30', { ...off, workHours: null, myDayAgenda: agenda('19:30', [plan('a', '09:00', '09:30'), plan('b', '10:00', '10:30'), plan('c', '21:00', '21:30')]) }, async (h) => {
     const closed = row(h, 'a')!.hidden;
     await click(byText(h, /^Review 2 missed$/)!);
@@ -341,7 +342,7 @@ async function main() {
     const whileBusy = count();
     const cancel = byText(h, /^Cancel$/);
     if (cancel) await click(cancel);
-    check('V8 Plan my day is offered exactly once, also while the general activity keeps the lead', whileBusy === 1 && count() === 1, { whileBusy, after: count() });
+    check('V8 Plan my day is offered exactly once, also while the general activity is in use', whileBusy === 1 && count() === 1, { whileBusy, after: count() });
     await h.unmount();
     clock.restore();
   }
@@ -357,20 +358,26 @@ async function main() {
   const opened: string[] = [];
   await at('13:00', { ...off, onOpenAgendaItem: (item: { id: string }) => { opened.push(item.id); }, myDayAgenda: agenda('13:00', [plan('a', '12:45', '13:30'), plan('b', '18:00', '18:30')]) }, async (h) => {
     const card = planNowCard(h);
-    check('N1 a plan that is happening is in Your Day, once, with Done, Skip and Move; Right Now does not mention it', /Happening now/.test(txt(card)) && /Plan a is happening now\./.test(txt(card)) && ['Done', 'Skip', 'Move'].every((t) => [...card!.querySelectorAll('button')].some((b) => txt(b) === t)) && !!card!.closest('[data-home-timeline-region]') && row(h, 'a')!.hidden && !/Plan a/.test(txt(rightNow(h))));
+    check('N1 a plan that is happening is in Your Day, once, with Done, Skip and Move (Done first); Right Now does not mention it', /Happening now/.test(txt(card)) && /Plan a is happening now\./.test(txt(card)) && [...card!.querySelectorAll('button')].map(txt).slice(1).join() === 'Done,Skip,Move' && !!card!.closest('[data-home-timeline-region]') && row(h, 'a')!.hidden && !/Plan a/.test(txt(rightNow(h))));
     check('N1b the card shows its time and length', /12:45 PM – 1:30 PM · 30 min/.test(txt(card)), txt(card));
     await click([...card!.querySelectorAll('button')].find((b) => /is happening now/.test(txt(b)))!);
     check('N1c tapping it opens the plan', opened.join() === 'plan:a', opened);
-    check('N2 nothing else is suggested for now while a plan is happening', !q(h, '[data-home-right-now-general]') && !q(h, '[data-home-right-now-general-lead]'));
+    check('N2 nothing else is suggested for now while a plan is happening', !q(h, '[data-home-right-now-general]'));
   });
   await at('13:00', { ...off, dayWindows: [{ name: 'YAMA', type: 'friction', startMinute: 780, endMinute: 840 }], myDayAgenda: agenda('13:00', [plan('a', '13:10', '13:40')]) }, (h) => {
-    check('N3 a plan about to start is there too, with its own caution overlap', /Coming up/.test(txt(planNowCard(h))) && /Overlaps Yama Gandam/.test(txt(planNowCard(h))), txt(planNowCard(h)));
+    check('N3 a plan about to start is there too, with its own caution overlap', /Next, starting soon/.test(txt(planNowCard(h))) && /Overlaps Yama Gandam/.test(txt(planNowCard(h))), txt(planNowCard(h)));
+    const named = [...planNowCard(h)!.querySelectorAll('button')].slice(1);
+    check('U1 before it starts, Move comes first and stands out; Done is still there, quieter', named.map(txt).join() === 'Move,Done' && named[0].style.background !== 'transparent' && named[1].style.background === 'transparent', named.map(txt));
   });
   await at('13:00', { dailyBriefing: briefing('14:00', '14:30'), myDayAgenda: agenda('13:00', [plan('b', '18:00', '18:30')]) }, (h) => {
     const suggestion = q(h, '[data-home-green-light]');
-    check('N4 with a commitment ahead the suggestion waits in the disclosure, whole: label, time, rating, action and what it was checked against', !!suggestion?.closest('details[data-home-right-now-more]') && /^Suggested for you: Deep Work/.test(txt(suggestion)) && /Plan this/.test(txt(suggestion)) && !!q(h, '[data-home-right-now-provenance]') && !q(h, '[data-home-right-now-personal-lead]'));
+    check('N4 with a commitment ahead the suggestion waits in the disclosure, whole: label, time, rating, action and what it was checked against', !!suggestion?.closest('details[data-home-right-now-more]') && /^Suggested for you: Deep Work/.test(txt(suggestion)) && /Plan this/.test(txt(suggestion)) && !!q(h, '[data-home-right-now-provenance]'));
   });
-  await at('13:00', { ...off, myDayLoading: true }, (h) => { check('N5 while the day loads Right Now does not lead with an idea it may have to take back', !q(h, '[data-home-right-now-personal-lead]') && !q(h, '[data-home-right-now-general-lead]') && !!q(h, '[data-home-right-now-more] [data-home-right-now-general]')); });
+  await at('13:00', { ...off, myDayLoading: true }, (h) => { check('N5 while the day loads Right Now does not lead with an idea it may have to take back', !!q(h, '[data-home-right-now-more] [data-home-right-now-general]')); });
+  for (const now of ['13:00', '19:30']) {
+    await at(now, { ...off, myDayLoading: true }, (h) => { check(`N18 at ${now}, while the day loads nothing sits below its placeholder to jump later`, !q(h, '#home-ask-aura-input') && !q(h, '[data-home-reflection]') && !q(h, '[data-home-plan-tomorrow]') && !!q(h, '[data-loading-block]')); });
+    await at(now, { ...off, myDayUnavailable: true }, (h) => { check(`N19 at ${now}, if the day cannot be loaded everything else is there`, !!q(h, '#home-ask-aura-input') && !!q(h, '[data-home-reflection]') && !!q(h, '[data-home-my-day-unavailable]')); });
+  }
   await at('19:30', { ...off, myDayAgenda: agenda('19:30', [plan('b', '21:00', '21:30')]) }, (h) => {
     const list = ['[data-home-right-now-label]', '[data-home-timeline-region]', '[data-home-plan-tomorrow]', '[data-home-reflection]', '#home-ask-aura-input'].map((x) => q(h, x)!);
     check('N6 an evening with a commitment left: Your Day first, then reflection', list.every((e, i) => i === 0 || !!(list[i - 1].compareDocumentPosition(e) & 4)));
@@ -408,7 +415,7 @@ async function main() {
     clock.restore();
     clock = pinClock(ist('13:01').getTime());
     await h.rerender(open);
-    const stays = !!q(h, '[data-home-right-now-general-option]') && !q(h, '[data-home-right-now-general-lead]');
+    const stays = !!q(h, '[data-home-right-now-general-option]');
     settle('confirmed');
     await pause();
     await h.rerender(open);
@@ -424,7 +431,7 @@ async function main() {
     });
   }
   {
-    // On an open day the suggestion leads; planning it makes it a commitment, so it steps aside with the focused "Planned".
+    // Planning a suggestion: it stays where it is, so focus follows its result once and never jumps again.
     const clock = pinClock(ist('13:00').getTime());
     const realFetch = (global as any).fetch;
     const saved: string[] = [];
@@ -435,15 +442,21 @@ async function main() {
     const start = ist('18:00').toISOString();
     const over = { dailyBriefing: briefing('18:00', '18:30'), onTimingSearch: async () => ({ mode: 'CHECK', candidates: [{ metadata: { activityId: 'deep-work', activityType: 'Deep Work', durationMinutes: 30 }, start, end: ist('18:30').toISOString(), label: 'GOOD', score: 7, windowType: 'ABHIJIT', windowLabel: 'A', cautionOverlaps: [], reasons: [] }] }) };
     const h = await mount(React.createElement(HomeDashboard, props('13:00', { ...over, myDayAgenda: agenda('13:00', []) })));
-    const planThis = q(h, '[data-home-right-now-personal-lead] button')!;
+    const planThis = q(h, '[data-home-green-light] button')!;
     await React.act(async () => { planThis.focus(); });
     await click(planThis);
     for (let i = 0; i < 5; i++) await pause();
     const onResult = document.activeElement === q(h, '[data-home-green-light-planned]');
     await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...over, myDayAgenda: agenda('13:00', [plan('new', '18:00', '18:30')]) })));
     for (let i = 0; i < 5; i++) await pause();
-    const focusedRow = document.activeElement?.closest('[data-timeline-item-id]');
-    check('N14 after Plan this focus is on the result, then on the new plan in Your Day once the suggestion has stepped aside', saved[0] === start && onResult && /new/.test(focusedRow?.getAttribute('data-timeline-item-id') ?? ''), { saved, onResult, active: document.activeElement?.outerHTML.slice(0, 160) });
+    const stillOnResult = document.activeElement === q(h, '[data-home-green-light-planned]');
+    check('N14 after Plan this focus is on the result and stays there when the new plan arrives in Your Day', saved[0] === start && onResult && stillOnResult && !!row(h, 'new'), { saved, onResult, active: document.activeElement?.outerHTML.slice(0, 160) });
+    // The user taps blank space and closes the disclosure; minutes later nothing moves focus.
+    await React.act(async () => { (document.activeElement as HTMLElement).blur(); });
+    (q(h, '[data-home-right-now-more]') as HTMLDetailsElement).open = false;
+    await h.rerender(React.createElement(HomeDashboard, props('13:04', { ...over, myDayAgenda: agenda('13:04', [plan('new', '18:00', '18:30')]) })));
+    for (let i = 0; i < 5; i++) await pause();
+    check('N17 minutes later focus has not jumped to the new plan', document.activeElement === document.body);
     await h.unmount();
     (global as any).fetch = realFetch;
     clock.restore();
@@ -484,18 +497,134 @@ async function main() {
     clock.restore();
   }
 
+  // ---------- U. Undo, Skip all missed, Reorganize ----------
+  const stored = (p: any, over: Record<string, unknown>) => ({ ...p, plannedStartAt: p.plannedStartAt.toISOString(), plannedEndAt: p.plannedEndAt.toISOString(), durationMinutes: (p.plannedEndAt - p.plannedStartAt) / 60_000, loggedAt: null, skippedAt: null, movedAt: null, habitLogId: null, ...over });
+  type Call = { url: string; body: any };
+  const withServer = async (plans: any[], answer: (call: Call) => unknown, run: (calls: Call[]) => Promise<void>) => {
+    const realFetch = (global as any).fetch;
+    const calls: Call[] = [];
+    (global as any).fetch = async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method !== 'POST') return new Promise(() => undefined);
+      const call = { url, body: init.body ? JSON.parse(init.body) : null };
+      calls.push(call);
+      const given = answer(call) as any;
+      if (given) return given;
+      const [, id, action] = /\/api\/plans\/([^/]+)\/(\w+)$/.exec(url) ?? [];
+      const p = plans.find((x) => x.id === id);
+      const body = action === 'log' ? { plan: stored(p, { status: 'LOGGED', loggedAt: new Date().toISOString(), habitLogId: 'log' }), habitLog: { id: 'log' } }
+        : { plan: stored(p, action === 'skip' ? { status: 'SKIPPED', skippedAt: new Date().toISOString() } : { status: 'UPCOMING' }) };
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
+    };
+    try { await run(calls); } finally { (global as any).fetch = realFetch; }
+  };
+  const settleAll = async () => { for (let i = 0; i < 6; i++) await pause(); };
+  for (const [button, outcome, said] of [['Done', 'DONE', /Plan a marked done\./], ['Skip', 'SKIPPED', /Plan a skipped\./]] as const) {
+    const plans = [plan('a', '12:45', '13:30'), plan('c', '20:00', '20:30')];
+    await withServer(plans, () => null, async (calls) => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === button)!);
+        await settleAll();
+        const shown = txt(q(h, '[data-home-undo]'));
+        const resolved = !planNowCard(h) && !row(h, 'a')!.hidden;
+        const focusKept = !!document.activeElement?.closest('[data-home-timeline-region]');
+        await click(byText(h, /^Undo$/)!);
+        await settleAll();
+        check(`U2 ${button} can be undone: it says what happened, Undo names the outcome to the server, and the plan is happening again`, said.test(shown) && resolved && focusKept && calls.map((c) => c.url.split('/').pop()).join() === `${button === 'Done' ? 'log' : 'skip'},undo` && calls[1].body.outcome === outcome && !!planNowCard(h) && /Plan a is back in your day\./.test(txt(q(h, '[data-home-undo]'))) && !byText(h, /^Undo$/), { shown, resolved, focusKept, calls });
+        check(`U3 after Undo of ${button} focus is on the restored plan`, !!document.activeElement?.closest('[data-home-plan-now]'), document.activeElement?.outerHTML.slice(0, 120));
+        // The refresh still shows the old outcome (a slow or failed read): the confirmed Undo wins.
+        const stale = { ...plans[0], status: outcome === 'DONE' ? 'LOGGED' : 'SKIPPED', loggedAt: outcome === 'DONE' ? ist('13:00') : null, skippedAt: outcome === 'DONE' ? null : ist('13:00') };
+        await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', [stale, plans[1]]) })));
+        check(`U4 an older agenda never brings back the undone ${button}`, !!planNowCard(h));
+        // Once the agenda agrees, a later outcome recorded elsewhere is shown as it is.
+        await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', plans) })));
+        await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', [stale, plans[1]]) })));
+        check(`U5 after the agenda caught up its own status is the truth again (${button})`, !planNowCard(h));
+      });
+    });
+  }
+  {
+    const plans = [plan('a', '12:45', '13:30')];
+    const refuse = (call: Call) => call.url.endsWith('/undo') ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({ error: 'x' }) } : null;
+    await withServer(plans, refuse, async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === 'Done')!);
+        await settleAll();
+        await click(byText(h, /^Undo$/)!);
+        await settleAll();
+        const t = txt(q(h, '[data-home-undo]'));
+        check('U6 an Undo without a clear answer is never called done or failed; the plan stays done and Undo stays offered', /couldn't confirm whether this was undone/.test(t) && !!byText(h, /^Undo$/) && !planNowCard(h), t);
+      });
+    });
+  }
+  {
+    const plans = [plan('a', '09:00', '09:30'), plan('b', '10:00', '10:30'), plan('c', '20:00', '20:30')];
+    await withServer(plans, () => null, async (calls) => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click(byText(h, /^Review 2 missed$/)!);
+        await click(byText(h, /^Skip all missed$/)!);
+        await pause();
+        const asked = txt(q(h, '[data-home-skip-all-confirm]')), focused = document.activeElement === q(h, '[data-home-skip-all-confirm]');
+        check('U7 Skip all missed asks first; nothing is sent yet', /Skip 2 missed activities\? You can undo this\./.test(asked) && focused && calls.length === 0, { asked, focused });
+        await click(byText(h, /^Keep them$/)!);
+        await pause();
+        check('U8 Keep them changes nothing and returns focus', calls.length === 0 && !q(h, '[data-home-skip-all-confirm]') && document.activeElement?.id === 'home-skip-all-missed');
+        await click(byText(h, /^Skip all missed$/)!);
+        await click(byText(h, /^Skip 2$/)!);
+        await settleAll();
+        check('U9 the result is kept after the last missed plan is gone, with Undo', /Skipped 2 missed activities\./.test(txt(q(h, '[data-testid="home-skip-all-notice"]'))) && !byText(h, /missed$/) && !!byText(h, /^Undo$/) && calls.length === 2, calls);
+        await click(byText(h, /^Undo$/)!);
+        await settleAll();
+        check('U10 Undo restores every skipped plan, in view to act on', calls.slice(2).map((c) => `${c.url.split('/')[3]}:${c.body.outcome}`).join() === 'a:SKIPPED,b:SKIPPED' && !row(h, 'a')!.hidden && !row(h, 'b')!.hidden && !!row(h, 'a')!.querySelector('[data-missed-recovery]') && /2 plans are back in your day\./.test(txt(q(h, '[data-home-undo]'))), calls);
+      });
+    });
+  }
+  {
+    const plans = [plan('a', '15:00', '15:30'), plan('b', '17:00', '17:30'), plan('s', '18:00', '18:30')];
+    const proposal = { status: 'READY', proposal: { summary: { state: 'NO_CHANGES' }, decisions: [], protectedPlans: [{ planId: 'a', title: 'Plan a', reason: 'SCHEDULING_MODE_NOT_FLEXIBLE' }, { planId: 'b', title: 'Plan b', reason: 'SCHEDULING_MODE_NOT_FLEXIBLE' }, { planId: 's', title: 'Plan s', reason: 'HAS_ACTIVE_MOMENT' }] } };
+    await withServer(plans, (call) => call.url === '/api/day/recompose' ? { ok: true, status: 200, headers: { get: () => null }, json: async () => proposal } : null, async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click(byText(h, /^Reorganize the rest of my day$/) ?? byText(h, /^Adjust my day$/)!);
+        await settleAll();
+        const card = q(h, '[data-recomposition-card]');
+        check('U11 Reorganize says why nothing can be moved', /Plan a and Plan b have times you saved, so Aura won't move them on its own\./.test(txt(card)) && /Plan s is shared with someone, so the time is agreed together\./.test(txt(card)) && !!byText(h, /^Close$/) && ![...card!.querySelectorAll('button')].some((b) => txt(b) === 'Done'), txt(card));
+        check('U12 ...and offers a manual Move for the plans the user may move, never a shared one', [...card!.querySelectorAll('button')].map(txt).filter((t) => /^Move/.test(t)).join() === 'Move Plan a,Move Plan b');
+        await click(byText(h, /^Move Plan b$/)!);
+        await settleAll();
+        check('U13 it opens the one Move picker in that plan\'s row, with focus in it', !q(h, '[data-recomposition-card]') && h.container.querySelectorAll('form').length === 1 && !!row(h, 'b')!.querySelector('form') && row(h, 'b')!.contains(document.activeElement));
+        await click([...row(h, 'b')!.querySelectorAll('form button')].find((b) => txt(b) === 'Cancel')!);
+        await pause();
+        check('U14 Cancel returns focus to that plan', document.activeElement === row(h, 'b'));
+      });
+    });
+  }
+  await at('13:00', { ...off, dayWindows: [{ name: 'YAMA', type: 'friction', startMinute: 900, endMinute: 960 }], myDayAgenda: agenda('13:00', [{ ...plan('k', '09:00', '09:30'), status: 'SKIPPED', skippedAt: ist('09:10') }, plan('a', '15:00', '15:30')]) }, (h) => {
+    const name = (id: string) => txt([...row(h, id)!.querySelectorAll('button')][0]);
+    check('U15 a row\'s own name says its time, state and caution overlap', /Plan a.*3:00 PM, next, Overlaps Yama Gandam/.test(name('a')) && /Plan k.*9:00 AM, Skipped/.test(name('k')), { a: name('a'), k: name('k') });
+    check('U16 rows that receive focus do not suppress the visible focus ring', [...h.container.querySelectorAll<HTMLElement>('[data-timeline-item-id], [data-home-timeline-region], [data-home-quick-entry]')].every((e) => !/none/.test(e.style.outline)));
+  });
+
   // ---------- O. Your Day and quick entry; caution periods in Your Day ----------
   const before = (h: H, a: string, b: string) => !!(q(h, a)!.compareDocumentPosition(q(h, b)!) & 4);
   const DAY_REGION = '[data-home-timeline-region]', ASK = '#home-ask-aura-input';
   await at('13:00', { ...off, myDayAgenda: agenda('13:00', [plan('c', '20:00', '20:30')]) }, (h) => { check('O1 with a plan, Your Day comes before quick entry', before(h, DAY_REGION, ASK)); });
-  await at('13:00', { ...off, myDayAgenda: agenda('13:00', []) }, (h) => { check('O2 an open day starts with quick entry', before(h, ASK, DAY_REGION)); });
+  await at('13:00', { ...off, myDayAgenda: agenda('13:00', []) }, (h) => { 
+    const visible = buttons(h).filter((b) => !b.closest('details:not([open])') && !b.closest('[data-home-right-now-label]') && b.getAttribute('aria-label') !== 'Updates').map(txt).filter(Boolean);
+    check('O2 an open day offers Plan my day, then quick entry, then one More ways to start; nothing else competes', before(h, DAY_REGION, ASK) && visible.join() === 'Plan my day,More ways to start', visible);
+  });
+  await at('13:00', { ...off, myDayAgenda: agenda('13:00', []) }, async (h) => {
+    await click(byText(h, /^More ways to start$/)!);
+    check('O2b the secondary ways are all one tap away: quick starts and adding something for later', !!byText(h, /^Workout$/) && !!byText(h, /^\+ Add something for later$/) && byText(h, /^More ways to start$/)!.getAttribute('aria-expanded') === 'true');
+    await click(byText(h, /^\+ Add something for later$/)!);
+    check('O2c adding something opens its field right there', !!q(h, '[data-home-more-ways] input, [data-home-more-ways] textarea'));
+  });
   {
-    const clock = pinClock(ist('13:00').getTime());
-    const h = await mount(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', []) })));
-    await click(byText(h, /^Quick starts$/)!);
+    const evening = (plans: unknown[]) => React.createElement(HomeDashboard, props('19:30', { ...off, workHours: null, myDayAgenda: agenda('19:30', plans) }));
+    const clock = pinClock(ist('19:30').getTime());
+    const h = await mount(evening([]));
+    await click(byText(h, /^More ways to start$/)!);
     const input = q(h, ASK);
-    await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', [plan('c', '20:00', '20:30')]) })));
-    check('O3 the order does not change while quick entry is in use, and the field is never rebuilt', before(h, ASK, DAY_REGION) && q(h, ASK) === input);
+    await h.rerender(evening([plan('c', '21:00', '21:30')]));
+    check('O3 the order does not change while quick entry is in use, and the field is never rebuilt', before(h, '[data-home-reflection]', DAY_REGION) && q(h, ASK) === input);
     await h.unmount();
     clock.restore();
   }

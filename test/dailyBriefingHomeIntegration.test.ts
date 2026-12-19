@@ -39,7 +39,7 @@ check('1. DailyBriefingCard is imported from its own dedicated file (matches Day
 // ============================================================
 
 check('2. Right Now\'s own "● Right Now" eyebrow label is still present and unmodified', /●\s*Right Now/.test(homeSource));
-check('2. Right Now still owns "Good Right Now"/"Happening now"/"Coming up"/"Best option right now" -- Daily Briefing never claims any of these labels', /'Happening now'/.test(homeSource) && /'Coming up'/.test(homeSource) && />Best option right now</.test(homeSource) && /'Good Right Now'/.test(homeSource));
+check('2. Right Now still owns "Good for this time"/"Happening now"/"Next, starting soon"/"Best option right now" -- Daily Briefing never claims any of these labels', /'Happening now'/.test(homeSource) && /'Next, starting soon'/.test(homeSource) && />Best option right now</.test(homeSource) && /'Good for this time'/.test(homeSource));
 check('2. DailyBriefingCard\'s own copy never uses "Best time now" or an equivalent competing label', !/Best time now/i.test(cardSource));
 check('2. HomeDashboardProps gained userId as a purely ADDITIVE optional prop (no existing prop removed)', /userId\?:\s*string;/.test(homeSource) && /userName: string;/.test(homeSource));
 

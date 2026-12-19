@@ -98,7 +98,7 @@ function main() {
     check('7. every branch of handleAddSomething produces a real action -- no bare no-op branch', handlerBody.includes('setShowDayBuilder') && handlerBody.includes('onExploreClick?.()') && !/else \{\s*\}/.test(handlerBody));
 
     // <HomeTimeline itself now receives the branching handler, not the old bare toggle.
-    check('7b. <HomeTimeline receives the new branching handleAddSomething, not the old unconditional toggle', dashboardSource.includes('onAddSomething={handleAddSomething}'));
+    check('7b. <HomeTimeline receives the new branching handleAddSomething, not the old unconditional toggle', dashboardSource.includes('onAddSomething={openDay ? undefined : handleAddSomething}') /* an open day keeps it under More ways to start (rendered: O2b, O2c) */);
     check('7c. the old unconditional toggle-only onAddSomething wiring no longer exists', !dashboardSource.includes("onAddSomething={() => setShowDayBuilder((current) => !current)}"));
   }
 

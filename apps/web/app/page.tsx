@@ -517,7 +517,7 @@ function HomeApp() {
   useAndroidBackButton(activeTab, setActiveTab, Boolean(user));
   // AURA-UX-02-I1 -- a dock selection moves keyboard/screen-reader focus to
   // the start of the newly shown section (the content region, tabIndex -1)
-  // instead of leaving it on the dock; scroll position is not changed.
+  // instead of leaving it on the dock, and the section opens at its top.
   const mainContentRef = useRef<HTMLDivElement>(null);
   // AURA-UX-02-I2 -- modernized screens render in the calm theme (scope on <html>, so banners,
   // sheets and modals opened from them match); every other tab keeps the legacy theme.
@@ -530,25 +530,25 @@ function HomeApp() {
       // storage unavailable: the theme still applies after hydration
     }
   }, [user]);
+  // A newly opened section starts at its top, with focus on its own heading (named for assistive tech), else on
+  // the content region. rAF lets the section render first; jsdom has none.
+  const showSectionFromTop = useCallback(() => {
+    const move = () => {
+      const region = mainContentRef.current;
+      if (!region) return;
+      window.scrollTo?.(0, 0);
+      const heading = region.querySelector<HTMLElement>('h1');
+      if (heading && !heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
+      (heading ?? region).focus({ preventScroll: true });
+    };
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(move);
+    else window.setTimeout(move, 0);
+  }, []);
   const handleNavSelect = useCallback((section: NavSection) => {
     if (!authFenceRef.current.usable) return;
     setActiveTab(section);
-    // Focus the shown section's own heading (named for assistive tech), else
-    // the content region. rAF lets the section render first; jsdom has none.
-    const moveFocus = () => {
-      const region = mainContentRef.current;
-      if (!region) return;
-      const heading = region.querySelector<HTMLElement>('h1');
-      if (heading) {
-        if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
-        heading.focus({ preventScroll: true });
-      } else {
-        region.focus({ preventScroll: true });
-      }
-    };
-    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(moveFocus);
-    else window.setTimeout(moveFocus, 0);
-  }, [setActiveTab]);
+    showSectionFromTop();
+  }, [setActiveTab, showSectionFromTop]);
   const [panchangDateJump, setPanchangDateJump] = useSessionState<{ date: string; key: number } | null>(null);
   const [muhurthamActivityJump, setMuhurthamActivityJump] = useSessionState<{ activityId: string; key: number } | null>(null);
 
@@ -2212,6 +2212,7 @@ function HomeApp() {
     const withDates = Boolean(handoff.startDate && handoff.endDate);
     setPlanPrefill({ activity: activity.title, activityId: activity.id, key: Date.now(), horizon: withDates ? 'CUSTOM' : undefined, personId: handoff.personId, startDate: handoff.startDate, endDate: handoff.endDate });
     setActiveTab('plan');
+    showSectionFromTop();
   }, []);
 
   const handleOpenPlan = useCallback((activity?: string, activityId?: string) => {
@@ -2220,6 +2221,7 @@ function HomeApp() {
       setPlanPrefill({ activity: cleanActivity, activityId, key: Date.now() });
     }
     setActiveTab('plan');
+    showSectionFromTop();
   }, []);
 
   // HOME-INTENT-1 -- Home's new input only ever calls this with
@@ -2231,6 +2233,7 @@ function HomeApp() {
     askAuraHandoffKeyRef.current += 1;
     setPendingAskAuraHandoff(createAskAuraHandoff(text, () => askAuraHandoffKeyRef.current));
     setActiveTab('ask');
+    showSectionFromTop();
   }, []);
 
   const handleAskAuraHandoffConsumed = useCallback(() => {
@@ -2248,6 +2251,7 @@ function HomeApp() {
     sessionOp.track('TOMORROW_PLAN_STARTED', resolvedActivityId ? { metadata: { activityId: resolvedActivityId } } : undefined);
     setPlanPrefill({ activity: activityTitle?.trim() ?? '', key: Date.now(), horizon: 'TOMORROW' });
     setActiveTab('plan');
+    showSectionFromTop();
   }, []);
 
   // AURA-PANCHANG-EXPLORE-01 PX-1 -- Panchang Selected Day -> Find a Time.
