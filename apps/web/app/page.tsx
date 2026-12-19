@@ -53,7 +53,7 @@ import { InsightsView } from '../components/InsightsView';
 import { NavDock, navSectionForTab, type NavSection } from '../components/NavDock';
 import { useThemeScope } from '../components/useThemeScope';
 import { calmThemeForTab, THEME_HINT_KEY } from '../lib/uxThemeScope';
-import { workHoursFromUser, type HomeWorkHours } from '../lib/homeLayout';
+import { workHoursFromUser, type HomeWorkHours, type UserWorkHoursFields } from '../lib/homeLayout';
 import { LoadingBlock } from '../components/Skeleton';
 import { WindowShiftToast } from '../components/WindowShiftToast';
 import { LocationTrustBanner } from '../components/LocationTrustBanner';
@@ -101,7 +101,8 @@ import {
   type AlertPermission,
 } from '../lib/windowNotifications';
 
-interface SessionUser {
+// The work-hour fields are display-only here: they decide when Home's evening begins.
+interface SessionUser extends UserWorkHoursFields {
   id: string;
   email: string;
   cityName: string;
@@ -122,10 +123,6 @@ interface SessionUser {
   dayBuilderPriorities: string[];
   dayBuilderPriorityPersonIds: string[];
   dayBuilderPrioritiesPromptDismissed: boolean;
-  /** AURA-UX-02-I2 -- the user's own work hours, already part of the session user. */
-  dailyRhythmWorkStart?: string | null;
-  dailyRhythmWorkEnd?: string | null;
-  dailyRhythmWorkDays?: number[];
 }
 
 interface DailyReflectionState {

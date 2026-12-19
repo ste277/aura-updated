@@ -16,8 +16,15 @@ export interface HomeWorkHours {
   days: readonly number[]; // 0 = Sunday .. 6 = Saturday (Daily Rhythm's own workday rule)
 }
 
+/** The work-hour fields the session user already carries. */
+export interface UserWorkHoursFields {
+  dailyRhythmWorkStart?: string | null;
+  dailyRhythmWorkEnd?: string | null;
+  dailyRhythmWorkDays?: number[] | null;
+}
+
 /** Work hours from the user's own record (session user or My Day); null when not configured. */
-export function workHoursFromUser(user: { dailyRhythmWorkStart?: string | null; dailyRhythmWorkEnd?: string | null; dailyRhythmWorkDays?: number[] | null }): HomeWorkHours | null {
+export function workHoursFromUser(user: UserWorkHoursFields): HomeWorkHours | null {
   return user.dailyRhythmWorkStart && user.dailyRhythmWorkEnd
     ? { start: user.dailyRhythmWorkStart, end: user.dailyRhythmWorkEnd, days: user.dailyRhythmWorkDays ?? [] }
     : null;

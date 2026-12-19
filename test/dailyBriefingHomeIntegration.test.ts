@@ -24,11 +24,13 @@ const homeStripped = stripped(homeSource);
 // ============================================================
 
 const pageHeaderIdx = homeSource.indexOf('<PageHeader');
-const briefingCardIdx = homeSource.indexOf('<DailyBriefingCard');
-const rightNowCommentIdx = homeSource.indexOf('RIGHT NOW\n');
+// AURA-UX-02-I2: sections are named constants; position is where each is rendered.
+const briefingCardIdx = homeSource.indexOf('      {briefingSection}');
+const rightNowIdx = homeSource.indexOf('      {rightNowSection}');
 
 check('1. PageHeader renders before DailyBriefingCard', pageHeaderIdx >= 0 && briefingCardIdx > pageHeaderIdx);
-check('1. DailyBriefingCard renders before the Right Now section (recommended hierarchy: header -> briefing -> Right Now)', briefingCardIdx >= 0 && rightNowCommentIdx > briefingCardIdx);
+// AURA-UX-02-I2 (PM-authorised): Right Now leads Home and the briefing follows the day's own content.
+check('1. Right Now renders before DailyBriefingCard (hierarchy: header -> Right Now -> your day -> briefing)', rightNowIdx > pageHeaderIdx && homeSource.indexOf('      {yourDaySection}') > rightNowIdx && briefingCardIdx > homeSource.indexOf('      {yourDaySection}'));
 check('1. DailyBriefingCard is imported from its own dedicated file (matches DayBuilderCard/PersonalizationPromptCard/RecompositionCard\'s own established "complex Home sections live in their own file" convention)', /import \{ DailyBriefingCard \} from '\.\/DailyBriefingCard';/.test(homeSource));
 
 // ============================================================
@@ -76,7 +78,7 @@ check('5. the fetch effect declares `cancelled` FRESH inside its own body on eve
 
 check('6. DailyBriefingCard\'s onPlanClick prop has the exact existing handleOpenPlan/onPlanClick signature (activity?: string) => void -- no new navigation contract', /onPlanClick\?:\s*\(activity\?:\s*string\)\s*=>\s*void;/.test(cardSource));
 check('6. the contextual action calls onPlanClick with a plain activity string ("Focused work"), never constructs a plan or candidate itself', /onPlanClick\('Focused work'\)/.test(cardSource) && !/createPlannedActivity|saveUpcomingPlanFromCandidate/.test(cardSource));
-check('6. HomeDashboard passes its OWN existing onPlanClick prop straight through to DailyBriefingCard (not a new, second handler)', /<DailyBriefingCard userId=\{userId\} timezone=\{effectiveTimezone\} onOpenBirthProfile=\{onOpenBirthProfile\} onPlanClick=\{onPlanClick\}/.test(homeSource));
+check('6. HomeDashboard passes its OWN existing onPlanClick prop straight through to DailyBriefingCard (not a new, second handler)', /<DailyBriefingCard hideWhenUnavailable userId=\{userId\} timezone=\{effectiveTimezone\} onOpenBirthProfile=\{onOpenBirthProfile\} onPlanClick=\{onPlanClick\}/.test(homeSource));
 
 // ============================================================
 // 9. DB2 review fix -- a mid-session timezone change must invalidate the

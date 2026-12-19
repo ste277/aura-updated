@@ -71,6 +71,7 @@ async function main() {
   await at('13:00', { dailyBriefing: briefing('14:00', '14:30') }, (h) => {
     const lead = q(h, '[data-home-right-now-personal-lead]');
     check('S1 ahead of its start it leads, labelled once, with one primary "Plan this"', /^Suggested for you: Deep Work/.test(txt(lead)) && (txt(h.container).match(/Suggested for you/g) ?? []).length === 1 && [...lead!.querySelectorAll('button')].map(txt).join() === 'Plan this');
+    check('S2b the explanation of an ordinary window is one tap away, once', !!q(h, '[data-home-right-now-more] [data-home-right-now-description]') && h.container.querySelectorAll('[data-home-right-now-description]').length === 1);
     check('S2 its provenance and the general alternative are in the disclosure, labelled as general', !!q(h, '[data-home-right-now-more] [data-home-right-now-provenance]') && /not checked against your schedule/.test(txt(q(h, '[data-home-right-now-more] [data-home-right-now-general]'))));
   });
   await at('14:10', { dailyBriefing: briefing('14:00', '14:30') }, (h) => {
@@ -81,6 +82,7 @@ async function main() {
   });
   await at('13:00', { liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
     const t = txt(h.container);
+    check('S5b the caution guidance is in the open, not behind the disclosure', !q(h, '[data-home-right-now-description]')!.closest('details') && h.container.querySelectorAll('[data-home-right-now-description]').length === 1);
     check('S5 during a caution period Right Now says so and the activity carries its own caution line', /Caution period active/.test(t) && /Rahu Kalam also active — hold off starting anything important/.test(t));
   });
   await at('13:00', { activeWindowName: 'RAHU_KALAM', liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {

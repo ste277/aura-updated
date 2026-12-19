@@ -113,10 +113,13 @@ function main() {
   // ============================================================
   // HomeDashboard.tsx / page.tsx -- Home entry, + Add something preserved (22-27)
   // ============================================================
-  check('22. HomeDashboard exposes exactly one onPlanDay-driven CTA', occurrences(homeDashboardSource, 'onClick={onPlanDay}') === 1);
+  // AURA-UX-02-I2: the morning "Today" lead carries the CTA; otherwise the quick-entry row does. Never both.
+  check('22. HomeDashboard exposes exactly one onPlanDay-driven CTA at a time', occurrences(homeDashboardSource, 'onClick={onPlanDay}') === 2
+    && /morningLead \? \(\s*<div data-home-right-now-morning-lead>[\s\S]{0,1800}onClick=\{onPlanDay\}/.test(homeDashboardSource)
+    && /\{onPlanDay && !morningLead && \([\s\S]{0,200}onClick=\{onPlanDay\}/.test(homeDashboardSource));
   check('23. the CTA renders the locked product name "Plan my day" verbatim', homeDashboardSource.includes('Plan my day'));
   {
-    const ctaBlock = homeDashboardSource.slice(homeDashboardSource.indexOf('PLAN MY DAY --'), homeDashboardSource.indexOf('YOUR DAY\n'));
+    const ctaBlock = homeDashboardSource.slice(homeDashboardSource.indexOf('{onPlanDay && !morningLead && ('), homeDashboardSource.indexOf('</SurfaceCard>', homeDashboardSource.indexOf('{onPlanDay && !morningLead && (')));
     check('24. the new Plan my day CTA block itself performs no navigation (no window.location reference) -- the caller (page.tsx) owns it, matching every other cross-route Home callback', ctaBlock.length > 0 && !ctaBlock.includes('window.location'));
     check('26. the new Plan my day CTA block does not duplicate or rename the existing single-suggestion "+ Add something" affordance', ctaBlock.length > 0 && !ctaBlock.includes('+ Add something'));
   }

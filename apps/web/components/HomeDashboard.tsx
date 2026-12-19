@@ -1808,11 +1808,12 @@ export function HomeDashboard({
   // The disclosure exists whenever it has something to hold -- also without a briefing (loading, error, no
   // solar event) -- so general guidance and its Start/Log/Plan action are never lost behind a missing briefing.
   const rightNowHasMore = Boolean(dailyBriefingStatus === 'available' && dailyBriefing) || (generalInOptions && Boolean(goodRightNow[0]));
+  const suggestionLabel = suggestion?.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: ';
   const renderGreenLight = (asLead: boolean) => greenLightShowable && suggestion && greenLightItem && (
                 <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: asLead ? 'center' : 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
                   <p style={asLead ? { margin: 0, color: tokens.textPrimary, fontSize: 14, fontWeight: 600, lineHeight: 1.4, flex: '1 1 160px' } : { margin: 0, color: tokens.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
                     {/* The label belongs to the suggestion itself; as the lead it sits on its own line and replaces the section heading. */}
-                    <span style={asLead ? { ...typography.sectionEyebrow, display: 'block', marginBottom: spacing.xs } : { color: tokens.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
+                    <span style={asLead ? { ...typography.sectionEyebrow, display: 'block', marginBottom: spacing.xs } : { color: tokens.textPrimary, fontWeight: 800 }}>{suggestionLabel.slice(0, -2)}<span style={asLead ? VISUALLY_HIDDEN : undefined}>{': '}</span></span>
                     {asLead ? <span style={{ display: 'block', fontSize: 16, fontWeight: 700 }}>{suggestion.title}<span style={VISUALLY_HIDDEN}>{' · '}</span></span> : <>{suggestion.title}{' · '}</>}<span style={{ whiteSpace: 'nowrap' }}>{formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}</span>
                     {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
                     {suggestion.opportunity.cautionOverlaps.length > 0 && (
@@ -1859,6 +1860,9 @@ export function HomeDashboard({
             )}
           </div>
   );
+  const rightNowDescription = (
+        <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45 }}>{tone.description}</p>
+  );
   const rightNowSection = (
     <>
       {/* ============================================================
@@ -1892,7 +1896,9 @@ export function HomeDashboard({
                 </>
               )}
             </div>
-        <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45 }}>{tone.description}</p>
+        {/* AURA-UX-02-I2 -- caution guidance is always in the open and complete; the explanation of an ordinary
+         * window sits under Other options (or here when there is no disclosure). */}
+        {(cautionAppliesNow || !rightNowHasMore) && rightNowDescription}
         {/* HOME-RHYTHM-01-I1-A -- dailyBriefing.nextAction/greenLight are
          * fetched (via loadAssistantSignals' existing stale-request-guarded
          * fetch, same object already read above for currentWindowLabel/
@@ -2138,6 +2144,7 @@ export function HomeDashboard({
                 <span aria-hidden="true">ⓘ</span> {generalInOptions && goodRightNow[0] ? 'Other options and timing' : greenLightShowable ? 'Timing details and other options' : 'Timing details'}
               </summary>
             <div style={{ paddingBottom: spacing.sm }}>
+              {!cautionAppliesNow && <div style={{ marginBottom: spacing.md }}>{rightNowDescription}</div>}
               {personalLead && (
                 <p data-home-right-now-provenance style={{ ...typography.caption, fontSize: 13, color: tokens.textSecondary, margin: `0 0 ${spacing.md}px` }}>
                   Your suggestion is checked against your plans, availability, work hours and today&apos;s Panchang.
