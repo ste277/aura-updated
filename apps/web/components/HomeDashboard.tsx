@@ -1439,7 +1439,7 @@ export function HomeDashboard({
               color={tokens.textSecondary}
               style={DAY_ACTION_PILL_STYLE}
             >
-              {reviewAllMissed ? 'Hide missed actions' : `Review ${missedRecoveryIds.length} missed`}
+              {reviewAllMissed ? 'Hide missed' : `Review ${missedRecoveryIds.length} missed`}
             </TextButton>
           )}
           {missedSkipEligibleCount >= 2 && (
@@ -1784,15 +1784,21 @@ export function HomeDashboard({
   // AURA-UX-02-I2 (E) -- the personal suggestion (schedule-checked by the constrained timing search)
   // leads Right Now whenever there is no plan/opportunity spotlight; ranking is unchanged.
   const greenLightIsSpotlight = Boolean(suggestion && rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start);
-  const personalLead = !spotlightItem && dailyBriefingStatus === 'available' && Boolean(dailyBriefing && suggestion && greenLightItem) && !greenLightIsSpotlight;
-  // AURA-UX-02-I2 (B/E) -- in the evening, with no plan and no personal suggestion, Right Now leads
-  // with winding down and tomorrow instead of a general "start now" activity (kept under Other options).
-  const eveningLead = daypart === 'evening' && !spotlightItem && !personalLead && Boolean(onPlanTomorrow);
-  const generalInOptions = personalLead || eveningLead;
-  const greenLightBlock = suggestion && greenLightItem && !(rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start) && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()) && (
-                <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
-                    <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
+  // AURA-UX-02-I2 (B) -- each daypart leads differently when no plan is happening now:
+  //   morning   -> "Today": the day's remaining plans at a glance, with Plan my day;
+  //   afternoon -> the personal, schedule-checked suggestion (else general guidance);
+  //   evening   -> "Tonight": wind down and set up tomorrow.
+  // Everything else (personal suggestion, general guidance, timing) stays under Other options.
+  const upcomingPlansToday = homeTimeline.filter((item) => (item.kind === 'PLAN' || item.kind === 'MOMENT') && Date.parse(item.start) > Date.now() && item.metadata?.agendaStatus !== 'COMPLETED' && item.metadata?.agendaStatus !== 'SKIPPED' && item.metadata?.agendaStatus !== 'MOVED');
+  const morningLead = daypart === 'morning' && !spotlightItem && upcomingPlansToday.length > 0;
+  const eveningLead = daypart === 'evening' && !spotlightItem && Boolean(onPlanTomorrow);
+  const personalLead = !spotlightItem && !morningLead && !eveningLead && dailyBriefingStatus === 'available' && Boolean(dailyBriefing && suggestion && greenLightItem) && !greenLightIsSpotlight;
+  const generalInOptions = personalLead || eveningLead || morningLead;
+  const renderGreenLight = (asLead: boolean) => suggestion && greenLightItem && !(rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start) && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()) && (
+                <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: asLead ? 'center' : 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
+                  <p style={asLead ? { margin: 0, color: tokens.textPrimary, fontSize: 15, fontWeight: 600, lineHeight: 1.4, flex: '1 1 200px' } : { margin: 0, color: tokens.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
+                    {/* The label belongs to the suggestion itself; as the lead it sits on its own line and replaces the section heading. */}
+                    <span style={asLead ? { ...typography.sectionEyebrow, display: 'block', marginBottom: spacing.xs } : { color: tokens.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
                     {suggestion.title}
                     {' · '}<span style={{ whiteSpace: 'nowrap' }}>{formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}</span>
                     {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
@@ -1802,7 +1808,17 @@ export function HomeDashboard({
                   </p>
                   {plannedGreenLightId === greenLightItem.id ? (
                     <span data-home-green-light-planned style={{ color: tokens.positive, fontSize: 12, fontWeight: 800 }}>Planned ✓</span>
-                  ) : onTimingSearch && (
+                  ) : onTimingSearch && (asLead ? (
+                    <PrimaryButton
+                      onClick={() => {
+                        planSourceRef.current = 'GUIDANCE';
+                        void handlePlanOpportunity(greenLightItem);
+                      }}
+                      disabled={planningOpportunityId !== null}
+                    >
+                      {planningOpportunityId === greenLightItem.id ? 'Planning…' : 'Plan this'}
+                    </PrimaryButton>
+                  ) : (
                     <TextButton
                       onClick={() => {
                         planSourceRef.current = 'GUIDANCE';
@@ -1813,7 +1829,7 @@ export function HomeDashboard({
                     >
                       {planningOpportunityId === greenLightItem.id ? 'Planning…' : 'Plan this →'}
                     </TextButton>
-                  )}
+                  ))}
                   {opportunityError && !homeOverlap && opportunityErrorItemId === greenLightItem.id ? <div role="alert" style={{ color: tokens.danger, fontSize: 12, width: '100%' }}>{opportunityError}</div> : null}
                   {renderHomeOverlap(greenLightItem.id, 'GUIDANCE')}
                 </div>
@@ -1839,7 +1855,7 @@ export function HomeDashboard({
        * is the highest-leverage, lowest-risk trim available without
        * touching the FlowRing/typography/content it wraps. */}
       <SurfaceCard elevated accentColor={toneToken(tone.color)} padding={spacing.xl}>
-        <div style={{ display: 'grid', gridTemplateColumns: '64px minmax(0, 1fr)', gap: spacing.md, alignItems: 'center' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '52px minmax(0, 1fr)', gap: spacing.md, alignItems: 'center' }}>
           <FlowRing score={energyScore} color={toneToken(tone.color)} />
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
@@ -1847,16 +1863,20 @@ export function HomeDashboard({
               {/* AURA-UX-02-I2 (A) -- in a caution period the headline already says so; the badge is not repeated. */}
               {!cautionAppliesNow && <StatusBadge label={tone.pill} tone={toneToStatusTone(tone.color)} />}
             </div>
-            <h2 style={{ margin: '8px 0 0', fontFamily: 'var(--as-title-font)', fontSize: 21, fontWeight: 700, color: tokens.textPrimary, lineHeight: 1.2 }}>{heroHeadline}</h2>
-            <div style={{ marginTop: spacing.xs, color: tokens.textSecondary, fontSize: 14, fontWeight: 650 }}>{currentWindowLabel}</div>
+            <h2 style={{ margin: '6px 0 0', fontFamily: 'var(--as-title-font)', fontSize: 20, fontWeight: 700, color: tokens.textPrimary, lineHeight: 1.2 }}>{heroHeadline}</h2>
+            {/* AURA-UX-02-I2 -- one meta line: the period, its time and what is left (the overnight countdown is
+             * dropped in the evening). */}
+            <div style={{ marginTop: spacing.xs, color: tokens.textSecondary, fontSize: 14, fontWeight: 650, display: 'flex', flexWrap: 'wrap', columnGap: spacing.sm }}>
+              <span>{currentWindowLabel}</span>
+              {!(daypart === 'evening' && currentWindow?.boundaryIsTomorrow) && (
+                <>
+                  <span style={{ whiteSpace: 'nowrap' }}>{currentTimeRange}</span>
+                  <span style={{ whiteSpace: 'nowrap', color: toneToken(tone.color) }}>{remainingText}</span>
+                </>
+              )}
+            </div>
           </div>
         </div>
-        {!(daypart === 'evening' && currentWindow?.boundaryIsTomorrow) && (
-        <div style={{ color: tokens.textPrimary, fontSize: 15, fontWeight: 700, marginTop: spacing.md, lineHeight: 1.35, display: 'flex', flexWrap: 'wrap', columnGap: spacing.sm, whiteSpace: 'nowrap' }}>
-          <span>{currentTimeRange}</span>
-          <span style={{ color: toneToken(tone.color) }}>{remainingText}</span>
-        </div>
-        )}
         <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45 }}>{tone.description}</p>
         {/* HOME-RHYTHM-01-I1-A -- dailyBriefing.nextAction/greenLight are
          * fetched (via loadAssistantSignals' existing stale-request-guarded
@@ -1906,6 +1926,7 @@ export function HomeDashboard({
         )}
 
         <div style={{ marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` }}>
+          {!personalLead && (
           <SectionHeader
             label={
               rightNowState.kind === 'ACTIVE_PLAN'
@@ -1914,13 +1935,14 @@ export function HomeDashboard({
                   ? 'Coming up'
                   : rightNowState.kind === 'OPPORTUNITY'
                     ? 'Best option right now'
-                    : personalLead
-                      ? 'Your next good time'
-                      : eveningLead
+                    : eveningLead
                         ? 'Tonight'
-                        : 'Good Right Now'
+                        : morningLead
+                          ? 'Today'
+                          : 'Good Right Now'
             }
           />
+          )}
           {spotlightItem ? (
             <div>
               {/* Finding E -- PLANNED != RECOMMENDED OPTION: an ACTIVE_PLAN/
@@ -2053,19 +2075,31 @@ export function HomeDashboard({
               )}
             </div>
           ) : (
-            eveningLead ? (
+            morningLead ? (
+              <div data-home-right-now-morning-lead>
+                <p style={{ ...typography.body, color: tokens.textSecondary }}>
+                  {upcomingPlansToday.length === 1 ? '1 plan ahead today' : `${upcomingPlansToday.length} plans ahead today`}
+                </p>
+                <ul style={{ listStyle: 'none', margin: `${spacing.sm}px 0 0`, padding: 0, display: 'grid', gap: 6 }}>
+                  {upcomingPlansToday.slice(0, 2).map((item) => (
+                    <li key={item.id} style={{ display: 'flex', gap: spacing.md, alignItems: 'baseline' }}>
+                      <span style={{ ...typography.meta, color: tokens.textMuted, whiteSpace: 'nowrap', minWidth: 64 }}>{new Date(item.start).toLocaleTimeString('en-US', { timeZone: effectiveTimezone, hour: 'numeric', minute: '2-digit' })}</span>
+                      <span style={{ ...typography.bodyStrong, fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</span>
+                    </li>
+                  ))}
+                </ul>
+                {onPlanDay && <PrimaryButton onClick={onPlanDay} style={{ marginTop: spacing.md }}>Plan my day</PrimaryButton>}
+              </div>
+            ) : eveningLead ? (
               <div data-home-right-now-evening-lead>
                 <p style={{ ...typography.body, color: tokens.textSecondary }}>Wind down — check in on today, then set up tomorrow.</p>
-                <SecondaryButton onClick={() => onPlanTomorrow?.()} style={{ marginTop: spacing.md }}>Plan tomorrow</SecondaryButton>
+                <PrimaryButton onClick={() => onPlanTomorrow?.()} style={{ marginTop: spacing.md }}>Plan tomorrow</PrimaryButton>
               </div>
             ) : personalLead ? (
               // AURA-UX-02-I2 (E) -- personal first: the schedule-checked suggestion leads Right Now;
               // general Panchang guidance stays one tap away under "Other options".
               <div data-home-right-now-personal-lead>
-                <div style={{ ...typography.caption, color: tokens.textSecondary, margin: `0 0 ${spacing.xs}px` }}>
-                  For you · checked against your plans, availability, work hours and today&apos;s Panchang
-                </div>
-                {greenLightBlock}
+                {renderGreenLight(true)}
               </div>
             ) : (
             goodRightNow[0] && (
@@ -2089,6 +2123,11 @@ export function HomeDashboard({
                 <span aria-hidden="true">ⓘ</span> {generalInOptions && goodRightNow[0] ? 'Other options and timing' : suggestion && greenLightItem ? 'Timing details and other options' : 'Timing details'}
               </summary>
             <div style={{ paddingBottom: spacing.sm }}>
+              {personalLead && (
+                <p data-home-right-now-provenance style={{ ...typography.caption, fontSize: 13, color: tokens.textSecondary, margin: `0 0 ${spacing.md}px` }}>
+                  Your suggestion is checked against your plans, availability, work hours and today&apos;s Panchang.
+                </p>
+              )}
               {generalInOptions && goodRightNow[0] && (
                 <div data-home-right-now-general-option style={{ marginBottom: spacing.md }}>
                   <div style={{ ...typography.sectionEyebrow, margin: `0 0 ${spacing.xs}px` }}>Good Right Now</div>
@@ -2157,7 +2196,7 @@ export function HomeDashboard({
                   Your top suggestion, {suggestion.title.toLowerCase()}, fits right now — see Right Now above.
                 </p>
               )}
-              {!personalLead && greenLightBlock}
+              {!personalLead && renderGreenLight(false)}
               {dailyBriefing.greenLight?.status === 'NONE_SUITABLE' && (
                 <p data-home-green-light style={{ margin: '4px 0 0', color: tokens.textFaint, fontSize: 12, lineHeight: 1.4 }}>
                   No suitable time is left today for {joinTitles(dailyBriefing.greenLight.evaluatedTitles) || 'your usual activities'}.
@@ -2283,16 +2322,28 @@ export function HomeDashboard({
             Ideas
           </button>
         )}
-        {/* AURA-UX-02-I2 -- Plan my day is one row in the quick-entry card in every daypart. */}
-        {onPlanDay && (
+        {/* AURA-UX-02-I2 (B) -- evenings with a plan in Right Now still offer tomorrow here. */}
+        {onPlanTomorrow && daypart === 'evening' && !eveningLead && !myDayTomorrowPreview && (
+          <button
+            type="button"
+            data-home-plan-tomorrow-row
+            onClick={() => onPlanTomorrow()}
+            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, paddingTop: spacing.md, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
+          >
+            <span style={typography.bodyStrong}>Plan tomorrow</span>
+            <span style={{ ...typography.caption, color: tokens.textSecondary }}>Get ahead of the morning →</span>
+          </button>
+        )}
+        {/* AURA-UX-02-I2 -- Plan my day is one row in the quick-entry card (the morning "Today" lead carries it instead). */}
+        {onPlanDay && !morningLead && (
           <button
             type="button"
             data-home-plan-day-row
             onClick={onPlanDay}
             style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, paddingTop: spacing.md, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
           >
-            <span style={typography.bodyStrong}>Plan my day</span>
-            <span style={{ ...typography.caption, color: tokens.textSecondary }}>Arrange today&rsquo;s tasks together →</span>
+            <span style={typography.bodyStrong}>{daypart === 'evening' ? 'Rework the rest of today' : 'Plan my day'}</span>
+            <span style={{ ...typography.caption, color: tokens.textSecondary }}>{daypart === 'evening' ? 'Move or drop what is left →' : <>Arrange today&rsquo;s tasks together →</>}</span>
           </button>
         )}
       </SurfaceCard>
@@ -2445,12 +2496,6 @@ export function HomeDashboard({
     <div data-home-reflection style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
       <SectionHeader label="Daily Reflection" />
       {reflectionCard}
-      {/* AURA-UX-02-I2 (B) -- evenings prepare tomorrow; shown here unless Right Now already leads with it. */}
-      {onPlanTomorrow && !eveningLead && !myDayTomorrowPreview && (
-        <SecondaryButton onClick={() => onPlanTomorrow()} style={{ alignSelf: 'flex-start' }}>
-          Plan tomorrow
-        </SecondaryButton>
-      )}
     </div>
   ) : (
     <details data-home-reflection data-home-reflection-compact style={REFLECTION_ROW_STYLE}>
@@ -2512,14 +2557,14 @@ function FlowRing({ score, color }: { score: number | null; color: string }) {
   // not "unknown").
   const normalized = score === null ? null : score <= 10 ? score * 10 : score;
   return (
-    <div style={{ position: 'relative', width: 64, height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <svg width="64" height="64" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
+    <div style={{ position: 'relative', width: 52, height: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <svg width="52" height="52" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
         <circle cx="60" cy="60" r={radius} style={{ stroke: tokens.neutralSoft }} strokeWidth="10" fill="none" />
         {normalized !== null && (
           <circle cx="60" cy="60" r={radius} style={{ stroke: color }} strokeWidth="10" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={circumference - (Math.min(100, normalized) / 100) * circumference} />
         )}
       </svg>
-      <div style={{ position: 'absolute', color: normalized === null ? tokens.textMuted : 'var(--as-brand-gold)', fontSize: normalized === null ? 16 : 20 }}>{normalized === null ? '—' : '✦'}</div>
+      <div style={{ position: 'absolute', color: normalized === null ? tokens.textMuted : 'var(--as-brand-gold)', fontSize: normalized === null ? 14 : 17 }}>{normalized === null ? '—' : '✦'}</div>
     </div>
   );
 }
