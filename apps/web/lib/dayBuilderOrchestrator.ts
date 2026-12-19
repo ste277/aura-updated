@@ -1,4 +1,6 @@
 import type { DailyAgenda } from './dailyAgenda';
+import { isWorkActivity, mayVolunteerWorkAt } from './volunteeredWork';
+import { workHoursFromUser } from './homeLayout';
 import { resolveDailyStoryPhase } from './dailyStory';
 import { User, listSavedPeople, listDayBuilderDismissals } from './db';
 import { resolveTzOffsetMinutes, getMinuteOfDayInTimezone } from './timezone';
@@ -238,6 +240,12 @@ export async function buildIntentionalDaySuggestions(input: {
     constrainedTimingSearch: (request) => runConstrainedTimingSearch(user, request, now, constraintDeps, { workHours: 'REQUIRE' }),
     ...input.deps,
   };
+  // AURA-UX-02-I2 -- ideas are volunteered too: a work idea is only offered at a time Home may volunteer work.
+  const volunteeredTimingSearch: IntentionalDaySuggestionDeps['constrainedTimingSearch'] = async (request) => {
+    const result = await deps.constrainedTimingSearch(request);
+    if (!isWorkActivity(request.activityId)) return result;
+    return { ...result, candidates: result.candidates.filter((c) => mayVolunteerWorkAt(new Date(c.start), user.timezone, workHoursFromUser(user))) };
+  };
 
   // Brief section 13 -- zero is a valid, successful result. Skip every
   // downstream read/search entirely rather than computing anything
@@ -342,7 +350,7 @@ export async function buildIntentionalDaySuggestions(input: {
       // applied by the engine. Previously the bare engine, so Best For You,
       // Right Now and the timeline could suggest a time inside a saved
       // unavailable period that Find a Time would never offer.
-      const result = await deps.constrainedTimingSearch({
+      const result = await volunteeredTimingSearch({
         mode: 'FIND',
         activityId,
         durationMinutes,

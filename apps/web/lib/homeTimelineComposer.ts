@@ -57,7 +57,6 @@ import type {
 
 /** Product composition policy (architecture audit's own §66/§68), not a visual styling choice -- enforced here so PR B never has to re-derive it. */
 const MAX_OPPORTUNITIES = 3;
-const MAX_CONTEXT_WINDOWS = 2;
 
 /** Same-start tie-break (see this module's own doc comment, "source precedence"). Lower sorts first. */
 const KIND_PRIORITY: Record<HomeTimelineItem['kind'], number> = {
@@ -253,32 +252,22 @@ function contextStatus(type: HomeTimelineContextWindowType): HomeTimelineStatus 
 }
 
 /**
- * Selects at most the currently-active relevant window plus the nearest
- * future relevant window (architecture audit's own §29/§30/§68 rule) --
- * never a full-day context list, never a past-only window. 'neutral'
- * windows are never eligible context (§28). Deduped by deterministic
- * context id (§69) purely defensively -- active/future are mutually
- * exclusive by construction (`start <= current < end` vs `start > current`),
- * so this only guards against an literal input duplicate.
+ * The day's context bands: every relevant window active now, every caution
+ * period still ahead today, and the nearest relevant window ahead.
+ * AURA-UX-02-I2 (PM decision): caution periods are listed consistently, so a
+ * period Home names elsewhere is never missing here. Still never a past
+ * window, and 'neutral' windows are never eligible context (§28). Deduped by
+ * deterministic context id (§69).
  */
 function selectContextWindows(windows: readonly HomeTimelineContextWindow[] | undefined, currentMinuteOfDay: number): HomeTimelineContextWindow[] {
-  const relevant = (windows ?? []).filter((window) => window.type !== 'neutral');
-
-  const active = relevant.find((window) => window.startMinute <= currentMinuteOfDay && currentMinuteOfDay < window.endMinute);
-  const future = relevant
-    .filter((window) => window.startMinute > currentMinuteOfDay)
-    .reduce<HomeTimelineContextWindow | undefined>((nearest, window) => (!nearest || window.startMinute < nearest.startMinute ? window : nearest), undefined);
-
-  const selected: HomeTimelineContextWindow[] = [];
-  const seenIds = new Set<string>();
-  for (const candidate of [active, future]) {
-    if (!candidate) continue;
-    const id = contextWindowId(candidate);
-    if (seenIds.has(id)) continue;
-    seenIds.add(id);
-    selected.push(candidate);
+  const relevant = (windows ?? []).filter((window) => window.type !== 'neutral' && window.endMinute > currentMinuteOfDay);
+  const nearestStart = Math.min(...relevant.filter((window) => window.startMinute > currentMinuteOfDay).map((window) => window.startMinute));
+  const selected = new Map<string, HomeTimelineContextWindow>();
+  for (const window of relevant) {
+    const active = window.startMinute <= currentMinuteOfDay;
+    if (active || window.type === 'friction' || window.startMinute === nearestStart) selected.set(contextWindowId(window), window);
   }
-  return selected.slice(0, MAX_CONTEXT_WINDOWS);
+  return [...selected.values()];
 }
 
 /** Returns `null` (never a fabricated ISO string) when no calendar-date anchor is available -- see `BuildHomeTimelineInput.localDate`'s own doc comment. */

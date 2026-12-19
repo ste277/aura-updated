@@ -2,7 +2,8 @@
 
 import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useState } from 'react';
-import { spacing, tokens, typography } from './theme';
+import { spacing, tokens, typography, rem } from './theme';
+import { Icon } from './Icon';
 import { SectionHeader, SurfaceCard, TextButton, PrimaryButton, SecondaryButton } from './ui';
 import { computeGoalRhythmHomeView, resolveGoalRhythmCardActions, formatNextOccurrenceLabel, type HomeGoalRhythmSuggestion, type HomePausedGoalRhythm } from '../lib/homeGoalRhythmSuggestions';
 import { goalActivityRhythmHref } from '../lib/rhythmPreferencesDraft';
@@ -113,43 +114,47 @@ export function GoalRhythmSuggestionsCard({
             <SurfaceCard key={suggestion.goalActivityId}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
                 <div style={{ width: '100%' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, margin: '-10px 0 -6px' }}>
-                    <div style={{ ...typography.bodyStrong, color: tokens.textPrimary, minWidth: 0 }}>{suggestion.title}</div>
-                    {/* AURA-MR3 -- days, time, length and pause live on the goal activity. */}
-                    <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId)); }} color={tokens.textMuted} style={{ minHeight: 44, padding: 0, flexShrink: 0 }}>
-                      Edit rhythm
-                    </TextButton>
-                  </div>
-                  <div style={{ ...typography.caption, color: tokens.textSecondary, marginTop: 2 }}>{suggestion.progressLabel}</div>
+                  <div style={{ ...typography.bodyStrong, fontSize: rem(16), color: tokens.textPrimary }}>{suggestion.title}</div>
+                  <div style={{ ...typography.meta, fontSize: rem(13), color: tokens.textSecondary, marginTop: 2 }}>{suggestion.progressLabel}</div>
                   {actions.scheduledTodayNote && (
-                    <div style={{ ...typography.caption, color: tokens.textMuted, marginTop: 2 }}>{actions.scheduledTodayNote}</div>
+                    <div style={{ ...typography.meta, fontSize: rem(13), color: tokens.textMuted, marginTop: 2 }}>{actions.scheduledTodayNote}</div>
                   )}
                   {suggestion.nextOccurrence && (
-                    <div style={{ ...typography.caption, color: tokens.textSecondary, marginTop: 2 }}>{formatNextOccurrenceLabel(suggestion.nextOccurrence, timezone)}</div>
+                    <div style={{ ...typography.meta, fontSize: rem(13), color: tokens.textSecondary, marginTop: 2 }}>{formatNextOccurrenceLabel(suggestion.nextOccurrence, timezone)}</div>
                   )}
-                  <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap' }}>
+                </div>
+                {/* AURA-UX-02-I2 -- one primary action; everything else is one tap away. */}
+                <div style={{ position: 'relative', width: '100%' }}>
+                  <div style={{ position: 'absolute', left: 0, top: 0, zIndex: 1 }}>
+                    <PrimaryButton
+                      onClick={actions.weeklyReview ? () => setReviewing({ goalActivityId: suggestion.goalActivityId, week: actions.primaryWeek ?? 'CURRENT' }) : navigateToPlanDay}
+                      style={{ minHeight: 44, padding: '0 14px' }}
+                    >
+                      {actions.primaryLabel}
+                    </PrimaryButton>
+                  </div>
+                <details data-rhythm-more>
+                  <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, cursor: 'pointer', listStyle: 'none', color: tokens.textSecondary, fontSize: rem(13), fontWeight: 500 }} aria-label={`More for ${suggestion.title}`}>
+                    More<span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={16} /></span>
+                  </summary>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: spacing.lg }}>
+                    {actions.todayHandoff === 'JUST_TODAY' && (
+                      <TextButton onClick={navigateToPlanDay} style={{ minHeight: 44, padding: 0 }}>Just today</TextButton>
+                    )}
                     {actions.offerNextWeek && (
-                      <TextButton onClick={() => setReviewing({ goalActivityId: suggestion.goalActivityId, week: 'NEXT' })} style={{ minHeight: 44, padding: '0 0' }}>
+                      <TextButton onClick={() => setReviewing({ goalActivityId: suggestion.goalActivityId, week: 'NEXT' })} style={{ minHeight: 44, padding: 0 }}>
                         Plan next week
                       </TextButton>
                     )}
+                    {/* AURA-MR3 -- days, time, length and pause live on the goal activity. */}
+                    <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId)); }} style={{ minHeight: 44, padding: 0 }}>
+                      Edit rhythm
+                    </TextButton>
+                    <TextButton onClick={() => onDismiss(suggestion.goalActivityId)} color={tokens.textMuted} style={{ minHeight: 44, padding: 0 }}>
+                      Not now
+                    </TextButton>
                   </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, maxWidth: '100%', flexWrap: 'wrap' }}>
-                  <TextButton onClick={() => onDismiss(suggestion.goalActivityId)} style={{ minHeight: 44, padding: '0 8px' }}>
-                    Not now
-                  </TextButton>
-                  {actions.todayHandoff === 'JUST_TODAY' && (
-                    <SecondaryButton onClick={navigateToPlanDay} style={{ minHeight: 44 }}>
-                      Just today
-                    </SecondaryButton>
-                  )}
-                  <PrimaryButton
-                    onClick={actions.weeklyReview ? () => setReviewing({ goalActivityId: suggestion.goalActivityId, week: actions.primaryWeek ?? 'CURRENT' }) : navigateToPlanDay}
-                    style={{ minHeight: 44, padding: '0 14px' }}
-                  >
-                    {actions.primaryLabel}
-                  </PrimaryButton>
+                </details>
                 </div>
               </div>
             </SurfaceCard>

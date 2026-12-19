@@ -244,7 +244,7 @@ function PendingActivityRow({ item, timezone }: { item: PendingActivityPresentat
     <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'center', gap: spacing.sm, width: '100%', padding: `${spacing.sm}px 0`, borderBottom: `1px solid ${tokens.borderSubtle}`, minHeight: 44 }}>
       <span aria-hidden="true" style={{ fontSize: rem(15), textAlign: 'center' }}>⏳</span>
       <span style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
-        <span style={{ ...typography.bodyStrong, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.activityTitle}</span>
+        <span style={{ ...typography.bodyStrong, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.activityTitle}</span>
         <StatusBadge label="Not confirmed" tone="caution" />
       </span>
       <span style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -257,12 +257,14 @@ function PendingActivityRow({ item, timezone }: { item: PendingActivityPresentat
 function ContextBand({ item, timezone }: { item: HomeTimelineItem; timezone: string }) {
   return (
     // AURA-UX-02-I2: one quiet line on the rows' own grid (name, then time).
-    <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'center', gap: spacing.sm, minHeight: 36, padding: '2px 0', marginLeft: 2, borderBottom: `1px solid ${tokens.borderSubtle}` }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '20px minmax(0, 1fr)', alignItems: 'center', gap: spacing.sm, minHeight: 36, padding: '2px 0', marginLeft: 2, borderBottom: `1px solid ${tokens.borderSubtle}` }}>
       <span aria-hidden="true" style={{ justifySelf: 'center', width: 3, height: 18, borderRadius: 2, background: item.status === 'Caution' ? tokens.caution : tokens.borderDefault }} />
-      <span style={{ ...typography.meta, fontWeight: 600, color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{panchangDisplayName(item.title)}{item.status === 'Caution' && <span style={{ fontWeight: 400 }}> · Caution</span>}</span>
-      <span style={{ ...typography.meta, color: tokens.textMuted, textAlign: 'right' }}>
+      <span style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.sm }}>
+      <span style={{ ...typography.meta, fontWeight: 600, whiteSpace: 'nowrap', color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{panchangDisplayName(item.title)}{item.status === 'Caution' && <span style={{ fontWeight: 400 }}> · Caution</span>}</span>
+      <span style={{ ...typography.meta, color: tokens.textMuted, whiteSpace: 'nowrap' }}>
         {formatItemTime(item.start, timezone)}
         {item.end ? ` – ${formatItemTime(item.end, timezone)}` : ''}
+      </span>
       </span>
     </div>
   );
@@ -357,11 +359,11 @@ function TimelineRow({
           onClick={() => (isOpportunity || item.rank !== undefined ? onToggleExpand() : onOpen?.(item))}
           style={{ background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', padding: 0, minWidth: 0 }}
         >
-          {isNext && <div style={{ ...typography.caption, color: tokens.accent, fontWeight: 700, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
+          {isNext && <div style={{ ...typography.caption, color: tokens.accent, fontWeight: 600, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
           <div
             style={{
               ...typography.bodyStrong,
-              fontWeight: emphasized ? 700 : subdued ? 500 : 650,
+              fontWeight: emphasized ? 600 : subdued ? 400 : 500,
               textDecoration: item.metadata?.agendaStatus === 'COMPLETED' ? 'line-through' : 'none',
               textDecorationColor: tokens.borderDefault,
               overflowWrap: 'anywhere',
@@ -421,7 +423,7 @@ function TimelineRow({
       )}
       {isExpanded && hasExplanation && (
         <div id={panelId} style={{ paddingLeft: ROW_INDENT, marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 700 }}>Why this time?</div>
+          <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 600 }}>Why this time?</div>
           {explanationLines.map((line, index) => (
             <div key={index} style={{ ...typography.caption, color: tokens.textSecondary }}>
               {line}

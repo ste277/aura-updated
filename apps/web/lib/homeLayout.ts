@@ -57,11 +57,17 @@ export function homeDaypart(now: Date, timezone: string, workHours?: HomeWorkHou
   return 'morning';
 }
 
-/** Section order per daypart (documentation and tests; HomeDashboard renders this order). */
-export const HOME_SECTION_ORDER: Record<HomeDaypart, readonly string[]> = {
-  // By day quick entry (with Plan my day beside Ideas) sits directly under Right Now.
-  morning: ['rightNow', 'ask', 'yourDay', 'people', 'briefing', 'reflection'],
-  afternoon: ['rightNow', 'ask', 'yourDay', 'people', 'briefing', 'reflection'],
-  // Evening: reflection first, then what remains of today, then quick entry.
-  evening: ['rightNow', 'reflection', 'yourDay', 'ask', 'people', 'briefing'],
-};
+export type HomeSection = 'rightNow' | 'yourDay' | 'ask' | 'people' | 'briefing' | 'reflection';
+
+/**
+ * The order HomeDashboard renders its sections in. Right Now always leads.
+ * `dayFirst`: the user's own day comes before quick entry (the day has plans,
+ * or is still loading or failed to load); an open day starts with quick entry.
+ * Evenings put the reflection, then what remains of the day, before quick entry.
+ */
+export function homeSectionOrder(daypart: HomeDaypart, dayFirst: boolean): readonly HomeSection[] {
+  if (daypart === 'evening') return ['rightNow', 'reflection', 'yourDay', 'ask', 'people', 'briefing'];
+  return dayFirst
+    ? ['rightNow', 'yourDay', 'ask', 'people', 'briefing', 'reflection']
+    : ['rightNow', 'ask', 'yourDay', 'people', 'briefing', 'reflection'];
+}

@@ -102,7 +102,7 @@ async function runDomSection() {
     })));
     const cautionText = cautionHarness.container.textContent || '';
     await cautionHarness.unmount();
-    check('T2a. [REAL DOM, THE FIX] Caution overlap active now: Good Right Now carries its caution line and Right Now states the caution period (never an unconditional recommendation)', cautionText.includes('also active — hold off starting anything important') && cautionText.includes('Caution period active'));
+    check('T2a. [REAL DOM, THE FIX] Caution overlap active now: Good Right Now carries its caution line and Right Now states the caution period (never an unconditional recommendation)', cautionText.includes('also active — hold off starting anything important') && cautionText.includes('Caution: Rahu Kalam'));
     check('T2b. [REAL DOM, THE FIX] Caution overlap active now: Good Right Now names the real overlapping window (Rahu Kalam) on its own dedicated line', cautionText.includes('Rahu Kalam also active'));
     check('T2c. [REAL DOM] Caution overlap active now: the original favorable title is still present as fact (PD-03, not erased)', cautionText.includes('Heavy lifting or a hard training session'));
     check('T2d. [REAL DOM] Caution overlap active now: the primary action control is still present (PD-02, qualified not blocked)', cautionText.includes('Start now') || cautionText.includes('Log now') || cautionText.includes('Do now') || cautionText.includes('Plan'));
@@ -157,7 +157,7 @@ async function runDomSection() {
       liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Yama Gandam', windowType: 'YAMA' }] },
     })));
     const duringText = liveHarness.container.textContent || '';
-    check('T4b. [REAL DOM, LONG-MOUNTED, dailyBriefing FROZEN] Caution becomes active purely from liveCommencementCaution changing -- the caution line names Yama Gandam', duringText.includes('Caution period active') && duringText.includes('Yama Gandam also active'));
+    check('T4b. [REAL DOM, LONG-MOUNTED, dailyBriefing FROZEN] Caution becomes active purely from liveCommencementCaution changing -- the caution line names Yama Gandam', duringText.includes('Caution: Yama Gandam') && duringText.includes('Yama Gandam also active'));
 
     await liveHarness.rerender(React.createElement(HomeDashboard, propsWithFrozenBriefing({
       liveCommencementCaution: { activeNow: false, activeCautionWindows: [] },

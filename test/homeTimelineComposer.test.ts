@@ -354,11 +354,12 @@ function contextWindow(overrides: Partial<HomeTimelineContextWindow> = {}): Home
     timezone: TZ,
   });
 
-  check('Context active: exactly 2 context items', result.length === 2 && result.every((i) => i.kind === 'CONTEXT_WINDOW'));
+  check('Context active: the active window, the nearest ahead and every caution period ahead', result.length === 3 && result.every((i) => i.kind === 'CONTEXT_WINDOW'));
   check('Context active: active friction included', result.some((i) => i.title === 'Rahu Kalam'));
   check('Context active: nearest future auspicious included', result.some((i) => i.title === 'Abhijit'));
   check('Context active: neutral excluded', !result.some((i) => i.title === 'Neutral Flow'));
-  check('Context active: later friction excluded (not nearest)', !result.some((i) => i.title === 'Yama Gandam'));
+  // AURA-UX-02-I2 (PM decision): caution periods still ahead are always listed.
+  check('Context active: a later caution period is included', result.some((i) => i.title === 'Yama Gandam' && i.status === 'Caution'));
 }
 
 // ============================================================
@@ -376,7 +377,7 @@ function contextWindow(overrides: Partial<HomeTimelineContextWindow> = {}): Home
     timezone: TZ,
   });
 
-  check('Context future-only: exactly 1 context item (nearest future)', result.length === 1 && result[0].title === 'Abhijit');
+  check('Context future-only: the nearest window and the later caution period', result.map((i) => i.title).join() === 'Abhijit,Yama Gandam');
 }
 
 // ============================================================
@@ -477,7 +478,7 @@ function contextWindow(overrides: Partial<HomeTimelineContextWindow> = {}): Home
 }
 
 // ============================================================
-// 21. Context limit -- at most 2 total even with many relevant windows
+// 21. Context limit -- never a full-day list of favourable windows
 // ============================================================
 {
   const active = contextWindow({ label: 'Active', startMinute: MIN['10:00'], endMinute: MIN['11:00'], type: 'friction' });
@@ -487,8 +488,8 @@ function contextWindow(overrides: Partial<HomeTimelineContextWindow> = {}): Home
 
   const result = buildHomeTimeline({ agenda: null, localDate: LOCAL_DATE, timelineWindows: [active, future1, future2, future3], currentMinuteOfDay: MIN['10:30'], timezone: TZ });
 
-  check('Context limit: at most 2 context items regardless of input count', result.length === 2);
-  check('Context limit: only the nearest future window among several is kept', result.some((i) => i.title === 'Nearest Future') && !result.some((i) => i.title === 'Farther Future A') && !result.some((i) => i.title === 'Farther Future B'));
+  check('Context limit: active, nearest ahead and caution ahead only', result.length === 3);
+  check('Context limit: a later favourable window is still left out', result.some((i) => i.title === 'Nearest Future') && result.some((i) => i.title === 'Farther Future A') && !result.some((i) => i.title === 'Farther Future B'));
 }
 
 // ============================================================

@@ -113,6 +113,9 @@
   --as-title-font: inherit;
   --as-title-weight: 900;
   --as-control-weight: 850;
+  --as-strong-weight: 750;
+  --as-heading-size: 11px;
+  --as-heading-ink: var(--as-text-faint);
   --as-eyebrow-font: var(--as-font-mono);
   --as-eyebrow-size: 11px;
   --as-caption-size: 11px;
@@ -255,12 +258,15 @@
   /* Calm type: display face for titles, quiet sentence-case section labels. */
   --as-title-font: var(--as-font-display);
   --as-title-weight: 700;
-  --as-control-weight: 700;
+  --as-control-weight: 600;
+  --as-strong-weight: 600;
+  --as-heading-size: 1.0625rem;
+  --as-heading-ink: var(--as-text);
   --as-eyebrow-font: var(--as-font-body);
   --as-eyebrow-size: 0.8125rem;
   --as-caption-size: 0.75rem;
   --as-badge-size: 0.75rem;
-  --as-eyebrow-weight: 650;
+  --as-eyebrow-weight: 500;
   --as-eyebrow-transform: none;
   --as-eyebrow-tracking: 0;
 

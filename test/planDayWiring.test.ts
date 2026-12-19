@@ -113,15 +113,16 @@ function main() {
   // ============================================================
   // HomeDashboard.tsx / page.tsx -- Home entry, + Add something preserved (22-27)
   // ============================================================
-  // AURA-UX-02-I2: the morning "Today" lead carries the CTA; otherwise the quick-entry row does. Never both.
+  // AURA-UX-02-I2: the morning "Today" lead carries the CTA; otherwise Your Day's actions do. Never both.
   check('22. HomeDashboard exposes exactly one onPlanDay-driven CTA at a time', occurrences(homeDashboardSource, 'onClick={onPlanDay}') === 2
-    && /morningLead \? \(\s*<div data-home-right-now-morning-lead>[\s\S]{0,1800}onClick=\{onPlanDay\}/.test(homeDashboardSource)
-    && /\{onPlanDay && !morningLead && \([\s\S]{0,200}onClick=\{onPlanDay\}/.test(homeDashboardSource));
+    && /morningLead \? \(\s*<div data-home-right-now-morning-lead[\s\S]{0,600}onClick=\{onPlanDay\}/.test(homeDashboardSource)
+    && /const planDayAction = onPlanDay && !planDayInLead \? \(\s*<TextButton onClick=\{onPlanDay\}/.test(homeDashboardSource));
   check('23. the CTA renders the locked product name "Plan my day" verbatim', homeDashboardSource.includes('Plan my day'));
   {
-    // Both places the CTA can appear: the morning lead and the quick-entry row.
-    const leadAt = homeDashboardSource.indexOf('<div data-home-right-now-morning-lead>');
-    const ctaBlock = homeDashboardSource.slice(leadAt, homeDashboardSource.indexOf(') : eveningLead ? (', leadAt)) + homeDashboardSource.slice(homeDashboardSource.indexOf('{onPlanDay && !morningLead && ('), homeDashboardSource.indexOf('</SurfaceCard>', homeDashboardSource.indexOf('{onPlanDay && !morningLead && (')));
+    // Both places the CTA can appear: the morning lead and Your Day's actions.
+    const leadAt = homeDashboardSource.indexOf('<div data-home-right-now-morning-lead');
+    const actionAt = homeDashboardSource.indexOf('const planDayAction = ');
+    const ctaBlock = homeDashboardSource.slice(leadAt, homeDashboardSource.indexOf(') : eveningLead ? (', leadAt)) + homeDashboardSource.slice(actionAt, homeDashboardSource.indexOf(') : null;', actionAt));
     check('24. the new Plan my day CTA block itself performs no navigation (no window.location reference) -- the caller (page.tsx) owns it, matching every other cross-route Home callback', ctaBlock.length > 0 && !ctaBlock.includes('window.location'));
     check('26. the new Plan my day CTA block does not duplicate or rename the existing single-suggestion "+ Add something" affordance', ctaBlock.length > 0 && !ctaBlock.includes('+ Add something'));
   }

@@ -369,6 +369,8 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I1DesignFoundation.test.ts
       - name: Run AURA-UX-02-I2 contextual Home test (calm Home, time-of-day order, My Rhythm under You)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I2ContextualHome.test.ts
+      - name: Run AURA-UX-02-I2 volunteered-work test (no generic work in the evening; configured hours and goals respected)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/volunteeredWork.test.ts
       - name: Run AURA-UX-02-I2 rendered Home test (real HomeDashboard at pinned clocks; leads, suggestion, missed plans, work hours)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I2HomeRendered.test.ts
       - name: Run Home rhythm structure test (suggestion gate, markers, briefing expiry; in CI since AURA-UX-02-I2)

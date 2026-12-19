@@ -44,7 +44,7 @@ export function MyRhythmView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl }}>
       <BackLink label="You" onClick={onBack} />
-      <PageHeader title="My Rhythm" subtitle="Your weekly rhythms and how this week is going." />
+      <PageHeader title="My Rhythm" subtitle="Weekly rhythms from your goals." />
       {allDismissed ? (
         <SurfaceCard>
           <EmptyState
@@ -81,7 +81,7 @@ export function MyRhythmView({
           />
         </SurfaceCard>
       )}
-      <div style={{ ...typography.caption, display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: spacing.sm }}><span>Rhythms come from your goals.</span>{hasRhythm && <TextButton onClick={() => { sessionOp.navigate('/goals'); }} style={{ minHeight: 44, padding: 0 }}>Open Goals →</TextButton>}</div>
+      <div style={{ ...typography.caption, display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: spacing.sm }}>{hasRhythm && <TextButton onClick={() => { sessionOp.navigate('/goals'); }} style={{ minHeight: 44, padding: 0 }}>Open Goals →</TextButton>}</div>
     </div>
   );
 }

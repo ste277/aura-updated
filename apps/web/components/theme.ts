@@ -173,7 +173,7 @@ export const typography: Record<string, CSSProperties> = {
   sectionEyebrow: { margin: 0, fontFamily: 'var(--as-eyebrow-font, var(--as-font-mono))', fontSize: 'var(--as-eyebrow-size, 11px)', fontWeight: 'var(--as-eyebrow-weight, 900)' as unknown as number, textTransform: 'var(--as-eyebrow-transform, uppercase)' as CSSProperties['textTransform'], letterSpacing: 'var(--as-eyebrow-tracking, 0.05em)', color: tokens.textFaint },
   cardTitle: { margin: 0, fontSize: rem(14), fontWeight: 800, color: tokens.textPrimary },
   body: { margin: 0, fontSize: rem(14), lineHeight: 1.45, color: tokens.textFaint },
-  bodyStrong: { margin: 0, fontSize: rem(14), lineHeight: 1.4, fontWeight: 750, color: tokens.textPrimary },
+  bodyStrong: { margin: 0, fontSize: rem(14), lineHeight: 1.4, fontWeight: 'var(--as-strong-weight, 750)' as unknown as number, color: tokens.textPrimary },
   meta: { margin: 0, fontSize: rem(12), lineHeight: 1.4, color: tokens.textMuted },
   caption: { margin: 0, fontSize: 'var(--as-caption-size, 11px)', lineHeight: 1.35, color: tokens.textMuted },
   badgeText: { margin: 0, fontSize: 'var(--as-badge-size, 10px)', fontWeight: 850, letterSpacing: '0.02em' },

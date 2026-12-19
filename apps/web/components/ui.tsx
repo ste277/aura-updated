@@ -65,6 +65,9 @@ export function BackLink({ label, onClick }: { label: string; onClick: () => voi
 // paired with a "See all →" style right-side TextButton.
 // ============================================================
 
+/** A page section's heading: stronger than the small labels inside cards (unchanged on the legacy theme). */
+const SECTION_HEADING_STYLE: React.CSSProperties = { fontSize: 'var(--as-heading-size, 11px)', fontWeight: 'var(--as-title-weight, 900)' as unknown as number, color: 'var(--as-heading-ink, var(--as-text-faint))' };
+
 export function SectionHeader({
   label,
   color,
@@ -76,7 +79,7 @@ export function SectionHeader({
 }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.md }}>
-      <h2 style={{ ...typography.sectionEyebrow, color: color ?? typography.sectionEyebrow.color }}>{label}</h2>
+      <h2 style={{ ...typography.sectionEyebrow, ...SECTION_HEADING_STYLE, ...(color ? { color } : {}) }}>{label}</h2>
       {right}
     </div>
   );

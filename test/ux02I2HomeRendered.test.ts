@@ -86,11 +86,11 @@ async function main() {
   await at('13:00', { liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
     const t = txt(h.container);
     check('S5b the caution guidance is in the open, not behind the disclosure', !q(h, '[data-home-right-now-description]')!.closest('details') && h.container.querySelectorAll('[data-home-right-now-description]').length === 1);
-    check('S5 during a caution period Right Now says so and the activity carries its own caution line', /Caution period active/.test(t) && /Rahu Kalam also active — hold off starting anything important/.test(t));
+    check('S5 during a caution period Right Now says so and the activity carries its own caution line', /Caution: Rahu Kalam/.test(t) && /Rahu Kalam also overlaps right now\. Fine for routine, low-stakes tasks; hold off starting anything important\./.test(t) && /Rahu Kalam also active — hold off starting anything important/.test(t));
   });
   await at('13:00', { activeWindowName: 'RAHU_KALAM', liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
     const t = txt(h.container);
-    check('S6 when the caution period is itself the current window nothing says "also"', /Rahu Kalam is active right now/.test(t) && /Rahu Kalam active — hold off/.test(t) && !/also active|also overlap/.test(t));
+    check('S6 when the caution period is itself the current window nothing says "also"', /Caution: Rahu Kalam/.test(t) && /Fine for routine, low-stakes tasks; hold off starting anything important\./.test(t) && /Rahu Kalam active — hold off/.test(t) && !/also active|also overlap/.test(t));
   });
 
   {
@@ -240,7 +240,7 @@ async function main() {
     const order = [...h.container.querySelectorAll('button')].map(txt).join('|');
     await click(byText(h, /^Skip$/)!);
     await pause();
-    check('M8 Plan my day stays visible beside Ideas on a planned day, also while a Skip is being saved', before && !!planMyDay() && /Ideas\|Plan my day/.test(order));
+    check('M8 on a planned day Reorganize and Plan my day share one Adjust my day disclosure, which stays put while a Skip is being saved', before && !!planMyDay()?.closest('details[data-home-adjust-day]') && /Reorganize the rest of my day\|Plan my day/.test(order) && !/Hide ideas/.test(order));
     const ideas = byText(h, /^Ideas$/)!;
     await click(ideas);
     check('M9 Ideas toggles in place: the same button stays and reports its state', ideas.isConnected && ideas.getAttribute('aria-expanded') === 'true' && /Hide ideas/.test(txt(ideas)));
@@ -295,8 +295,52 @@ async function main() {
     check('W5 evening order: Tonight, reflection, the day\'s commitments, quick entry', order.every((e, i) => i === 0 || !!(order[i - 1].compareDocumentPosition(e) & 4)));
   });
   await at('08:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('08:00', [plan('a', '07:00', '07:30'), plan('b', '10:00', '10:30')]) }, (h) => {
-    check('W6 the morning lead names the next plan and mentions a missed one', /1 plan ahead\. 1 missed, to review below\. Next is Plan b at 10:00 AM\./.test(txt(q(h, '[data-home-right-now-morning-lead]'))), txt(q(h, '[data-home-right-now-morning-lead]')));
+    check('W6 the morning lead names the next plan and mentions a missed one', /Next: Plan b at 10:00 AM\. 1 missed to review\./.test(txt(q(h, '[data-home-right-now-morning-lead]'))), txt(q(h, '[data-home-right-now-morning-lead]')));
   });
+  // ---------- V. No volunteered work in the evening (lib/volunteeredWork.ts; the rule itself: volunteeredWork.test.ts) ----------
+  const general = (h: H) => txt(q(h, '[data-home-right-now-general-option], [data-home-right-now-general-lead]'));
+  const off = { dailyBriefing: null, dailyBriefingStatus: 'error', activeWindowName: 'NEUTRAL' };
+  await at('13:00', off, (h) => { check('V1 in the afternoon the general activity is unchanged', /Regular work block/.test(general(h)), general(h)); });
+  await at('19:30', { ...off, workHours: null }, (h) => { check('V2 in the evening, with no work hours, it is not work and can still be started', !/Regular work block/.test(general(h)) && general(h).length > 60 && action(h), general(h)); });
+  await at('19:30', { ...off, workHours: { start: '14:00', end: '23:00', days: [0, 1, 2, 3, 4, 5, 6] } }, (h) => { check('V3 a configured evening schedule keeps it', /Regular work block/.test(general(h)), general(h)); });
+  {
+    let clock = pinClock(ist('16:58').getTime());
+    const h = await mount(React.createElement(HomeDashboard, props('16:58', off)));
+    await click(buttons(h).find((b) => /^Start now$/.test(txt(b)))!);
+    clock.restore();
+    clock = pinClock(ist('17:01').getTime());
+    await h.rerender(React.createElement(HomeDashboard, props('17:01', off)));
+    const held = /Regular work block/.test(general(h)) && !!byText(h, /^Cancel$/);
+    await click(byText(h, /^Cancel$/)!);
+    await h.rerender(React.createElement(HomeDashboard, props('17:01', off)));
+    check('V4 the activity never changes under an open duration picker; it changes once the picker closes', held && !/Regular work block/.test(general(h)), general(h));
+    await h.unmount();
+    clock.restore();
+  }
+
+  // ---------- O. Your Day and quick entry; caution periods in Your Day ----------
+  const before = (h: H, a: string, b: string) => !!(q(h, a)!.compareDocumentPosition(q(h, b)!) & 4);
+  const DAY_REGION = '[data-home-timeline-region]', ASK = '#home-ask-aura-input';
+  await at('13:00', { ...off, myDayAgenda: agenda('13:00', [plan('c', '20:00', '20:30')]) }, (h) => { check('O1 with a plan, Your Day comes before quick entry', before(h, DAY_REGION, ASK)); });
+  await at('13:00', { ...off, myDayAgenda: agenda('13:00', []) }, (h) => { check('O2 an open day starts with quick entry', before(h, ASK, DAY_REGION)); });
+  {
+    const clock = pinClock(ist('13:00').getTime());
+    const h = await mount(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', []) })));
+    await click(byText(h, /^Ideas$/)!);
+    const input = q(h, ASK);
+    await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', [plan('c', '20:00', '20:30')]) })));
+    check('O3 the order does not change while quick entry is in use, and the field is never rebuilt', before(h, ASK, DAY_REGION) && q(h, ASK) === input);
+    await h.unmount();
+    clock.restore();
+  }
+  await at('08:00', { ...off, dayWindows: [
+    { name: 'RAHU KALAM', type: 'friction', startMinute: 450, endMinute: 540 }, { name: 'YAMA', type: 'friction', startMinute: 640, endMinute: 730 }, { name: 'GULIKA', type: 'neutral', startMinute: 813, endMinute: 898 }, { name: 'Neutral Flow', type: 'neutral', startMinute: 898, endMinute: 1440 },
+  ], myDayAgenda: agenda('08:00', [plan('c', '20:00', '20:30')]) }, (h) => {
+    const day = txt(q(h, DAY_REGION));
+    check('O4 Your Day lists every caution period still ahead, Gulika Kalam included, each named as caution', /Rahu Kalam · Caution/.test(day) && /Yama Gandam · Caution/.test(day) && /Gulika Kalam · Caution1:33 PM – 2:58 PM/.test(day) && !/Neutral Flow/.test(day), day);
+  });
+  await at('15:30', { ...off, dayWindows: [{ name: 'GULIKA', type: 'neutral', startMinute: 813, endMinute: 898 }], myDayAgenda: agenda('15:30', [plan('c', '20:00', '20:30')]) }, (h) => { check('O5 a caution period that is over is not listed', !/Gulika/.test(txt(q(h, DAY_REGION)))); });
+
   const hours = { start: '09:00', end: '19:00', days: [1, 2, 3, 4, 5] };
   await at('18:00', { workHours: hours }, (h) => {
     check('W1 18:00 on a workday ending 19:00 is still the afternoon (greeting, lead and reflection agree)', /Good Afternoon, Meera/.test(txt(q(h, 'h1'))) && !q(h, '[data-home-right-now-evening-lead]') && !!q(h, 'details[data-home-reflection-compact]'));

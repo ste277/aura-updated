@@ -25,12 +25,13 @@ const homeStripped = stripped(homeSource);
 
 const pageHeaderIdx = homeSource.indexOf('<PageHeader');
 // AURA-UX-02-I2: sections are named constants; position is where each is rendered.
-const briefingCardIdx = homeSource.indexOf('      {briefingSection}');
-const rightNowIdx = homeSource.indexOf('      {rightNowSection}');
+const sectionsIdx = homeSource.indexOf('{homeSectionOrder(daypart, dayFirst).map(');
+const { homeSectionOrder } = require('../apps/web/lib/homeLayout');
+const sectionOrders: string[][] = ['morning', 'afternoon', 'evening'].flatMap((part) => [homeSectionOrder(part, true), homeSectionOrder(part, false)]);
 
-check('1. PageHeader renders before DailyBriefingCard', pageHeaderIdx >= 0 && briefingCardIdx > pageHeaderIdx);
+check('1. PageHeader renders before DailyBriefingCard', pageHeaderIdx >= 0 && sectionsIdx > pageHeaderIdx && sectionOrders.every((o) => o.includes('briefing')) && /briefing: briefingSection/.test(homeSource));
 // AURA-UX-02-I2 changed this order on purpose (contextual Home, one lead recommendation): Right Now leads.
-check('1. Right Now renders before DailyBriefingCard (hierarchy: header -> Right Now -> your day -> briefing)', rightNowIdx > pageHeaderIdx && homeSource.indexOf('      {yourDaySection}') > rightNowIdx && briefingCardIdx > homeSource.indexOf('      {yourDaySection}'));
+check('1. Right Now renders before DailyBriefingCard (hierarchy: header -> Right Now -> your day -> briefing)', sectionOrders.every((o) => o[0] === 'rightNow' && o.indexOf('yourDay') < o.indexOf('briefing')));
 check('1. DailyBriefingCard is imported from its own dedicated file (matches DayBuilderCard/PersonalizationPromptCard/RecompositionCard\'s own established "complex Home sections live in their own file" convention)', /import \{ DailyBriefingCard \} from '\.\/DailyBriefingCard';/.test(homeSource));
 
 // ============================================================
