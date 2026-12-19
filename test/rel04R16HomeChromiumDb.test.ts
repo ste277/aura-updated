@@ -92,6 +92,27 @@ async function main() {
       await p.goto(origin);
       await startButton(p).waitFor({ timeout: 20000 });
     }
+    // AURA-UX-02-I2 -- without the helper above: a user opens Right Now's disclosure and reaches Start now.
+    {
+      const s = await session('manual');
+      const ctx = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'Asia/Kolkata', viewport: { width: 390, height: 844 } });
+      await ctx.addCookies([await v2BrowserCookie(s.user.id, origin)]);
+      const p = await ctx.newPage();
+      await p.clock.setFixedTime(new Date(FIXED));
+      await p.goto(origin);
+      await p.locator('[data-home-right-now-label]').waitFor({ timeout: 20000 });
+      await startButton(p).waitFor({ state: 'attached', timeout: 20000 });
+      const summary = p.locator('details[data-home-right-now-more] > summary');
+      const inDisclosure = (await p.locator('details[data-home-right-now-more] button').filter({ hasText: /^Start now$/ }).count()) > 0;
+      const hiddenAtFirst = !(await startButton(p).isVisible());
+      if (inDisclosure) { await summary.focus(); await p.keyboard.press('Enter'); }
+      await startButton(p).waitFor({ timeout: 5000 });
+      await startButton(p).click();
+      const picker = await p.getByRole('button', { name: 'Start now for 30 minutes', exact: true }).first().isVisible();
+      check('UX Right Now: Start now is reachable by hand (disclosure opened with the keyboard when it holds the action)', picker && inDisclosure === hiddenAtFirst, { inDisclosure, hiddenAtFirst, picker });
+      await ctx.close();
+      await s.ctx.close();
+    }
     async function logOnce(p: any) {
       await startButton(p).click();
       await p.getByRole('button', { name: 'Start now for 30 minutes', exact: true }).first().click();

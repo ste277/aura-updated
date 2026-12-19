@@ -2,7 +2,8 @@
 
 import React from 'react';
 import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
-import type { HomeGoalRhythmSuggestion, HomePausedGoalRhythm } from '../lib/homeGoalRhythmSuggestions';
+import { computeGoalRhythmHomeView, type HomeGoalRhythmSuggestion, type HomePausedGoalRhythm } from '../lib/homeGoalRhythmSuggestions';
+import { LoadingBlock } from './Skeleton';
 import { GoalRhythmSuggestionsCard } from './GoalRhythmSuggestionsCard';
 import { spacing, typography } from './theme';
 import { BackLink, EmptyState, PageHeader, SurfaceCard, TextButton } from './ui';
@@ -21,23 +22,48 @@ export function MyRhythmView({
   timezone,
   onBack,
   onWeeklyReviewClosed,
+  status = 'loaded',
+  onRetry,
 }: {
   suggestions: readonly HomeGoalRhythmSuggestion[];
   pausedRhythms: readonly HomePausedGoalRhythm[];
   timezone: string;
   onBack: () => void;
   onWeeklyReviewClosed?: () => void;
+  /** The rhythm read's own state: only a successful read may say "no rhythms". */
+  status?: 'loading' | 'loaded' | 'error';
+  onRetry?: () => void;
 }) {
   // Same bare navigation You -> Goals already uses (never a new page.tsx tab).
   const sessionOp = useSessionOperation();
   // Session-scoped, never persisted, never an API call (HGR1 semantics).
   const [dismissedIds, setDismissedIds] = useSessionState<ReadonlySet<string>>(new Set());
   const hasRhythm = suggestions.length > 0 || pausedRhythms.length > 0;
+  // "Not now" on everything hides the card entirely; say so and offer the way back.
+  const allDismissed = suggestions.length > 0 && pausedRhythms.length === 0 && computeGoalRhythmHomeView(suggestions, dismissedIds).visible.length === 0;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl }}>
       <BackLink label="You" onClick={onBack} />
       <PageHeader title="My Rhythm" subtitle="Your weekly rhythms and how this week is going." />
-      {hasRhythm ? (
+      {allDismissed ? (
+        <SurfaceCard>
+          <EmptyState
+            title="All set for now"
+            description="You put this week's rhythms aside for this session."
+            action={<TextButton onClick={() => setDismissedIds(new Set())}>Show them again</TextButton>}
+          />
+        </SurfaceCard>
+      ) : !hasRhythm && status === 'loading' ? (
+        <SurfaceCard><LoadingBlock label="Loading your rhythms" /></SurfaceCard>
+      ) : !hasRhythm && status === 'error' ? (
+        <SurfaceCard role="alert">
+          <EmptyState
+            title="Couldn't load your rhythms"
+            description="Nothing has changed. Check your connection and try again."
+            action={onRetry ? <TextButton onClick={onRetry}>Try again</TextButton> : undefined}
+          />
+        </SurfaceCard>
+      ) : hasRhythm ? (
         <GoalRhythmSuggestionsCard
           suggestions={suggestions}
           dismissedIds={dismissedIds}

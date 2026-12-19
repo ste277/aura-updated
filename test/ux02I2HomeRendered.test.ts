@@ -1,0 +1,164 @@
+/**
+ * AURA-UX-02-I2 -- the REAL HomeDashboard, mounted in jsdom at pinned instants (Asia/Kolkata).
+ * Behavioural companion to ux02I2ContextualHome.test.ts (structure/tokens):
+ *  L. every daypart x briefing state shows a lead, and general guidance keeps its action;
+ *  S. the personal suggestion before, after its start, and with a caution overlap;
+ *  M. missed plans: collapsed, reviewed, and never collapsed while one is being used;
+ *  R. the reflection row; W. work hours decide the evening; Y. My Rhythm's loading/error/dismissed states.
+ *
+ * Run with: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I2HomeRendered.test.ts
+ */
+import { React, mount, click } from './jsdomReactHarness';
+import { pinClock } from './rel04PinnedClock';
+
+(global as any).HTMLElement = (window as any).HTMLElement;
+(global as any).fetch = () => new Promise(() => undefined);
+const { HomeDashboard } = require('../apps/web/components/HomeDashboard');
+const { MyRhythmView } = require('../apps/web/components/MyRhythmView');
+const { buildDailyAgenda } = require('../apps/web/lib/dailyAgenda');
+
+let passed = 0;
+let failed = 0;
+function check(name: string, condition: boolean, detail?: unknown) {
+  if (condition) passed += 1; else failed += 1;
+  console.log(`${condition ? 'OK  ' : 'FAIL'} ${name}${!condition && detail !== undefined ? ` -- ${JSON.stringify(detail)}` : ''}`);
+}
+const TZ = 'Asia/Kolkata';
+const DAY = '2026-11-27'; // a Friday
+const ist = (hm: string) => new Date(`${DAY}T${hm}:00+05:30`);
+const minute = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
+const briefing = (start: string, end: string, cautionOverlaps: unknown[] = []) => ({
+  dateLabel: 'x', briefingState: 'COMPLETED', peakWindow: { name: 'Abhijit Muhurtham', startTime: '11:30 AM', endTime: '12:16 PM', endTimestamp: ist('12:16').toISOString() },
+  nextWindow: null, otherFavorableWindows: [], nextAction: 'NA', notificationText: '', widgetText: '', activeWindow: 'ABHIJIT',
+  greenLight: { status: 'SUGGESTED', activityId: 'deep-work', title: 'Deep Work', source: 'RECOMMENDED', durationMinutes: 30, opportunity: { start: ist(start).toISOString(), end: ist(end).toISOString(), label: 'GOOD', score: 7, windowType: 'ABHIJIT', windowLabel: 'A', cautionOverlaps } },
+});
+const plan = (id: string, start: string, end: string) => ({ id, userId: 'u', title: `Plan ${id}`, activityType: 'x', icon: null, status: 'UPCOMING', plannedStartAt: ist(start), plannedEndAt: ist(end), durationMinutes: 30, windowType: 'NEUTRAL', windowLabel: null, matchLabel: null, score: null, recommendation: null, calendarUrl: null, loggedAt: null, habitLogId: null, eventTimezone: null, eventLocationName: null, createdAt: ist(start), updatedAt: ist(start) });
+const agenda = (now: string, plans: unknown[]) => buildDailyAgenda({ now: ist(now), localDate: DAY, timezone: TZ, plans, moments: [], momentIdsWithSuccessor: new Set(), habitLogs: [] });
+const props = (now: string, over: Record<string, unknown>) => ({
+  userName: 'Meera Krishnan', energyScore: 70, themeText: 'N', timezone: TZ, activeWindowName: 'ABHIJIT', currentMinuteOfDay: minute(now),
+  nextShift: { windowName: 'N', startsIn: 'Soon', startTime: '--', score: 70, themeText: 'N' }, dailyBriefingStatus: 'available',
+  onPlanClick() {}, onPlanTomorrow() {}, onPlanDay() {}, onLogActivity: async () => ({}), onTimingSearch: async () => ({ mode: 'CHECK', candidates: [] }), ...over,
+});
+type H = Awaited<ReturnType<typeof mount>>;
+const q = (h: H, s: string) => h.container.querySelector(s) as HTMLElement | null;
+const txt = (e: Element | null) => (e?.textContent ?? '').trim();
+const buttons = (h: H) => [...h.container.querySelectorAll('button')] as HTMLButtonElement[];
+const action = (h: H) => buttons(h).filter((b) => /^(Start now|Log now|Do now|Plan)$/.test(txt(b)) && b.closest('[data-home-right-now-general-option], div')).length > 0;
+const pause = () => new Promise((r) => setTimeout(r, 20));
+async function at<T>(now: string, over: Record<string, unknown>, run: (h: H) => Promise<T> | T): Promise<T> {
+  const clock = pinClock(ist(now).getTime());
+  const h = await mount(React.createElement(HomeDashboard, props(now, over)));
+  try { return await run(h); } finally { await h.unmount(); clock.restore(); }
+}
+
+async function main() {
+  // ---------- L. A lead and a reachable general action in every daypart and briefing state ----------
+  const day = { myDayAgenda: agenda('08:00', [plan('p', '10:00', '10:30')]) };
+  for (const [part, now, lead, extra] of [
+    ['morning with plans', '08:00', '[data-home-right-now-morning-lead]', day],
+    ['afternoon', '13:00', null, {}],
+    ['evening', '18:00', '[data-home-right-now-evening-lead]', {}],
+  ] as const) for (const status of ['available', 'loading', 'error', 'unavailable'] as const) {
+    await at(now, { ...extra, dailyBriefingStatus: status, dailyBriefing: status === 'available' ? briefing('19:00', '19:30') : null }, (h) => {
+      const expected = lead ?? (status === 'available' ? '[data-home-right-now-personal-lead]' : '[data-home-right-now-general]');
+      check(`L ${part}, briefing ${status}: the lead is shown, with content`, txt(q(h, expected)).length > 10, { expected });
+      check(`L ${part}, briefing ${status}: general guidance and its action stay available`, !!q(h, '[data-home-right-now-general]') && action(h));
+      check(`L ${part}, briefing ${status}: View full day timeline is available once`, buttons(h).filter((b) => /^View full day timeline/.test(txt(b))).length === 1);
+    });
+  }
+
+  // ---------- S. The personal suggestion ----------
+  await at('13:00', { dailyBriefing: briefing('14:00', '14:30') }, (h) => {
+    const lead = q(h, '[data-home-right-now-personal-lead]');
+    check('S1 ahead of its start it leads, labelled once, with one primary "Plan this"', /^Suggested for you: Deep Work/.test(txt(lead)) && (txt(h.container).match(/Suggested for you/g) ?? []).length === 1 && [...lead!.querySelectorAll('button')].map(txt).join() === 'Plan this');
+    check('S2 its provenance and the general alternative are in the disclosure, labelled as general', !!q(h, '[data-home-right-now-more] [data-home-right-now-provenance]') && /not checked against your schedule/.test(txt(q(h, '[data-home-right-now-more] [data-home-right-now-general]'))));
+  });
+  await at('14:10', { dailyBriefing: briefing('14:00', '14:30') }, (h) => {
+    check('S3 (B1) once its start has passed Right Now falls back to general guidance in the open, never an empty lead', !q(h, '[data-home-right-now-personal-lead]') && !q(h, '[data-home-right-now-provenance]') && !!q(h, '[data-home-right-now-general]') && !q(h, '[data-home-right-now-general]')!.closest('details') && !/Suggested for you/.test(txt(h.container)));
+  });
+  await at('13:00', { dailyBriefing: briefing('14:00', '14:30', [{ label: 'Gulika Kalam', coverage: 'FULL', overlapMinutes: 30, windowType: 'GULIKA' }]) }, (h) => {
+    check('S4 a suggestion that overlaps a caution period always says so beside its action', /overlaps Gulika Kalam/.test(txt(q(h, '[data-home-right-now-personal-lead]'))), txt(q(h, '[data-home-right-now-personal-lead]')));
+  });
+  await at('13:00', { liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
+    const t = txt(h.container);
+    check('S5 during a caution period Right Now says so and the activity carries its own caution line', /Caution period active/.test(t) && /Rahu Kalam also active — hold off starting anything important/.test(t));
+  });
+  await at('13:00', { activeWindowName: 'RAHU_KALAM', liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
+    const t = txt(h.container);
+    check('S6 when the caution period is itself the current window nothing says "also"', /Rahu Kalam is active right now/.test(t) && /Rahu Kalam active — hold off/.test(t) && !/also active|also overlap/.test(t));
+  });
+
+  // ---------- M. Missed plans ----------
+  const two = [plan('a', '09:00', '09:30'), plan('b', '10:00', '10:30'), plan('c', '20:00', '20:30')];
+  const row = (h: H, id: string) => q(h, `[data-timeline-item-id="plan:${id}"]`);
+  const byText = (h: H, re: RegExp) => buttons(h).find((b) => re.test(txt(b)));
+  await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', two) }, async (h) => {
+    check('M1 two missed plans collapse (hidden, still in the page); the upcoming plan stays', row(h, 'a')!.hidden && row(h, 'b')!.hidden && !row(h, 'c')!.hidden);
+    const review = byText(h, /^Review 2 missed$/)!;
+    check('M2 the summary offers Review and Skip all', review.getAttribute('aria-expanded') === 'false' && !!byText(h, /^Skip all missed$/));
+    await click(review);
+    const names = ['a', 'b'].flatMap((id) => [...row(h, id)!.querySelectorAll('[data-missed-recovery] button')].map(txt));
+    check('M3 Review shows every missed plan with Done, Skip and Move', !row(h, 'a')!.hidden && !row(h, 'b')!.hidden && names.join() === 'Done,Skip,Move,Done,Skip,Move', names);
+    await click(byText(h, /^Hide missed$/)!);
+    check('M4 Hide missed collapses them again', row(h, 'a')!.hidden && row(h, 'b')!.hidden);
+  });
+  await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', two.slice(0, 2)) }, (h) => {
+    check('M5 when every row is a collapsed missed plan no empty card is left behind', (row(h, 'a')!.parentElement as HTMLElement).hidden && !!byText(h, /^Review 2 missed$/));
+  });
+  {
+    const over = { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', [plan('a', '09:00', '09:30'), plan('b', '12:40', '13:10')]) };
+    let clock = pinClock(ist('13:00').getTime());
+    const h = await mount(React.createElement(HomeDashboard, props('13:00', over)));
+    await click(q(h, '#home-move-trigger-a')!);
+    await pause();
+    const before = { open: !!row(h, 'a')!.querySelector('form'), focus: row(h, 'a')!.contains(document.activeElement) };
+    clock.restore();
+    clock = pinClock(ist('13:11').getTime());
+    await h.rerender(React.createElement(HomeDashboard, props('13:11', over)));
+    check('M6 (B3) a second plan becoming missed does not hide the row whose Move picker is in use (picker and focus kept)', before.open && before.focus && !row(h, 'a')!.hidden && !!row(h, 'a')!.querySelector('form') && row(h, 'a')!.contains(document.activeElement), before);
+    check('M7 ...and the newly missed plan is there to act on', !row(h, 'b')!.hidden && !!row(h, 'b')!.querySelector('[data-missed-recovery]'));
+    await h.unmount();
+    clock.restore();
+  }
+
+  // ---------- R / W. Reflection row and the evening boundary ----------
+  await at('13:00', {}, (h) => {
+    const d = q(h, 'details[data-home-reflection-compact]') as HTMLDetailsElement | null;
+    check('R1 before the evening the reflection is one closed row that keeps the check-in inside', !!d && !d.open && /Check in this evening/.test(txt(d.querySelector('summary'))) && /How did today feel\?/.test(txt(d)));
+  });
+  await at('13:00', { todayReflection: { outputLevel: 'MODERATE', followedGuidance: true } }, (h) => {
+    check('R2 after a check-in the row says so', /Checked in today/.test(txt(q(h, 'details[data-home-reflection-compact] summary'))));
+  });
+  const hours = { start: '09:00', end: '19:00', days: [1, 2, 3, 4, 5] };
+  await at('18:00', { workHours: hours }, (h) => {
+    check('W1 18:00 on a workday ending 19:00 is still the afternoon (greeting, lead and reflection agree)', /Good Afternoon, Meera/.test(txt(q(h, 'h1'))) && !q(h, '[data-home-right-now-evening-lead]') && !!q(h, 'details[data-home-reflection-compact]'));
+  });
+  await at('18:00', { workHours: null }, (h) => {
+    check('W2 with no work hours 18:00 is the evening (greeting, Tonight and an open reflection agree)', /Good Evening, Meera/.test(txt(q(h, 'h1'))) && !!q(h, '[data-home-right-now-evening-lead]') && !q(h, 'details[data-home-reflection-compact]') && /How did today feel\?/.test(txt(q(h, '[data-home-reflection]'))));
+    check('W3 the evening keeps today\'s planning reachable', buttons(h).some((b) => /^Rework the rest of today/.test(txt(b))));
+  });
+
+  // ---------- Y. My Rhythm never calls a loading or failed read "no rhythms" ----------
+  const rhythm = async (over: Record<string, unknown>) => {
+    const h = await mount(React.createElement(MyRhythmView, { suggestions: [], pausedRhythms: [], timezone: TZ, onBack() {}, ...over }));
+    const t = txt(h.container);
+    return { h, t };
+  };
+  let retried = 0;
+  const loading = await rhythm({ status: 'loading' });
+  check('Y1 loading is announced as loading', /Loading your rhythms/.test(loading.t) && !/No weekly rhythms yet/.test(loading.t));
+  await loading.h.unmount();
+  const error = await rhythm({ status: 'error', onRetry: () => { retried += 1; } });
+  await click(buttons(error.h).find((b) => txt(b) === 'Try again')!);
+  check('Y2 a failed read offers Try again', /Couldn't load your rhythms/.test(error.t) && !/No weekly rhythms yet/.test(error.t) && retried === 1);
+  await error.h.unmount();
+  const s = { goalActivityId: 'ga', goalId: 'g', title: 'Walk', progressLabel: '1 of 3', remainingThisWeek: 1, planHandoff: { fromGoal: 'g', activities: 'ga' }, nextOccurrence: null };
+  const one = await rhythm({ status: 'loaded', suggestions: [s] });
+  await click(buttons(one.h).find((b) => txt(b) === 'Not now')!);
+  const gone = txt(one.h.container);
+  await click(buttons(one.h).find((b) => txt(b) === 'Show them again')!);
+  check('Y3 "Not now" on everything explains itself and can be undone', /All set for now/.test(gone) && /Walk/.test(txt(one.h.container)), gone.slice(0, 120));
+  await one.h.unmount();
+}
+
+main().then(() => { console.log(`\n${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0); }, (e) => { console.error(e); process.exit(1); });

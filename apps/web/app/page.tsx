@@ -53,7 +53,7 @@ import { InsightsView } from '../components/InsightsView';
 import { NavDock, navSectionForTab, type NavSection } from '../components/NavDock';
 import { useThemeScope } from '../components/useThemeScope';
 import { calmThemeForTab, THEME_HINT_KEY } from '../lib/uxThemeScope';
-import type { HomeWorkHours } from '../lib/homeLayout';
+import { workHoursFromUser, type HomeWorkHours } from '../lib/homeLayout';
 import { LoadingBlock } from '../components/Skeleton';
 import { WindowShiftToast } from '../components/WindowShiftToast';
 import { LocationTrustBanner } from '../components/LocationTrustBanner';
@@ -122,6 +122,10 @@ interface SessionUser {
   dayBuilderPriorities: string[];
   dayBuilderPriorityPersonIds: string[];
   dayBuilderPrioritiesPromptDismissed: boolean;
+  /** AURA-UX-02-I2 -- the user's own work hours, already part of the session user. */
+  dailyRhythmWorkStart?: string | null;
+  dailyRhythmWorkEnd?: string | null;
+  dailyRhythmWorkDays?: number[];
 }
 
 interface DailyReflectionState {
@@ -441,6 +445,8 @@ function HomeApp() {
   // Rhythm suggestions must never render attributed to a different user).
   const [goalRhythmSuggestions, setGoalRhythmSuggestions] = useSessionState<readonly HomeGoalRhythmSuggestion[]>([]);
   // AURA-MR2 -- paused rhythms (shown as paused, never suggested).
+  /** AURA-UX-02-I2 -- My Rhythm must not call a loading or failed read "no rhythms". */
+  const [goalRhythmStatus, setGoalRhythmStatus] = useSessionState<'loading' | 'loaded' | 'error'>('loading');
   const [pausedGoalRhythms, setPausedGoalRhythms] = useSessionState<readonly HomePausedGoalRhythm[]>([]);
   // HOME-INTENT-1 -- Home's own "What would you like to do?" input hands a
   // free-text request off into the existing Ask Aura tab/pipeline exactly
@@ -1078,6 +1084,7 @@ function HomeApp() {
   const loadGoalRhythmSuggestions = useCallback(async (options?: { preserveOnFailure?: boolean }) => {
     const onFailure = () => {
       if (!options?.preserveOnFailure) {
+        setGoalRhythmStatus('error');
         setGoalRhythmSuggestions([]);
         setPausedGoalRhythms([]);
       }
@@ -1092,6 +1099,7 @@ function HomeApp() {
       if (result.status === 'OK') {
         setGoalRhythmSuggestions(buildHomeGoalRhythmSuggestions(result));
         setPausedGoalRhythms(result.pausedRhythms ?? []);
+        setGoalRhythmStatus('loaded');
       }
       else onFailure();
     } catch (err) {
@@ -1110,6 +1118,7 @@ function HomeApp() {
   useEffect(() => {
     setGoalRhythmSuggestions([]);
     setPausedGoalRhythms([]);
+    setGoalRhythmStatus('loading');
     if (!user) return;
     loadGoalRhythmSuggestions();
   }, [user?.id, loadGoalRhythmSuggestions]);
@@ -2550,7 +2559,8 @@ function HomeApp() {
             onOpenReminder={handleOpenReminder}
             myDayAgenda={myDay?.agenda}
             myDayUnavailable={myDayUnavailable}
-            workHours={myDay?.workHours ?? null}
+            // Known from the session before My Day answers (or if it fails), so Home never flips daypart after load.
+            workHours={myDay ? myDay.workHours ?? null : workHoursFromUser(user)}
             onRetryMyDay={() => { void loadMyDay(); }}
             myDayStory={myDay?.story}
             myDayReflection={myDay?.reflection}
@@ -2647,6 +2657,8 @@ function HomeApp() {
             timezone={userTz}
             onBack={() => setActiveTab('you')}
             onWeeklyReviewClosed={handleMyDayOrGuidanceChanged}
+            status={goalRhythmStatus}
+            onRetry={() => { setGoalRhythmStatus('loading'); void loadGoalRhythmSuggestions(); }}
           />
         )}
 

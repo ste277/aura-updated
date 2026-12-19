@@ -16,6 +16,13 @@ export interface HomeWorkHours {
   days: readonly number[]; // 0 = Sunday .. 6 = Saturday (Daily Rhythm's own workday rule)
 }
 
+/** Work hours from the user's own record (session user or My Day); null when not configured. */
+export function workHoursFromUser(user: { dailyRhythmWorkStart?: string | null; dailyRhythmWorkEnd?: string | null; dailyRhythmWorkDays?: number[] | null }): HomeWorkHours | null {
+  return user.dailyRhythmWorkStart && user.dailyRhythmWorkEnd
+    ? { start: user.dailyRhythmWorkStart, end: user.dailyRhythmWorkEnd, days: user.dailyRhythmWorkDays ?? [] }
+    : null;
+}
+
 export const DEFAULT_EVENING_START_MINUTE = 17 * 60;
 const AFTERNOON_START_MINUTE = 12 * 60;
 

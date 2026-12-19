@@ -105,6 +105,8 @@
   --as-dock-indicator: #c7a46b;
   --as-dock-ask-bg: #dce7dc;
   --as-dock-ask-ink: #345547;
+  --as-dock-ask-ring: 0 0 0 2px var(--as-dock-indicator);
+  --as-dock-ask-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
 
   /* Type roles (UX-02-I2). Legacy = the exact previous values: page titles
    * in the body face at 900, section labels in uppercase mono. */
@@ -244,6 +246,8 @@
   --as-dock-indicator: #345547;
   --as-dock-ask-bg: #345547;
   --as-dock-ask-ink: #f7f5ef;
+  --as-dock-ask-ring: 0 0 0 2px var(--as-dock-bg), 0 0 0 4px var(--as-dock-indicator);
+  --as-dock-ask-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
 
   /* Calm type: display face for titles, quiet sentence-case section labels. */
   --as-title-font: var(--as-font-display);

@@ -127,7 +127,7 @@ const NavDockButton = React.memo(function NavDockButton({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: active ? '0 0 0 2px var(--as-dock-bg), 0 0 0 4px var(--as-dock-indicator)' : '0 4px 14px rgba(0, 0, 0, 0.18)',
+            boxShadow: active ? 'var(--as-dock-ask-ring)' : 'var(--as-dock-ask-shadow)',
             transition: 'box-shadow 160ms ease',
           }}
         >

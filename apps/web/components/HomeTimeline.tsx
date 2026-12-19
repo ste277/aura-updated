@@ -188,7 +188,8 @@ export function HomeTimeline({
     <section data-home-timeline-region tabIndex={-1} style={{ outline: 'none' }}>
       <SectionHeader label="Your Day" right={addSomethingAction} />
       {quickCaptureSlot}
-      <div style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px`, ...timelinePanelTheme }}>
+      {/* Hidden (not empty) when every row is a collapsed missed plan. */}
+      <div hidden={(pendingActivities.length === 0 && items.every((item) => hiddenItemIds?.has(item.id))) || undefined} style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px`, ...timelinePanelTheme }}>
         {/* Pending Activity My Day Visibility V1 -- its own clearly-separated
          * section, never interleaved into the composer's own ordering. */}
         {pendingActivities.map((item) => (
