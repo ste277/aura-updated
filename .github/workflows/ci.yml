@@ -371,6 +371,8 @@ jobs:
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I2ContextualHome.test.ts
       - name: Run AURA-UX-02-I2 rendered Home test (real HomeDashboard at pinned clocks; leads, suggestion, missed plans, work hours)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I2HomeRendered.test.ts
+      - name: Run Home rhythm structure test (suggestion gate, markers, briefing expiry; in CI since AURA-UX-02-I2)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/homeRhythm01I1.test.ts
       - name: Run PANCH-334 Good Right Now caution safeguard test (jsdom; outcome-based after UX-02-I2 caution consolidation)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/panchFollowup334GoodRightNow.test.ts
       # AURA-ASK-FIX-02 -- F2 (request titles are the activity phrase, never the sentence; a request

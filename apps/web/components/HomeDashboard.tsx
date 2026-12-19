@@ -807,8 +807,11 @@ export function HomeDashboard({
   const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
   const [reviewAllMissed, setReviewAllMissed] = useSessionState(false);
   // AURA-UX-02-I2 -- while the general activity is the lead and busy (duration picker open, saving, or showing an
-  // error), neither an arriving suggestion nor a new daypart takes its place.
+  // outcome that is not settled yet, or just confirmed), neither an arriving suggestion nor a new daypart takes its place.
   const [generalLeadInUse, setGeneralLeadInUse] = useSessionState(false);
+  // A confirmed log outlives the card that made it: wherever that activity is shown next in the same window, it
+  // still reads "Logged at", never a fresh Start now.
+  const [generalLogged, setGeneralLogged] = useSessionState<{ key: string; at: string } | null>(null);
   const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
   // same execution-fact map (so Right Now, the reminder filter and the next-item filter
@@ -1797,6 +1800,7 @@ export function HomeDashboard({
   // Everything else (personal suggestion, general guidance, timing) stays under Other options.
   const upcomingPlansToday = homeTimeline.filter((item) => (item.kind === 'PLAN' || item.kind === 'MOMENT') && Date.parse(item.start) > Date.now() && item.metadata?.agendaStatus !== 'COMPLETED' && item.metadata?.agendaStatus !== 'SKIPPED' && item.metadata?.agendaStatus !== 'MOVED');
   // The card itself reports when it is busy, so the hold ends when its picker closes or its save settles.
+  const generalCardKey = `${goodRightNow[0]?.activityId ?? goodRightNow[0]?.title ?? ''}|${activeWindowName}`;
   const holdGeneralLead = generalLeadInUse && Boolean(goodRightNow[0]);
   const morningLead = !holdGeneralLead && daypart === 'morning' && !spotlightItem && upcomingPlansToday.length > 0;
   const eveningLead = !holdGeneralLead && daypart === 'evening' && !spotlightItem && Boolean(onPlanTomorrow);
@@ -1860,6 +1864,8 @@ export function HomeDashboard({
             )}
           </div>
   );
+  // Caution and missing timing are always explained in the open; only an ordinary window's explanation may wait.
+  const descriptionInOpen = cautionAppliesNow || !rightNowHasMore || tone.pill === 'Caution' || tone.pill === 'Unavailable';
   const rightNowDescription = (
         <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45 }}>{tone.description}</p>
   );
@@ -1898,7 +1904,7 @@ export function HomeDashboard({
             </div>
         {/* AURA-UX-02-I2 -- caution guidance is always in the open and complete; the explanation of an ordinary
          * window sits under Other options (or here when there is no disclosure). */}
-        {(cautionAppliesNow || !rightNowHasMore) && rightNowDescription}
+        {descriptionInOpen && rightNowDescription}
         {/* HOME-RHYTHM-01-I1-A -- dailyBriefing.nextAction/greenLight are
          * fetched (via loadAssistantSignals' existing stale-request-guarded
          * fetch, same object already read above for currentWindowLabel/
@@ -2129,7 +2135,7 @@ export function HomeDashboard({
                 <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
                   General Panchang guidance for this window · not checked against your schedule
                 </div>
-                <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} onBusyChange={setGeneralLeadInUse} />
+                <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} loggedAt={generalLogged?.key === generalCardKey ? generalLogged.at : undefined} onConfirmed={(at) => setGeneralLogged({ key: generalCardKey, at })} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} onBusyChange={setGeneralLeadInUse} />
               </div>
             )
             )
@@ -2144,7 +2150,7 @@ export function HomeDashboard({
                 <span aria-hidden="true">ⓘ</span> {generalInOptions && goodRightNow[0] ? 'Other options and timing' : greenLightShowable ? 'Timing details and other options' : 'Timing details'}
               </summary>
             <div style={{ paddingBottom: spacing.sm }}>
-              {!cautionAppliesNow && <div style={{ marginBottom: spacing.md }}>{rightNowDescription}</div>}
+              {!descriptionInOpen && <div style={{ marginBottom: spacing.md }}>{rightNowDescription}</div>}
               {personalLead && (
                 <p data-home-right-now-provenance style={{ ...typography.caption, fontSize: 13, color: tokens.textSecondary, margin: `0 0 ${spacing.md}px` }}>
                   Your suggestion is checked against your plans, availability, work hours and today&apos;s Panchang.
@@ -2156,7 +2162,7 @@ export function HomeDashboard({
                   <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
                     General Panchang guidance for this window · not checked against your schedule
                   </div>
-                  <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} />
+                  <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} loggedAt={generalLogged?.key === generalCardKey ? generalLogged.at : undefined} onConfirmed={(at) => setGeneralLogged({ key: generalCardKey, at })} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} />
                 </div>
               )}
               {dailyBriefingStatus === 'available' && dailyBriefing && (
@@ -2661,6 +2667,8 @@ function primaryActionLabel(durationMode: ActivityDurationMode): string {
   return 'Start now';
 }
 
+const CONFIRMATION_READ_MS = 6000;
+
 function GoodRightNowCard({
   card,
   activeWindowName,
@@ -2674,6 +2682,8 @@ function GoodRightNowCard({
   activeCautionWindowNames,
   cautionIsMainWindow = false,
   onBusyChange,
+  loggedAt,
+  onConfirmed,
 }: {
   card: ActionCard;
   activeWindowName: string;
@@ -2687,16 +2697,29 @@ function GoodRightNowCard({
   activeCautionWindowNames?: string;
   /** The caution period IS the current window (not an overlap with another one). */
   cautionIsMainWindow?: boolean;
-  /** Reports while a picker, save or error is showing (stable callback; false again on unmount). */
+  /** Reports while a picker, a save or its unsettled outcome is showing, and briefly after a confirmation. */
   onBusyChange?: (busy: boolean) => void;
+  /** This activity was already confirmed in this window by an earlier mount of the card. */
+  loggedAt?: string;
+  onConfirmed?: (at: string) => void;
 }) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
   const sessionOp = useSessionOperation();
-  const [status, setStatus] = useSessionState<'idle' | 'loading' | 'logged' | 'pending' | 'unresolved' | 'error'>('idle');
-  const [loggedAtLabel, setLoggedAtLabel] = useSessionState('');
+  const onConfirmedRef = useRef(onConfirmed);
+  onConfirmedRef.current = onConfirmed;
+  const [status, setStatus] = useSessionState<'idle' | 'loading' | 'logged' | 'pending' | 'unresolved' | 'error'>(loggedAt ? 'logged' : 'idle');
+  const [loggedAtLabel, setLoggedAtLabel] = useSessionState(loggedAt ?? '');
   const [errorText, setErrorText] = useSessionState("Couldn't log. Try again.");
   const [showDurationPicker, setShowDurationPicker] = useSessionState(false);
-  const busy = showDurationPicker || status === 'loading' || status === 'error';
+  // A confirmation stays in place long enough to be read before another lead may take over.
+  const [confirmationRead, setConfirmationRead] = useSessionState(Boolean(loggedAt));
+  useEffect(() => {
+    if (status !== 'logged' || !loggedAtLabel) return;
+    onConfirmedRef.current?.(loggedAtLabel);
+    const timer = setTimeout(() => setConfirmationRead(true), CONFIRMATION_READ_MS);
+    return () => clearTimeout(timer);
+  }, [status, loggedAtLabel, setConfirmationRead]);
+  const busy = showDurationPicker || (status === 'logged' ? !confirmationRead : status !== 'idle');
   useEffect(() => {
     onBusyChange?.(busy);
     return () => onBusyChange?.(false);

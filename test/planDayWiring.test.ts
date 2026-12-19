@@ -119,7 +119,9 @@ function main() {
     && /\{onPlanDay && !morningLead && \([\s\S]{0,200}onClick=\{onPlanDay\}/.test(homeDashboardSource));
   check('23. the CTA renders the locked product name "Plan my day" verbatim', homeDashboardSource.includes('Plan my day'));
   {
-    const ctaBlock = homeDashboardSource.slice(homeDashboardSource.indexOf('{onPlanDay && !morningLead && ('), homeDashboardSource.indexOf('</SurfaceCard>', homeDashboardSource.indexOf('{onPlanDay && !morningLead && (')));
+    // Both places the CTA can appear: the morning lead and the quick-entry row.
+    const leadAt = homeDashboardSource.indexOf('<div data-home-right-now-morning-lead>');
+    const ctaBlock = homeDashboardSource.slice(leadAt, homeDashboardSource.indexOf(') : eveningLead ? (', leadAt)) + homeDashboardSource.slice(homeDashboardSource.indexOf('{onPlanDay && !morningLead && ('), homeDashboardSource.indexOf('</SurfaceCard>', homeDashboardSource.indexOf('{onPlanDay && !morningLead && (')));
     check('24. the new Plan my day CTA block itself performs no navigation (no window.location reference) -- the caller (page.tsx) owns it, matching every other cross-route Home callback', ctaBlock.length > 0 && !ctaBlock.includes('window.location'));
     check('26. the new Plan my day CTA block does not duplicate or rename the existing single-suggestion "+ Add something" affordance', ctaBlock.length > 0 && !ctaBlock.includes('+ Add something'));
   }

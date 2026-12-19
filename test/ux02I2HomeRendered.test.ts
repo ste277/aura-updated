@@ -118,6 +118,34 @@ async function main() {
     clock.restore();
   }
 
+  for (const outcome of ['confirmed', 'pending', 'unresolved'] as const) {
+    const clock = pinClock(ist('13:00').getTime());
+    let settle!: (v: string) => void;
+    const onLogActivity = () => new Promise((r) => { settle = r as never; });
+    const h = await mount(React.createElement(HomeDashboard, props('13:00', { onLogActivity, dailyBriefing: null, dailyBriefingStatus: 'loading' })));
+    await click(buttons(h).find((b) => /^Start now$/.test(txt(b)))!);
+    await click(buttons(h).find((b) => /^30/.test(txt(b)))!);
+    const loaded = React.createElement(HomeDashboard, props('13:00', { onLogActivity, dailyBriefing: briefing('14:00', '14:30') }));
+    await h.rerender(loaded);
+    settle(outcome);
+    await pause();
+    await h.rerender(loaded);
+    const said = outcome === 'confirmed' ? /Logged at/ : outcome === 'pending' ? /Not confirmed yet/ : /Check again/;
+    const noRepeat = () => !buttons(h).some((b) => /^Start now$/.test(txt(b)));
+    check(`S10 a log that settles as ${outcome} says so in the open while a suggestion waits`, said.test(txt(q(h, '[data-home-right-now-general-lead]'))) && noRepeat());
+    if (outcome === 'confirmed') {
+      for (let i = 0; i < 100 && !q(h, '[data-home-right-now-personal-lead]'); i++) { await new Promise((r) => setTimeout(r, 100)); await h.rerender(loaded); }
+      check('S11 once read, the suggestion leads and the logged activity still reads Logged, never Start now', !!q(h, '[data-home-right-now-personal-lead]') && /Logged at/.test(txt(q(h, '[data-home-right-now-more]'))) && noRepeat());
+    }
+    await h.unmount();
+    clock.restore();
+  }
+  for (const [name, over] of [['missing solar timing', { activeWindowName: 'UNAVAILABLE', energyScore: null }], ['a caution-rated window', { activeWindowName: 'RAHU_KALAM', energyScore: 20 }]] as const) {
+    await at('13:00', { ...over, dailyBriefing: briefing('14:00', '14:30') }, (h) => {
+      check(`S12 ${name} is explained in the open, once`, !q(h, '[data-home-right-now-description]')!.closest('details') && h.container.querySelectorAll('[data-home-right-now-description]').length === 1);
+    });
+  }
+
   // ---------- M. Missed plans ----------
   const two = [plan('a', '09:00', '09:30'), plan('b', '10:00', '10:30'), plan('c', '20:00', '20:30')];
   const row = (h: H, id: string) => q(h, `[data-timeline-item-id="plan:${id}"]`);
