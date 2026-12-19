@@ -569,7 +569,7 @@ function keepFocus(find: () => HTMLElement | null, from: Element | null): void {
 
 const changeSaid = (outcome: UndoEntry['outcome'], plans: UndoEntry['plans']) => (plans.length === 1
   ? `${plans[0].title} ${outcome === 'DONE' ? 'marked done' : outcome === 'SKIPPED' ? 'skipped' : 'moved'}.`
-  : `${plans.length} missed activities skipped.`);
+  : `Skipped ${plans.length} missed activities.`);
 const backInDay = (plans: UndoEntry['plans']) => (plans.length === 1 ? `${plans[0].title} is back in your day.` : `${plans.length} plans are back in your day.`);
 
 export function HomeDashboard({
@@ -909,7 +909,7 @@ export function HomeDashboard({
   // A confirmed log outlives the card that made it: wherever that activity is shown next in the same window, it
   // still reads "Logged at", never a fresh Start now.
   const [generalLogged, setGeneralLogged] = useSessionState<{ key: string; at: string } | null>(null);
-  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number; undoId?: number } | null>(null);
+  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
   // same execution-fact map (so Right Now, the reminder filter and the next-item filter
   // treat A as resolved) PLUS the confirmed successor B, so the day is right even if
@@ -1189,14 +1189,13 @@ export function HomeDashboard({
   };
   const titleOf = (planId: string) => homeTimeline.find((item) => item.id === `plan:${planId}`)?.title ?? 'That plan';
   // A new change is offered with its own Undo; the earlier ones stay, except for a plan that just changed again.
-  const offerUndo = (outcome: UndoEntry['outcome'], plans: UndoEntry['plans'], said: string): number => {
+  const offerUndo = (outcome: UndoEntry['outcome'], plans: UndoEntry['plans'], said: string) => {
     const id = ++undoEntryId.current;
     const again = new Set(plans.map((plan) => plan.planId));
     setRestoredPlanIds((current) => new Set([...current].filter((id) => !again.has(id))));
     setSkipAllMissedNotice(null);
     setUndoSaid(null);
     setUndos((current) => [...current.map((entry) => ({ ...entry, plans: entry.plans.filter((plan) => !again.has(plan.planId)) })).filter((entry) => entry.plans.length > 0), { id, outcome, plans, said }]);
-    return id;
   };
   const undoRefusal = (title: string, code: string | null, other: UndoOtherPlan | null): NonNullable<UndoEntry['issue']> => {
     const at = other ? `“${other.title}” (${formatPlanOverlapTime(other, effectiveTimezone)})` : 'another plan';
@@ -1341,6 +1340,7 @@ export function HomeDashboard({
     setExecutionFacts((current) => new Map(current).set(planId, 'SKIPPED'));
     recompositionStore.invalidate();
     if (planExecutor.current.canUndoSkip(planId)) offerUndo('SKIPPED', [{ planId, title: titleOf(planId) }], changeSaid('SKIPPED', [{ planId, title: titleOf(planId) }]));
+    else setUndoSaid(null);
     setSkipError((current) => (current?.planId === planId ? null : current));
     // The Skip button unmounts on success: hand focus to the stable, updated Right Now region rather than <body>.
     if (origin === 'TIMELINE') focusTimelineRow(planId, from);
@@ -1712,9 +1712,10 @@ export function HomeDashboard({
     const { succeeded } = summary;
     if (outcomes.length > 0 && outcomes.every((o) => o === 'STALE')) return; // the originating session ended: nothing
     const offered = skipped.filter((planId) => planExecutor.current.canUndoSkip(planId)).map((planId) => ({ planId, title: titleOf(planId) }));
-    const undoId = offered.length > 0 ? offerUndo('SKIPPED', offered, changeSaid('SKIPPED', offered)) : undefined;
-    // It speaks for the entry just added, if any plan was skipped; otherwise for itself alone.
-    setSkipAllMissedNotice({ ...summary, undoId });
+    if (offered.length > 0) offerUndo('SKIPPED', offered, changeSaid('SKIPPED', offered));
+    // When every skip went through and can be undone, the change above says it all. Anything else (some failed, are
+    // unconfirmed, or cannot be undone) is said on its own line, which never carries an Undo.
+    setSkipAllMissedNotice(offered.length === outcomes.length ? null : summary);
     keepFocus(yourDayElement, from);
     if (succeeded > 0 || summary.unconfirmed) {
       recompositionStore.invalidate();
@@ -1774,9 +1775,9 @@ export function HomeDashboard({
     </span>
   );
   /** One change with its Undo -- or why it was not undone, and what can be done instead. */
-  const renderUndoRow = (entry: UndoEntry, said?: React.ReactNode) => (
+  const renderUndoRow = (entry: UndoEntry) => (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm }}>
-      {said ?? <span role="status" style={UNDO_TEXT_STYLE}>{entry.said}</span>}
+      <span role="status" style={UNDO_TEXT_STYLE}>{entry.said}</span>
       {entry.issue && <div role="alert" data-home-undo-issue style={{ ...typography.caption, color: tokens.textPrimary, flex: '1 1 100%', overflowWrap: 'anywhere' }}>{entry.issue.text}</div>}
       {!entry.issue?.final && (
         <TextButton onClick={() => void handleUndo(entry, entry.issue?.overlap === true)} disabled={undoBusy} ariaLabel={`${entry.issue?.overlap ? 'Undo anyway' : 'Undo'}: ${entry.said}`} style={DAY_ACTION_PILL_STYLE}>
@@ -1815,10 +1816,9 @@ export function HomeDashboard({
       )}
       {(undos.length > 0 || undoSaid || skipAllMissedNotice) && (
         <div data-home-undo style={{ ...DAY_NOTICE_STYLE, flexDirection: 'column', alignItems: 'stretch' }}>
-          {/* Every Undo stands beside the change it reverses: the skip-all result only beside its own entry. */}
-          {skipAllMissedNotice && skipAllMissedNotice.undoId !== latestUndo?.id && <div>{skipAllNotice}</div>}
+          {skipAllNotice}
           {undoSaid && <span role="status" style={UNDO_TEXT_STYLE}>{undoSaid}</span>}
-          {latestUndo && renderUndoRow(latestUndo, skipAllMissedNotice?.undoId === latestUndo.id ? skipAllNotice : undefined)}
+          {latestUndo && renderUndoRow(latestUndo)}
           {earlierUndos.length > 0 && (
             <TextButton onClick={() => setEarlierUndosOpen((open) => !open)} aria-expanded={earlierUndosOpen} color={tokens.textSecondary} style={{ minHeight: 44, padding: 0, alignSelf: 'flex-start' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Earlier changes ({earlierUndos.length})<span aria-hidden="true" style={{ display: 'inline-flex', transform: earlierUndosOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>

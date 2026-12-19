@@ -156,7 +156,7 @@ export async function movePlannedActivity(userId: string, planId: string, input:
 
 /**
  * AURA-UX-02-I2 -- what a Move to `newStartAt` would meet, for the picker, by the SAME rules Move itself applies.
- * Writes nothing. It informs the choice; Move decides again when the user confirms.
+ * Writes nothing; the once-a-day check briefly share-locks that activity's other sessions, as Move's own does. It informs the choice; Move decides again when the user confirms.
  */
 export async function previewMove(userId: string, planId: string, newStartAt: Date): Promise<{ plan: PlannedActivity; overlap: BlockingPlan | null; blocked: MovePlanErrorCode | null }> {
   return inReadCommitted(async (client) => {

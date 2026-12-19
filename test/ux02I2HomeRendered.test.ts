@@ -584,7 +584,7 @@ async function main() {
         await click(byText(h, /^Skip all missed$/)!);
         await click(byText(h, /^Skip 2$/)!);
         await settleAll();
-        check('U9 the result is kept after the last missed plan is gone, with Undo', /Skipped 2 missed activities\./.test(txt(q(h, '[data-testid="home-skip-all-notice"]'))) && !byText(h, /missed$/) && !!byText(h, /^Undo$/) && calls.length === 2, calls);
+        check('U9 the result is kept after the last missed plan is gone, with Undo', /Skipped 2 missed activities\./.test(txt(q(h, '[data-home-undo]'))) && !byText(h, /missed$/) && !!byText(h, /^Undo$/) && calls.length === 2, calls);
         await click(byText(h, /^Undo$/)!);
         await settleAll();
         check('U10 Undo restores every skipped plan, in view to act on', calls.slice(2).map((c) => `${c.url.split('/')[3]}:${c.body.outcome}`).join() === 'a:SKIPPED,b:SKIPPED' && !row(h, 'a')!.hidden && !row(h, 'b')!.hidden && !!row(h, 'a')!.querySelector('[data-missed-recovery]') && /2 plans are back in your day\./.test(txt(q(h, '[data-home-undo]'))), calls);
@@ -750,6 +750,24 @@ async function main() {
         check('RV1 when every skip fails, that result stands alone and the earlier Done keeps its own text beside its Undo', /Couldn't skip those/.test(txt(q(h, '[data-testid="home-skip-all-notice"]'))) && undoLabels(h).join() === 'Undo: Plan a marked done. <- Plan a marked done.', undoLabels(h));
       });
     });
+    await withServer(plans, (call) => (call.url.endsWith('/skip') ? attested(409, { error: 'x' }) : null), async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await skipBoth(h);
+        check('RV1b with nothing else changed the failure is said, as an alert, with no Undo', /Couldn't skip those\. Try again\./.test(txt(q(h, '[data-testid="home-skip-all-notice"][role="alert"]'))) && undoLabels(h).length === 0, txt(q(h, '[data-home-undo]')));
+      });
+    });
+    await withServer(plans, (call) => (call.url === '/api/plans/y/skip' ? attested(409, { error: 'x' }) : null), async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await skipBoth(h);
+        check('RV1c when one of two is skipped, the count stands alone and the Undo names the one it reverses', /^Skipped 1 of 2\.$/.test(txt(q(h, '[data-testid="home-skip-all-notice"]'))) && undoLabels(h).join() === 'Undo: Plan x skipped. <- Plan x skipped.', undoLabels(h));
+      });
+    });
+    await withServer(plans, (call) => (call.url === '/api/plans/y/skip' ? { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ plan: stored(plans[2], { status: 'SKIPPED', skippedAt: new Date().toISOString() }), links: null }) } : null), async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await skipBoth(h);
+        check('RV1d when only one of two can be undone, its Undo never claims both', /Skipped 2 missed activities\./.test(txt(q(h, '[data-testid="home-skip-all-notice"]'))) && undoLabels(h).join() === 'Undo: Plan x skipped. <- Plan x skipped.', undoLabels(h));
+      });
+    });
     await withServer(plans, (call) => (call.url.endsWith('/undo') ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({}) } : null), async () => {
       await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
         await doneA(h);
@@ -758,7 +776,7 @@ async function main() {
         await click(byText(h, /^Undo$/)!);
         await settleAll();
         await click(byText(h, /^Keep as is$/)!);
-        check('RV2 after Keep as is the next Undo is shown with its own text, never the skip-all result', /missed activities skipped\. <- Skipped 2 missed activities\.$/.test(own) && undoLabels(h).join() === 'Undo: Plan a marked done. <- Plan a marked done.' && !q(h, '[data-testid="home-skip-all-notice"]'), { own, after: undoLabels(h) });
+        check('RV2 after Keep as is the next Undo is shown with its own text, never the skip-all result', own === 'Undo: Skipped 2 missed activities. <- Skipped 2 missed activities.' && undoLabels(h).join() === 'Undo: Plan a marked done. <- Plan a marked done.' && !q(h, '[data-testid="home-skip-all-notice"]'), { own, after: undoLabels(h) });
       });
     });
     const other = { planId: 'n', title: 'Plan x', plannedStartAt: '2026-11-28T03:30:00.000Z', plannedEndAt: '2026-11-28T04:00:00.000Z' };
@@ -767,7 +785,7 @@ async function main() {
         await skipBoth(h);
         await click(byText(h, /^Undo$/)!);
         await settleAll();
-        check('RV3 one plan that can no longer come back never takes the Undo of the others', undoLabels(h).join() === 'Undo: Plan y skipped. <- Plan y skipped.Aura couldn\'t confirm whether this was undone. Check before trying again.' || /^Undo: Plan y skipped\./.test(undoLabels(h).join()), undoLabels(h));
+        check('RV3 one plan that can no longer come back never takes the Undo of the others', /^Undo: Plan y skipped\. <- Plan y skipped\.Aura couldn't confirm whether this was undone\. Check before trying again\./.test(undoLabels(h).join()) && undoLabels(h).length === 1, undoLabels(h));
         await click(byText(h, /^Earlier changes \(1\)$/)!);
         check('RV4 ...and it says for itself why it stays', /Plan x has been planned again since/.test(txt(q(h, '[data-home-undo-earlier]'))));
       });
