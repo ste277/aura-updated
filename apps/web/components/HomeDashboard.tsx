@@ -1832,7 +1832,7 @@ export function HomeDashboard({
                 <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: asLead ? 'center' : 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
                   <p style={asLead ? { margin: 0, color: tokens.textPrimary, fontSize: rem(14), fontWeight: 600, lineHeight: 1.4, flex: '1 1 160px' } : { margin: 0, color: tokens.textSecondary, fontSize: rem(12), lineHeight: 1.4 }}>
                     {/* The label belongs to the suggestion itself; as the lead it sits on its own line and replaces the section heading. */}
-                    <span style={asLead ? { ...typography.sectionEyebrow, display: 'block', marginBottom: spacing.xs } : { color: tokens.textPrimary, fontWeight: 800 }}>{suggestionLabel.slice(0, -2)}<span style={asLead ? VISUALLY_HIDDEN : undefined}>{': '}</span></span>
+                    <span style={asLead ? { ...typography.sectionEyebrow, display: 'block', marginBottom: spacing.xs } : { color: tokens.textPrimary, fontWeight: 700 }}>{suggestionLabel.slice(0, -2)}<span style={asLead ? VISUALLY_HIDDEN : undefined}>{': '}</span></span>
                     {asLead ? <span style={{ display: 'block', fontSize: rem(16), fontWeight: 700 }}>{suggestion.title}<span style={VISUALLY_HIDDEN}>{' · '}</span></span> : <>{suggestion.title}{' · '}</>}<span style={{ whiteSpace: 'nowrap' }}>{formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}</span>
                     {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
                     {suggestion.opportunity.cautionOverlaps.length > 0 && (
@@ -1842,7 +1842,7 @@ export function HomeDashboard({
                     )}
                   </p>
                   {plannedGreenLightId === greenLightItem.id ? (
-                    <span data-home-green-light-planned style={{ color: tokens.positive, fontSize: rem(12), fontWeight: 800 }}>Planned ✓</span>
+                    <span data-home-green-light-planned style={{ color: tokens.positive, fontSize: rem(12), fontWeight: 700 }}>Planned ✓</span>
                   ) : onTimingSearch && (asLead ? (
                     <PrimaryButton
                       onClick={() => {
@@ -1895,7 +1895,7 @@ export function HomeDashboard({
   // empty state is replaced by this notice (header and "+ Add something" stay available).
   const myDayUnavailableNotice = (
         <SurfaceCard role="alert">
-          <div data-home-my-day-unavailable style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, flexWrap: 'wrap' }}>
+          <div data-home-my-day-unavailable style={{ margin: '-8px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, flexWrap: 'wrap' }}>
             <span style={{ ...typography.body, color: tokens.textSecondary }}>Couldn&rsquo;t load your plans for today.</span>
             {onRetryMyDay && <TextButton onClick={handleRetryMyDay} style={{ minHeight: 44 }}>Try again</TextButton>}
           </div>
@@ -2124,7 +2124,7 @@ export function HomeDashboard({
               {rightNowState.kind === 'OPPORTUNITY' && renderHomeOverlap(spotlightItem?.id, 'SPOTLIGHT')}
               {spotlightWhyExpanded && spotlightExplanation && spotlightExplanation.length > 0 && (
                 <div style={{ marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 800 }}>Why this time?</div>
+                  <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 700 }}>Why this time?</div>
                   {spotlightExplanation.map((line, index) => (
                     <div key={index} style={{ ...typography.caption, color: tokens.textSecondary }}>
                       {line}
@@ -2139,11 +2139,11 @@ export function HomeDashboard({
                 <p style={{ ...typography.body, color: tokens.textSecondary }}>
                   {upcomingPlansToday.length === 1 ? '1 plan ahead today' : `${upcomingPlansToday.length} plans ahead today`}
                 </p>
-                <ul style={{ listStyle: 'none', margin: `${spacing.sm}px 0 0`, padding: 0, display: 'grid', gap: 6 }}>
+                <ul style={{ listStyle: 'none', margin: `${spacing.sm}px 0 0`, padding: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 6 }}>
                   {upcomingPlansToday.slice(0, 2).map((item) => (
                     <li key={item.id} style={{ display: 'flex', gap: spacing.md, alignItems: 'baseline' }}>
                       <span style={{ ...typography.meta, color: tokens.textMuted, whiteSpace: 'nowrap', minWidth: 64 }}>{new Date(item.start).toLocaleTimeString('en-US', { timeZone: effectiveTimezone, hour: 'numeric', minute: '2-digit' })}</span>
-                      <span style={{ ...typography.bodyStrong, fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</span>
+                      <span style={{ ...typography.bodyStrong, fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>{item.title}</span>
                     </li>
                   ))}
                 </ul>
@@ -2220,7 +2220,7 @@ export function HomeDashboard({
                * activity is never blocked by this. */}
                   {dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow && (
                     <p style={{ margin: 0, color: tokens.textSecondary, fontSize: rem(13), lineHeight: 1.4 }}>
-                      <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
+                      <span style={{ color: tokens.textPrimary, fontWeight: 700 }}>Next: </span>
                       {dailyBriefing.nextAction}
                     </p>
                   )}
@@ -2231,7 +2231,7 @@ export function HomeDashboard({
                    * coverage; while ACTIVE, the live list names what applies now. */}
                   {dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired && (
                     <p data-home-peak-window style={{ margin: '4px 0 0', color: tokens.textSecondary, fontSize: rem(13), lineHeight: 1.4 }}>
-                      <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>{dailyBriefing.briefingState === 'ACTIVE' ? 'Active now: ' : 'Coming up: '}</span>
+                      <span style={{ color: tokens.textPrimary, fontWeight: 700 }}>{dailyBriefing.briefingState === 'ACTIVE' ? 'Active now: ' : 'Coming up: '}</span>
                       {dailyBriefing.peakWindow?.name ?? 'Peak window'}
                       {dailyBriefing.peakWindow?.startTime && dailyBriefing.peakWindow?.endTime
                         ? ` (${dailyBriefing.peakWindow.startTime}–${dailyBriefing.peakWindow.endTime})`
@@ -2304,10 +2304,10 @@ export function HomeDashboard({
               const isAccepted = update.type === 'MOMENT_ACCEPTED';
               return (
                 <div>
-                  <div style={{ fontSize: rem(13), fontWeight: 800, color: isAccepted ? tokens.positive : tokens.caution }}>
+                  <div style={{ fontSize: rem(13), fontWeight: 700, color: isAccepted ? tokens.positive : tokens.caution }}>
                     {isAccepted ? `❤️ ${update.recipientDisplayName ?? 'They'} is in` : `↻ ${update.recipientDisplayName ?? 'They'} want${update.recipientDisplayName ? 's' : ''} another time`}
                   </div>
-                  <div style={{ marginTop: spacing.sm, fontSize: rem(14), fontWeight: 750, color: tokens.textPrimary }}>{update.activityTitle}</div>
+                  <div style={{ marginTop: spacing.sm, fontSize: rem(14), fontWeight: 700, color: tokens.textPrimary }}>{update.activityTitle}</div>
                   <div style={{ marginTop: 3, fontSize: rem(12), color: tokens.textFaint }}>
                     {isAccepted ? `${day} · ${time}` : `Prefers: ${PREFERENCE_TEXT[update.preference ?? 'NO_PREFERENCE']}`}
                   </div>
@@ -2468,8 +2468,8 @@ export function HomeDashboard({
   // open and second on Home. The check-in itself is unchanged (Stage 3 redesigns it).
   const reflectionCard = (
         <SurfaceCard>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: spacing.sm, alignItems: 'center' }}>
-            <div style={{ ...typography.sectionEyebrow, color: tokens.caution }}>How did today feel?</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: spacing.sm, alignItems: 'center', margin: '-10px 0' }}>
+            <div style={{ ...typography.bodyStrong }}>How did today feel?</div>
             <div
               style={whyAskWrapStyle}
               onMouseEnter={() => setShowReflectionWhy(true)}
@@ -2491,7 +2491,7 @@ export function HomeDashboard({
           </div>
           {reflectionSaved && !isEditingReflection ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginTop: spacing.lg }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: tokens.textSecondary, fontSize: rem(13.5), fontWeight: 750 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: tokens.textSecondary, fontSize: rem(13.5), fontWeight: 700 }}>
                 <span aria-hidden="true" style={{ fontSize: rem(12) }}>{selectedReflection === 'PEAK_FLOW' ? '🟢' : selectedReflection === 'LOW' ? '🔵' : '🟡'}</span>
                 Today feels {selectedReflection ? formatReflectionLabel(selectedReflection) : 'logged'}
               </div>
@@ -2585,7 +2585,7 @@ export function HomeDashboard({
             ariaLabel="Updates"
             badge={
               unreadUpdatesCount > 0 && (
-                <span style={{ position: 'absolute', right: 1, top: 0, minWidth: 16, height: 16, borderRadius: 8, background: tokens.danger, color: tokens.textInverse, fontSize: 10, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>
+                <span style={{ position: 'absolute', right: 1, top: 0, minWidth: 16, height: 16, borderRadius: 8, background: tokens.danger, color: tokens.textInverse, fontSize: 10, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>
                   {unreadUpdatesCount > 9 ? '9+' : unreadUpdatesCount}
                 </span>
               )
@@ -2671,9 +2671,9 @@ function StartingSoonCard({ reminder, onOpen, timezone }: { reminder: AuraRemind
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
         <span style={{ color: tokens.caution }} aria-hidden="true"><Icon name="bell" size={20} /></span>
-        <div style={{ fontSize: rem(14), fontWeight: 800, color: tokens.textPrimary }}>{reminder.activityTitle}</div>
+        <div style={{ fontSize: rem(14), fontWeight: 700, color: tokens.textPrimary }}>{reminder.activityTitle}</div>
       </div>
-      <div style={{ marginTop: spacing.sm, fontSize: rem(13), fontWeight: 850, color: tokens.caution }}>{formatReminderTiming(reminder.minutesUntilStart)}</div>
+      <div style={{ marginTop: spacing.sm, fontSize: rem(13), fontWeight: 700, color: tokens.caution }}>{formatReminderTiming(reminder.minutesUntilStart)}</div>
       <div style={{ marginTop: 3, fontSize: rem(12), color: tokens.textFaint }}>{timeRange}</div>
       {participantLine && <div style={{ marginTop: 3, fontSize: rem(12), color: tokens.textFaint }}>{participantLine}</div>}
       <div style={{ marginTop: spacing.md }}>
@@ -2893,7 +2893,7 @@ function GoodRightNowCard({
           <span style={{ color: tokens.accent, display: 'inline-flex' }} data-activity-icon aria-hidden="true"><Icon name={activityIconForCategory(card.category)} size={22} /></span>
           <span>{card.title}</span>
         </span>
-        <span role="status" style={{ marginTop: 'auto', paddingTop: 8, color: tokens.caution, fontSize: rem(12), fontWeight: 850 }}>{UNVERIFIED_ACTIVITY_MESSAGE}</span>
+        <span role="status" style={{ marginTop: 'auto', paddingTop: 8, color: tokens.caution, fontSize: rem(12), fontWeight: 700 }}>{UNVERIFIED_ACTIVITY_MESSAGE}</span>
         <div style={{ display: 'flex', gap: 5, marginTop: 6, width: '100%' }}>
           <button type="button" onClick={checkOperation} style={{ ...goodRightNowActionButtonStyle, flex: 1 }} aria-label={`Check again ${planTitle}`}>Check again</button>
           {operationId && operation && operation.retryable !== false && <button type="button" onClick={retryOperation} style={{ ...goodRightNowActionButtonStyle, flex: 1 }} aria-label={`Retry ${planTitle}`}>Retry</button>}
@@ -2912,9 +2912,9 @@ function GoodRightNowCard({
           <span>{card.title}</span>
         </span>
         {status === 'logged' ? (
-          <span style={{ marginTop: 'auto', paddingTop: 8, color: tokens.positive, fontSize: rem(12), fontWeight: 850 }}>✓ Logged at {loggedAtLabel}</span>
+          <span style={{ marginTop: 'auto', paddingTop: 8, color: tokens.positive, fontSize: rem(12), fontWeight: 700 }}>✓ Logged at {loggedAtLabel}</span>
         ) : (
-          <span style={{ marginTop: 'auto', paddingTop: 8, color: tokens.caution, fontSize: rem(12), fontWeight: 850 }}>⏳ Not confirmed yet</span>
+          <span style={{ marginTop: 'auto', paddingTop: 8, color: tokens.caution, fontSize: rem(12), fontWeight: 700 }}>⏳ Not confirmed yet</span>
         )}
       </div>
     );
@@ -2999,7 +2999,7 @@ function DurationPicker({ options, onSelect, onCancel }: { options: number[]; on
 
 function ReflectionButton({ label, icon, disabled, onClick }: { label: string; icon: IconName; disabled?: boolean; onClick: () => void }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '8px 4px', minWidth: 0, minHeight: 64, borderRadius: 10, border: `1px solid ${tokens.borderDefault}`, background: tokens.cellBg, color: tokens.textPrimary, fontSize: rem(13), fontWeight: 850, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
+    <button type="button" disabled={disabled} onClick={onClick} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '8px 4px', minWidth: 0, minHeight: 64, borderRadius: 10, border: `1px solid ${tokens.borderDefault}`, background: tokens.cellBg, color: tokens.textPrimary, fontSize: rem(13), fontWeight: 700, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
       <span aria-hidden="true" style={{ display: 'inline-flex', color: label === 'Strong' ? tokens.positive : label === 'Balanced' ? tokens.caution : tokens.info }}><Icon name={icon} size={24} /></span>
       {label}
     </button>
@@ -3064,7 +3064,7 @@ const voiceButtonStyle: React.CSSProperties = {
   background: tokens.neutralSoft,
   color: tokens.textPrimary,
   fontSize: rem(22),
-  fontWeight: 800,
+  fontWeight: 700,
   cursor: 'pointer',
 };
 
@@ -3080,7 +3080,7 @@ const whyAskButtonStyle: React.CSSProperties = {
   background: 'transparent',
   color: tokens.textFaint,
   fontSize: rem(13),
-  fontWeight: 750,
+  fontWeight: 700,
   padding: '0 4px',
   minHeight: 44,
   cursor: 'pointer',
@@ -3105,6 +3105,7 @@ const whyAskPanelStyle: React.CSSProperties = {
 const CARD_TITLE_ROW_STYLE: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: spacing.sm, color: tokens.textPrimary, fontSize: rem(15), fontWeight: 700, lineHeight: 1.3 };
 
 const goodRightNowCardStyle: React.CSSProperties = {
+  marginTop: spacing.sm,
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'flex-start',
@@ -3125,7 +3126,7 @@ const goodRightNowActionButtonStyle: React.CSSProperties = {
   background: tokens.positiveSoft,
   color: tokens.positive,
   fontSize: rem(13),
-  fontWeight: 750,
+  fontWeight: 700,
   cursor: 'pointer',
 };
 
@@ -3138,7 +3139,7 @@ const goodRightNowSecondaryLinkStyle: React.CSSProperties = {
   background: 'transparent',
   color: tokens.textMuted,
   fontSize: rem(12),
-  fontWeight: 750,
+  fontWeight: 700,
   cursor: 'pointer',
   padding: 0,
   minHeight: 44,
@@ -3163,7 +3164,7 @@ const RECOVERY_PILL_QUIET_STYLE: React.CSSProperties = {
 
 const DAY_ACTION_PILL_STYLE: React.CSSProperties = {
   minHeight: 40,
-  padding: '0 14px',
+  padding: '0 12px',
   borderRadius: 999,
   border: `1px solid ${tokens.borderDefault}`,
   background: tokens.cardBg,
@@ -3193,6 +3194,7 @@ const REFLECTION_ROW_STYLE: React.CSSProperties = {
 };
 const REFLECTION_SUMMARY_STYLE: React.CSSProperties = {
   minHeight: 52,
+  padding: '6px 0',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',

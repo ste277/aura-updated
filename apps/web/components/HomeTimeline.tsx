@@ -351,7 +351,7 @@ function TimelineRow({
           onClick={() => (isOpportunity || item.rank !== undefined ? onToggleExpand() : onOpen?.(item))}
           style={{ background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', padding: 0, minWidth: 0 }}
         >
-          {isNext && <div style={{ ...typography.caption, color: tokens.accent, fontWeight: 900, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
+          {isNext && <div style={{ ...typography.caption, color: tokens.accent, fontWeight: 700, letterSpacing: 0.4, marginBottom: 2 }}>NEXT</div>}
           <div
             style={{
               ...typography.bodyStrong,
@@ -359,11 +359,14 @@ function TimelineRow({
               textDecoration: item.metadata?.agendaStatus === 'COMPLETED' ? 'line-through' : 'none',
               textDecorationColor: tokens.borderDefault,
               overflowWrap: 'anywhere',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
               color: isOpportunity || subdued ? tokens.textSecondary : tokens.textPrimary,
             }}
           >
-            {item.title}
-            {!isOpportunity && item.rank === undefined && onOpen && <span aria-hidden="true" style={{ display: 'inline-flex', verticalAlign: '-3px', marginLeft: 4, color: tokens.textMuted }}><Icon name="chevronRight" size={16} /></span>}
+            <span style={{ minWidth: 0 }}>{item.title}</span>
+            {!isOpportunity && item.rank === undefined && onOpen && <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0, color: tokens.textMuted }}><Icon name="chevronRight" size={16} /></span>}
           </div>
           {/* AURA-UX-02-I2 -- duration sits under the title (one compact row). */}
           {item.metadata?.durationMinutes !== undefined && (
@@ -410,7 +413,7 @@ function TimelineRow({
       )}
       {isExpanded && hasExplanation && (
         <div id={panelId} style={{ paddingLeft: 24 + spacing.md, marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 800 }}>Why this time?</div>
+          <div style={{ ...typography.caption, color: tokens.textMuted, fontWeight: 700 }}>Why this time?</div>
           {explanationLines.map((line, index) => (
             <div key={index} style={{ ...typography.caption, color: tokens.textSecondary }}>
               {line}

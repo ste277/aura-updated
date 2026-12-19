@@ -112,6 +112,7 @@
    * in the body face at 900, section labels in uppercase mono. */
   --as-title-font: inherit;
   --as-title-weight: 900;
+  --as-control-weight: 850;
   --as-eyebrow-font: var(--as-font-mono);
   --as-eyebrow-size: 11px;
   --as-caption-size: 11px;
@@ -254,6 +255,7 @@
   /* Calm type: display face for titles, quiet sentence-case section labels. */
   --as-title-font: var(--as-font-display);
   --as-title-weight: 700;
+  --as-control-weight: 700;
   --as-eyebrow-font: var(--as-font-body);
   --as-eyebrow-size: 0.8125rem;
   --as-caption-size: 0.75rem;
