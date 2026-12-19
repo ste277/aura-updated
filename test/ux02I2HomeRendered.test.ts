@@ -72,6 +72,8 @@ async function main() {
     const lead = q(h, '[data-home-right-now-personal-lead]');
     check('S1 ahead of its start it leads, labelled once, with one primary "Plan this"', /^Suggested for you: Deep Work/.test(txt(lead)) && (txt(h.container).match(/Suggested for you/g) ?? []).length === 1 && [...lead!.querySelectorAll('button')].map(txt).join() === 'Plan this');
     check('S2b the explanation of an ordinary window is one tap away, once', !!q(h, '[data-home-right-now-more] [data-home-right-now-description]') && h.container.querySelectorAll('[data-home-right-now-description]').length === 1);
+    const timing = q(h, '[data-home-right-now-timing]');
+    check('S2c the Timing group shows only with a line of its own', !timing || txt(timing).replace(/^Timing/, '').length > 5, txt(timing));
     check('S1b its label is a heading', q(h, '[data-home-right-now-personal-lead] [role="heading"]')?.textContent?.startsWith('Suggested for you') === true);
     check('S2 its provenance and the general alternative are in the disclosure, labelled as general', !!q(h, '[data-home-right-now-more] [data-home-right-now-provenance]') && /not checked against your schedule/.test(txt(q(h, '[data-home-right-now-more] [data-home-right-now-general]'))));
   });
@@ -119,6 +121,9 @@ async function main() {
     clock.restore();
   }
 
+  await at('13:00', { dailyBriefing: briefing('14:00', '14:30'), liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
+    check('S2d with nothing to add (caution active, peak over, suggestion leading) there is no Timing heading', !!q(h, '[data-home-right-now-personal-lead]') && !q(h, '[data-home-right-now-timing]'));
+  });
   for (const outcome of ['confirmed', 'pending', 'unresolved'] as const) {
     const clock = pinClock(ist('13:00').getTime());
     let settle!: (v: string) => void;
@@ -204,6 +209,12 @@ async function main() {
     await click(byText(h, /^Hide missed$/)!);
     check('M4 Hide missed collapses them again', row(h, 'a')!.hidden && row(h, 'b')!.hidden);
   });
+  for (const [day, plans] of [['nothing missed', [plan('c', '20:00', '20:30')]], ['one missed plan', [plan('a', '09:00', '09:30'), plan('c', '20:00', '20:30')]], ['two missed plans, review closed', two]] as const) {
+    await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', plans as unknown[]) }, (h) => {
+      const actions = q(h, '[data-home-day-actions]');
+      check(`M10 Reorganize is offered with ${day}, and the action row is never empty`, !!q(h, '#home-recomposition-entry') && /Reorganize the rest of my day/.test(txt(actions)));
+    });
+  }
   await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', two.slice(0, 2)) }, (h) => {
     check('M5 when every row is a collapsed missed plan no empty card is left behind', !!row(h, 'a')!.parentElement!.closest('[hidden]') && !!byText(h, /^Review 2 missed$/));
   });

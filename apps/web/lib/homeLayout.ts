@@ -59,9 +59,9 @@ export function homeDaypart(now: Date, timezone: string, workHours?: HomeWorkHou
 
 /** Section order per daypart (documentation and tests; HomeDashboard renders this order). */
 export const HOME_SECTION_ORDER: Record<HomeDaypart, readonly string[]> = {
-  // Quick entry (with Plan my day as a row) sits directly under Right Now in every daypart.
+  // By day quick entry (with Plan my day beside Ideas) sits directly under Right Now.
   morning: ['rightNow', 'ask', 'yourDay', 'people', 'briefing', 'reflection'],
   afternoon: ['rightNow', 'ask', 'yourDay', 'people', 'briefing', 'reflection'],
-  // Evening: reflection first, then quick entry, then what remains of today.
+  // Evening: reflection first, then what remains of today, then quick entry.
   evening: ['rightNow', 'reflection', 'yourDay', 'ask', 'people', 'briefing'],
 };

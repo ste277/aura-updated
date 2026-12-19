@@ -1482,12 +1482,12 @@ export function HomeDashboard({
                   : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
             </span>
           )}
+          </span>
+          )}
           {offerRecomposition && (
           <TextButton id="home-recomposition-entry" onClick={() => void recompositionStore.request()} style={DAY_ACTION_PILL_STYLE}>
             Reorganize the rest of my day
           </TextButton>
-          )}
-          </span>
           )}
         </div>
       )}
@@ -1874,6 +1874,15 @@ export function HomeDashboard({
                   {renderHomeOverlap(greenLightItem.id, 'GUIDANCE')}
                 </div>
               );
+  // The disclosure's "Timing" group: true when at least one of its lines below has something to say.
+  const hasTimingLines = Boolean(dailyBriefingStatus === 'available' && dailyBriefing && (
+    (dailyBriefing.nextAction && !nextActionExpired && !cautionAppliesNow)
+    || (dailyBriefing.briefingState !== 'COMPLETED' && !greenLightExpired)
+    || greenLightIsSpotlight
+    || (!personalLead && greenLightShowable)
+    || dailyBriefing.greenLight?.status === 'NONE_SUITABLE'
+    || dailyBriefing.greenLight?.status === 'UNAVAILABLE'
+  ));
   // AURA-UX-02-I2 -- Right Now's navigation links live inside its disclosure (or here when there is none).
   const rightNowLinks = (
           <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: spacing.lg, marginTop: spacing.sm }}>
@@ -2202,9 +2211,9 @@ export function HomeDashboard({
                   <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} loggedAt={generalLogged?.key === generalCardKey ? generalLogged.at : undefined} cardKey={generalCardKey} onConfirmed={(key, at) => setGeneralLogged({ key, at })} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} />
                 </div>
               )}
-              {dailyBriefingStatus === 'available' && dailyBriefing && (
-              <div style={RIGHT_NOW_GROUP_STYLE}>
-                <div style={{ ...typography.sectionEyebrow, margin: `0 0 ${spacing.xs}px` }}>Later today</div>
+              {dailyBriefingStatus === 'available' && dailyBriefing && hasTimingLines && (
+              <div data-home-right-now-timing style={RIGHT_NOW_GROUP_STYLE}>
+                <div style={{ ...typography.sectionEyebrow, margin: `0 0 ${spacing.xs}px` }}>Timing</div>
               {/* PANCH-OVERLAP-01-I1 -- PD-01: peakWindow/greenLight only ever
                * name the favorable (ABHIJIT) side; on most weekdays a
                * commencement-caution window (Rahu Kalam/Yama/Gulika) also
