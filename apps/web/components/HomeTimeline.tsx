@@ -1,6 +1,8 @@
 'use client';
 
 import React from 'react';
+import { panchangDisplayName } from '../lib/panchangDisplayName';
+import { Icon } from './Icon';
 import type { HomeTimelineItem, HomeTimelineStatus } from '../lib/homeTimelineTypes';
 import type { PendingActivityPresentationItem } from '../lib/myDayPendingOverlay';
 import { formatActivityDuration } from '../lib/activityDuration';
@@ -110,6 +112,8 @@ export interface HomeTimelineProps {
    * reused unchanged) -- this component owns no intent-setting logic of
    * its own. */
   emptyStateExtra?: React.ReactNode;
+  /** AURA-UX-02-I2 (C) -- rows to keep in the page but not show (collapsed missed plans). */
+  hiddenItemIds?: ReadonlySet<string>;
   /** AURA-UX-02-I2 -- replaces the "Your day is open" empty state (e.g. when My Day failed to load). */
   emptyStateOverride?: React.ReactNode;
   /** The same canonical "what's next" id `DailyAgenda.nextItem` already
@@ -146,6 +150,7 @@ export function HomeTimeline({
   quickCaptureSlot,
   emptyStateExtra,
   emptyStateOverride,
+  hiddenItemIds,
   pendingActivities = [],
   nextItemId,
   recoverySlot,
@@ -206,6 +211,7 @@ export function HomeTimeline({
               isNext={item.id === nextItemId}
               isSpotlighted={spotlightItemId !== undefined && item.id === spotlightItemId}
               recovery={recoverySlot?.(item)}
+              hidden={hiddenItemIds?.has(item.id) ?? false}
             />
           )
         )}
@@ -250,7 +256,7 @@ function ContextBand({ item, timezone }: { item: HomeTimelineItem; timezone: str
           {formatItemTime(item.start, timezone)}
           {item.end ? ` – ${formatItemTime(item.end, timezone)}` : ''}
         </div>
-        <div style={{ ...typography.bodyStrong, fontWeight: 800, fontSize: 13, color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{item.title}</div>
+        <div style={{ ...typography.bodyStrong, fontWeight: 700, fontSize: 13, color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{panchangDisplayName(item.title)}</div>
       </div>
       <div style={{ flex: 1, height: 1, background: tokens.borderDefault }} />
     </div>
@@ -269,6 +275,7 @@ function TimelineRow({
   isNext,
   isSpotlighted,
   recovery,
+  hidden = false,
 }: {
   item: HomeTimelineItem;
   timezone: string;
@@ -281,6 +288,7 @@ function TimelineRow({
   isNext?: boolean;
   isSpotlighted?: boolean;
   recovery?: React.ReactNode;
+  hidden?: boolean;
 }) {
   const isOpportunity = item.kind === 'OPPORTUNITY';
   const subdued = item.metadata?.agendaStatus === 'COMPLETED' || item.metadata?.agendaStatus === 'MISSED' || item.metadata?.agendaStatus === 'SKIPPED' || item.metadata?.agendaStatus === 'MOVED';
@@ -320,6 +328,7 @@ function TimelineRow({
     <div
       data-timeline-item-id={item.id}
       tabIndex={-1}
+      hidden={hidden || undefined}
       style={{
         outline: 'none',
         padding: `${spacing.sm}px 0`,
@@ -354,6 +363,7 @@ function TimelineRow({
             }}
           >
             {item.title}
+            {!isOpportunity && item.rank === undefined && onOpen && <span aria-hidden="true" style={{ display: 'inline-flex', verticalAlign: '-3px', marginLeft: 4, color: tokens.textMuted }}><Icon name="chevronRight" size={16} /></span>}
           </div>
           {/* AURA-UX-02-I2 -- duration sits under the title (one compact row). */}
           {item.metadata?.durationMinutes !== undefined && (
@@ -361,9 +371,10 @@ function TimelineRow({
           )}
         </button>
         <span style={{ textAlign: 'right', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-          <div style={{ ...typography.meta, color: emphasized ? tokens.accent : tokens.textMuted }}>{formatItemTime(item.start, timezone)}</div>
+          <div style={{ ...typography.meta, color: emphasized ? tokens.accent : tokens.textMuted, whiteSpace: 'nowrap' }}>{formatItemTime(item.start, timezone)}</div>
           {label && <div style={{ ...typography.caption, color: item.metadata?.agendaStatus === 'WAITING' ? tokens.caution : item.metadata?.agendaStatus === 'MISSED' ? tokens.textMuted : tokens.positive, marginTop: 2 }}>{label}</div>}
-          {!isOpportunity && item.primaryAction && onOpen && (
+          {/* AURA-UX-02-I2 -- where tapping the title already opens the plan, a chevron replaces the repeated "View". */}
+          {!isOpportunity && item.primaryAction && onOpen && item.rank !== undefined && (
             <TextButton onClick={() => onOpen(item)} style={{ minHeight: 32, fontSize: 13, padding: 0 }}>
               {item.primaryAction.label}
             </TextButton>

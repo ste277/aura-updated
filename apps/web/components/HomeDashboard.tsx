@@ -40,6 +40,7 @@ import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
 import { eveningStartMinute, homeDaypart, type HomeWorkHours } from '../lib/homeLayout';
 import { Icon } from './Icon';
+import { panchangDisplayName, panchangKey } from '../lib/panchangDisplayName';
 import { activityIconForCategory } from './activityIcon';
 import { selectRightNowState, withoutStaleOpportunities, isStaleOpportunity } from '../lib/rightNowSelection';
 import type { HomeTimelineContextWindow, HomeTimelineItem } from '../lib/homeTimelineTypes';
@@ -400,8 +401,8 @@ export function nextMomentSurfaceLabel(tone: { pill: string }): { icon: string; 
 }
 
 function formatWindowName(name: string) {
-  const formatted = name.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
-  return formatted.toUpperCase() === 'NEUTRAL' ? 'Neutral Flow' : formatted;
+  // AURA-UX-02-I2 -- one display name per period (Gulika -> Gulika Kalam), shared with the timeline bands.
+  return panchangDisplayName(name);
 }
 
 /** HOME-RHYTHM-01-A1-F1 -- `now`/`timezone` are threaded in explicitly (same
@@ -709,13 +710,17 @@ export function HomeDashboard({
     (dailyBriefing?.commencementCaution?.cautionWindows ?? []).map((w) => ({ label: w.name, coverage: w.coverage ?? 'PARTIAL', minutes: w.overlapMinutes ?? 0 }))
   );
   const baseTone = getWindowTone(energyScore, activeWindowName);
+  // AURA-UX-02-I2 (A) -- "also" only when the caution period overlaps a DIFFERENT current window.
+  const cautionIsMainWindow = (liveCommencementCaution?.activeCautionWindows ?? []).some((w) => panchangKey(w.windowType) === panchangKey(activeWindowName) || panchangKey(w.name) === panchangKey(activeWindowName));
   const tone = cautionAppliesNow
     ? {
         ...baseTone,
         label: 'Use Caution',
         pill: 'Caution',
         color: '#fb6b6b',
-        description: `${activeCautionWindowNames || 'A commencement caution period'} also ${activeCautionCount > 1 ? 'overlap' : 'overlaps'} right now — fine for routine, low-stakes tasks; hold off starting anything important.`,
+        description: cautionIsMainWindow
+          ? `${activeCautionWindowNames || 'A commencement caution period'} ${activeCautionCount > 1 ? 'are' : 'is'} active right now — fine for routine, low-stakes tasks; hold off starting anything important.`
+          : `${activeCautionWindowNames || 'A commencement caution period'} also ${activeCautionCount > 1 ? 'overlap' : 'overlaps'} right now — fine for routine, low-stakes tasks; hold off starting anything important.`,
       }
     : baseTone;
   // PANCH-OVERLAP-01-I1-F1 -- the hero headline (rendered just below, in the
@@ -1342,6 +1347,11 @@ export function HomeDashboard({
   const missedRecoveryIds = homeTimeline
     .map((item) => missedRecoveryPlanId(item, new Date(), executionFacts))
     .filter((id): id is string => id !== null);
+  // AURA-UX-02-I2 (C) -- with several missed plans the rows themselves collapse behind "Review N missed"
+  // (kept in the page, hidden); Skip all missed stays beside it.
+  const collapsedMissedItemIds: ReadonlySet<string> = !reviewAllMissed && missedRecoveryIds.length > 1
+    ? new Set(homeTimeline.filter((item) => missedRecoveryPlanId(item, new Date(), executionFacts) !== null).map((item) => item.id))
+    : new Set();
   // Sequential, one request at a time -- simpler error attribution than a
   // parallel batch, and this reuses the EXISTING single-item Skip mechanism
   // (planExecutor.skip, the same inFlight guard, the same executionFacts
@@ -1775,12 +1785,16 @@ export function HomeDashboard({
   // leads Right Now whenever there is no plan/opportunity spotlight; ranking is unchanged.
   const greenLightIsSpotlight = Boolean(suggestion && rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start);
   const personalLead = !spotlightItem && dailyBriefingStatus === 'available' && Boolean(dailyBriefing && suggestion && greenLightItem) && !greenLightIsSpotlight;
+  // AURA-UX-02-I2 (B/E) -- in the evening, with no plan and no personal suggestion, Right Now leads
+  // with winding down and tomorrow instead of a general "start now" activity (kept under Other options).
+  const eveningLead = daypart === 'evening' && !spotlightItem && !personalLead && Boolean(onPlanTomorrow);
+  const generalInOptions = personalLead || eveningLead;
   const greenLightBlock = suggestion && greenLightItem && !(rightNowState.kind === 'OPPORTUNITY' && spotlightItem?.metadata?.activityId === suggestion.activityId && spotlightItem.start === suggestion.opportunity.start) && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()) && (
                 <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
                   <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 12, lineHeight: 1.4 }}>
                     <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>{suggestion.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: '}</span>
                     {suggestion.title}
-                    {` · ${formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}`}
+                    {' · '}<span style={{ whiteSpace: 'nowrap' }}>{formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}</span>
                     {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
                     {suggestion.opportunity.cautionOverlaps.length > 0
                       ? ` · overlaps ${formatCautionOverlapList(suggestion.opportunity.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}`
@@ -1804,6 +1818,16 @@ export function HomeDashboard({
                   {renderHomeOverlap(greenLightItem.id, 'GUIDANCE')}
                 </div>
               );
+  // AURA-UX-02-I2 -- Right Now's navigation links live inside its disclosure (or here when there is none).
+  const rightNowLinks = (
+          <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: spacing.lg, marginTop: spacing.sm }}>
+            <TextButton onClick={onNextShiftClick} style={{ fontSize: 13 }}>View full day timeline →</TextButton>
+            {onPanchangClick && <TextButton onClick={onPanchangClick} style={{ fontSize: 13 }}>Explore →</TextButton>}
+            {guidanceState.status === 'BIRTH_PROFILE_REQUIRED' && onOpenBirthProfile && (
+              <TextButton onClick={onOpenBirthProfile} style={{ fontSize: 13 }}>Personalize your timing →</TextButton>
+            )}
+          </div>
+  );
   const rightNowSection = (
     <>
       {/* ============================================================
@@ -1827,10 +1851,12 @@ export function HomeDashboard({
             <div style={{ marginTop: spacing.xs, color: tokens.textSecondary, fontSize: 14, fontWeight: 650 }}>{currentWindowLabel}</div>
           </div>
         </div>
-        <div style={{ color: tokens.textPrimary, fontSize: 15, fontWeight: 700, marginTop: spacing.md, lineHeight: 1.35, display: 'flex', flexWrap: 'wrap', columnGap: spacing.sm }}>
+        {!(daypart === 'evening' && currentWindow?.boundaryIsTomorrow) && (
+        <div style={{ color: tokens.textPrimary, fontSize: 15, fontWeight: 700, marginTop: spacing.md, lineHeight: 1.35, display: 'flex', flexWrap: 'wrap', columnGap: spacing.sm, whiteSpace: 'nowrap' }}>
           <span>{currentTimeRange}</span>
           <span style={{ color: toneToken(tone.color) }}>{remainingText}</span>
         </div>
+        )}
         <p data-home-right-now-description style={{ margin: '8px 0 0', color: tokens.textFaint, fontSize: 14, lineHeight: 1.45 }}>{tone.description}</p>
         {/* HOME-RHYTHM-01-I1-A -- dailyBriefing.nextAction/greenLight are
          * fetched (via loadAssistantSignals' existing stale-request-guarded
@@ -1890,7 +1916,9 @@ export function HomeDashboard({
                     ? 'Best option right now'
                     : personalLead
                       ? 'Your next good time'
-                      : 'Good Right Now'
+                      : eveningLead
+                        ? 'Tonight'
+                        : 'Good Right Now'
             }
           />
           {spotlightItem ? (
@@ -2025,7 +2053,12 @@ export function HomeDashboard({
               )}
             </div>
           ) : (
-            personalLead ? (
+            eveningLead ? (
+              <div data-home-right-now-evening-lead>
+                <p style={{ ...typography.body, color: tokens.textSecondary }}>Wind down — check in on today, then set up tomorrow.</p>
+                <SecondaryButton onClick={() => onPlanTomorrow?.()} style={{ marginTop: spacing.md }}>Plan tomorrow</SecondaryButton>
+              </div>
+            ) : personalLead ? (
               // AURA-UX-02-I2 (E) -- personal first: the schedule-checked suggestion leads Right Now;
               // general Panchang guidance stays one tap away under "Other options".
               <div data-home-right-now-personal-lead>
@@ -2051,12 +2084,12 @@ export function HomeDashboard({
            * page for assistive tech). The suggestion keeps its own label ("Suggested for you" / "For your
            * goal") so personal, schedule-checked guidance stays distinct from general Panchang guidance. */}
           {dailyBriefingStatus === 'available' && dailyBriefing && (
-            <details data-home-right-now-more style={{ marginTop: spacing.sm }}>
+            <details data-home-right-now-more>
               <summary style={RIGHT_NOW_MORE_SUMMARY_STYLE}>
-                <span aria-hidden="true">ⓘ</span> {personalLead && goodRightNow[0] ? 'Other options and timing' : suggestion && greenLightItem ? 'Timing details and other options' : 'Timing details'}
+                <span aria-hidden="true">ⓘ</span> {generalInOptions && goodRightNow[0] ? 'Other options and timing' : suggestion && greenLightItem ? 'Timing details and other options' : 'Timing details'}
               </summary>
             <div style={{ paddingBottom: spacing.sm }}>
-              {personalLead && goodRightNow[0] && (
+              {generalInOptions && goodRightNow[0] && (
                 <div data-home-right-now-general-option style={{ marginBottom: spacing.md }}>
                   <div style={{ ...typography.sectionEyebrow, margin: `0 0 ${spacing.xs}px` }}>Good Right Now</div>
                   <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
@@ -2089,12 +2122,7 @@ export function HomeDashboard({
                       {dailyBriefing.nextAction}
                     </p>
                   )}
-                  {dailyBriefing.nextAction && !nextActionExpired && cautionAppliesNow && (
-                    <p style={{ margin: 0, color: tokens.textSecondary, fontSize: 13, lineHeight: 1.4 }}>
-                      <span style={{ color: tokens.textPrimary, fontWeight: 800 }}>Next: </span>
-                      {activeCautionWindowNames || 'A commencement caution period'} {activeCautionCount > 1 ? 'are' : 'is'} also active right now — hold off starting anything important; lower-stakes tasks are fine.
-                    </p>
-                  )}
+                  {/* AURA-UX-02-I2 (A) -- during a caution period the Right Now description already states it; no repeated "Next:" caution line. */}
                   {/* AURA-HOME-FIX-02 (D3) -- the peak window as a fact, naming
                    * EVERY caution window that overlaps it (static peak-overlap list,
                    * shared describeCautionOverlaps helper) with partial/full
@@ -2146,17 +2174,11 @@ export function HomeDashboard({
                   Personal suggestions are unavailable right now.
                 </p>
               )}
-            </div>
+                {rightNowLinks}
+          </div>
             </details>
           )}
-            {/* AURA-UX-02-I2 -- the card's links share one wrapping row. */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: spacing.lg, marginTop: spacing.sm }}>
-            <TextButton onClick={onNextShiftClick} style={{ fontSize: 13 }}>View full day timeline →</TextButton>
-            {onPanchangClick && <TextButton onClick={onPanchangClick} style={{ fontSize: 13 }}>Explore →</TextButton>}
-            {guidanceState.status === 'BIRTH_PROFILE_REQUIRED' && onOpenBirthProfile && (
-              <TextButton onClick={onOpenBirthProfile} style={{ fontSize: 13 }}>Personalize your timing →</TextButton>
-            )}
-          </div>
+            {!(dailyBriefingStatus === 'available' && dailyBriefing) && rightNowLinks}
           {/* Pre-PR review §40 fix: BestForYouSection used to own this CTA
            * for BIRTH_PROFILE_REQUIRED -- removing that section silently
            * dropped it. Never implies personalized timing exists; only
@@ -2261,20 +2283,8 @@ export function HomeDashboard({
             Ideas
           </button>
         )}
-        {/* AURA-UX-02-I2 (B) -- in the evening, preparing tomorrow comes first; today's planning stays. */}
-        {onPlanTomorrow && daypart === 'evening' && (
-          <button
-            type="button"
-            data-home-plan-tomorrow-row
-            onClick={() => onPlanTomorrow()}
-            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md, rowGap: 2, width: '100%', minHeight: 44, marginTop: spacing.md, paddingTop: spacing.md, background: 'transparent', border: 'none', borderTop: `1px solid ${tokens.borderSubtle}`, cursor: 'pointer', textAlign: 'left', color: tokens.textPrimary }}
-          >
-            <span style={typography.bodyStrong}>Plan tomorrow</span>
-            <span style={{ ...typography.caption, color: tokens.textSecondary }}>Get ahead of the morning →</span>
-          </button>
-        )}
-        {/* AURA-UX-02-I2 -- after the morning, Plan my day is one quiet row in the same card. */}
-        {onPlanDay && daypart !== 'morning' && (
+        {/* AURA-UX-02-I2 -- Plan my day is one row in the quick-entry card in every daypart. */}
+        {onPlanDay && (
           <button
             type="button"
             data-home-plan-day-row
@@ -2286,38 +2296,6 @@ export function HomeDashboard({
           </button>
         )}
       </SurfaceCard>
-    </>
-  );
-  const planDaySection = (
-    <>
-      {/* ============================================================
-       * PLAN MY DAY -- Day Constructor V1 PR F2. The ONE entry point for
-       * arranging multiple things together in one pass (this ticket's own
-       * section 6/49) -- deliberately a single, quiet row, not a second
-       * hero card; distinct from Ask Aura above (single-activity search)
-       * and Day Builder's own single-suggestion add affordance below (one
-       * proactive suggestion at a time).
-       * ============================================================ */}
-      {onPlanDay && (
-        <SurfaceCard>
-          <button
-            type="button"
-            onClick={onPlanDay}
-            style={{ display: 'flex', alignItems: 'center', gap: spacing.md, width: '100%', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
-          >
-            <span style={{ color: tokens.info, fontSize: 20 }} aria-hidden="true">
-              ✦
-            </span>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={typography.bodyStrong}>Plan my day</div>
-              <div style={{ ...typography.caption, marginTop: 2 }}>Arrange today&rsquo;s tasks together</div>
-            </div>
-            <span style={{ color: tokens.textMuted, fontSize: 16 }} aria-hidden="true">
-              →
-            </span>
-          </button>
-        </SurfaceCard>
-      )}
     </>
   );
   // AURA-UX-02-I2 -- a failed My Day load is never presented as an empty day: the timeline's
@@ -2365,6 +2343,7 @@ export function HomeDashboard({
         }
         emptyStateExtra={isTimelineEmpty ? dayBuilderBlock : showDayBuilder ? dayBuilderBlock : undefined}
         emptyStateOverride={myDayUnavailable && !myDayAgenda ? myDayUnavailableNotice : undefined}
+        hiddenItemIds={collapsedMissedItemIds}
       />
     </>
   );
@@ -2466,6 +2445,12 @@ export function HomeDashboard({
     <div data-home-reflection style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
       <SectionHeader label="Daily Reflection" />
       {reflectionCard}
+      {/* AURA-UX-02-I2 (B) -- evenings prepare tomorrow; shown here unless Right Now already leads with it. */}
+      {onPlanTomorrow && !eveningLead && !myDayTomorrowPreview && (
+        <SecondaryButton onClick={() => onPlanTomorrow()} style={{ alignSelf: 'flex-start' }}>
+          Plan tomorrow
+        </SecondaryButton>
+      )}
     </div>
   ) : (
     <details data-home-reflection data-home-reflection-compact style={REFLECTION_ROW_STYLE}>
@@ -2509,10 +2494,8 @@ export function HomeDashboard({
 
       {rightNowSection}
       {daypart === 'evening' && reflectionSection}
-      {daypart === 'morning' && planDaySection}
-      {daypart === 'afternoon' && askSection}
+      {askSection}
       {yourDaySection}
-      {daypart !== 'afternoon' && askSection}
       {peopleSection}
       {briefingSection}
       {daypart !== 'evening' && reflectionSection}

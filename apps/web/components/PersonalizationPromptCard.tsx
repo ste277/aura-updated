@@ -3,6 +3,17 @@
 import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useEffect, useRef, useState } from 'react';
 import { USER_PRIORITY_GROUPS, UserPriorityGroup } from '../lib/dayBuilder';
+import { Icon, type IconName } from './Icon';
+
+// AURA-UX-02-I2 (D) -- shared line icons for the priority groups (the groups' own data is unchanged).
+const PRIORITY_ICON: Partial<Record<UserPriorityGroup, IconName>> = {
+  RELATIONSHIPS: 'reflection',
+  WORK: 'briefcase',
+  WELLBEING: 'dumbbell',
+  PERSONAL_GROWTH: 'leaf',
+  ENJOYMENT: 'sun',
+  ROUTINE: 'cup',
+};
 import { trackEvent } from '../lib/trackEvent';
 import { radius, spacing, tokens, typography } from './theme';
 import { PrimaryButton, TextButton, ActivityChip } from './ui';
@@ -76,7 +87,7 @@ export function PersonalizationPromptCard({
       </p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
         {USER_PRIORITY_GROUPS.map((g) => (
-          <ActivityChip key={g.id} label={g.label} icon={g.icon} selected={selected.has(g.id)} onClick={() => toggle(g.id)} />
+          <ActivityChip key={g.id} label={g.label} icon={<Icon name={PRIORITY_ICON[g.id] ?? 'ask'} size={16} />} selected={selected.has(g.id)} onClick={() => toggle(g.id)} />
         ))}
       </div>
       <div style={{ display: 'flex', gap: spacing.sm, marginTop: spacing.md, alignItems: 'center' }}>

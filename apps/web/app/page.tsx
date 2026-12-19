@@ -2323,6 +2323,8 @@ function HomeApp() {
               <div className="as-skeleton" style={{ height: 56, borderRadius: 12 }} />
               <div className="as-skeleton" style={{ height: 56, borderRadius: 12 }} />
             </div>
+            {/* AURA-UX-02-I2 -- the dock's place is held while loading, so it does not appear late. */}
+            <div aria-hidden="true" style={{ position: 'fixed', left: 0, right: 0, bottom: 0, height: 'calc(60px + env(safe-area-inset-bottom, 0px))', background: 'var(--as-dock-bg)', borderTop: '1px solid var(--as-dock-border)' }} />
           </div>
         )}
       </main>

@@ -237,7 +237,7 @@
   --as-neutral-arc: #e2ded3;
 
   /* Calm dock (UX-02-I2): light, quiet surface; forest marks the current section. */
-  --as-dock-bg: rgba(255, 255, 255, 0.96);
+  --as-dock-bg: #ffffff;
   --as-dock-border: rgba(48, 61, 72, 0.12);
   --as-dock-ink: #57636b;
   --as-dock-ink-active: #303d48;

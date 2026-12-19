@@ -532,7 +532,7 @@ export function StatusBadge({ label, tone = 'neutral' }: { label: string; tone?:
 // ============================================================
 
 /** Warm, selectable -- activity/occasion choices (Date Night, Coffee/Tea). */
-export function ActivityChip({ label, icon, onClick, selected }: { label: string; icon?: string; onClick?: () => void; selected?: boolean }) {
+export function ActivityChip({ label, icon, onClick, selected }: { label: string; icon?: React.ReactNode; onClick?: () => void; selected?: boolean }) {
   return (
     <button
       type="button"
