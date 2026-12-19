@@ -237,10 +237,24 @@ async function main() {
   {
     const yama = [{ name: 'YAMA', type: 'YAMA', startMinute: 15 * 60, endMinute: 16 * 60 + 30 }];
     const done = { ...plan('d', '09:00', '09:30'), status: 'LOGGED', loggedAt: ist('09:30') };
-    await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', dayWindows: yama, myDayAgenda: agenda('13:00', [done, plan('x', '14:30', '15:30'), plan('y', '18:00', '18:30')]) }, (h) => {
+    await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', dayWindows: yama, myDayAgenda: agenda('13:00', [done, plan('x', '14:30', '15:30'), plan('y', '18:00', '18:30'), { ...plan('z', '15:30', '16:00'), eventTimezone: 'Europe/London', eventLocationName: 'London' }]) }, (h) => {
       const note = (id: string) => txt(row(h, id)!.querySelector('[data-home-plan-overlap]'));
       check('T1 a planned row that crosses a caution period says so; one that does not stays plain', /^Overlaps Yama Gandam/.test(note('x')) && note('y') === '', { x: note('x'), y: note('y') });
+      check('T3 a plan saved for its own event location gets no note from the profile location\'s windows', note('z') === '');
       check('T2 a completed row says done in words for screen readers', /\(done\)/.test(txt(row(h, 'd'))), txt(row(h, 'd')));
+    });
+  }
+
+  for (const [now, dayWindows, expected] of [
+    ['12:00', [{ name: 'ABHIJIT', type: 'ABHIJIT', startMinute: 690, endMinute: 750 }], 50],
+    ['12:30', [{ name: 'ABHIJIT', type: 'ABHIJIT', startMinute: 690, endMinute: 750 }], 0],
+    ['12:00', undefined, 0],
+  ] as const) {
+    await at(now, { dailyBriefing: null, dailyBriefingStatus: 'error', dayWindows, currentWindow: { name: 'ABHIJIT', startTime: '11:30 AM', endTime: '12:30 PM', timeRemaining: '30m' } }, (h) => {
+      const arcs = [...h.container.querySelectorAll('svg[viewBox="0 0 120 120"] circle')];
+      const arc = arcs[1];
+      const left = arc ? Math.round((1 - Number(arc.getAttribute('stroke-dashoffset')) / Number(arc.getAttribute('stroke-dasharray'))) * 100) : 0;
+      check(`T4 the ring shows time left: ${expected}% at ${now}${dayWindows ? '' : ' without day windows (track only)'}`, arcs.length >= 1 && left === expected, { left });
     });
   }
 

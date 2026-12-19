@@ -1778,8 +1778,9 @@ export function HomeDashboard({
   };
 
   // AURA-UX-02-I2 -- the same plain fact for a plan that is still ahead; nothing about the plan changes.
+  // A plan with its own event location is left alone: these windows are the profile location's.
   const planOverlapNote = (item: HomeTimelineItem) => {
-    if (item.kind !== 'PLAN' || !item.end || item.metadata?.isPast || (item.metadata?.agendaStatus && !['UPCOMING', 'STARTING_SOON', 'CONFIRMED', 'WAITING'].includes(item.metadata.agendaStatus)) || Date.parse(item.start) <= Date.now()) return null;
+    if (item.kind !== 'PLAN' || !item.end || item.metadata?.hasEventLocation || item.metadata?.isPast || (item.metadata?.agendaStatus && !['UPCOMING', 'STARTING_SOON'].includes(item.metadata.agendaStatus)) || Date.parse(item.start) <= Date.now()) return null;
     const text = describeIntervalCautionOverlaps(item.start, item.end, effectiveTimezone, dayWindows ?? []);
     return text ? <div data-home-plan-overlap style={{ color: tokens.caution, fontSize: rem(12), fontWeight: 600 }}>Overlaps {text}</div> : null;
   };
@@ -1907,10 +1908,10 @@ export function HomeDashboard({
   );
   // One colour for caution everywhere on Home (the timeline's); other tones keep their own.
   const toneColor = tone.pill === 'Caution' ? tokens.caution : toneToken(tone.color);
-  // The ring shows how much of the current named window is left (the "46m left" beside it in words); a gap
-  // between named windows has no such span and shows a full ring.
-  const ringWindow = (dayWindows ?? []).find((w) => formatWindowName(w.name) === currentWindowLabel && w.startMinute <= currentMinuteOfDay && currentMinuteOfDay < w.endMinute);
-  const windowLeft = energyScore === null ? null : ringWindow ? (ringWindow.endMinute - currentMinuteOfDay) / (ringWindow.endMinute - ringWindow.startMinute) : 1;
+  // The ring shows how much of the current named window is left (the "46m left" beside it in words), end minute
+  // included as everywhere else. Where no such span is known (a gap, or no day windows) only the track is drawn.
+  const ringWindow = (dayWindows ?? []).find((w) => formatWindowName(w.name) === currentWindowLabel && w.startMinute <= currentMinuteOfDay && currentMinuteOfDay <= w.endMinute);
+  const windowLeft = energyScore === null ? null : ringWindow ? (ringWindow.endMinute - currentMinuteOfDay) / Math.max(1, ringWindow.endMinute - ringWindow.startMinute) : 0;
   const rightNowSection = (
     <>
       {/* ============================================================
@@ -2617,7 +2618,7 @@ function FlowRing({ left, color }: { left: number | null; color: string }) {
     <div aria-hidden="true" style={{ position: 'relative', width: 52, height: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       <svg width="52" height="52" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
         <circle cx="60" cy="60" r={radius} style={{ stroke: tokens.neutralSoft }} strokeWidth="10" fill="none" />
-        {normalized !== null && (
+        {normalized !== null && normalized > 0 && (
           <circle cx="60" cy="60" r={radius} style={{ stroke: color }} strokeWidth="10" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={circumference - (Math.min(100, normalized) / 100) * circumference} />
         )}
       </svg>

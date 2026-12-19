@@ -157,6 +157,7 @@ function projectAgendaItem(item: DailyAgendaItem, currentMinuteOfDay: number, ti
     // Goals V2 G3.1 -- pure passthrough, never re-derived; see
     // HomeTimelineItemMetadata's own doc comment.
     ...(item.goalContext ? { goalContext: item.goalContext } : {}),
+    ...(item.hasEventLocation ? { hasEventLocation: true as const } : {}),
   };
 
   return {

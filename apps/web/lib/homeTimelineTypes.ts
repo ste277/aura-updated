@@ -86,6 +86,8 @@ export interface HomeTimelineItemMetadata {
    * re-queried here. Present only for a PLAN item currently linked from a
    * GoalActivity. Not yet rendered by any component. */
   goalContext?: PlanGoalContext;
+  /** AURA-UX-02-I2 -- copied from the agenda item: this plan has its own event location. */
+  hasEventLocation?: true;
 }
 
 export interface HomeTimelineItem {
