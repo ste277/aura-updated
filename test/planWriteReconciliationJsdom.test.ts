@@ -267,6 +267,8 @@ async function home() {
     };
     defaults();
     const { h, root } = await freshPageWith({ 'GET /api/plans': () => ({ status: 200, body: plans() }), 'GET /api/my-day': () => ({ status: 200, body: { agenda: agenda(), story: null, reflection: null, tomorrowPreview: null } }) });
+    // AURA-UX-02-I2: Skip all sits with the plans it affects, one tap into the review.
+    await click(btn(root, 'Review 2 missed')!);
     const skipAll = btn(root, 'Skip all missed');
     check('H2 setup: Home offers Skip all missed for two missed plans', !!skipAll);
     if (skipAll) {

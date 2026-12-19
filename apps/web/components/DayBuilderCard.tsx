@@ -13,7 +13,7 @@ import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcom
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { trackEvent } from '../lib/trackEvent';
-import { radius, spacing, tokens, typography } from './theme';
+import { radius, spacing, tokens, typography, rem } from './theme';
 import { PrimaryButton, SecondaryButton, TextButton, StatusBadge } from './ui';
 import { Icon } from './Icon';
 import { activityIconForActivityId } from './activityIcon';
@@ -372,7 +372,7 @@ export function DayBuilderCard({
       }}
     >
       <div style={{ ...typography.sectionEyebrow }}>Make room for what matters</div>
-      <h2 style={{ ...typography.pageTitle, fontSize: 19, margin: '6px 0 0' }}>{dayPhase === 'MORNING' ? 'Shape your day' : 'What would make today feel worthwhile?'}</h2>
+      <h2 style={{ ...typography.pageTitle, fontSize: rem(19), margin: '6px 0 0' }}>{dayPhase === 'MORNING' ? 'Shape your day' : 'What would make today feel worthwhile?'}</h2>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.md, marginTop: spacing.lg }}>
         {shownSuggestions.map((suggestion) => {
@@ -424,7 +424,7 @@ export function DayBuilderCard({
                       borderRadius: radius.sm,
                       background: index === selectedIndex ? tokens.positiveSoft : 'transparent',
                       color: index === selectedIndex ? tokens.positive : tokens.textSecondary,
-                      fontSize: 12.5,
+                      fontSize: rem(12.5),
                       fontWeight: index === selectedIndex ? 850 : 700,
                       padding: '6px 10px',
                       cursor: 'pointer',
@@ -443,7 +443,7 @@ export function DayBuilderCard({
 
               <p style={{ ...typography.caption, color: tokens.textFaint, marginTop: 8, lineHeight: 1.4 }}>{suggestion.reason}</p>
 
-              {state.error && <div style={{ color: tokens.danger, fontSize: 12, marginTop: 6 }}>{state.error}</div>}
+              {state.error && <div style={{ color: tokens.danger, fontSize: rem(12), marginTop: 6 }}>{state.error}</div>}
 
               <div style={{ display: 'flex', gap: spacing.sm, marginTop: spacing.md, flexWrap: 'wrap', alignItems: 'center' }}>
                 {state.addStatus === 'DONE' ? (

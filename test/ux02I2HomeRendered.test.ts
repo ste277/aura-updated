@@ -140,6 +140,33 @@ async function main() {
     await h.unmount();
     clock.restore();
   }
+  {
+    // A confirmation belongs to the day, activity and window it was logged under.
+    let clock = pinClock(ist('13:00').getTime());
+    const off = { dailyBriefing: null, dailyBriefingStatus: 'error' };
+    let settle!: (v: string) => void;
+    const onLogActivity = () => new Promise((r) => { settle = r as never; });
+    const h = await mount(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity })));
+    const begin = async () => { await click(buttons(h).find((b) => /^Start now$/.test(txt(b)))!); await click(buttons(h).find((b) => /^30/.test(txt(b)))!); };
+    const general = () => txt(q(h, '[data-home-right-now-general-lead]'));
+    await begin();
+    await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity, activeWindowName: 'NEUTRAL' })));
+    settle('confirmed');
+    await pause();
+    await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity, activeWindowName: 'NEUTRAL' })));
+    check('S13 a window change during a save never marks the next window\'s activity as logged', !/Logged at/.test(general()) && /Start now|Log now|Do now|Plan/.test(general()), general());
+    await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity })));
+    await begin();
+    settle('confirmed');
+    await pause();
+    const today = /Logged at/.test(general());
+    clock.restore();
+    clock = pinClock(ist('13:00').getTime() + 24 * 3600_000);
+    await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity })));
+    check('S14 the next day the same activity can be started again', today && !/Logged at/.test(general()) && buttons(h).some((b) => /^Start now$/.test(txt(b))), general());
+    await h.unmount();
+    clock.restore();
+  }
   for (const [name, over] of [['missing solar timing', { activeWindowName: 'UNAVAILABLE', energyScore: null }], ['a caution-rated window', { activeWindowName: 'RAHU_KALAM', energyScore: 20 }]] as const) {
     await at('13:00', { ...over, dailyBriefing: briefing('14:00', '14:30') }, (h) => {
       check(`S12 ${name} is explained in the open, once`, !q(h, '[data-home-right-now-description]')!.closest('details') && h.container.querySelectorAll('[data-home-right-now-description]').length === 1);
@@ -153,15 +180,16 @@ async function main() {
   await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', two) }, async (h) => {
     check('M1 two missed plans collapse (hidden, still in the page); the upcoming plan stays', row(h, 'a')!.hidden && row(h, 'b')!.hidden && !row(h, 'c')!.hidden);
     const review = byText(h, /^Review 2 missed$/)!;
-    check('M2 the summary offers Review and Skip all', review.getAttribute('aria-expanded') === 'false' && !!byText(h, /^Skip all missed$/));
+    const skipAllAtFirst = !!byText(h, /^Skip all missed$/);
     await click(review);
+    check('M2 one tap on Review offers Skip all (a bulk action is never offered before its plans are shown)', !skipAllAtFirst && byText(h, /^Hide missed$/)?.getAttribute('aria-expanded') === 'true' && !!byText(h, /^Skip all missed$/));
     const names = ['a', 'b'].flatMap((id) => [...row(h, id)!.querySelectorAll('[data-missed-recovery] button')].map(txt));
     check('M3 Review shows every missed plan with Done, Skip and Move', !row(h, 'a')!.hidden && !row(h, 'b')!.hidden && names.join() === 'Done,Skip,Move,Done,Skip,Move', names);
     await click(byText(h, /^Hide missed$/)!);
     check('M4 Hide missed collapses them again', row(h, 'a')!.hidden && row(h, 'b')!.hidden);
   });
   await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', two.slice(0, 2)) }, (h) => {
-    check('M5 when every row is a collapsed missed plan no empty card is left behind', (row(h, 'a')!.parentElement as HTMLElement).hidden && !!byText(h, /^Review 2 missed$/));
+    check('M5 when every row is a collapsed missed plan no empty card is left behind', !!row(h, 'a')!.parentElement!.closest('[hidden]') && !!byText(h, /^Review 2 missed$/));
   });
   {
     const over = { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', [plan('a', '09:00', '09:30'), plan('b', '12:40', '13:10')]) };
@@ -184,7 +212,7 @@ async function main() {
     check('D1 while My Day is loading Home says so and never claims the day is open', /Loading your day/.test(day) && !/Your day is open/.test(txt(h.container)) && /\+ Add something/.test(day), day);
   });
   await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayUnavailable: true }, (h) => {
-    check('D2 a failed My Day says so and never claims the day is open', /Couldn’t load your plans for today/.test(txt(h.container)) && !/Your day is open|Loading your day/.test(txt(h.container)));
+    check('D2 a failed My Day says so once, directly under Right Now and before quick entry, and never claims the day is open', h.container.querySelectorAll('[data-home-my-day-unavailable]').length === 1 && !!(q(h, '[data-home-my-day-unavailable]')!.compareDocumentPosition(q(h, '#home-ask-aura-input')!) & 4) && /Couldn’t load your plans for today/.test(txt(h.container)) && !/Your day is open|Loading your day/.test(txt(h.container)));
   });
   await at('13:00', { myDayAgenda: agenda('13:00', []) }, (h) => {
     check('D3 only a loaded, empty day is called open', /Your day is open/.test(txt(h.container)));
@@ -204,7 +232,7 @@ async function main() {
   });
   await at('18:00', { workHours: null }, (h) => {
     check('W2 with no work hours 18:00 is the evening (greeting, Tonight and an open reflection agree)', /Good Evening, Meera/.test(txt(q(h, 'h1'))) && !!q(h, '[data-home-right-now-evening-lead]') && !q(h, 'details[data-home-reflection-compact]') && /How did today feel\?/.test(txt(q(h, '[data-home-reflection]'))));
-    check('W3 the evening keeps today\'s planning reachable', buttons(h).some((b) => /^Rework the rest of today/.test(txt(b))));
+    check('W3 the evening keeps today\'s planning reachable', buttons(h).some((b) => /^Plan my evening/.test(txt(b))));
   });
 
   // ---------- Y. My Rhythm never calls a loading or failed read "no rhythms" ----------

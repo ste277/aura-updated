@@ -158,22 +158,25 @@ export const radius = {
   pill: 999,
 };
 
+/** AURA-UX-02-I2 -- a size in px at the default text size that follows the user's own text-size setting. */
+export const rem = (px: number): string => `${px / 16}rem`;
+
 /** Typography primitives (brief section 5) -- named styles instead of a
  * fresh fontSize/fontWeight/color combination per heading. Uppercase
  * monospace is reserved for `sectionEyebrow` (short section labels like
  * GOOD RIGHT NOW / STARTING SOON) -- never applied to real headings, so
  * the app doesn't read like a terminal. */
 export const typography: Record<string, CSSProperties> = {
-  pageTitle: { margin: 0, fontFamily: 'var(--as-title-font)', fontSize: 26, lineHeight: 1.1, fontWeight: 'var(--as-title-weight)' as unknown as number, color: tokens.textPrimary, letterSpacing: 0 },
-  pageSubtitle: { margin: '6px 0 0', fontSize: 14, lineHeight: 1.4, color: tokens.textFaint },
-  sectionTitle: { margin: 0, fontSize: 18, lineHeight: 1.25, fontWeight: 800, color: tokens.textPrimary },
+  pageTitle: { margin: 0, fontFamily: 'var(--as-title-font)', fontSize: rem(26), lineHeight: 1.1, fontWeight: 'var(--as-title-weight)' as unknown as number, color: tokens.textPrimary, letterSpacing: 0 },
+  pageSubtitle: { margin: '6px 0 0', fontSize: rem(14), lineHeight: 1.4, color: tokens.textFaint },
+  sectionTitle: { margin: 0, fontSize: rem(18), lineHeight: 1.25, fontWeight: 800, color: tokens.textPrimary },
   sectionEyebrow: { margin: 0, fontFamily: 'var(--as-eyebrow-font)', fontSize: 'var(--as-eyebrow-size)', fontWeight: 'var(--as-eyebrow-weight)' as unknown as number, textTransform: 'var(--as-eyebrow-transform)' as CSSProperties['textTransform'], letterSpacing: 'var(--as-eyebrow-tracking)', color: tokens.textFaint },
-  cardTitle: { margin: 0, fontSize: 14, fontWeight: 800, color: tokens.textPrimary },
-  body: { margin: 0, fontSize: 14, lineHeight: 1.45, color: tokens.textFaint },
-  bodyStrong: { margin: 0, fontSize: 14, lineHeight: 1.4, fontWeight: 750, color: tokens.textPrimary },
-  meta: { margin: 0, fontSize: 12, lineHeight: 1.4, color: tokens.textMuted },
-  caption: { margin: 0, fontSize: 11, lineHeight: 1.35, color: tokens.textMuted },
-  badgeText: { margin: 0, fontSize: 10, fontWeight: 850, letterSpacing: '0.02em' },
+  cardTitle: { margin: 0, fontSize: rem(14), fontWeight: 800, color: tokens.textPrimary },
+  body: { margin: 0, fontSize: rem(14), lineHeight: 1.45, color: tokens.textFaint },
+  bodyStrong: { margin: 0, fontSize: rem(14), lineHeight: 1.4, fontWeight: 750, color: tokens.textPrimary },
+  meta: { margin: 0, fontSize: rem(12), lineHeight: 1.4, color: tokens.textMuted },
+  caption: { margin: 0, fontSize: 'var(--as-caption-size)', lineHeight: 1.35, color: tokens.textMuted },
+  badgeText: { margin: 0, fontSize: 'var(--as-badge-size)', fontWeight: 850, letterSpacing: '0.02em' },
 };
 
 /** The canonical card/panel background -- Plan's own gradient. Every screen

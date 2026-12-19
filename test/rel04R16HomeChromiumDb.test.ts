@@ -99,6 +99,14 @@ async function main() {
       await ctx.addCookies([await v2BrowserCookie(s.user.id, origin)]);
       const p = await ctx.newPage();
       await p.clock.setFixedTime(new Date(FIXED));
+      // The server runs on the real clock and the page on FIXED, so the briefing's suggestion is set relative to FIXED.
+      await p.route('**/api/daily-assistant/briefing', async (r: any) => {
+        const response = await r.fetch();
+        const body = await response.json();
+        const iso = (minutes: number) => new Date(FIXED + minutes * 60_000).toISOString();
+        if (body.briefing) body.briefing.greenLight = { status: 'SUGGESTED', activityId: 'deep-work', title: 'Deep Work', source: 'RECOMMENDED', durationMinutes: 30, opportunity: { start: iso(60), end: iso(90), label: 'GOOD', score: 7, windowType: 'ABHIJIT', windowLabel: 'Abhijit', cautionOverlaps: [] } };
+        await r.fulfill({ response, json: body });
+      });
       await p.goto(origin);
       // The personal suggestion leads once the briefing has arrived; the general activity is then in the closed disclosure.
       await p.locator('[data-home-right-now-personal-lead]').waitFor({ timeout: 30000 });

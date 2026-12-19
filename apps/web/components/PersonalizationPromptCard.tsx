@@ -80,17 +80,21 @@ export function PersonalizationPromptCard({
   };
 
   return (
-    <section style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg }}>
-      <div style={{ ...typography.bodyStrong }}>What matters most lately?</div>
+    // AURA-UX-02-I2 -- optional, so it is one row until the user opens it.
+    <details style={{ background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.lg, padding: `0 ${spacing.lg}px` }}>
+      <summary style={{ minHeight: 52, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, cursor: 'pointer', listStyle: 'none' }}>
+        <span style={{ ...typography.bodyStrong }}>What matters most lately?</span>
+        <span style={{ ...typography.caption, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6 }}>Pick up to 3 <span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={16} /></span></span>
+      </summary>
       <p style={{ ...typography.caption, color: tokens.textFaint, marginTop: 4, lineHeight: 1.4 }}>
-        Pick up to 3 — Aura will lean toward these when suggesting what to make room for.
+        Aura will lean toward these when suggesting what to make room for.
       </p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
         {USER_PRIORITY_GROUPS.map((g) => (
           <ActivityChip key={g.id} label={g.label} icon={<Icon name={PRIORITY_ICON[g.id] ?? 'ask'} size={16} />} selected={selected.has(g.id)} onClick={() => toggle(g.id)} />
         ))}
       </div>
-      <div style={{ display: 'flex', gap: spacing.sm, marginTop: spacing.md, alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: spacing.sm, marginTop: spacing.md, marginBottom: spacing.lg, alignItems: 'center' }}>
         <PrimaryButton onClick={handleSave} disabled={saving || selected.size === 0}>
           {saving ? 'Saving…' : 'Save preferences'}
         </PrimaryButton>
@@ -98,6 +102,6 @@ export function PersonalizationPromptCard({
           Maybe later
         </TextButton>
       </div>
-    </section>
+    </details>
   );
 }

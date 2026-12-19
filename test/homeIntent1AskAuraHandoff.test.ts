@@ -44,8 +44,9 @@ function main() {
       /<TextInput\s+id="home-ask-aura-input"/.test(home)
     );
     check(
-      '2a. [STRUCTURAL] the input carries the exact placeholder "What would you like to do?"',
-      /placeholder="What would you like to do\?"/.test(home)
+      // AURA-UX-02-I2: the full question is the input's label; the placeholder is short enough to fit 320px and large text.
+      '2a. [STRUCTURAL] the input carries the short placeholder "Ask or plan…" and keeps "What would you like to do?" as its label',
+      /placeholder="Ask or plan…"/.test(home) && /htmlFor="home-ask-aura-input" visuallyHidden>\s*What would you like to do\?/.test(home)
     );
     check(
       '2b. [STRUCTURAL] a real <FieldLabel htmlFor="home-ask-aura-input"> association exists (not placeholder-only)',

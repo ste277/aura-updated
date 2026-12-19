@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { accentBorder, radius, spacing, tokens, typography } from './theme';
+import { accentBorder, radius, spacing, tokens, typography, rem } from './theme';
 import { Icon } from './Icon';
 
 /**
@@ -52,7 +52,7 @@ export function BackLink({ label, onClick }: { label: string; onClick: () => voi
       onClick={onClick}
       aria-label={`Back to ${label}`}
       data-back-link
-      style={{ alignSelf: 'flex-start', minHeight: 44, margin: '-8px 0 -8px -6px', padding: '0 8px 0 2px', border: 'none', background: 'transparent', color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+      style={{ alignSelf: 'flex-start', minHeight: 44, margin: '-8px 0 -8px -6px', padding: '0 8px 0 2px', border: 'none', background: 'transparent', color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: rem(14), fontWeight: 600, cursor: 'pointer' }}
     >
       <Icon name="chevronLeft" size={20} />
       {label}
@@ -211,7 +211,7 @@ export function ActionRow({
         minHeight: 44,
       }}
     >
-      {icon && <span style={{ fontSize: 20, flexShrink: 0, width: 28, textAlign: 'center' }} aria-hidden="true">{icon}</span>}
+      {icon && <span style={{ fontSize: rem(20), flexShrink: 0, width: 28, textAlign: 'center' }} aria-hidden="true">{icon}</span>}
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={typography.bodyStrong}>{title}</div>
         {subtitle && <div style={{ ...typography.meta, marginTop: 2 }}>{subtitle}</div>}
@@ -241,7 +241,7 @@ export function SettingRow({
       subtitle={detail}
       onClick={onClick}
       right={
-        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, flexShrink: 0, color: tokens.textMuted, fontSize: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, flexShrink: 0, color: tokens.textMuted, fontSize: rem(12) }}>
           {value}
           {onClick && <ChevronIcon />}
         </div>
@@ -268,7 +268,7 @@ const buttonBase: React.CSSProperties = {
   minHeight: 44,
   borderRadius: radius.md,
   padding: '0 18px',
-  fontSize: 13,
+  fontSize: rem(13),
   fontWeight: 850,
   cursor: 'pointer',
   display: 'inline-flex',
@@ -383,7 +383,7 @@ export function TextButton({
         border: 'none',
         background: 'transparent',
         color: color ?? tokens.info,
-        fontSize: 13,
+        fontSize: rem(13),
         fontWeight: 850,
         cursor: disabled ? 'default' : 'pointer',
         opacity: disabled ? 0.55 : 1,
@@ -548,7 +548,7 @@ export function ActivityChip({ label, icon, onClick, selected }: { label: string
         border: `1px solid ${selected ? tokens.accentBorder : tokens.borderSubtle}`,
         background: selected ? tokens.positiveSoft : tokens.controlBg,
         color: selected ? tokens.positive : tokens.textSecondary,
-        fontSize: 13,
+        fontSize: rem(13),
         fontWeight: 750,
         cursor: 'pointer',
       }}
@@ -573,7 +573,7 @@ export function DurationChip({ label, onClick, selected }: { label: string; onCl
         border: `1px solid ${selected ? tokens.accentBorder : tokens.borderSubtle}`,
         background: selected ? tokens.positiveSoft : tokens.controlBg,
         color: selected ? tokens.positive : tokens.textSecondary,
-        fontSize: 13,
+        fontSize: rem(13),
         fontWeight: 800,
         cursor: 'pointer',
         flex: '1 1 auto',
@@ -637,7 +637,7 @@ export function SegmentedControl<T extends string>({
               background: active ? tokens.surfaceSelected : 'transparent',
               color: disabled ? tokens.textMuted : active ? tokens.positive : tokens.textMuted,
               opacity: disabled && !active ? 0.5 : 1,
-              fontSize: 13,
+              fontSize: rem(13),
               fontWeight: active ? 850 : 700,
               cursor: disabled ? 'default' : 'pointer',
               whiteSpace: 'nowrap',
@@ -881,7 +881,7 @@ export function ModalShell({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              style={{ background: 'none', border: 'none', color: tokens.textMuted, fontSize: 18, cursor: 'pointer', padding: spacing.xs, lineHeight: 1, flexShrink: 0 }}
+              style={{ background: 'none', border: 'none', color: tokens.textMuted, fontSize: rem(18), cursor: 'pointer', padding: spacing.xs, lineHeight: 1, flexShrink: 0 }}
             >
               ✕
             </button>
@@ -934,7 +934,7 @@ const fieldInputBase: React.CSSProperties = {
   borderRadius: radius.md,
   background: tokens.cellBg,
   color: tokens.textPrimary,
-  fontSize: 13,
+  fontSize: rem(13),
   outline: 'none',
   boxSizing: 'border-box',
   fontFamily: 'var(--as-font-body)',
@@ -989,5 +989,5 @@ export function FieldHint({ children }: { children: React.ReactNode }) {
 }
 
 export function FieldError({ children }: { children: React.ReactNode }) {
-  return <div style={{ color: tokens.danger, fontSize: 12, lineHeight: 1.4, marginTop: spacing.xs }}>{children}</div>;
+  return <div style={{ color: tokens.danger, fontSize: rem(12), lineHeight: 1.4, marginTop: spacing.xs }}>{children}</div>;
 }

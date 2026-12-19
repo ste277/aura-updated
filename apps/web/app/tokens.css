@@ -114,6 +114,8 @@
   --as-title-weight: 900;
   --as-eyebrow-font: var(--as-font-mono);
   --as-eyebrow-size: 11px;
+  --as-caption-size: 11px;
+  --as-badge-size: 10px;
   --as-eyebrow-weight: 900;
   --as-eyebrow-transform: uppercase;
   --as-eyebrow-tracking: 0.05em;
@@ -253,7 +255,9 @@
   --as-title-font: var(--as-font-display);
   --as-title-weight: 700;
   --as-eyebrow-font: var(--as-font-body);
-  --as-eyebrow-size: 13px;
+  --as-eyebrow-size: 0.8125rem;
+  --as-caption-size: 0.75rem;
+  --as-badge-size: 0.75rem;
   --as-eyebrow-weight: 650;
   --as-eyebrow-transform: none;
   --as-eyebrow-tracking: 0;
@@ -357,4 +361,19 @@ textarea {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* AURA-UX-02-I2 -- Home disclosures: one chevron that points down when closed and up when open. */
+summary [data-disclosure-chevron] {
+  display: inline-flex;
+  transition: transform 160ms ease;
+}
+details[open] > summary [data-disclosure-chevron] {
+  transform: rotate(180deg);
+}
+
+/* AURA-UX-02-I2 -- placeholders keep text contrast (browser defaults fall below 4.5:1 on ivory). */
+[data-as-theme='calm'] ::placeholder {
+  color: var(--as-text-faint);
+  opacity: 1;
 }
