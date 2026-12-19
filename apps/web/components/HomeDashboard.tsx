@@ -3068,7 +3068,7 @@ const whyAskButtonStyle: React.CSSProperties = {
   color: tokens.textFaint,
   fontSize: rem(13),
   fontWeight: 600,
-  padding: '0 4px',
+  padding: 0,
   minHeight: 44,
   margin: '-10px 0',
   cursor: 'pointer',

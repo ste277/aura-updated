@@ -2321,7 +2321,8 @@ function HomeApp() {
               <div className="as-skeleton" style={{ height: 12, width: '28%', borderRadius: 6 }} />
               <div className="as-skeleton" style={{ height: 22, width: '62%', borderRadius: 6 }} />
               <div className="as-skeleton" style={{ height: 12, width: '50%', borderRadius: 6 }} />
-              <div className="as-skeleton" style={{ height: 12, width: '92%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 12, width: '92%', marginTop: 8, borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 12, width: '60%', borderRadius: 6 }} />
               <div className="as-skeleton" style={{ height: 12, width: '34%', margin: '16px 0 4px', borderRadius: 6 }} />
             </div>
             {/* Your Day: heading, actions, rows. */}

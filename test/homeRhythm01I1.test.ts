@@ -141,8 +141,8 @@ check(
   /if \(item\.metadata\?\.isCurrent\) return '●';/.test(homeTimelineSrc)
 );
 check(
-  "C4. isNext still independently drives its own 'NEXT' badge and left-bar treatment -- untouched by the isCurrent de-emphasis change",
-  /isNext && <div[\s\S]{0,200}>NEXT<\/div>/.test(homeTimelineSrc) && /\{isNext && <span aria-hidden="true" style=\{\{ position: 'absolute', left: 0/.test(homeTimelineSrc)
+  "C4. isNext still independently drives its own 'NEXT' badge and highlight treatment -- untouched by the isCurrent de-emphasis change",
+  /isNext && <div[\s\S]{0,200}>NEXT<\/div>/.test(homeTimelineSrc) && /background: isNext \? tokens\.positiveSoft/.test(homeTimelineSrc)
 );
 
 // ============================================================
