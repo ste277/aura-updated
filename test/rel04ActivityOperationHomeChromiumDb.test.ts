@@ -180,7 +180,7 @@ async function main() {
       // The other tab, past the claim lifetime, re-sends and settles the committed request. R18 (39265, online-first):
       // nothing is sent automatically any more, so this is that tab's user pressing Retry on the shared notice.
       await b.goto(origin);
-      await b.getByText('Good Right Now', { exact: false }).first().waitFor({ timeout: 15000 });
+      await b.locator('[data-home-right-now-general-option] button').filter({ hasText: /^(Start now|Log now|Do now)$/ }).first().waitFor({ timeout: 15000 }); // the general activity itself, whatever its heading
       await b.waitForTimeout(350);
       await b.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 61_000; });
       await b.locator(`[data-operation-id="${original}"]`).getByRole('button', { name: 'Retry', exact: true }).click();

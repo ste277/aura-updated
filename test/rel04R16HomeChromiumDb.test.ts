@@ -108,17 +108,22 @@ async function main() {
         await r.fulfill({ response, json: body });
       });
       await p.goto(origin);
-      // The personal suggestion leads once the briefing has arrived; the general activity is then in the closed disclosure.
-      await p.locator('[data-home-right-now-personal-lead]').waitFor({ timeout: 30000 });
+      // Once the briefing has arrived the personal suggestion is the first idea in the closed disclosure, and the general
+      // activity is folded behind it in a second one.
+      await p.locator('[data-home-right-now-more] [data-home-green-light]').waitFor({ state: 'attached', timeout: 30000 });
       const start = p.locator('details[data-home-right-now-more] button').filter({ hasText: /^Start now$/ }).first();
       const hiddenAtFirst = (await start.count()) === 1 && !(await start.isVisible());
       await p.locator('details[data-home-right-now-more] > summary').focus();
+      await p.keyboard.press('Enter');
+      await p.locator('[data-home-green-light]').waitFor({ timeout: 5000 });
+      const foldedBehind = !(await start.isVisible());
+      await p.locator('details[data-home-right-now-general-option] > summary').focus();
       await p.keyboard.press('Enter');
       await start.waitFor({ timeout: 5000 });
       await start.click();
       const picker = p.getByRole('button', { name: 'Start now for 30 minutes', exact: true }).first();
       await picker.waitFor({ timeout: 5000 });
-      check('UX Right Now: Start now is inside the closed disclosure and reachable by hand with the keyboard', hiddenAtFirst && (await picker.isVisible()));
+      check('UX Right Now: Start now is behind the personal suggestion and reachable by hand with the keyboard', hiddenAtFirst && foldedBehind && (await picker.isVisible()));
       await ctx.close();
       await s.ctx.close();
     }
