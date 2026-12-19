@@ -445,9 +445,9 @@ function HomeApp() {
   // Rhythm suggestions must never render attributed to a different user).
   const [goalRhythmSuggestions, setGoalRhythmSuggestions] = useSessionState<readonly HomeGoalRhythmSuggestion[]>([]);
   // AURA-MR2 -- paused rhythms (shown as paused, never suggested).
+  const [pausedGoalRhythms, setPausedGoalRhythms] = useSessionState<readonly HomePausedGoalRhythm[]>([]);
   /** AURA-UX-02-I2 -- My Rhythm must not call a loading or failed read "no rhythms". */
   const [goalRhythmStatus, setGoalRhythmStatus] = useSessionState<'loading' | 'loaded' | 'error'>('loading');
-  const [pausedGoalRhythms, setPausedGoalRhythms] = useSessionState<readonly HomePausedGoalRhythm[]>([]);
   // HOME-INTENT-1 -- Home's own "What would you like to do?" input hands a
   // free-text request off into the existing Ask Aura tab/pipeline exactly
   // once (see homeAskAuraHandoff.ts). `null` once consumed by AskAuraView

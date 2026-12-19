@@ -43,7 +43,7 @@ type H = Awaited<ReturnType<typeof mount>>;
 const q = (h: H, s: string) => h.container.querySelector(s) as HTMLElement | null;
 const txt = (e: Element | null) => (e?.textContent ?? '').trim();
 const buttons = (h: H) => [...h.container.querySelectorAll('button')] as HTMLButtonElement[];
-const action = (h: H) => buttons(h).filter((b) => /^(Start now|Log now|Do now|Plan)$/.test(txt(b)) && b.closest('[data-home-right-now-general-option], div')).length > 0;
+const action = (h: H) => buttons(h).some((b) => /^(Start now|Log now|Do now|Plan)$/.test(txt(b)) && !!b.closest('[data-home-right-now-general-lead], [data-home-right-now-general-option]'));
 const pause = () => new Promise((r) => setTimeout(r, 20));
 async function at<T>(now: string, over: Record<string, unknown>, run: (h: H) => Promise<T> | T): Promise<T> {
   const clock = pinClock(ist(now).getTime());
@@ -87,6 +87,17 @@ async function main() {
     const t = txt(h.container);
     check('S6 when the caution period is itself the current window nothing says "also"', /Rahu Kalam is active right now/.test(t) && /Rahu Kalam active — hold off/.test(t) && !/also active|also overlap/.test(t));
   });
+
+  {
+    const clock = pinClock(ist('13:00').getTime());
+    const h = await mount(React.createElement(HomeDashboard, props('13:00', { dailyBriefing: null, dailyBriefingStatus: 'loading' })));
+    const start = () => buttons(h).find((b) => /^(Start now|Log now|Do now|Plan)$/.test(txt(b)) && !!b.closest('[data-home-right-now-general-lead]'));
+    await click(start()!);
+    await h.rerender(React.createElement(HomeDashboard, props('13:00', { dailyBriefing: briefing('14:00', '14:30') })));
+    check('S7 a suggestion arriving while the general activity is in use waits under Other options (the lead and its controls stay)', !!q(h, '[data-home-right-now-general-lead]') && !q(h, '[data-home-right-now-personal-lead]') && /Suggested for you: Deep Work/.test(txt(q(h, '[data-home-right-now-more]'))));
+    await h.unmount();
+    clock.restore();
+  }
 
   // ---------- M. Missed plans ----------
   const two = [plan('a', '09:00', '09:30'), plan('b', '10:00', '10:30'), plan('c', '20:00', '20:30')];

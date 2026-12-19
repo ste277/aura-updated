@@ -100,16 +100,17 @@ async function main() {
       const p = await ctx.newPage();
       await p.clock.setFixedTime(new Date(FIXED));
       await p.goto(origin);
-      await p.locator('[data-home-right-now-label]').waitFor({ timeout: 20000 });
-      await startButton(p).waitFor({ state: 'attached', timeout: 20000 });
-      const summary = p.locator('details[data-home-right-now-more] > summary');
-      const inDisclosure = (await p.locator('details[data-home-right-now-more] button').filter({ hasText: /^Start now$/ }).count()) > 0;
-      const hiddenAtFirst = !(await startButton(p).isVisible());
-      if (inDisclosure) { await summary.focus(); await p.keyboard.press('Enter'); }
-      await startButton(p).waitFor({ timeout: 5000 });
-      await startButton(p).click();
-      const picker = await p.getByRole('button', { name: 'Start now for 30 minutes', exact: true }).first().isVisible();
-      check('UX Right Now: Start now is reachable by hand (disclosure opened with the keyboard when it holds the action)', picker && inDisclosure === hiddenAtFirst, { inDisclosure, hiddenAtFirst, picker });
+      // The personal suggestion leads once the briefing has arrived; the general activity is then in the closed disclosure.
+      await p.locator('[data-home-right-now-personal-lead]').waitFor({ timeout: 30000 });
+      const start = p.locator('details[data-home-right-now-more] button').filter({ hasText: /^Start now$/ }).first();
+      const hiddenAtFirst = (await start.count()) === 1 && !(await start.isVisible());
+      await p.locator('details[data-home-right-now-more] > summary').focus();
+      await p.keyboard.press('Enter');
+      await start.waitFor({ timeout: 5000 });
+      await start.click();
+      const picker = p.getByRole('button', { name: 'Start now for 30 minutes', exact: true }).first();
+      await picker.waitFor({ timeout: 5000 });
+      check('UX Right Now: Start now is inside the closed disclosure and reachable by hand with the keyboard', hiddenAtFirst && (await picker.isVisible()), { hiddenAtFirst });
       await ctx.close();
       await s.ctx.close();
     }

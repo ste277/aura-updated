@@ -802,6 +802,9 @@ export function HomeDashboard({
   const skipAllMissedRunningRef = useRef(false);
   const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
   const [reviewAllMissed, setReviewAllMissed] = useSessionState(false);
+  // AURA-UX-02-I2 -- once someone is using the general activity as the lead (e.g. its duration picker is open),
+  // a suggestion that arrives meanwhile waits under Other options instead of taking its place.
+  const [generalLeadInUse, setGeneralLeadInUse] = useSessionState(false);
   const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
   // same execution-fact map (so Right Now, the reminder filter and the next-item filter
@@ -1795,7 +1798,7 @@ export function HomeDashboard({
   // Offered only while its start is ahead (planned: until its end), re-evaluated every minute tick. The lead,
   // its provenance line and the disclosure label all use this ONE fact, so Right Now can never lead with nothing.
   const greenLightShowable = Boolean(dailyBriefingStatus === 'available' && dailyBriefing && suggestion && greenLightItem) && !greenLightIsSpotlight && Boolean(suggestion && greenLightItem && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()));
-  const personalLead = !spotlightItem && !morningLead && !eveningLead && greenLightShowable;
+  const personalLead = !spotlightItem && !morningLead && !eveningLead && greenLightShowable && !generalLeadInUse;
   const generalInOptions = personalLead || eveningLead || morningLead;
   // The disclosure exists whenever it has something to hold -- also without a briefing (loading, error, no
   // solar event) -- so general guidance and its Start/Log/Plan action are never lost behind a missing briefing.
@@ -2109,7 +2112,7 @@ export function HomeDashboard({
               </div>
             ) : (
             goodRightNow[0] && (
-              <div>
+              <div data-home-right-now-general-lead onClickCapture={() => setGeneralLeadInUse(true)}>
                 {/* AURA-HOME-FIX-02 (H2) -- general guidance, never presented as personalised. */}
                 <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
                   General Panchang guidance for this window · not checked against your schedule
