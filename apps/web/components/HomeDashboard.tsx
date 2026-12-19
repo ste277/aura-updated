@@ -1766,7 +1766,7 @@ export function HomeDashboard({
   // HPG4-3 -- role="alert" only for the genuine all-failed outcome (zero successes, matching DayPlanPreview.tsx's own
   // alert-vs-status convention); success and partial-success stay role="status", unchanged.
   const skipAllNotice = skipAllMissedNotice && (
-    <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={UNDO_TEXT_STYLE}>
+    <span data-testid="home-skip-all-notice" role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={NOTICE_LINE_STYLE}>
       {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
         ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
         : skipAllMissedNotice.succeeded === 0
@@ -1815,9 +1815,9 @@ export function HomeDashboard({
         </div>
       )}
       {(undos.length > 0 || undoSaid || skipAllMissedNotice) && (
-        <div data-home-undo style={{ ...DAY_NOTICE_STYLE, flexDirection: 'column', alignItems: 'stretch' }}>
+        <div data-home-undo style={{ ...DAY_NOTICE_STYLE, flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch' }}>
           {skipAllNotice}
-          {undoSaid && <span role="status" style={UNDO_TEXT_STYLE}>{undoSaid}</span>}
+          {undoSaid && <span role="status" style={NOTICE_LINE_STYLE}>{undoSaid}</span>}
           {latestUndo && renderUndoRow(latestUndo)}
           {earlierUndos.length > 0 && (
             <TextButton onClick={() => setEarlierUndosOpen((open) => !open)} aria-expanded={earlierUndosOpen} color={tokens.textSecondary} style={{ minHeight: 44, padding: 0, alignSelf: 'flex-start' }}>
@@ -3562,6 +3562,9 @@ const DAY_ACTION_PILL_STYLE: React.CSSProperties = {
 const DAY_NOTICE_STYLE: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, padding: `${spacing.xs}px ${spacing.md}px`, marginBottom: spacing.md, borderRadius: theme.radius.md, background: tokens.surfaceSubtle, border: `1px solid ${tokens.borderSubtle}` };
 
 const UNDO_TEXT_STYLE: React.CSSProperties = { ...typography.body, color: tokens.textPrimary, flex: '1 1 160px', overflowWrap: 'anywhere' };
+
+/** The same text on a line of its own in the stacked notice, where a flex-basis would set its height. */
+const NOTICE_LINE_STYLE: React.CSSProperties = { ...UNDO_TEXT_STYLE, flex: '0 0 auto', padding: `${spacing.xs}px 0` };
 
 const LEAD_LABEL_STYLE: React.CSSProperties = { ...typography.sectionEyebrow, marginBottom: 2 };
 

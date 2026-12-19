@@ -566,6 +566,7 @@ async function main() {
         // The server had applied it: the next agenda says so, and Home believes the agenda.
         await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', plans) })));
         check('U6b ...and once the day is read again Home shows what the server holds', !!planNowCard(h) && /Plan a is back in your day\./.test(txt(q(h, '[data-home-undo]'))) && !byText(h, /^Undo$/), txt(q(h, '[data-home-undo]')));
+        check('U6d the message takes the height of its text: no flex-basis in the stacked notice', q(h, '[data-home-undo]')!.style.flexDirection === 'column' && q(h, '[data-home-undo] > [role="status"]')!.style.flexBasis === 'auto', q(h, '[data-home-undo] > [role="status"]')?.getAttribute('style'));
       });
     });
   }
