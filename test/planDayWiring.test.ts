@@ -113,16 +113,13 @@ function main() {
   // ============================================================
   // HomeDashboard.tsx / page.tsx -- Home entry, + Add something preserved (22-27)
   // ============================================================
-  // AURA-UX-02-I2: the morning "Today" lead carries the CTA; otherwise Your Day's actions do. Never both.
-  check('22. HomeDashboard exposes exactly one onPlanDay-driven CTA at a time', occurrences(homeDashboardSource, 'onClick={onPlanDay}') === 2
-    && /morningLead \? \(\s*<div data-home-right-now-morning-lead[\s\S]{0,600}onClick=\{onPlanDay\}/.test(homeDashboardSource)
+  // AURA-UX-02-I2: Plan my day is one of Your Day's actions, whatever the time of day.
+  check('22. HomeDashboard exposes exactly one onPlanDay-driven CTA', occurrences(homeDashboardSource, 'onClick={onPlanDay}') === 1
     && /const planDayAction = offerPlanDay \? \(\s*<TextButton onClick=\{onPlanDay\}/.test(homeDashboardSource));
   check('23. the CTA renders the locked product name "Plan my day" verbatim', homeDashboardSource.includes('Plan my day'));
   {
-    // Both places the CTA can appear: the morning lead and Your Day's actions.
-    const leadAt = homeDashboardSource.indexOf('<div data-home-right-now-morning-lead');
     const actionAt = homeDashboardSource.indexOf('const planDayAction = ');
-    const ctaBlock = homeDashboardSource.slice(leadAt, homeDashboardSource.indexOf(') : eveningLead ? (', leadAt)) + homeDashboardSource.slice(actionAt, homeDashboardSource.indexOf(') : null;', actionAt));
+    const ctaBlock = homeDashboardSource.slice(actionAt, homeDashboardSource.indexOf(') : null;', actionAt));
     check('24. the new Plan my day CTA block itself performs no navigation (no window.location reference) -- the caller (page.tsx) owns it, matching every other cross-route Home callback', ctaBlock.length > 0 && !ctaBlock.includes('window.location'));
     check('26. the new Plan my day CTA block does not duplicate or rename the existing single-suggestion "+ Add something" affordance', ctaBlock.length > 0 && !ctaBlock.includes('+ Add something'));
   }

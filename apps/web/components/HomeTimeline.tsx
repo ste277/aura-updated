@@ -343,15 +343,16 @@ function TimelineRow({
       hidden={hidden || undefined}
       style={{
         outline: 'none',
-        padding: `${spacing.sm}px 0`,
+        padding: isNext ? `${spacing.md}px ${spacing.sm}px ${spacing.sm}px` : '6px 0 2px 2px',
+        margin: isNext ? `0 -${spacing.sm}px` : undefined,
+        background: isNext ? tokens.positiveSoft : undefined,
         borderBottom: `1px solid ${tokens.borderSubtle}`,
         position: 'relative',
-        paddingLeft: 2,
         // AURA-UX-02-I2: past rows recede by colour/weight (AA contrast), not by fading the whole row.
         opacity: isOpportunity ? 0.85 : 1,
       }}
     >
-      {isNext && <span aria-hidden="true" style={{ position: 'absolute', left: 0, top: spacing.sm, bottom: spacing.sm, width: 3, borderRadius: 2, background: tokens.accent }} />}
+      {isNext && <span aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, borderRadius: 2, background: tokens.accent }} />}
       <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'start', gap: spacing.sm, minHeight: 44 }}>
         <span aria-hidden="true" style={{ height: rem(20), display: 'flex', alignItems: 'center', justifyContent: 'center', color: markerColor(item, Boolean(isSpotlighted)), fontSize: item.metadata?.isCurrent || item.metadata?.agendaStatus === 'WAITING' ? 10 : 15 }}>
           {item.metadata?.agendaStatus === 'COMPLETED' ? <Icon name="check" size={18} /> : markerFor(item)}
@@ -364,6 +365,7 @@ function TimelineRow({
           <div
             style={{
               ...typography.bodyStrong,
+              ...(isNext ? { fontSize: rem(16) } : {}),
               fontWeight: emphasized ? 600 : subdued ? 400 : 500,
               textDecoration: item.metadata?.agendaStatus === 'COMPLETED' ? 'line-through' : 'none',
               textDecorationColor: tokens.borderDefault,

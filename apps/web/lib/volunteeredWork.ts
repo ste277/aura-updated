@@ -10,7 +10,10 @@ import { getDatePartsInTimezone, getMinuteOfDayInTimezone } from './timezone';
  *
  * - On a configured workday: only inside the user's own work hours, evening
  *   and overnight hours included.
- * - Otherwise (no work hours, or a day off): not in the evening or at night.
+ * - No work hours configured: not in the evening or at night, unless the user chose Work as a Day Builder
+ *   priority, which allows it in the evening.
+ * - A day off from configured hours: not in the evening or at night, whatever the priority (a priority is
+ *   never permission to disregard configured hours).
  *
  * This is selection on Home only. It never scores, ranks or rates timing,
  * and it never touches what the user asked for: plans, goals, Ask Aura, Find
@@ -35,8 +38,13 @@ function previousDateStr(dateStr: string): string {
   return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
 }
 
+/** The user chose Work as one of their Day Builder priorities. */
+export function hasWorkPriority(priorities: readonly string[] | null | undefined): boolean {
+  return Boolean(priorities?.includes('WORK'));
+}
+
 /** Whether a work activity starting at `at` may be volunteered. */
-export function mayVolunteerWorkAt(at: Date, timezone: string, workHours: HomeWorkHours | null | undefined): boolean {
+export function mayVolunteerWorkAt(at: Date, timezone: string, workHours: HomeWorkHours | null | undefined, workPriority = false): boolean {
   const minute = getMinuteOfDayInTimezone(timezone, at);
   const start = workHours ? toMinute(workHours.start) : null;
   const end = workHours ? toMinute(workHours.end) : null;
@@ -52,14 +60,15 @@ export function mayVolunteerWorkAt(at: Date, timezone: string, workHours: HomeWo
       if (worksToday) return false;
     }
   }
-  return minute >= DEFAULT_DAY_START_MINUTE && minute < DEFAULT_EVENING_START_MINUTE;
+  const lastMinute = workPriority && !workHours ? 24 * 60 : DEFAULT_EVENING_START_MINUTE;
+  return minute >= DEFAULT_DAY_START_MINUTE && minute < lastMinute;
 }
 
 /** Whether any part of the rest of the local day still allows volunteered work (so Home does not search in vain). */
-export function mayVolunteerWorkLaterToday(now: Date, timezone: string, workHours: HomeWorkHours | null | undefined): boolean {
+export function mayVolunteerWorkLaterToday(now: Date, timezone: string, workHours: HomeWorkHours | null | undefined, workPriority = false): boolean {
   const today = getDatePartsInTimezone(timezone, now).dateStr;
   for (let at = now.getTime(); getDatePartsInTimezone(timezone, new Date(at)).dateStr === today; at += 15 * 60_000) {
-    if (mayVolunteerWorkAt(new Date(at), timezone, workHours)) return true;
+    if (mayVolunteerWorkAt(new Date(at), timezone, workHours, workPriority)) return true;
   }
   return false;
 }

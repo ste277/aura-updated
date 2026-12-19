@@ -84,7 +84,7 @@ check(
   "B4. The new nextAction line and the new greenLight line are two separate conditionals, not one merged block (kept visually/semantically distinct)",
   // AURA-HOME-FIX-02: the suggestion line is gated on the evaluated
   // greenLight (`suggestion`), still a separate conditional from nextAction.
-  /dailyBriefing\.nextAction &&/.test(homeDashboardSrc) && /const renderGreenLight = \(asLead: boolean\) => greenLightShowable && suggestion && greenLightItem &&/.test(homeDashboardSrc)
+  /dailyBriefing\.nextAction &&/.test(homeDashboardSrc) && /const renderGreenLight = \(ActionButton: typeof PrimaryButton \| typeof SecondaryButton\) => greenLightShowable && suggestion && greenLightItem &&/.test(homeDashboardSrc)
 );
 check(
   "B5. The nextAction line has no onClick/button attached to it directly (informational only -- never implies an already-scheduled commitment)",
@@ -287,7 +287,7 @@ check(
     // AURA-UX-02-I2: the gate is now named (greenLightShowable) and guards the one
     // renderer that holds both the text and the CTA, wherever it is placed.
     const gate = homeDashboardSrc.match(/const greenLightShowable = ([^\n]*);/)?.[1] ?? '';
-    const body = homeDashboardSrc.match(/const renderGreenLight = \(asLead: boolean\) => greenLightShowable && suggestion && greenLightItem && \(([\s\S]*?)\n              \);/)?.[1] ?? '';
+    const body = homeDashboardSrc.match(/const renderGreenLight = \(ActionButton: typeof PrimaryButton \| typeof SecondaryButton\) => greenLightShowable && suggestion && greenLightItem && \(([\s\S]*?)\n              \);/)?.[1] ?? '';
     return /!greenLightIsSpotlight/.test(gate)
       && /plannedGreenLightId === greenLightItem\.id \? Date\.parse\(suggestion\.opportunity\.end\) > Date\.now\(\) : Date\.parse\(suggestion\.opportunity\.start\) > Date\.now\(\)/.test(gate)
       && /suggestion\.title/.test(body) && /handlePlanOpportunity\(greenLightItem\)/.test(body)

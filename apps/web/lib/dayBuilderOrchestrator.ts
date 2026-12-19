@@ -1,5 +1,5 @@
 import type { DailyAgenda } from './dailyAgenda';
-import { isWorkActivity, mayVolunteerWorkAt } from './volunteeredWork';
+import { hasWorkPriority, isWorkActivity, mayVolunteerWorkAt } from './volunteeredWork';
 import { workHoursFromUser } from './homeLayout';
 import { resolveDailyStoryPhase } from './dailyStory';
 import { User, listSavedPeople, listDayBuilderDismissals } from './db';
@@ -247,7 +247,7 @@ export async function buildIntentionalDaySuggestions(input: {
   const volunteeredTimingSearch: IntentionalDaySuggestionDeps['constrainedTimingSearch'] = async (request) => {
     const result = await deps.constrainedTimingSearch(request);
     if (!input.volunteeredOnHome || !isWorkActivity(request.activityId)) return result;
-    return { ...result, candidates: result.candidates.filter((c) => mayVolunteerWorkAt(new Date(c.start), user.timezone, workHoursFromUser(user))) };
+    return { ...result, candidates: result.candidates.filter((c) => mayVolunteerWorkAt(new Date(c.start), user.timezone, workHoursFromUser(user), hasWorkPriority(user.dayBuilderPriorities))) };
   };
 
   // Brief section 13 -- zero is a valid, successful result. Skip every

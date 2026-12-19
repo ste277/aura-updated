@@ -40,6 +40,9 @@ async function main() {
   check('R5b the end of Friday night counts on Saturday; Saturday evening does not', may(SAT, '05:30', night) && !may(SAT, '23:30', night));
   check('R6 "later today" is true at 16:00, false at 17:00; true at 19:00 for an evening schedule', mayVolunteerWorkLaterToday(ist(MON, '16:00'), TZ, null) && !mayVolunteerWorkLaterToday(ist(MON, '17:00'), TZ, null) && mayVolunteerWorkLaterToday(ist(MON, '19:00'), TZ, evening));
   check('R7 the user\'s timezone decides, not the device (same instant: Kolkata evening, New York morning)', !mayVolunteerWorkAt(ist(MON, '19:30'), TZ, null) && mayVolunteerWorkAt(ist(MON, '19:30'), 'America/New_York', null));
+  const prio = (day: string, time: string, wh: ReturnType<typeof hours> | null) => mayVolunteerWorkAt(ist(day, time), TZ, wh, true);
+  check('R9 Work as a Day Builder priority allows evening work only where no work hours are configured (still not after midnight)', prio(MON, '19:30', null) && prio(MON, '23:30', null) && !prio(MON, '00:30', null));
+  check('R10 the priority never overrides configured hours: not after work, not on a day off; an evening schedule is unchanged', !prio(MON, '19:30', office) && !prio(SUN, '19:30', office) && prio(MON, '21:00', evening) && !prio(MON, '10:00', evening));
   check('R8 work is Daily Rhythm\'s own classification; a card with no activity uses its category', isWorkActivity('deep-work') && isWorkActivity('task-5') && !isWorkActivity('workout') && isWorkActivity(undefined, 'FOCUS') && !isWorkActivity(undefined, 'MEAL'));
 
   // ---------- Good Right Now ----------
@@ -100,9 +103,9 @@ async function main() {
   check('S6 a search the user makes still finds evening work times (the engine is untouched)', direct.candidates.length > 0);
 
   // ---------- Day Builder ideas: Home only; Ask Aura and every other caller are unchanged ----------
-  const ideas = async (time: string, volunteeredOnHome: boolean | undefined) => {
+  const ideas = async (time: string, volunteeredOnHome: boolean | undefined, over: Record<string, unknown> = {}) => {
     const now = ist(MON, time);
-    const user = { id: 'u', timezone: TZ, latitude: 13.0827, longitude: 80.2707, availabilityConfigured: false, dailyRhythmWorkStart: null, dailyRhythmWorkEnd: null, dailyRhythmWorkDays: [], dayBuilderEnabled: true, dayBuilderMutedGroups: ['RELATIONSHIPS', 'FAMILY', 'SOCIAL', 'ENJOYMENT'], dayBuilderPriorities: ['WORK'], dayBuilderPriorityPersonIds: [] } as never;
+    const user = { id: 'u', timezone: TZ, latitude: 13.0827, longitude: 80.2707, availabilityConfigured: false, dailyRhythmWorkStart: null, dailyRhythmWorkEnd: null, dailyRhythmWorkDays: [], dayBuilderEnabled: true, dayBuilderMutedGroups: ['RELATIONSHIPS', 'FAMILY', 'SOCIAL', 'ENJOYMENT'], dayBuilderPriorities: [], dayBuilderPriorityPersonIds: [], ...over } as never;
     const agenda = buildDailyAgenda({ now, localDate: MON, timezone: TZ, plans: [], moments: [], momentIdsWithSuccessor: new Set(), habitLogs: [] } as never);
     const searched: string[] = [];
     const [h, m] = time.split(':').map(Number);
@@ -120,6 +123,9 @@ async function main() {
     others += Number(JSON.stringify(home.result.filter((s) => !isWorkActivity(s.activityId)).map((s) => s.activityId)) === JSON.stringify(elsewhere.result.filter((s) => !isWorkActivity(s.activityId)).map((s) => s.activityId)));
   }
   check('D1 Home offers no evening work idea; other callers (Ask Aura) still get exactly what they got', workIdeasOnHome === 0 && workIdeasElsewhere > 0, { workIdeasOnHome, workIdeasElsewhere });
+  const workCount = async (time: string, over: Record<string, unknown>) => (await ideas(time, true, over)).result.filter((s) => isWorkActivity(s.activityId)).length;
+  const OFFICE_FIELDS = { dailyRhythmWorkStart: '09:00', dailyRhythmWorkEnd: '18:00', dailyRhythmWorkDays: [1, 2, 3, 4, 5] };
+  check('D4 with Work chosen as a priority and no work hours, Home may offer an evening work idea; with configured hours it may not', await workCount('19:00', { dayBuilderPriorities: ['WORK'] }) > 0 && await workCount('19:00', { dayBuilderPriorities: ['WORK'], ...OFFICE_FIELDS }) === 0);
   check('D2 the remaining ideas are the same', others === 4, others);
   const read = (p: string) => fs.readFileSync(p, 'utf8');
   check('D3 only Home\'s two routes turn the rule on; Ask Aura never does', /volunteeredOnHome: true/.test(read('apps/web/app/api/daily-assistant/guidance/route.ts')) && /volunteeredOnHome: true/.test(read('apps/web/app/api/my-day/suggestions/route.ts')) && !/volunteeredOnHome|volunteeredWork/.test(read('apps/web/lib/askAuraOrchestrator.ts') + read('apps/web/lib/constrainedTimingSearch.ts')));

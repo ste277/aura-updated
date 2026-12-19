@@ -2316,23 +2316,26 @@ function HomeApp() {
         ) : (
           <div style={{ width: '100%', maxWidth: 560, display: 'grid', gap: 20, alignSelf: 'stretch', margin: '0 auto', paddingTop: 8 }}>
             <LoadingBlock label="Loading..." lines={1} />
-            <div aria-hidden="true" style={{ display: 'grid', gridTemplateColumns: '52px 1fr', gap: 12, alignItems: 'center', padding: 20, paddingBottom: 64, borderRadius: 16, border: '1px solid var(--as-card-border)' }}>
-              <div className="as-skeleton" style={{ width: 52, height: 52, borderRadius: 26 }} />
-              <div style={{ display: 'grid', gap: 8 }}>
-                <div className="as-skeleton" style={{ height: 12, width: '40%', borderRadius: 6 }} />
-                <div className="as-skeleton" style={{ height: 20, width: '80%', borderRadius: 6 }} />
-                <div className="as-skeleton" style={{ height: 12, width: '55%', borderRadius: 6 }} />
-              </div>
-              <div className="as-skeleton" style={{ gridColumn: '1 / -1', height: 12, marginTop: 8, borderRadius: 6 }} />
-              <div className="as-skeleton" style={{ gridColumn: '1 / -1', height: 12, width: '70%', borderRadius: 6 }} />
-              <div className="as-skeleton" style={{ gridColumn: '1 / -1', height: 44, width: '45%', marginTop: 28, borderRadius: 12 }} />
+            {/* Right Now: label, headline, time, guidance, the disclosure. */}
+            <div aria-hidden="true" style={{ display: 'grid', gap: 10, padding: 20, borderRadius: 16, border: '1px solid var(--as-card-border)', background: 'var(--as-card-bg)' }}>
+              <div className="as-skeleton" style={{ height: 12, width: '28%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 22, width: '62%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 12, width: '50%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 12, width: '92%', borderRadius: 6 }} />
+              <div className="as-skeleton" style={{ height: 12, width: '34%', margin: '16px 0 4px', borderRadius: 6 }} />
             </div>
-            <div aria-hidden="true" style={{ display: 'grid', gap: 10 }}>
-              {/* The day's list, then quick entry. */}
+            {/* Your Day: heading, actions, rows. */}
+            <div aria-hidden="true" style={{ display: 'grid', gap: 12 }}>
               <div className="as-skeleton" style={{ height: 18, width: '30%', borderRadius: 6 }} />
-              <div className="as-skeleton" style={{ height: 44, width: '45%', borderRadius: 22 }} />
-              <div className="as-skeleton" style={{ height: 220, borderRadius: 16 }} />
-              <div className="as-skeleton" style={{ height: 56, marginTop: 10, borderRadius: 12 }} />
+              <div className="as-skeleton" style={{ height: 44, width: '42%', borderRadius: 22 }} />
+              <div style={{ padding: '0 16px', borderRadius: 16, border: '1px solid var(--as-card-border)', background: 'var(--as-card-bg)' }}>
+                {['52%', '64%', '40%', '48%'].map((width) => (
+                  <div key={width} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: 56 }}>
+                    <div className="as-skeleton" style={{ height: 14, width, borderRadius: 6 }} />
+                    <div className="as-skeleton" style={{ height: 12, width: 56, borderRadius: 6 }} />
+                  </div>
+                ))}
+              </div>
             </div>
             {/* AURA-UX-02-I2 -- the dock's place is held while loading, so it does not appear late. */}
             <div aria-hidden="true" style={{ position: 'fixed', left: 0, right: 0, bottom: 0, height: 'calc(60px + env(safe-area-inset-bottom, 0px))', background: 'var(--as-dock-bg)', borderTop: '1px solid var(--as-dock-border)', display: 'flex', justifyContent: 'space-around', alignItems: 'center', boxSizing: 'border-box', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>

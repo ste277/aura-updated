@@ -60,13 +60,18 @@ export function homeDaypart(now: Date, timezone: string, workHours?: HomeWorkHou
 export type HomeSection = 'rightNow' | 'yourDay' | 'ask' | 'people' | 'briefing' | 'reflection';
 
 /**
- * The order HomeDashboard renders its sections in. Right Now always leads.
- * `dayFirst`: the user's own day comes before quick entry (the day has plans,
- * or is still loading or failed to load); an open day starts with quick entry.
- * Evenings put the reflection, then what remains of the day, before quick entry.
+ * The order HomeDashboard renders its sections in. Right Now (timing) always
+ * leads. `dayFirst`: the user's own day is the main content (it has
+ * commitments, or is still loading or failed to load). Otherwise an open day
+ * starts with quick entry, and an evening with nothing left starts with the
+ * reflection.
  */
 export function homeSectionOrder(daypart: HomeDaypart, dayFirst: boolean): readonly HomeSection[] {
-  if (daypart === 'evening') return ['rightNow', 'reflection', 'yourDay', 'ask', 'people', 'briefing'];
+  if (daypart === 'evening') {
+    return dayFirst
+      ? ['rightNow', 'yourDay', 'reflection', 'ask', 'people', 'briefing']
+      : ['rightNow', 'reflection', 'yourDay', 'ask', 'people', 'briefing'];
+  }
   return dayFirst
     ? ['rightNow', 'yourDay', 'ask', 'people', 'briefing', 'reflection']
     : ['rightNow', 'ask', 'yourDay', 'people', 'briefing', 'reflection'];

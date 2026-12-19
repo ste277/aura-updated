@@ -4,7 +4,7 @@ import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useState } from 'react';
 import { spacing, tokens, typography, rem } from './theme';
 import { Icon } from './Icon';
-import { SectionHeader, SurfaceCard, TextButton, PrimaryButton, SecondaryButton } from './ui';
+import { SectionHeader, SurfaceCard, TextButton, SecondaryButton } from './ui';
 import { computeGoalRhythmHomeView, resolveGoalRhythmCardActions, formatNextOccurrenceLabel, type HomeGoalRhythmSuggestion, type HomePausedGoalRhythm } from '../lib/homeGoalRhythmSuggestions';
 import { goalActivityRhythmHref } from '../lib/rhythmPreferencesDraft';
 import { PausedRhythmsNote } from './PausedRhythmsNote';
@@ -115,9 +115,7 @@ export function GoalRhythmSuggestionsCard({
     <div style={{ marginBottom: spacing.lg }}>
       <SectionHeader label="Your rhythm this week" />
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
-        {shown.map((suggestion, index) => {
-          // One filled action per screen: the first rhythm's; the others use the quieter style.
-          const CardAction = index === 0 ? PrimaryButton : SecondaryButton;
+        {shown.map((suggestion) => {
           // Mirrors GoalDetailClient.tsx's own handlePlanWithAura verbatim:
           // same two query params, same plain navigation, no new transport.
           // Identical for a visible-by-default and an overflow suggestion.
@@ -134,6 +132,10 @@ export function GoalRhythmSuggestionsCard({
                 <div style={{ width: '100%' }}>
                   <h3 style={{ ...typography.bodyStrong, fontSize: rem(16), color: tokens.textPrimary }}>{suggestion.title}</h3>
                   <div style={{ ...typography.meta, fontSize: rem(13), color: tokens.textSecondary, marginTop: 2 }}>{suggestion.progressLabel}</div>
+                  {/* The same fact as the line above: how much of this week's target is already done or planned. */}
+                  <div aria-hidden="true" data-rhythm-progress style={{ height: 4, margin: `${spacing.sm}px 0`, borderRadius: 2, background: tokens.neutralSoft, overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.round(Math.max(0, Math.min(1, (suggestion.targetPerWeek - suggestion.remainingThisWeek) / Math.max(1, suggestion.targetPerWeek))) * 100)}%`, height: '100%', background: tokens.accent }} />
+                  </div>
                   {actions.scheduledTodayNote && (
                     <div style={{ ...typography.meta, fontSize: rem(13), color: tokens.textMuted, marginTop: 2 }}>{actions.scheduledTodayNote}</div>
                   )}
@@ -145,12 +147,12 @@ export function GoalRhythmSuggestionsCard({
                 <RhythmActions
                   title={suggestion.title}
                   primary={(
-                    <CardAction
+                    <SecondaryButton
                       onClick={actions.weeklyReview ? () => setReviewing({ goalActivityId: suggestion.goalActivityId, week: actions.primaryWeek ?? 'CURRENT' }) : navigateToPlanDay}
                       style={{ minHeight: 44, padding: '0 14px' }}
                     >
                       {actions.primaryLabel}
-                    </CardAction>
+                    </SecondaryButton>
                   )}
                 >
                     {actions.todayHandoff === 'JUST_TODAY' && (

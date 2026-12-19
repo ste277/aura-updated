@@ -6,7 +6,7 @@ import { computeGoalRhythmHomeView, type HomeGoalRhythmSuggestion, type HomePaus
 import { LoadingBlock } from './Skeleton';
 import { GoalRhythmSuggestionsCard } from './GoalRhythmSuggestionsCard';
 import { spacing, typography } from './theme';
-import { BackLink, EmptyState, PageHeader, SurfaceCard, PrimaryButton, TextButton } from './ui';
+import { BackLink, EmptyState, PageHeader, SurfaceCard, PrimaryButton, TextButton, SectionHeader } from './ui';
 
 /**
  * AURA-UX-02-I2 -- You -> My Rhythm. "Your rhythm this week" moved here from
@@ -54,7 +54,7 @@ export function MyRhythmView({
           />
         </SurfaceCard>
       ) : !hasRhythm && status === 'loading' ? (
-        <div style={{ display: 'grid', gap: spacing.sm }}><SurfaceCard><LoadingBlock label="Loading your rhythms" /></SurfaceCard><div aria-hidden="true" className="as-skeleton" style={{ height: 120, borderRadius: 16 }} /></div>
+        <div><SectionHeader label="Your rhythm this week" /><div style={{ display: 'grid', gap: spacing.sm }}><SurfaceCard><LoadingBlock label="Loading your rhythms" lines={4} /></SurfaceCard><div aria-hidden="true"><SurfaceCard><LoadingBlock label="" lines={4} /></SurfaceCard></div></div></div>
       ) : !hasRhythm && status === 'error' ? (
         <SurfaceCard role="alert">
           <EmptyState
