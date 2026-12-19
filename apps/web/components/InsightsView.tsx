@@ -1462,9 +1462,9 @@ function GoalPlanningReportingSection({ reporting }: { reporting: GoalReportingR
 
       {/* 4. Awaiting confirmation */}
       <SurfaceCard accentColor={colors.caution} style={{ background: colors.cautionSoft }}>
-        <div style={typography.sectionEyebrow}>Awaiting Confirmation</div>
+        <div style={typography.sectionEyebrow}>Missed activities</div>
         {reporting.awaitingConfirmation.count === 0 ? (
-          <div style={{ fontSize: 14, color: colors.textSecondary, marginTop: spacing.sm }}>Everything&rsquo;s confirmed.</div>
+          <div style={{ fontSize: 14, color: colors.textSecondary, marginTop: spacing.sm }}>No missed activities.</div>
         ) : (
           <>
             <div style={{ fontSize: 14, color: colors.textPrimary, marginTop: spacing.sm }}>

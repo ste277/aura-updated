@@ -358,7 +358,7 @@ const keyLiterals = production.flatMap((x) => Array.from(x.src.matchAll(/`(day-c
 // deletePlannedActivity) takes the SAME key, so a replay of a keyed save and a removal serialise. Still one
 // lock domain; the new site is pinned to that one file (and, by dayConstructorAcceptanceFreshOverlapArchitecture,
 // to that one function).
-check('NO NEW LOCK DOMAIN: every advisory-lock key in production code is the same `day-constructor-accept:${userId}` construction (acceptance, Move, Recomposition acceptance, the manual writer, and now explicit plan removal)', keyLiterals.length === 5 && new Set(keyLiterals.map((k) => k.key)).size === 1 && keyLiterals.map((k) => k.f).sort().join() === ['apps/web/app/api/plans/route.ts', 'apps/web/lib/dayConstructorAcceptancePersistence.ts', 'apps/web/lib/db.ts', 'apps/web/lib/planMove.ts', 'apps/web/lib/remainingDayRecompositionAcceptance.ts'].sort().join());
+check('NO NEW LOCK DOMAIN: every advisory-lock key in production code is the same `day-constructor-accept:${userId}` construction (acceptance, Move, Recomposition acceptance, the manual writer, explicit plan removal, and Undo)', keyLiterals.length === 6 && new Set(keyLiterals.map((k) => k.key)).size === 1 && keyLiterals.map((k) => k.f).sort().join() === ['apps/web/app/api/plans/route.ts', 'apps/web/lib/dayConstructorAcceptancePersistence.ts', 'apps/web/lib/db.ts', 'apps/web/lib/planMove.ts', 'apps/web/lib/planUndo.ts', 'apps/web/lib/remainingDayRecompositionAcceptance.ts'].sort().join());
 // Onboarding V1 PR 2 -- First-Run Reliability Correction added a FIFTH,
 // unrelated `pg_advisory_xact_lock(hashtext($1))` call (db.ts's own
 // recordVisit, keyed `visit-log:${userId}` -- VisitLog analytics

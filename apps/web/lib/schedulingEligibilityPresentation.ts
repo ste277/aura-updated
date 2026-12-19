@@ -195,6 +195,24 @@ export function presentProposedPlanOverlap(proposed: PlanOverlapProposedView, co
   };
 }
 
+/** AURA-UX-02-I2 -- the same conflict while moving a plan: it names both plans and the exact new time. */
+export function presentMoveOverlap(moving: PlanOverlapProposedView, conflict: PlanOverlapConflictView | null, timezone: string): PlanOverlapProposedPresentation {
+  const when = formatPlanOverlapTime(moving, timezone);
+  const startTime = new Date(moving.plannedStartAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: timezone });
+  const proposedLine = `${moving.title} would be ${when}.`;
+  // Only the earliest overlapping plan is known here, and accepting covers every one: the text says so.
+  const all = 'Other plans may overlap it too: moving anyway accepts all of them. Nothing has moved yet.';
+  const conflictLine = conflict ? `“${conflict.title}” is at ${formatPlanOverlapTime(conflict, timezone)}. ${all}` : `Another plan is at that time. ${all}`;
+  return {
+    headline: 'This time overlaps another plan',
+    proposedLine,
+    conflictLine,
+    detail: `${proposedLine} ${conflictLine}`,
+    saveAnywayText: `Move anyway to ${startTime}`,
+    saveAnywayLabel: `Move ${moving.title} anyway to ${when}, accepting every overlap, including ${conflict ? conflict.title : 'another plan'}`,
+  };
+}
+
 export function presentPlanOverlap(conflict: PlanOverlapConflictView | null, timezone: string): PlanOverlapPresentation {
   if (!conflict) {
     return {

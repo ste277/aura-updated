@@ -1,6 +1,7 @@
 'use client';
 
 import { preferenceSettingsHref } from '../../lib/preferenceLinks';
+import { formatRhythmWeekLabel } from '../../lib/homeGoalRhythmSuggestions';
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAndroidBackToHome } from '../../lib/useAndroidBackToHome';
@@ -858,11 +859,8 @@ function AutoGoalSuggestionsSection({ suggestions, disabled, onAdd }: { suggesti
  * (never icon/color-only).
  */
 function AutoGoalSuggestionCard({ suggestion, disabled, onAdd }: { suggestion: GoalDemandCandidate; disabled: boolean; onAdd: () => void }) {
-  const { targetPerWeek, completedThisWeek, committedThisWeek } = suggestion.rhythm;
-  const plannedThisWeek = completedThisWeek + committedThisWeek;
-  const weeklyProgressLabel = `${plannedThisWeek} of ${targetPerWeek} planned this week`;
-  const sessionWord = suggestion.remainingThisWeek === 1 ? 'session' : 'sessions';
-  const remainingLabel = `${suggestion.remainingThisWeek} ${sessionWord} remaining`;
+  // The same three counts My Rhythm shows (AURA-UX-02-I2).
+  const { completedThisWeek, committedThisWeek } = suggestion.rhythm;
   return (
     <SurfaceCard>
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
@@ -870,7 +868,7 @@ function AutoGoalSuggestionCard({ suggestion, disabled, onAdd }: { suggestion: G
           <p style={{ margin: 0, fontWeight: 700, overflowWrap: 'break-word' }}>{suggestion.title}</p>
           <p style={{ margin: 0, marginTop: 2, fontSize: 13, color: colors.textSecondary, overflowWrap: 'break-word' }}>For: {suggestion.goalTitle}</p>
           <p style={{ margin: 0, marginTop: 2, fontSize: 13, color: colors.textSecondary }}>
-            {weeklyProgressLabel} · {remainingLabel}
+            {formatRhythmWeekLabel({ completedThisWeek, committedThisWeek, remainingThisWeek: suggestion.remainingThisWeek })}
           </p>
         </div>
         <SecondaryButton onClick={onAdd} disabled={disabled} ariaLabel={`Add ${suggestion.title} (for ${suggestion.goalTitle}) to today's plan`}>

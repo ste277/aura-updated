@@ -39,6 +39,7 @@ const SECTION_OF_TAB: Record<string, NavSection> = {
   chart: 'you',
   activity: 'you',
   insights: 'you',
+  rhythm: 'you',
 };
 
 /** The dock section a tab belongs to. People (from Home, Plan or You) and
@@ -108,9 +109,10 @@ const NavDockButton = React.memo(function NavDockButton({
         gap: 3,
         cursor: 'pointer',
         fontFamily: 'var(--as-font-body)',
-        fontSize: 11,
+        fontSize: 'min(0.6875rem, 13px)', // grows with the text size, up to what five labels can hold
         fontWeight: active ? 700 : 500,
         letterSpacing: '0.01em',
+        whiteSpace: 'nowrap',
         WebkitTapHighlightColor: 'transparent',
       }}
     >
@@ -126,7 +128,7 @@ const NavDockButton = React.memo(function NavDockButton({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: active ? '0 0 0 2px var(--as-dock-indicator)' : '0 4px 14px rgba(0, 0, 0, 0.28)',
+            boxShadow: active ? 'var(--as-dock-ask-ring)' : 'var(--as-dock-ask-shadow)',
             transition: 'box-shadow 160ms ease',
           }}
         >

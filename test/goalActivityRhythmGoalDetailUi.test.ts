@@ -54,13 +54,13 @@ check('9. 7/week never reads "Daily" (not semantically identical to "every day" 
 check('9. never the vague "A few times a week" -- the exact N is always shown', !/a few times/i.test(formatGoalActivityRhythmFrequencyLabel(3)));
 
 // -- Weekly progress (section 10/11/21/22/23/24) --
-check('21. empty week (0 completed, 0 committed) reads calmly, no warning language', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ completedThisWeek: 0, committedThisWeek: 0 })) === 'No sessions completed this week');
-check('10. 1 completed, 0 committed -> "1 session this week" (singular)', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ completedThisWeek: 1, committedThisWeek: 0 })) === '1 session this week');
-check('10. 3 completed, 0 committed -> "3 sessions this week" (plural, no ratio)', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ completedThisWeek: 3, committedThisWeek: 0 })) === '3 sessions this week');
-check('22. partial week (2 completed, 1 committed) distinguishes both facts, never silently sums them', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ completedThisWeek: 2, committedThisWeek: 1 })) === '2 sessions completed this week · 1 planned');
+check('21. empty week (0 completed, 0 committed) reads calmly, no warning language', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ completedThisWeek: 0, committedThisWeek: 0 })) === 'None done this week');
+check('10. 1 completed, 0 committed -> "1 done this week"', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ completedThisWeek: 1, committedThisWeek: 0 })) === '1 done this week');
+check('10. 3 completed, 0 committed -> "3 done this week" (no ratio)', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ completedThisWeek: 3, committedThisWeek: 0 })) === '3 done this week');
+check('22. partial week (2 completed, 1 committed) distinguishes both facts, never silently sums them', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ completedThisWeek: 2, committedThisWeek: 1 })) === '2 done this week · 1 planned');
 check('11. an UPCOMING occurrence is never presented as completed (0 completed, 1 committed never reads "1 completed")', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ completedThisWeek: 0, committedThisWeek: 1 })) === '1 planned this week');
-check('45/23. target met (3 completed, 0 committed, 3/week) still just factual "3 sessions this week", never "COMPLETED"/"Goal complete"', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ targetPerWeek: 3, completedThisWeek: 3, committedThisWeek: 0, remainingThisWeek: 0, eligibleForAnotherOccurrence: false })) === '3 sessions this week');
-check('47/24. over target (4 completed against 3/week) reads the real count, never clamped/negative language', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ targetPerWeek: 3, completedThisWeek: 4, committedThisWeek: 0, remainingThisWeek: 0, eligibleForAnotherOccurrence: false })) === '4 sessions this week');
+check('45/23. target met (3 completed, 0 committed, 3/week) still just factual "3 done this week", never "COMPLETED"/"Goal complete"', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ targetPerWeek: 3, completedThisWeek: 3, committedThisWeek: 0, remainingThisWeek: 0, eligibleForAnotherOccurrence: false })) === '3 done this week');
+check('47/24. over target (4 completed against 3/week) reads the real count, never clamped/negative language', formatGoalActivityRhythmWeeklyProgressLabel(nPerWeek({ targetPerWeek: 3, completedThisWeek: 4, committedThisWeek: 0, remainingThisWeek: 0, eligibleForAnotherOccurrence: false })) === '4 done this week');
 check('NONE returns null (nothing to say)', formatGoalActivityRhythmWeeklyProgressLabel({ kind: 'NONE' }) === null);
 
 const ALL_PROGRESS_LABELS = [

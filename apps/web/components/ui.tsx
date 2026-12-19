@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { radius, spacing, tokens, typography, withAlpha } from './theme';
+import { accentBorder, radius, spacing, tokens, typography, rem } from './theme';
 import { Icon } from './Icon';
 
 /**
@@ -52,7 +52,7 @@ export function BackLink({ label, onClick }: { label: string; onClick: () => voi
       onClick={onClick}
       aria-label={`Back to ${label}`}
       data-back-link
-      style={{ alignSelf: 'flex-start', minHeight: 44, margin: '-8px 0 -8px -6px', padding: '0 8px 0 2px', border: 'none', background: 'transparent', color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+      style={{ alignSelf: 'flex-start', minHeight: 44, margin: '-8px 0 -8px -6px', padding: '0 8px 0 2px', border: 'none', background: 'transparent', color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: rem(14), fontWeight: 600, cursor: 'pointer' }}
     >
       <Icon name="chevronLeft" size={20} />
       {label}
@@ -65,6 +65,9 @@ export function BackLink({ label, onClick }: { label: string; onClick: () => voi
 // paired with a "See all →" style right-side TextButton.
 // ============================================================
 
+/** A page section's heading: stronger than the small labels inside cards (unchanged on the legacy theme). */
+const SECTION_HEADING_STYLE: React.CSSProperties = { fontSize: 'var(--as-heading-size, 11px)', fontWeight: 'var(--as-title-weight, 900)' as unknown as number, color: 'var(--as-heading-ink, var(--as-text-faint))' };
+
 export function SectionHeader({
   label,
   color,
@@ -76,7 +79,7 @@ export function SectionHeader({
 }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.md }}>
-      <h2 style={{ ...typography.sectionEyebrow, color: color ?? typography.sectionEyebrow.color }}>{label}</h2>
+      <h2 style={{ ...typography.sectionEyebrow, ...SECTION_HEADING_STYLE, ...(color ? { color } : {}) }}>{label}</h2>
       {right}
     </div>
   );
@@ -114,15 +117,16 @@ export function SurfaceCard({
   const base: React.CSSProperties = elevated
     ? {
         background: tokens.panelBg,
-        border: `1px solid ${accentColor ? withAlpha(accentColor, 0x45) : tokens.panelBorder}`,
+        border: `1px solid ${accentColor ? accentBorder(accentColor, 0x45) : tokens.panelBorder}`,
         borderRadius: radius.lg,
-        boxShadow: accentColor ? `inset 0 1px 0 rgba(255,255,255,0.03), 0 16px 32px -24px ${withAlpha(accentColor, 0x40)}` : 'inset 0 1px 0 rgba(255, 255, 255, 0.03)',
+        boxShadow: accentColor ? `inset 0 1px 0 rgba(255,255,255,0.03), 0 16px 32px -24px ${accentBorder(accentColor, 0x40)}` : 'inset 0 1px 0 rgba(255, 255, 255, 0.03)',
         padding,
       }
     : {
-        background: tokens.surfaceSubtle,
-        border: `1px solid ${accentColor ? withAlpha(accentColor, 0x38) : tokens.borderSubtle}`,
+        background: tokens.cardBg,
+        border: `1px solid ${accentColor ? accentBorder(accentColor, 0x38) : tokens.cardBorder}`,
         borderRadius: radius.lg,
+        boxShadow: tokens.cardShadow,
         padding,
       };
   return (
@@ -210,7 +214,7 @@ export function ActionRow({
         minHeight: 44,
       }}
     >
-      {icon && <span style={{ fontSize: 20, flexShrink: 0, width: 28, textAlign: 'center' }} aria-hidden="true">{icon}</span>}
+      {icon && <span style={{ fontSize: rem(20), flexShrink: 0, width: 28, textAlign: 'center' }} aria-hidden="true">{icon}</span>}
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={typography.bodyStrong}>{title}</div>
         {subtitle && <div style={{ ...typography.meta, marginTop: 2 }}>{subtitle}</div>}
@@ -240,7 +244,7 @@ export function SettingRow({
       subtitle={detail}
       onClick={onClick}
       right={
-        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, flexShrink: 0, color: tokens.textMuted, fontSize: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, flexShrink: 0, color: tokens.textMuted, fontSize: rem(12) }}>
           {value}
           {onClick && <ChevronIcon />}
         </div>
@@ -267,8 +271,8 @@ const buttonBase: React.CSSProperties = {
   minHeight: 44,
   borderRadius: radius.md,
   padding: '0 18px',
-  fontSize: 13,
-  fontWeight: 850,
+  fontSize: rem(13),
+  fontWeight: 'var(--as-control-weight, 850)' as unknown as number,
   cursor: 'pointer',
   display: 'inline-flex',
   alignItems: 'center',
@@ -358,6 +362,7 @@ export function TextButton({
   ariaLabel,
   disabled,
   id,
+  'aria-expanded': ariaExpanded,
 }: {
   children: React.ReactNode;
   onClick?: () => void;
@@ -366,6 +371,8 @@ export function TextButton({
   ariaLabel?: string;
   disabled?: boolean;
   id?: string;
+  /** AURA-UX-02-I2 -- disclosure toggles (e.g. Why?, Review missed) report their state. */
+  'aria-expanded'?: boolean;
 }) {
   return (
     <button
@@ -373,13 +380,14 @@ export function TextButton({
       id={id}
       onClick={onClick}
       aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
       disabled={disabled}
       style={{
         border: 'none',
         background: 'transparent',
         color: color ?? tokens.info,
-        fontSize: 13,
-        fontWeight: 850,
+        fontSize: rem(13),
+        fontWeight: 'var(--as-control-weight, 850)' as unknown as number,
         cursor: disabled ? 'default' : 'pointer',
         opacity: disabled ? 0.55 : 1,
         padding: 0,
@@ -527,7 +535,7 @@ export function StatusBadge({ label, tone = 'neutral' }: { label: string; tone?:
 // ============================================================
 
 /** Warm, selectable -- activity/occasion choices (Date Night, Coffee/Tea). */
-export function ActivityChip({ label, icon, onClick, selected }: { label: string; icon?: string; onClick?: () => void; selected?: boolean }) {
+export function ActivityChip({ label, icon, onClick, selected }: { label: string; icon?: React.ReactNode; onClick?: () => void; selected?: boolean }) {
   return (
     <button
       type="button"
@@ -537,14 +545,14 @@ export function ActivityChip({ label, icon, onClick, selected }: { label: string
         display: 'inline-flex',
         alignItems: 'center',
         gap: 6,
-        minHeight: 38,
+        minHeight: 'var(--as-chip-height, 38px)',
         padding: '0 14px',
         borderRadius: radius.pill,
         border: `1px solid ${selected ? tokens.accentBorder : tokens.borderSubtle}`,
         background: selected ? tokens.positiveSoft : tokens.controlBg,
         color: selected ? tokens.positive : tokens.textSecondary,
-        fontSize: 13,
-        fontWeight: 750,
+        fontSize: rem(13),
+        fontWeight: 'var(--as-strong-weight, 750)' as unknown as number,
         cursor: 'pointer',
       }}
     >
@@ -568,7 +576,7 @@ export function DurationChip({ label, onClick, selected }: { label: string; onCl
         border: `1px solid ${selected ? tokens.accentBorder : tokens.borderSubtle}`,
         background: selected ? tokens.positiveSoft : tokens.controlBg,
         color: selected ? tokens.positive : tokens.textSecondary,
-        fontSize: 13,
+        fontSize: rem(13),
         fontWeight: 800,
         cursor: 'pointer',
         flex: '1 1 auto',
@@ -632,7 +640,7 @@ export function SegmentedControl<T extends string>({
               background: active ? tokens.surfaceSelected : 'transparent',
               color: disabled ? tokens.textMuted : active ? tokens.positive : tokens.textMuted,
               opacity: disabled && !active ? 0.5 : 1,
-              fontSize: 13,
+              fontSize: rem(13),
               fontWeight: active ? 850 : 700,
               cursor: disabled ? 'default' : 'pointer',
               whiteSpace: 'nowrap',
@@ -876,7 +884,7 @@ export function ModalShell({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              style={{ background: 'none', border: 'none', color: tokens.textMuted, fontSize: 18, cursor: 'pointer', padding: spacing.xs, lineHeight: 1, flexShrink: 0 }}
+              style={{ background: 'none', border: 'none', color: tokens.textMuted, fontSize: rem(18), cursor: 'pointer', padding: spacing.xs, lineHeight: 1, flexShrink: 0 }}
             >
               ✕
             </button>
@@ -929,7 +937,7 @@ const fieldInputBase: React.CSSProperties = {
   borderRadius: radius.md,
   background: tokens.cellBg,
   color: tokens.textPrimary,
-  fontSize: 13,
+  fontSize: rem(13),
   outline: 'none',
   boxSizing: 'border-box',
   fontFamily: 'var(--as-font-body)',
@@ -984,5 +992,5 @@ export function FieldHint({ children }: { children: React.ReactNode }) {
 }
 
 export function FieldError({ children }: { children: React.ReactNode }) {
-  return <div style={{ color: tokens.danger, fontSize: 12, lineHeight: 1.4, marginTop: spacing.xs }}>{children}</div>;
+  return <div style={{ color: tokens.danger, fontSize: rem(12), lineHeight: 1.4, marginTop: spacing.xs }}>{children}</div>;
 }

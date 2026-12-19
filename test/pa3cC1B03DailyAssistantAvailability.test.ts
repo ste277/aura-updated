@@ -167,7 +167,7 @@ const homeDashboardSrc = fs.readFileSync('apps/web/components/HomeDashboard.tsx'
 
 check('E1. HomeDashboard accepts the new dailyBriefingStatus prop', /dailyBriefingStatus\?: 'loading' \| 'available' \| 'unavailable' \| 'error';/.test(homeDashboardSrc));
 check('E2. the existing safe peakWindow guard (dailyBriefing?.briefingState === \'ACTIVE\') is byte-for-byte unchanged', /const currentWindowLabel = dailyBriefing\?\.briefingState === 'ACTIVE'\s*\n\s*\? dailyBriefing\.peakWindow\.name/.test(homeDashboardSrc));
-check('E3. the existing currentTimeRange guard is unchanged', /const currentTimeRange = dailyBriefing\?\.briefingState === 'ACTIVE'\s*\n\s*\? `\$\{dailyBriefing\.peakWindow\.startTime\} - \$\{dailyBriefing\.peakWindow\.endTime\}`/.test(homeDashboardSrc));
+check('E3. the existing currentTimeRange guard is unchanged', /const currentTimeRange = dailyBriefing\?\.briefingState === 'ACTIVE'\s*\n\s*\? `\$\{dailyBriefing\.peakWindow\.startTime\} – \$\{dailyBriefing\.peakWindow\.endTime\}`/.test(homeDashboardSrc));
 check('E4. an honest, additive-only caption renders only for dailyBriefingStatus === \'unavailable\'', /\{dailyBriefingStatus === 'unavailable' && \(/.test(homeDashboardSrc));
 check('E5. the unavailable caption never claims a favorable/neutral outcome', /Today's briefing is unavailable because solar timing could not be determined for this location\./.test(homeDashboardSrc));
 check('E6. no internal exception class name (SolarNoEventError, etc.) is exposed in any user-facing string', !/SolarNoEventError|SolarComputationError|SolarInputValidationError/.test(homeDashboardSrc));

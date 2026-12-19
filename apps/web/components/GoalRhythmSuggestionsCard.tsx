@@ -2,8 +2,9 @@
 
 import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import React, { useState } from 'react';
-import { colors, spacing, typography } from './theme';
-import { SectionHeader, SurfaceCard, TextButton, PrimaryButton, SecondaryButton } from './ui';
+import { spacing, tokens, typography, rem } from './theme';
+import { Icon } from './Icon';
+import { SectionHeader, SurfaceCard, TextButton, SecondaryButton } from './ui';
 import { computeGoalRhythmHomeView, resolveGoalRhythmCardActions, formatNextOccurrenceLabel, type HomeGoalRhythmSuggestion, type HomePausedGoalRhythm } from '../lib/homeGoalRhythmSuggestions';
 import { goalActivityRhythmHref } from '../lib/rhythmPreferencesDraft';
 import { PausedRhythmsNote } from './PausedRhythmsNote';
@@ -67,6 +68,22 @@ import { WeeklyPlanReviewModal } from './WeeklyPlanReviewModal';
  * review would be barely distinguishable from today's single-day flow and
  * would only add a tap, not remove one.
  */
+/** One primary action with "More" beside it (below it when narrow); the other actions open underneath. */
+function RhythmActions({ title, primary, children }: { title: string; primary: React.ReactNode; children: React.ReactNode }) {
+  const [open, setOpen] = useSessionState(false);
+  return (
+    <div data-rhythm-more style={{ width: '100%' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.md }}>
+        {primary}
+        <TextButton onClick={() => setOpen((value) => !value)} aria-expanded={open} ariaLabel={`More for ${title}`} color={tokens.textSecondary} style={{ minHeight: 44, padding: '0 4px' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>More<span aria-hidden="true" style={{ display: 'inline-flex', transform: open ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
+        </TextButton>
+      </div>
+      <div hidden={!open} style={{ display: open ? 'flex' : 'none', flexWrap: 'wrap', columnGap: spacing.lg }}>{children}</div>
+    </div>
+  );
+}
+
 export function GoalRhythmSuggestionsCard({
   suggestions,
   dismissedIds,
@@ -110,45 +127,50 @@ export function GoalRhythmSuggestionsCard({
           // once-per-day session already exists (it would only be refused).
           const actions = resolveGoalRhythmCardActions(suggestion, shouldOfferWeeklyReview(suggestion.remainingThisWeek));
           return (
-            <SurfaceCard key={suggestion.goalActivityId} padding={spacing.md}>
+            <SurfaceCard key={suggestion.goalActivityId}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ ...typography.bodyStrong, color: colors.textPrimary }}>{suggestion.title}</div>
-                  <div style={{ ...typography.caption, color: colors.textSecondary, marginTop: 2 }}>{suggestion.progressLabel}</div>
+                <div style={{ width: '100%' }}>
+                  <h3 style={{ ...typography.bodyStrong, fontSize: rem(16), color: tokens.textPrimary }}>{suggestion.title}</h3>
+                  <div style={{ ...typography.meta, fontSize: rem(13), color: tokens.textSecondary, marginTop: 2 }}>{suggestion.progressLabel}</div>
+                  {/* The same fact as the line above: how much of this week's target is already done or planned. */}
+                  <div aria-hidden="true" data-rhythm-progress style={{ height: 4, margin: `${spacing.sm}px 0`, borderRadius: 2, background: tokens.neutralSoft, overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.round(Math.max(0, Math.min(1, (suggestion.targetPerWeek - suggestion.remainingThisWeek) / Math.max(1, suggestion.targetPerWeek))) * 100)}%`, height: '100%', background: tokens.accent }} />
+                  </div>
                   {actions.scheduledTodayNote && (
-                    <div style={{ ...typography.caption, color: colors.textMuted, marginTop: 2 }}>{actions.scheduledTodayNote}</div>
+                    <div style={{ ...typography.meta, fontSize: rem(13), color: tokens.textMuted, marginTop: 2 }}>{actions.scheduledTodayNote}</div>
                   )}
                   {suggestion.nextOccurrence && (
-                    <div style={{ ...typography.caption, color: colors.textSecondary, marginTop: 2 }}>{formatNextOccurrenceLabel(suggestion.nextOccurrence, timezone)}</div>
+                    <div style={{ ...typography.meta, fontSize: rem(13), color: tokens.textSecondary, marginTop: 2 }}>{formatNextOccurrenceLabel(suggestion.nextOccurrence, timezone)}</div>
                   )}
-                  <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap' }}>
+                </div>
+                {/* AURA-UX-02-I2 -- one primary action; everything else is one tap away. */}
+                <RhythmActions
+                  title={suggestion.title}
+                  primary={(
+                    <SecondaryButton
+                      onClick={actions.weeklyReview ? () => setReviewing({ goalActivityId: suggestion.goalActivityId, week: actions.primaryWeek ?? 'CURRENT' }) : navigateToPlanDay}
+                      style={{ minHeight: 44, padding: '0 14px' }}
+                    >
+                      {actions.primaryLabel}
+                    </SecondaryButton>
+                  )}
+                >
+                    {actions.todayHandoff === 'JUST_TODAY' && (
+                      <TextButton onClick={navigateToPlanDay} style={{ minHeight: 44, padding: 0 }}>Plan one today</TextButton>
+                    )}
                     {actions.offerNextWeek && (
-                      <TextButton onClick={() => setReviewing({ goalActivityId: suggestion.goalActivityId, week: 'NEXT' })} style={{ minHeight: 44, padding: '0 0' }}>
+                      <TextButton onClick={() => setReviewing({ goalActivityId: suggestion.goalActivityId, week: 'NEXT' })} style={{ minHeight: 44, padding: 0 }}>
                         Plan next week
                       </TextButton>
                     )}
                     {/* AURA-MR3 -- days, time, length and pause live on the goal activity. */}
-                    <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId)); }} color={colors.textMuted} style={{ minHeight: 44, padding: '0 0' }}>
+                    <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId)); }} style={{ minHeight: 44, padding: 0 }}>
                       Edit rhythm
                     </TextButton>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexShrink: 0, flexWrap: 'wrap' }}>
-                  <TextButton onClick={() => onDismiss(suggestion.goalActivityId)} style={{ minHeight: 44, padding: '0 8px' }}>
-                    Not now
-                  </TextButton>
-                  {actions.todayHandoff === 'JUST_TODAY' && (
-                    <SecondaryButton onClick={navigateToPlanDay} style={{ minHeight: 44 }}>
-                      Just today
-                    </SecondaryButton>
-                  )}
-                  <PrimaryButton
-                    onClick={actions.weeklyReview ? () => setReviewing({ goalActivityId: suggestion.goalActivityId, week: actions.primaryWeek ?? 'CURRENT' }) : navigateToPlanDay}
-                    style={{ minHeight: 44, padding: '0 14px' }}
-                  >
-                    {actions.primaryLabel}
-                  </PrimaryButton>
-                </div>
+                    <TextButton onClick={() => onDismiss(suggestion.goalActivityId)} color={tokens.textMuted} style={{ minHeight: 44, padding: 0 }}>
+                      Not now
+                    </TextButton>
+                </RhythmActions>
               </div>
             </SurfaceCard>
           );

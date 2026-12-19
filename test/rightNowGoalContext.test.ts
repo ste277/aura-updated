@@ -88,7 +88,7 @@ check('spotlightCompletionDetail is computed via the canonical formatter, fed go
 check('the Goal-context line ("For: <goal title>") is conditional on spotlightGoalContext (absent -> absent, never a placeholder)', /\{spotlightGoalContext && \(/.test(src) && /For: \{spotlightGoalContext\.goal\.title\}/.test(src));
 check('the completion-detail line is conditional on spotlightCompletionDetail (null -> nothing rendered)', /\{spotlightCompletionDetail && <div/.test(src));
 
-check('no Progress/Adjust/Edit/+1/History/Repeat/Target button was added anywhere in HomeDashboard.tsx', !/>Progress<|>Adjust<|>Edit<|>\+1<|>History<|>Repeat<|>Target</.test(src));
+check('no Progress/Adjust/Edit/+1/History/Repeat/Target button was added anywhere in HomeDashboard.tsx', !/>Progress<|>Adjust<|>Edit<|>\+1<|>History<|>Repeat<|>Target</.test(src.replace('<span>Adjust<span style={VISUALLY_HIDDEN}> my day</span></span>', '')) /* Your Day's "Adjust my day" */);
 check('no new fetch(...) call was added for Goal progress -- createPlanExecutor (Done/Skip/Move) remains the only completion-related network path', !/fetch\(`\/api\/goals/.test(src));
 check('handleCompleteRightNow/handleSkipRightNow call sites are unchanged (same plan-id argument, same disabled-guard pattern)', /onClick=\{\(\) => void handleCompleteRightNow\(completablePlanIdNow\)\}/.test(src) && /onClick=\{\(\) => void handleSkipRightNow\(skippablePlanIdNow\)\}/.test(src));
 check('the Move trigger call site is unchanged', /movePickerFor === moveablePlanIdNow \? closeMovePicker\(\) : openMovePicker\(moveablePlanIdNow\)/.test(src));

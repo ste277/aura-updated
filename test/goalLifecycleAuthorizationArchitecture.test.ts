@@ -127,8 +127,8 @@ const provenanceWriterCallerPaths = all.filter(
 );
 const provenanceWriterCallerNames = provenanceWriterCallerPaths.map((f) => path.basename(f)).sort();
 check(
-  'the production callers of the two Goal provenance writers are exactly the persistence write loop and the HPG2 direct-plan-creation route -- a third, unlisted caller fails this check even if it is individually well-guarded',
-  JSON.stringify(provenanceWriterCallerNames) === JSON.stringify(['dayConstructorAcceptancePersistence.ts', 'route.ts'])
+  'the production callers of the two Goal provenance writers are exactly the persistence write loop, the HPG2 direct-plan-creation route and Undo of a Skip (AURA-UX-02-I2) -- any other, unlisted caller fails this check even if it is individually well-guarded',
+  JSON.stringify(provenanceWriterCallerNames) === JSON.stringify(['dayConstructorAcceptancePersistence.ts', 'planUndo.ts', 'route.ts'])
 );
 for (const filePath of provenanceWriterCallerPaths) {
   const relPath = path.relative(root, filePath);
@@ -138,6 +138,16 @@ for (const filePath of provenanceWriterCallerPaths) {
   const firstWriterAt = Math.min(...writerIndices);
   check(`${relPath}: calls lockGoalParentLifecycleForPlanning(...) BEFORE writing any Goal provenance -- a future caller that skips or reorders the lifecycle guard fails this check`, lockAt >= 0 && lockAt < firstWriterAt);
 }
+// Undo re-ties a goal activity only while its Goal is ACTIVE, on its own transaction client, and never inserts an occurrence.
+const undoSource = stripComments(read('apps/web/lib/planUndo.ts'));
+check(
+  'planUndo.ts: re-tying a goal activity is gated by the lifecycle lock on the same transaction client, taken before the goal activity row',
+  /const goalActive = table === 'Capture' \|\| \(await lockGoalParentLifecycleForPlanning\(userId, \[id\], client\)\)\.active\.has\(id\);/.test(undoSource)
+    && /if \(goalActive && source\?\.plannedActivityId/.test(undoSource)
+    && (undoSource.match(/linkGoalActivityToPlannedActivity\(/g) ?? []).length === 1
+    && undoSource.indexOf('lockGoalParentLifecycleForPlanning(') < undoSource.indexOf('FROM "${table}"')
+    && !/materializeGoalActivityRhythmOccurrence/.test(undoSource)
+);
 // HPG2's own call site, pinned exactly (same discipline as the persistence
 // write loop's own pin below): same transaction client, checked before the
 // link write, gated only by "a goalActivityId was supplied" -- no flag or

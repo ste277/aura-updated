@@ -3,7 +3,7 @@
 import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 import type { RhythmPlanningWeek } from '../lib/goalActivityRhythmPreferences';
 import React, { useEffect, useRef, useState } from 'react';
-import { spacing, typography, colors } from './theme';
+import { spacing, tokens, typography } from './theme';
 import { ModalShell, useModalA11y, PrimaryButton, SecondaryButton, TextButton, FieldLabel, FieldHint, FieldError, TextInput } from './ui';
 import { getDatePartsInTimezone, getMinuteOfDayInTimezone, localDateTimeToUTC } from '../lib/timezone';
 import { generateClientRequestId } from '../lib/clientId';
@@ -233,7 +233,7 @@ export function WeeklyPlanReviewModal({ goalActivityId, activityTitleFallback, t
 
       {state.phase === 'READY' && (
         <div>
-          <div style={{ ...typography.bodyStrong, color: colors.textPrimary }}>
+          <div style={{ ...typography.bodyStrong, color: tokens.textPrimary }}>
             {state.activityTitle} — {state.remainingThisWeek} remaining
           </div>
           {state.shortfall && (
@@ -271,7 +271,7 @@ export function WeeklyPlanReviewModal({ goalActivityId, activityTitleFallback, t
           )}
 
           {acceptedCount > 0 && pendingCount === 0 && (
-            <div style={{ ...typography.caption, color: colors.positive, marginTop: spacing.md }}>
+            <div style={{ ...typography.caption, color: tokens.positive, marginTop: spacing.md }}>
               {acceptedCount} of {drafts.length} session{drafts.length === 1 ? '' : 's'} planned.
             </div>
           )}
@@ -332,10 +332,10 @@ function SessionRow({
   const reasons = summarizeSessionReasons(draft.reasons);
 
   return (
-    <div style={{ border: `1px solid ${colors.borderDefault}`, borderRadius: 10, padding: spacing.sm }}>
+    <div style={{ border: `1px solid ${tokens.borderDefault}`, borderRadius: 10, padding: spacing.sm }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm }}>
         <div style={{ minWidth: 0 }}>
-          <div style={{ ...typography.bodyStrong, color: colors.textPrimary }}>
+          <div style={{ ...typography.bodyStrong, color: tokens.textPrimary }}>
             {formatSessionDayLabel(draft.localDate, timezone)} — {formatSessionTimeLabel(draft.start, timezone)}
             {draft.adjusted && <span style={typography.caption}> (adjusted)</span>}
           </div>
@@ -343,16 +343,16 @@ function SessionRow({
             <div style={{ ...typography.caption, marginTop: 2 }}>{reasons[0]}</div>
           )}
           {!draft.adjusted && draft.notes?.map((note) => (
-            <div key={note} style={{ ...typography.caption, color: colors.textMuted, marginTop: 2 }}>{note}</div>
+            <div key={note} style={{ ...typography.caption, color: tokens.textMuted, marginTop: 2 }}>{note}</div>
           ))}
           {draft.outcome === 'PENDING' && (
-            <div style={{ ...typography.caption, color: colors.textMuted, marginTop: 2 }}>Suggested — not booked yet</div>
+            <div style={{ ...typography.caption, color: tokens.textMuted, marginTop: 2 }}>Suggested — not booked yet</div>
           )}
           {draft.outcome === 'FAILED' && (
-            <div style={{ ...typography.caption, color: colors.danger, marginTop: 2 }}>{describeSessionFailure(draft.failureReason).message}</div>
+            <div style={{ ...typography.caption, color: tokens.danger, marginTop: 2 }}>{describeSessionFailure(draft.failureReason).message}</div>
           )}
           {locked && (
-            <div style={{ ...typography.caption, color: colors.positive, marginTop: 2 }}>
+            <div style={{ ...typography.caption, color: tokens.positive, marginTop: 2 }}>
               {draft.outcome === 'ACCEPTED' ? 'Confirmed' : 'Already confirmed'}
             </div>
           )}
@@ -479,7 +479,7 @@ function SessionAdjuster({
   }
 
   return (
-    <div style={{ marginTop: spacing.sm, paddingTop: spacing.sm, borderTop: `1px solid ${colors.borderDefault}` }}>
+    <div style={{ marginTop: spacing.sm, paddingTop: spacing.sm, borderTop: `1px solid ${tokens.borderDefault}` }}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: spacing.sm }}>
         <div>
           <FieldLabel htmlFor={`adjust-date-${draft.localDate}`}>Date</FieldLabel>
@@ -498,7 +498,7 @@ function SessionAdjuster({
         <div style={{ ...typography.caption, marginTop: spacing.xs }}>
           {summarizeSessionReasons(candidate.reasons)[0] ?? 'No notable Panchangam factors for this time.'}
           {candidate.conflicts && candidate.conflicts.length > 0 && (
-            <div style={{ color: colors.danger, marginTop: 2 }}>{candidate.conflicts[0].message}</div>
+            <div style={{ color: tokens.danger, marginTop: 2 }}>{candidate.conflicts[0].message}</div>
           )}
         </div>
       )}

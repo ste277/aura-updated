@@ -9,8 +9,11 @@ import { applyThemeScope, THEME_SCOPE_ATTRIBUTE, type ThemeScope } from './theme
  * modals and bottom sheets, which portal into <body>, inherit it; the
  * previous scope is restored when the screen unmounts or changes scope.
  */
-export function useThemeScope(scope: ThemeScope): void {
+export function useThemeScope(scope: ThemeScope | 'inherit'): void {
   useEffect(() => {
+    // 'inherit' leaves <html> as it is (e.g. while the session is still unknown, so the
+    // first-paint hint applied by app/layout.tsx is not undone before it is confirmed).
+    if (scope === 'inherit') return undefined;
     const root = document.documentElement;
     const previous = applyThemeScope(scope, root);
     return () => {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SESSION_UNAVAILABLE, sessionUnavailableResponse, getSessionWithUserFromRequest } from '../../../lib/session';
 import { getUserById } from '../../../lib/db';
+import { workHoursFromUser } from '../../../lib/homeLayout';
 import { buildMyDay } from '../../../lib/myDayOrchestrator';
 import { resolveRequestNow } from '../../../lib/testTimeOverride';
 
@@ -31,5 +32,9 @@ export async function GET(req: NextRequest) {
   const { agenda, story, reflection, tomorrowPreview } = await buildMyDay(user, rawDate ?? undefined, resolveRequestNow(req));
   const durationMs = Date.now() - startedAt;
 
-  return NextResponse.json({ agenda, story, reflection, tomorrowPreview, durationMs });
+  // AURA-UX-02-I2 -- the signed-in user's OWN configured work hours (You > Work hours), so Home can
+  // start its evening when the working day ends. Null when not configured.
+  const workHours = workHoursFromUser(user);
+
+  return NextResponse.json({ agenda, story, reflection, tomorrowPreview, workHours, durationMs });
 }

@@ -19,7 +19,7 @@
  */
 import { randomUUID } from 'crypto';
 import type { PoolClient } from 'pg';
-import { beginTransaction, checkDailyOccurrenceEligibility, rollbackOrDiscard, type PlannedActivity } from './db';
+import { beginTransaction, checkDailyOccurrenceEligibility, inReadCommitted, rollbackOrDiscard, type PlannedActivity } from './db';
 import { isActivePlanBlocker } from './dayConstructorOrchestrator';
 import { parseSchedulingMode } from './plannedActivitySchedulingMode';
 import { buildGoogleCalendarUrl } from '../../../packages/recommendation/src/dailyAssistant';
@@ -48,14 +48,26 @@ export type MovePlanErrorCode =
   | 'DAILY_ATTRIBUTION_UNRESOLVED';
 
 export class MovePlanError extends Error {
-  constructor(public readonly code: MovePlanErrorCode, message: string) {
+  /** `conflict`: for CONFLICT, the plan the destination overlaps. */
+  constructor(public readonly code: MovePlanErrorCode, message: string, public readonly conflict: BlockingPlan | null = null) {
     super(message);
     this.name = 'MovePlanError';
   }
 }
 
+/** A plan that occupies a wanted time. */
+export interface BlockingPlan {
+  planId: string;
+  title: string;
+  plannedStartAt: Date;
+  plannedEndAt: Date;
+}
+
 export interface MovePlanInput {
   newStartAt: Date;
+  /** The user saw that the time overlaps another plan and chose it anyway. Lifts only that check: every other rule
+   * (future start, linked Moment, weekly target, once a day) still applies. */
+  allowOverlap?: boolean;
 }
 
 export interface MovePlanResult {
@@ -80,6 +92,14 @@ export function validateMoveDestination(plan: Pick<PlannedActivity, 'plannedStar
     throw new MovePlanError('INVALID_DESTINATION', 'newStartAt must differ from the current start.');
   }
   return { newStartAt, newEndAt: new Date(newStartAt.getTime() + plan.durationMinutes * MINUTE_MS) };
+}
+
+async function hasLiveMoment(client: PoolClient, planId: string): Promise<boolean> {
+  const moment = await client.query(
+    `SELECT 1 FROM "AuraMoment" WHERE "plannedActivityId" = $1 AND status = 'ACTIVE' AND ("expiresAt" IS NULL OR "expiresAt" > now()) LIMIT 1`,
+    [planId]
+  );
+  return moment.rows.length > 0;
 }
 
 /** Same [start, end) overlap test used throughout the Constructor and acceptance. */
@@ -110,19 +130,15 @@ export async function movePlannedActivity(userId: string, planId: string, input:
     }
     if (a.status !== 'UPCOMING') throw new MovePlanError('INVALID_STATE', 'Plan cannot be moved.');
 
-    const moment = await client.query(
-      `SELECT 1 FROM "AuraMoment" WHERE "plannedActivityId" = $1 AND status = 'ACTIVE' AND ("expiresAt" IS NULL OR "expiresAt" > now()) LIMIT 1`,
-      [planId]
-    );
-    if (moment.rows.length > 0) throw new MovePlanError('HAS_LINKED_MOMENT', 'This plan has an active shared moment; reschedule it from the shared moment.');
+    if (await hasLiveMoment(client, planId)) throw new MovePlanError('HAS_LINKED_MOMENT', 'This plan has an active shared moment; reschedule it from the shared moment.');
 
     const now: Date = (await client.query('SELECT clock_timestamp() AS now')).rows[0].now;
     const { newStartAt, newEndAt } = validateMoveDestination(a, input.newStartAt, now);
 
     // Conflict: any OTHER plan whose [start, end) overlaps the destination and that the existing blocker rule says
     // still blocks. A itself is excluded. (Shared with recomposition acceptance.)
-    const conflict = await findBlockingPlanForRange(client, userId, [planId], newStartAt, newEndAt, now);
-    if (conflict) throw new MovePlanError('CONFLICT', 'That time overlaps another plan.');
+    const conflict = await findBlockingPlan(client, userId, [planId], newStartAt, newEndAt, now);
+    if (conflict && input.allowOverlap !== true) throw new MovePlanError('CONFLICT', 'That time overlaps another plan.', conflict);
 
     const result = await applyMoveWrites(client, userId, a, newStartAt, newEndAt, linkedPeople);
 
@@ -136,6 +152,31 @@ export async function movePlannedActivity(userId: string, planId: string, input:
   } finally {
     client.release(discard);
   }
+}
+
+/**
+ * AURA-UX-02-I2 -- what a Move to `newStartAt` would meet, for the picker, by the SAME rules Move itself applies.
+ * Writes nothing; the once-a-day check briefly share-locks that activity's other sessions, as Move's own does. It informs the choice; Move decides again when the user confirms.
+ */
+export async function previewMove(userId: string, planId: string, newStartAt: Date): Promise<{ plan: PlannedActivity; overlap: BlockingPlan | null; blocked: MovePlanErrorCode | null }> {
+  return inReadCommitted(async (client) => {
+    const found = await client.query(`SELECT * FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2`, [planId, userId]);
+    if (found.rows.length === 0) throw new MovePlanError('NOT_FOUND', 'Plan not found.');
+    const plan: PlannedActivity = found.rows[0];
+    const now: Date = (await client.query('SELECT clock_timestamp() AS now')).rows[0].now;
+    const { newEndAt } = validateMoveDestination(plan, newStartAt, now);
+    const overlap = await findBlockingPlan(client, userId, [planId], newStartAt, newEndAt, now);
+    if (plan.status !== 'UPCOMING') return { plan, overlap, blocked: 'INVALID_STATE' as const };
+    if (await hasLiveMoment(client, planId)) return { plan, overlap, blocked: 'HAS_LINKED_MOMENT' as const };
+    let blocked: MovePlanErrorCode | null = null;
+    try {
+      await enforceDestinationWeekCapacity(client, userId, plan, newStartAt);
+    } catch (err) {
+      if (!(err instanceof MovePlanError)) throw err;
+      blocked = err.code;
+    }
+    return { plan, overlap, blocked };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -156,16 +197,30 @@ export async function findBlockingPlanForRange(
   newEndAt: Date,
   now: Date
 ): Promise<boolean> {
+  return (await findBlockingPlan(client, userId, excludePlanIds, newStartAt, newEndAt, now)) !== null;
+}
+
+/** The same rule, returning the (earliest) plan it found, so a refusal can name it. */
+export async function findBlockingPlan(
+  client: { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> },
+  userId: string,
+  excludePlanIds: readonly string[],
+  newStartAt: Date,
+  newEndAt: Date,
+  now: Date
+): Promise<BlockingPlan | null> {
   const candidates = await client.query(
-    `SELECT "plannedStartAt", "plannedEndAt", status FROM "PlannedActivity"
-     WHERE "userId" = $1 AND id <> ALL($2::text[]) AND "plannedStartAt" < $4 AND "plannedEndAt" > $3`,
+    `SELECT id, title, "plannedStartAt", "plannedEndAt", status FROM "PlannedActivity"
+     WHERE "userId" = $1 AND id <> ALL($2::text[]) AND "plannedStartAt" < $4 AND "plannedEndAt" > $3
+     ORDER BY "plannedStartAt", id`,
     [userId, [...excludePlanIds], newStartAt, newEndAt]
   );
-  return candidates.rows.some(
-    (row) =>
-      isActivePlanBlocker({ start: new Date(row.plannedStartAt), end: new Date(row.plannedEndAt), status: row.status }, now) &&
-      overlaps(newStartAt, newEndAt, new Date(row.plannedStartAt), new Date(row.plannedEndAt))
+  const row = candidates.rows.find(
+    (candidate) =>
+      isActivePlanBlocker({ start: new Date(candidate.plannedStartAt), end: new Date(candidate.plannedEndAt), status: candidate.status }, now) &&
+      overlaps(newStartAt, newEndAt, new Date(candidate.plannedStartAt), new Date(candidate.plannedEndAt))
   );
+  return row ? { planId: row.id, title: row.title, plannedStartAt: new Date(row.plannedStartAt), plannedEndAt: new Date(row.plannedEndAt) } : null;
 }
 
 /**
@@ -215,7 +270,7 @@ export async function findBlockingPlanForRange(
  * apply" -- two different concerns that happen to share this one
  * function, now kept correct independently of each other.
  */
-async function enforceDestinationWeekCapacity(
+export async function enforceDestinationWeekCapacity(
   client: { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> },
   userId: string,
   a: PlannedActivity,
