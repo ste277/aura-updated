@@ -544,10 +544,12 @@ function focusYourDay(): void {
   yourDayElement()?.focus();
 }
 /** After a Done, Skip or Undo: focus `find()`, and again if the update just made removes it (the card of the current
- * plan gives way to its row, or back). Over within a second, and never away from where the user went. */
-function keepFocus(find: () => HTMLElement | null): void {
-  setTimeout(() => find()?.focus(), 0);
-  for (const ms of [80, 250, 700]) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) find()?.focus(); }, ms);
+ * plan gives way to its row, or back). Over within a second, and never away from where the user went meanwhile: only
+ * when focus is lost, or still where it was when the action began (`from`). */
+function keepFocus(find: () => HTMLElement | null, from: Element | null): void {
+  const lost = () => !document.activeElement || document.activeElement === document.body;
+  setTimeout(() => { if (lost() || document.activeElement === from) find()?.focus(); }, 0);
+  for (const ms of [80, 250, 700]) setTimeout(() => { if (lost()) find()?.focus(); }, ms);
 }
 
 export function HomeDashboard({
@@ -859,6 +861,16 @@ export function HomeDashboard({
   // The last confirmed Done, Skip or Skip all, with its Undo. Stays until the next such action (never timed out).
   const [undoable, setUndoable] = useSessionState<UndoableOutcome | null>(null);
   const [undoBusy, setUndoBusy] = useSessionState(false);
+  // Plans whose Undo got no clear answer (or was refused because they changed): the next agenda decides what they are.
+  const unsettledUndo = useRef(new Set<string>());
+  useEffect(() => {
+    if (!myDayAgenda || unsettledUndo.current.size === 0) return;
+    const ids = [...unsettledUndo.current];
+    unsettledUndo.current.clear();
+    setExecutionFacts((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
+    const isBack = (planId: string) => myDayAgenda.items.some((item) => item.id === `plan:${planId}` && item.status !== 'COMPLETED' && item.status !== 'SKIPPED');
+    setUndoable((current) => (current?.message && current.plans.every((plan) => isBack(plan.planId)) ? { outcome: current.outcome, plans: current.plans, restored: true } : current));
+  }, [myDayAgenda, setExecutionFacts, setUndoable]);
   // One shared execution guard per plan: Done and Skip can never race each other from this client.
   const planExecutor = useRef(createPlanExecutor(apiFetch));
   const opportunityIdentities = useRef(new PlanSaveIdentities('home-opportunity'));
@@ -1124,7 +1136,7 @@ export function HomeDashboard({
   const nextActionExpired = dailyBriefing?.briefingState === 'ACTIVE' && greenLightExpired;
 
   // `origin` only chooses where focus lands afterwards (Right Now region vs the resolved Timeline row); the lifecycle path is identical.
-  const focusTimelineRow = (planId: string) => keepFocus(() => visiblePlanElement(planId) ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'));
+  const focusTimelineRow = (planId: string, from: Element | null) => keepFocus(() => visiblePlanElement(planId) ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'), from);
   // AURA-PLAN-WRITE-01 -- after an UNCONFIRMED Plan write: the existing read-only Home refresh (GET only,
   // last-known-good on failure, lib/homeRefresh.ts) shows what the server actually holds. Never a write.
   const reconcileAfterUnconfirmed = async () => {
@@ -1142,6 +1154,7 @@ export function HomeDashboard({
   // Undo is its own server write (POST /api/plans/[id]/undo): never optimistic, never retried. The server reverses
   // the plan, its log, goal evidence and linked capture together, so progress is right again once Home refreshes.
   const handleUndo = async () => {
+    const from = document.activeElement;
     if (!undoable || undoBusy || recompositionStore.isAccepting()) return;
     setUndoBusy(true);
     const { outcome, plans } = undoable;
@@ -1153,6 +1166,7 @@ export function HomeDashboard({
       if (result === 'RESTORED') { restored.push(plan.planId); continue; }
       if (result === 'STALE') { setUndoBusy(false); return; }
       left.push(plan);
+      unsettledUndo.current.add(plan.planId);
       message = result === 'FAILED' ? `Couldn't undo. ${plan.title} may have changed since.`
         : result === 'BUSY' ? 'That plan is still being saved. Try again in a moment.'
         : planWriteMessage(result === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'undone', '')!;
@@ -1166,8 +1180,9 @@ export function HomeDashboard({
       // A restored plan whose time has passed is a missed plan again: keep it in view.
       setReviewAllMissed(true);
     }
-    setUndoable(left.length > 0 ? { outcome, plans: left, message } : { outcome, plans, restored: true });
-    if (restored.length > 0) focusTimelineRow(restored[0]);
+    // A newer Done or Skip has its own Undo by now: never replaced by this older one's result.
+    setUndoable((current) => (current !== undoable ? current : left.length > 0 ? { outcome, plans: left, message } : { outcome, plans, restored: true }));
+    if (restored.length > 0) focusTimelineRow(restored[0], from);
     if (restored.length > 0 || left.length > 0) {
       try {
         await onPlanCompleted?.();
@@ -1177,6 +1192,7 @@ export function HomeDashboard({
     }
   };
   const handleCompleteRightNow = async (planId: string, origin: 'RIGHT_NOW' | 'TIMELINE' = 'RIGHT_NOW') => {
+    const from = document.activeElement;
     // planId is captured at click time; every state change below is keyed by it,
     // never by whichever plan Right Now shows when the response arrives. The
     // completer's own synchronous in-flight guard blocks same-task bursts.
@@ -1210,8 +1226,8 @@ export function HomeDashboard({
     setCompleteError((current) => (current?.planId === planId ? null : current));
     offerUndo('DONE', [planId]);
     // The Done button unmounts on success: focus stays in Your Day.
-    if (origin === 'TIMELINE') focusTimelineRow(planId);
-    else keepFocus(yourDayElement);
+    if (origin === 'TIMELINE') focusTimelineRow(planId, from);
+    else keepFocus(yourDayElement, from);
     // Reconciliation is secondary and can never fail the completion: the refresh
     // keeps last-known-good state on any failure (lib/homeRefresh.ts).
     try {
@@ -1224,6 +1240,7 @@ export function HomeDashboard({
   // variant of Done. Same ownership rules: keyed by the plan id captured at click,
   // never applied optimistically, reconciliation can never fail a confirmed Skip.
   const handleSkipRightNow = async (planId: string, origin: 'RIGHT_NOW' | 'TIMELINE' = 'RIGHT_NOW') => {
+    const from = document.activeElement;
     if (planExecutor.current.isBusy(planId)) return;
     if (recompositionStore.isAccepting()) return; // a batch acceptance is in flight: no conflicting per-plan mutation
     setSkipError((current) => (current?.planId === planId ? null : current));
@@ -1252,8 +1269,8 @@ export function HomeDashboard({
     offerUndo('SKIPPED', [planId]);
     setSkipError((current) => (current?.planId === planId ? null : current));
     // The Skip button unmounts on success: hand focus to the stable, updated Right Now region rather than <body>.
-    if (origin === 'TIMELINE') focusTimelineRow(planId);
-    else keepFocus(yourDayElement);
+    if (origin === 'TIMELINE') focusTimelineRow(planId, from);
+    else keepFocus(yourDayElement, from);
     try {
       await onPlanCompleted?.();
     } catch {
@@ -1500,6 +1517,7 @@ export function HomeDashboard({
   // reports SKIPPED, exactly the no-optimistic-write discipline every other
   // Home execution handler already follows; Done is never called here.
   const handleSkipAllMissed = async () => {
+    const from = document.activeElement;
     if (skipAllMissedRunningRef.current) return;
     if (recompositionStore.isAccepting()) return; // a batch acceptance is in flight: no conflicting per-plan mutation
     const eligible = missedSkipEligiblePlanIds(homeTimeline, new Date(), executionFacts);
@@ -1546,7 +1564,7 @@ export function HomeDashboard({
     if (skipped.length > 0) offerUndo('SKIPPED', skipped);
     else setUndoable(null);
     setSkipAllMissedNotice(summary);
-    keepFocus(yourDayElement);
+    keepFocus(yourDayElement, from);
     if (succeeded > 0 || summary.unconfirmed) {
       recompositionStore.invalidate();
       try {
@@ -1884,6 +1902,7 @@ export function HomeDashboard({
         throw saveErr;
       }
       opportunityIdentities.current.settle(item.id, 'success');
+      setUndoable(null); // the day has a new plan, perhaps in the freed time
       if (source === 'GUIDANCE') { setPlannedGreenLightId(item.id); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
@@ -1917,6 +1936,7 @@ export function HomeDashboard({
       await saveUpcomingPlanFromCandidate(pending.candidate, pending.durationMinutes, { ...pending.options, overlapPolicy: 'ALLOW', fetchImpl: apiFetch });
       setHomeOverlap(null);
       opportunityIdentities.current.settle(pending.itemId, 'success');
+      setUndoable(null); // the day has a new plan, perhaps in the freed time
       if (pending.source === 'GUIDANCE') { setPlannedGreenLightId(pending.itemId); focusPlannedSuggestion(); }
       sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: 'CHECK', source: 'HOME_TIMELINE' } });
       onMyDayChanged?.();
@@ -2597,7 +2617,9 @@ export function HomeDashboard({
   );
   // The day's first load: its placeholder fills the screen, so the sections after it would be out of sight, and
   // would then jump into view under a finger. They arrive with the day (or with its error) instead.
-  const dayPending = myDayLoading && !myDayAgenda && !myDayUnavailable;
+  const daySettled = useRef(false);
+  if (myDayAgenda || myDayUnavailable) daySettled.current = true;
+  const dayPending = myDayLoading && !daySettled.current;
   const myDayNotice = myDayAgenda ? undefined : myDayUnavailable ? myDayUnavailableNotice : myDayLoading ? (
     // Fills the screen down to the dock; what comes after Your Day is added with the plans (see `sections`).
     <div key="loading" style={{ display: 'grid', gap: spacing.md }}>

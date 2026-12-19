@@ -49,13 +49,13 @@ export function RecompositionCard({ state, timezone, acceptBlocked = false, onAc
     </SecondaryButton>
   );
 
-  const sharedIds = new Set(view?.kind === 'NO_CHANGES' ? (view.fixed ?? []).filter((row) => row.why === 'SHARED').map((row) => row.planId) : []);
+  const sharedIds = new Set((view && 'fixed' in view ? view.fixed ?? [] : []).filter((row) => row.why === 'SHARED').map((row) => row.planId));
   const movable = onMovePlan ? movablePlans.filter((plan) => !sharedIds.has(plan.planId)) : [];
   const manualMove = movable.length === 0 ? null : (
     <div data-recomposition-manual-move style={{ display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
       <p style={typography.body}>You can still choose a new time yourself:</p>
       <div style={actionsStyle}>
-        {movable.slice(0, 4).map((plan) => (
+        {movable.map((plan) => (
           <SecondaryButton key={plan.planId} onClick={() => onMovePlan?.(plan.planId)} style={{ ...tap, maxWidth: '100%', padding: '6px 14px', whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'left' }}>
             Move {plan.title}
           </SecondaryButton>

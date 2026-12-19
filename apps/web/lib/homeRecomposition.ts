@@ -55,8 +55,8 @@ export type RecompositionView =
   /** `fixed`: plans ahead that Aura may not move by itself, and why (absent when none). */
   | { kind: 'NO_CHANGES'; keepCount: number; fixed?: RecompositionFixedRow[] }
   | { kind: 'CHANGES_PROPOSED'; proposalToken: string; moves: RecompositionMoveRow[]; unresolved: RecompositionUnresolvedRow[]; keepCount: number }
-  | { kind: 'NEEDS_ATTENTION'; unresolved: RecompositionUnresolvedRow[]; keepCount: number }
-  | { kind: 'NO_USABLE_CAPACITY' };
+  | { kind: 'NEEDS_ATTENTION'; unresolved: RecompositionUnresolvedRow[]; keepCount: number; fixed?: RecompositionFixedRow[] }
+  | { kind: 'NO_USABLE_CAPACITY'; fixed?: RecompositionFixedRow[] };
 
 export type RecomposeOutcome = { kind: 'VIEW'; view: RecompositionView } | { kind: 'TIMING_FAILED' } | { kind: 'ERROR' };
 
@@ -90,6 +90,11 @@ function parseFixedPlans(value: unknown): RecompositionFixedRow[] {
   });
 }
 
+const withFixed = (value: unknown): { fixed?: RecompositionFixedRow[] } => {
+  const fixed = parseFixedPlans(value);
+  return fixed.length > 0 ? { fixed } : {};
+};
+
 /**
  * F2 response -> what Home may show. Only fields Home actually presents are read (ids, titles, times, the summary
  * state and the token); evidence and timing tiers are never copied, so they cannot leak into the UI. Protected-plan
@@ -99,7 +104,7 @@ function parseFixedPlans(value: unknown): RecompositionFixedRow[] {
  */
 export function parseRecomposeResponse(httpOk: boolean, body: unknown): RecomposeOutcome {
   if (!httpOk || !isObject(body)) return { kind: 'ERROR' };
-  if (body.status === 'NO_USABLE_CAPACITY') return { kind: 'VIEW', view: { kind: 'NO_USABLE_CAPACITY' } };
+  if (body.status === 'NO_USABLE_CAPACITY') return { kind: 'VIEW', view: { kind: 'NO_USABLE_CAPACITY', ...withFixed(body.protectedPlans) } };
   if (body.status === 'TIMING_FAILED') return { kind: 'TIMING_FAILED' };
   if (body.status !== 'READY' || !isObject(body.proposal)) return { kind: 'ERROR' };
   const proposal = body.proposal;
@@ -135,9 +140,9 @@ export function parseRecomposeResponse(httpOk: boolean, body: unknown): Recompos
   // Only CHANGES_PROPOSED may carry an acceptance token: a token attached to any other summary is a contract
   // violation, not something to silently drop -- fail closed rather than accept a proposal whose shape is wrong.
   const hasToken = body.proposalToken !== undefined && body.proposalToken !== null;
-  const fixed = parseFixedPlans(proposal.protectedPlans);
-  if (state === 'NO_CHANGES') return moves.length === 0 && unresolved.length === 0 && !hasToken ? { kind: 'VIEW', view: { kind: 'NO_CHANGES', keepCount, ...(fixed.length > 0 ? { fixed } : {}) } } : { kind: 'ERROR' };
-  if (state === 'NEEDS_ATTENTION') return moves.length === 0 && unresolved.length > 0 && !hasToken ? { kind: 'VIEW', view: { kind: 'NEEDS_ATTENTION', unresolved, keepCount } } : { kind: 'ERROR' };
+  const fixed = withFixed(proposal.protectedPlans);
+  if (state === 'NO_CHANGES') return moves.length === 0 && unresolved.length === 0 && !hasToken ? { kind: 'VIEW', view: { kind: 'NO_CHANGES', keepCount, ...fixed } } : { kind: 'ERROR' };
+  if (state === 'NEEDS_ATTENTION') return moves.length === 0 && unresolved.length > 0 && !hasToken ? { kind: 'VIEW', view: { kind: 'NEEDS_ATTENTION', unresolved, keepCount, ...fixed } } : { kind: 'ERROR' };
   if (moves.length === 0 || !isNonEmptyString(body.proposalToken)) return { kind: 'ERROR' };
   return { kind: 'VIEW', view: { kind: 'CHANGES_PROPOSED', proposalToken: body.proposalToken, moves, unresolved, keepCount } };
 }

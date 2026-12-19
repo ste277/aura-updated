@@ -103,6 +103,8 @@ async function main() {
     check('7/11/62. an ACTIVE flexible plan is protected (never moved mid-activity)', reasonOf(activeFlex) === 'ACTIVE');
     check('7/10/62. a derived-MISSED flexible plan is protected (Missed Recovery owns it)', reasonOf(missedFlex) === 'MISSED');
     check('12/62. LOGGED / SKIPPED / MOVED history is never a candidate and is not listed', [logged, skipped, moved].every((p) => !c.candidates.some((x) => x.id === p.id) && reasonOf(p) === undefined));
+    const shared = classifyPlansForRecomposition([fixedFuture, nullFuture], NOW, bounds, new Set([fixedFuture.id, nullFuture.id]));
+    check('7/62 (AURA-UX-02-I2). a shared plan is reported as shared whatever its scheduling mode, so it is never called movable', shared.candidates.length === 0 && shared.protectedPlans.every((x) => x.reason === 'HAS_ACTIVE_MOMENT'));
     check('7/62. an active-AuraMoment-linked flexible plan is protected (HAS_ACTIVE_MOMENT)', reasonOf(momentFlex) === 'HAS_ACTIVE_MOMENT');
     check('7/61. a plan that crosses today\'s end is outside scope and protected (OUTSIDE_TODAY)', reasonOf(crossMidnight) === 'OUTSIDE_TODAY');
     check('7. a plan whose end-start disagrees with its duration fails closed (INCONSISTENT_DURATION)', reasonOf(inconsistent) === 'INCONSISTENT_DURATION');

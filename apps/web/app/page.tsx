@@ -1146,20 +1146,26 @@ function HomeApp() {
   // fetch leaves the previous key in place so a later natural lifecycle
   // event retries instead of silently giving up (brief section 17).
   const lastLoadedMyDayDateKeyRef = useRef<string | null>(null);
+  // Reads can overlap (a Done and its Undo each refresh): an older answer never replaces a newer one.
+  const myDayReadSeq = useRef({ sent: 0, shown: 0 });
   const loadMyDay = useCallback(async () => {
+    const seq = ++myDayReadSeq.current.sent;
+    const isOlder = () => seq < myDayReadSeq.current.shown;
     try {
       const res = await authFetch('/api/my-day');
       if (res.ok) {
         const data = await res.json();
+        if (isOlder()) return;
+        myDayReadSeq.current.shown = seq;
         setMyDay({ agenda: data.agenda, story: data.story, reflection: data.reflection ?? null, tomorrowPreview: data.tomorrowPreview ?? null, workHours: data.workHours ?? null });
         lastLoadedMyDayDateKeyRef.current = data.agenda.localDate;
         setMyDayUnavailable(false);
-      } else {
+      } else if (!isOlder()) {
         setMyDayUnavailable(true);
       }
     } catch {
       // Best-effort -- Home degrades with myDay null and offers a retry (AURA-UX-02-I2).
-      setMyDayUnavailable(true);
+      if (!isOlder()) setMyDayUnavailable(true);
     }
   }, []);
 
@@ -2262,6 +2268,7 @@ function HomeApp() {
     const activity = handoff.activityId ? FULL_ACTIVITY_CATALOG.find((a) => a.id === handoff.activityId) : undefined;
     setPlanPrefill({ activity: activity?.title ?? '', activityId: activity?.id, key: Date.now(), horizon: 'CUSTOM', startDate: handoff.date, endDate: handoff.date });
     setActiveTab('plan');
+    showSectionFromTop();
   }, []);
 
   const handleViewFullPanchang = useCallback((dateStr: string) => {

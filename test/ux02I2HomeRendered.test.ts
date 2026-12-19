@@ -376,6 +376,14 @@ async function main() {
   await at('13:00', { ...off, myDayLoading: true }, (h) => { check('N5 while the day loads Right Now does not lead with an idea it may have to take back', !!q(h, '[data-home-right-now-more] [data-home-right-now-general]')); });
   for (const now of ['13:00', '19:30']) {
     await at(now, { ...off, myDayLoading: true }, (h) => { check(`N18 at ${now}, while the day loads nothing sits below its placeholder to jump later`, !q(h, '#home-ask-aura-input') && !q(h, '[data-home-reflection]') && !q(h, '[data-home-plan-tomorrow]') && !!q(h, '[data-loading-block]')); });
+    {
+      const clock = pinClock(ist(now).getTime());
+      const h = await mount(React.createElement(HomeDashboard, props(now, { ...off, myDayUnavailable: true })));
+      await h.rerender(React.createElement(HomeDashboard, props(now, { ...off, myDayLoading: true })));
+      check(`N20 at ${now}, trying again after a failed load takes nothing away`, !!q(h, '#home-ask-aura-input') && !!q(h, '[data-home-reflection]') && !!q(h, '[data-loading-block]'));
+      await h.unmount();
+      clock.restore();
+    }
     await at(now, { ...off, myDayUnavailable: true }, (h) => { check(`N19 at ${now}, if the day cannot be loaded everything else is there`, !!q(h, '#home-ask-aura-input') && !!q(h, '[data-home-reflection]') && !!q(h, '[data-home-my-day-unavailable]')); });
   }
   await at('19:30', { ...off, myDayAgenda: agenda('19:30', [plan('b', '21:00', '21:30')]) }, (h) => {
@@ -553,6 +561,9 @@ async function main() {
         await settleAll();
         const t = txt(q(h, '[data-home-undo]'));
         check('U6 an Undo without a clear answer is never called done or failed; the plan stays done and Undo stays offered', /couldn't confirm whether this was undone/.test(t) && !!byText(h, /^Undo$/) && !planNowCard(h), t);
+        // The server had applied it: the next agenda says so, and Home believes the agenda.
+        await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, myDayAgenda: agenda('13:00', plans) })));
+        check('U6b ...and once the day is read again Home shows what the server holds', !!planNowCard(h) && /Plan a is back in your day\./.test(txt(q(h, '[data-home-undo]'))) && !byText(h, /^Undo$/), txt(q(h, '[data-home-undo]')));
       });
     });
   }
@@ -575,6 +586,55 @@ async function main() {
         await click(byText(h, /^Undo$/)!);
         await settleAll();
         check('U10 Undo restores every skipped plan, in view to act on', calls.slice(2).map((c) => `${c.url.split('/')[3]}:${c.body.outcome}`).join() === 'a:SKIPPED,b:SKIPPED' && !row(h, 'a')!.hidden && !row(h, 'b')!.hidden && !!row(h, 'a')!.querySelector('[data-missed-recovery]') && /2 plans are back in your day\./.test(txt(q(h, '[data-home-undo]'))), calls);
+      });
+    });
+  }
+  {
+    // A slow Undo, and a Done on another plan while it is under way.
+    const plans = [plan('a', '12:45', '13:30'), plan('b', '09:00', '09:30')];
+    let release!: () => void;
+    const slow = (call: Call) => call.url.endsWith('/undo') ? new Promise((r) => { release = () => r({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ plan: stored(plans[0], { status: 'UPCOMING' }) }) }); }) : null;
+    await withServer(plans, slow, async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === 'Done')!);
+        await settleAll();
+        await click(byText(h, /^Undo$/)!);
+        await click(byText(h, /^Review 1 missed$/)!);
+        await click([...row(h, 'b')!.querySelectorAll('[data-missed-recovery] button')].find((b) => txt(b) === 'Done')! as HTMLElement);
+        await settleAll();
+        await React.act(async () => { release(); });
+        await settleAll();
+        check('U17 a finished Undo never replaces the Undo of a newer Done', /Plan b marked done\./.test(txt(q(h, '[data-home-undo]'))) && !!byText(h, /^Undo$/) && !!planNowCard(h), txt(q(h, '[data-home-undo]')));
+      });
+    });
+  }
+  {
+    // A slow Done, while the user has moved on to typing.
+    const plans = [plan('a', '12:45', '13:30')];
+    let release!: () => void;
+    const slow = () => new Promise((r) => { release = () => r({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ plan: stored(plans[0], { status: 'LOGGED', loggedAt: new Date().toISOString(), habitLogId: 'log' }), habitLog: { id: 'log' } }) }); });
+    await withServer(plans, slow, async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === 'Done')!);
+        const field = q(h, '#home-ask-aura-input') as HTMLInputElement;
+        await React.act(async () => { field.focus(); });
+        await React.act(async () => { release(); });
+        await settleAll();
+        check('U18 a slow Done never takes focus from the field the user is typing in', document.activeElement === field && /Plan a marked done\./.test(txt(q(h, '[data-home-undo]'))), document.activeElement?.tagName);
+      });
+    });
+  }
+  for (const [name, answer] of [
+    ['no usable time left', { status: 'NO_USABLE_CAPACITY', protectedPlans: [{ planId: 's', title: 'Plan s', reason: 'HAS_ACTIVE_MOMENT' }] }],
+    ['plans needing a decision', { status: 'READY', proposal: { summary: { state: 'NEEDS_ATTENTION' }, decisions: [{ decision: 'UNRESOLVED', planId: 'a', title: 'Plan a', current: { start: ist('15:00').toISOString(), end: ist('15:30').toISOString() } }], protectedPlans: [{ planId: 's', title: 'Plan s', reason: 'HAS_ACTIVE_MOMENT' }] } }],
+  ] as const) {
+    const plans = [plan('a', '15:00', '15:30'), plan('s', '18:00', '18:30')];
+    await withServer(plans, () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => answer }), async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click(byText(h, /^Reorganize the rest of my day$/)!);
+        await settleAll();
+        const moves = [...h.container.querySelectorAll('[data-recomposition-card] button')].map(txt).filter((t) => /^Move/.test(t));
+        check(`U19 with ${name} a shared plan is not offered to Move either`, moves.join() === 'Move Plan a', moves);
       });
     });
   }
