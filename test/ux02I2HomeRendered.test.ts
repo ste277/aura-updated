@@ -55,9 +55,9 @@ async function main() {
   // ---------- L. A lead and a reachable general action in every daypart and briefing state ----------
   const day = { myDayAgenda: agenda('08:00', [plan('p', '10:00', '10:30')]) };
   for (const [part, now, lead, extra] of [
-    ['morning with plans', '08:00', '[data-home-right-now-more]', day],
+    ['morning with plans', '08:00', '[data-timeline-item-id]:not([hidden])', day],
     ['afternoon', '13:00', null, {}],
-    ['evening', '18:00', '[data-home-right-now-more]', {}],
+    ['evening', '18:00', '[data-home-plan-tomorrow]', {}],
   ] as const) for (const status of ['available', 'loading', 'error', 'unavailable'] as const) {
     await at(now, { ...extra, dailyBriefingStatus: status, dailyBriefing: status === 'available' ? briefing('19:00', '19:30') : null }, (h) => {
       const expected = lead ?? (status === 'available' ? '[data-home-right-now-personal-lead]' : '[data-home-right-now-general]');
@@ -351,9 +351,13 @@ async function main() {
   // ---------- N. Plans live in Your Day, timing in Right Now ----------
   const rightNow = (h: H) => q(h, '[data-home-right-now-label]')!.closest('[data-home-section]') as HTMLElement;
   const planNowCard = (h: H) => q(h, '[data-home-plan-now]');
-  await at('13:00', { ...off, myDayAgenda: agenda('13:00', [plan('a', '12:45', '13:30'), plan('b', '18:00', '18:30')]) }, async (h) => {
+  const opened: string[] = [];
+  await at('13:00', { ...off, onOpenAgendaItem: (item: { id: string }) => { opened.push(item.id); }, myDayAgenda: agenda('13:00', [plan('a', '12:45', '13:30'), plan('b', '18:00', '18:30')]) }, async (h) => {
     const card = planNowCard(h);
     check('N1 a plan that is happening is in Your Day, once, with Done, Skip and Move; Right Now does not mention it', /Happening now/.test(txt(card)) && /Plan a is happening now\./.test(txt(card)) && ['Done', 'Skip', 'Move'].every((t) => [...card!.querySelectorAll('button')].some((b) => txt(b) === t)) && !!card!.closest('[data-home-timeline-region]') && row(h, 'a')!.hidden && !/Plan a/.test(txt(rightNow(h))));
+    check('N1b the card shows its time and length', /12:45 PM – 1:30 PM · 30 min/.test(txt(card)), txt(card));
+    await click([...card!.querySelectorAll('button')].find((b) => /is happening now/.test(txt(b)))!);
+    check('N1c tapping it opens the plan', opened.join() === 'plan:a', opened);
     check('N2 nothing else is suggested for now while a plan is happening', !q(h, '[data-home-right-now-general]') && !q(h, '[data-home-right-now-general-lead]'));
   });
   await at('13:00', { ...off, dayWindows: [{ name: 'YAMA', type: 'friction', startMinute: 780, endMinute: 840 }], myDayAgenda: agenda('13:00', [plan('a', '13:10', '13:40')]) }, (h) => {
@@ -367,6 +371,37 @@ async function main() {
   await at('19:30', { ...off, myDayAgenda: agenda('19:30', [plan('b', '21:00', '21:30')]) }, (h) => {
     const list = ['[data-home-right-now-label]', '[data-home-timeline-region]', '[data-home-plan-tomorrow]', '[data-home-reflection]', '#home-ask-aura-input'].map((x) => q(h, x)!);
     check('N6 an evening with a commitment left: Your Day first, then reflection', list.every((e, i) => i === 0 || !!(list[i - 1].compareDocumentPosition(e) & 4)));
+  });
+  for (const inUse of ['picker', 'save'] as const) {
+    // A plan becomes imminent while the general activity in the disclosure is in use.
+    let clock = pinClock(ist('13:00').getTime());
+    let settle!: (v: string) => void;
+    const onLogActivity = () => new Promise((r) => { settle = r as never; });
+    const over = { ...off, onLogActivity, myDayAgenda: agenda('13:00', [plan('a', '13:40', '14:10')]) };
+    const h = await mount(React.createElement(HomeDashboard, props('13:00', over)));
+    const general = () => txt(q(h, '[data-home-right-now-general-option]'));
+    await click(buttons(h).find((b) => /^Start now$/.test(txt(b)))!);
+    if (inUse === 'save') await click(buttons(h).find((b) => /^30/.test(txt(b)))!);
+    clock.restore();
+    clock = pinClock(ist('13:12').getTime());
+    const later = React.createElement(HomeDashboard, props('13:12', { ...over, myDayAgenda: agenda('13:12', [plan('a', '13:40', '14:10')]) }));
+    await h.rerender(later);
+    const planShown = !!planNowCard(h), kept = general().length > 0;
+    if (inUse === 'save') { settle('confirmed'); await pause(); await h.rerender(later); }
+    check(`N8 a plan about to start does not take away an activity in use (${inUse})`, planShown && kept && (inUse === 'picker' || /Logged at/.test(general())), { planShown, kept, general: general() });
+    await h.unmount();
+    clock.restore();
+  }
+  {
+    const start = ist('13:10').toISOString();
+    const reminder = { id: 'PLAN:a', type: 'STARTING_SOON', scheduledItemType: 'PLAN', scheduledItemId: 'a', activityTitle: 'Plan a', activityIcon: null, startAt: start, endAt: ist('13:40').toISOString(), timezone: TZ, reminderAt: ist('13:00').toISOString(), minutesUntilStart: 10, target: { type: 'PLAN', id: 'a' } };
+    await at('13:00', { ...off, startingSoonReminders: [reminder], myDayAgenda: agenda('13:00', [plan('a', '13:10', '13:40')]) }, (h) => { check('N9 a starting-soon reminder is not repeated in Right Now when Your Day shows that plan', !!planNowCard(h) && !/Plan a/.test(txt(rightNow(h))), txt(rightNow(h))); });
+    await at('13:00', { ...off, startingSoonReminders: [{ ...reminder, activityTitle: 'Shared tea' }], myDayAgenda: agenda('13:00', []) }, (h) => { check('N10 a reminder for something Your Day does not show is still there', /Shared tea/.test(txt(rightNow(h))), txt(rightNow(h))); });
+  }
+  await at('13:00', { ...off, myDayAgenda: agenda('13:00', [plan('b', '18:00', '18:30')]) }, async (h) => {
+    await React.act(async () => { (q(h, '#home-ask-aura-input') as HTMLInputElement).focus(); });
+    await click(byText(h, /^Hide quick starts$/)!);
+    check('N11 hiding the quick starts keeps focus in quick entry', q(h, '[data-home-quick-entry]')!.contains(document.activeElement), document.activeElement?.tagName);
   });
   {
     // A plan whose Move picker is open becomes missed.

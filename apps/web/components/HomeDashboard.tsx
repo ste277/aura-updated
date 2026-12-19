@@ -55,6 +55,7 @@ import { createPlanExecutor, completablePlanId, skippablePlanId, moveablePlanId,
 import { selectVisibleStartingSoonReminder } from '../lib/reminderConsistency';
 import { createSuccessorFocusController, successorOnAgendaDay, type SuccessorFocusController } from '../lib/homeSuccessorFocus';
 import { missedRecoveryPlanId, overlayElapsedMissed, missedSkipEligiblePlanIds, summarizeSkipAllOutcome, collectSkipAllOutcomes, skipAllUnresolvedText } from '../lib/homeMissedRecovery';
+import { formatActivityDuration } from '../lib/activityDuration';
 import { applyConfirmedSuccessors, hideMovedTimelineItems, defaultMoveSelection, resolveMoveDestination, moveDestinationMessage, moveFailureMessage, formatMoveTime, type MoveSelection } from '../lib/homeMove';
 import type { PlannedActivity } from '../lib/db';
 import { RecompositionCard } from './RecompositionCard';
@@ -515,6 +516,15 @@ function isUpcomingToday(item: HomeTimelineItem): boolean {
   return (item.kind === 'PLAN' || item.kind === 'MOMENT') && Date.parse(item.start) > Date.now() && item.metadata?.agendaStatus !== 'COMPLETED' && item.metadata?.agendaStatus !== 'SKIPPED' && item.metadata?.agendaStatus !== 'MOVED';
 }
 
+/** Where a plan is shown: the card for what is happening now, else its row (a hidden row cannot take focus). */
+function visiblePlanElement(planId: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-home-plan-now="plan:${planId}"]`)
+    ?? document.querySelector<HTMLElement>(`[data-timeline-item-id="plan:${planId}"]:not([hidden])`);
+}
+function focusYourDay(): void {
+  (document.querySelector<HTMLElement>('[data-home-plan-now]') ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus();
+}
+
 export function HomeDashboard({
   userId,
   userName,
@@ -787,7 +797,8 @@ export function HomeDashboard({
   // the activity never changes under an open duration picker or a save.
   const generalBusyRef = useRef(false);
   const dayFirstRef = useRef(true);
-  const reportGeneralBusy = useCallback((busy: boolean) => { generalBusyRef.current = busy; }, []);
+  const [generalInUse, setGeneralInUse] = useSessionState(false);
+  const reportGeneralBusy = useCallback((busy: boolean) => { generalBusyRef.current = busy; setGeneralInUse(busy); }, [setGeneralInUse]);
   const allowWorkRef = useRef(true);
   if (!generalBusyRef.current) allowWorkRef.current = mayVolunteerWorkAt(new Date(), effectiveTimezone, workHours, hasWorkPriority(dayBuilderPriorities));
   const allowWork = allowWorkRef.current;
@@ -1077,7 +1088,7 @@ export function HomeDashboard({
   const nextActionExpired = dailyBriefing?.briefingState === 'ACTIVE' && greenLightExpired;
 
   // `origin` only chooses where focus lands afterwards (Right Now region vs the resolved Timeline row); the lifecycle path is identical.
-  const focusTimelineRow = (planId: string) => setTimeout(() => (document.querySelector<HTMLElement>(`[data-timeline-item-id="plan:${planId}"]`) ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus(), 0);
+  const focusTimelineRow = (planId: string) => setTimeout(() => (visiblePlanElement(planId) ?? document.querySelector<HTMLElement>('[data-home-timeline-region]'))?.focus(), 0);
   // AURA-PLAN-WRITE-01 -- after an UNCONFIRMED Plan write: the existing read-only Home refresh (GET only,
   // last-known-good on failure, lib/homeRefresh.ts) shows what the server actually holds. Never a write.
   const reconcileAfterUnconfirmed = async () => {
@@ -1160,7 +1171,7 @@ export function HomeDashboard({
     setSkipError((current) => (current?.planId === planId ? null : current));
     // The Skip button unmounts on success: hand focus to the stable, updated Right Now region rather than <body>.
     if (origin === 'TIMELINE') focusTimelineRow(planId);
-    else setTimeout(() => document.querySelector<HTMLElement>('[data-home-right-now-label]')?.focus(), 0);
+    else setTimeout(focusYourDay, 0);
     try {
       await onPlanCompleted?.();
     } catch {
@@ -1194,9 +1205,9 @@ export function HomeDashboard({
     successorFocus.current = createSuccessorFocusController<HTMLElement>({
       schedule: (fn, ms) => setTimeout(fn, ms),
       clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-      findRow: (successorId) => document.querySelector<HTMLElement>(`[data-timeline-item-id="plan:${successorId}"]`),
+      findRow: (successorId) => visiblePlanElement(successorId),
       focus: (element) => element.focus(),
-      focusFallback: () => document.querySelector<HTMLElement>('[data-home-right-now-label]')?.focus(),
+      focusFallback: focusYourDay,
     });
   }
   useEffect(() => {
@@ -1607,7 +1618,8 @@ export function HomeDashboard({
   };
 
   const startingSoonReminder = selectVisibleStartingSoonReminder(startingSoonReminders, executionFacts);
-  const nextThing = deriveNextMeaningfulThing({ topMomentUpdate, startingSoonReminder, agenda: agendaWithoutResolvedNext(agendaForHome, executionFacts) });
+  const reminderShownInYourDay = Boolean(planNow && startingSoonReminder && planNow.start === new Date(startingSoonReminder.startAt).toISOString() && planNow.title === startingSoonReminder.activityTitle);
+  const nextThing = deriveNextMeaningfulThing({ topMomentUpdate, startingSoonReminder: reminderShownInYourDay ? null : startingSoonReminder, agenda: agendaWithoutResolvedNext(agendaForHome, executionFacts) });
 
   const handleReflection = async (outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW') => {
     if (!onSubmitReflection || isSavingReflection) return;
@@ -1871,8 +1883,9 @@ export function HomeDashboard({
   const opportunityLead = rightNowState.kind === 'OPPORTUNITY' && Boolean(spotlightItem);
   const personalLead = !opportunityLead && !dayLeads && greenLightShowable && !holdGeneralLead;
   const generalLead = Boolean(goodRightNow[0]) && !opportunityLead && !personalLead && (holdGeneralLead || !dayLeads);
-  // Nothing is suggested "for now" while a plan is happening or about to start.
-  const generalInOptions = !generalLead && !opportunityLead && !planNow;
+  // Nothing is suggested "for now" while a plan is happening or about to start -- except an activity already in
+  // use there (its picker, save or confirmation), which is never taken away.
+  const generalInOptions = !generalLead && !opportunityLead && (!planNow || generalInUse);
   // The disclosure exists whenever it has something to hold -- also without a briefing (loading, error, no
   // solar event) -- so general guidance and its Start/Log/Plan action are never lost behind a missing briefing.
   const rightNowHasMore = Boolean(dailyBriefingStatus === 'available' && dailyBriefing) || (generalInOptions && Boolean(goodRightNow[0])) || !descriptionInOpenAlways;
@@ -1960,8 +1973,13 @@ export function HomeDashboard({
                * described as an "option" (that copy is reserved for a
                * genuine, unplanned OPPORTUNITY). */}
               <div style={{ ...typography.bodyStrong, fontSize: rem(15) }}>
-                {rightNowState.kind === 'ACTIVE_PLAN' && `${spotlightItem.title} is happening now.`}
-                {rightNowState.kind === 'IMMINENT_PLAN' && `${spotlightItem.title} starts soon.`}
+                {planNow && (
+                  <button type="button" onClick={() => handleOpenTimelineItem(planNow)} style={{ display: 'block', width: '100%', minHeight: 44, padding: 0, border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', overflowWrap: 'anywhere' }}>
+                    {rightNowState.kind === 'ACTIVE_PLAN' && `${spotlightItem.title} is happening now.`}
+                    {rightNowState.kind === 'IMMINENT_PLAN' && `${spotlightItem.title} starts soon.`}
+                    <span aria-hidden="true" style={{ display: 'inline-flex', verticalAlign: '-3px', marginLeft: 4, color: tokens.textMuted }}><Icon name="chevronRight" size={16} /></span>
+                  </button>
+                )}
                 {rightNowState.kind === 'OPPORTUNITY' && `${spotlightItem.title} is a strong option right now.`}
               </div>
               {/* AURA-HOME-FIX-02 (H2) -- personalised, and says what it was checked against. */}
@@ -2367,7 +2385,7 @@ export function HomeDashboard({
        * the separate, already-explicit, unchanged way to jump straight
        * into Plan with a fixed suggestion.
        * ============================================================ */}
-      <div data-home-quick-entry>
+      <div data-home-quick-entry tabIndex={-1} style={{ outline: 'none' }}>
         {/* A plain <div>, not a <form> -- HomeDashboard.tsx's existing
          * Move picker is the file's one legitimate <form> (missedRecovery
          * guard check 12/15 asserts exactly one, proving no forked picker
@@ -2397,7 +2415,7 @@ export function HomeDashboard({
             <Icon name="arrowRight" size={20} />
           </button>
         </div>
-        {(askAuraIdeasOpen || !hasCommitments) && <TextButton onClick={() => setAskAuraIdeasOpen((open) => !open)} aria-expanded={askAuraIdeasOpen} color={tokens.textSecondary} style={{ minHeight: 44, padding: 0 }}>
+        {(askAuraIdeasOpen || !hasCommitments) && <TextButton onClick={() => { if (askAuraIdeasOpen) document.querySelector<HTMLElement>('[data-home-quick-entry]')?.focus(); setAskAuraIdeasOpen((open) => !open); }} aria-expanded={askAuraIdeasOpen} color={tokens.textSecondary} style={{ minHeight: 44, padding: 0 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{askAuraIdeasOpen ? 'Hide quick starts' : 'Quick starts'}<span aria-hidden="true" style={{ display: 'inline-flex', transform: askAuraIdeasOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>
         </TextButton>}
         {askAuraIdeasOpen && (
@@ -2435,8 +2453,14 @@ export function HomeDashboard({
           <>
             {recompositionSlot}
             {planNow && (
-              <div data-home-plan-now style={PLAN_NOW_STYLE}>
-                <h3 style={LEAD_LABEL_STYLE}>{rightNowState.kind === 'ACTIVE_PLAN' ? 'Happening now' : 'Coming up'}</h3>
+              <div data-home-plan-now={planNow.id} tabIndex={-1} style={PLAN_NOW_STYLE}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.sm }}>
+                  <h3 style={LEAD_LABEL_STYLE}>{rightNowState.kind === 'ACTIVE_PLAN' ? 'Happening now' : 'Coming up'}</h3>
+                  <span style={{ ...typography.meta, color: tokens.textSecondary }}>
+                    {planNow.end ? formatSuggestionTime(planNow.start, planNow.end, effectiveTimezone) : new Date(planNow.start).toLocaleTimeString('en-US', { timeZone: effectiveTimezone, hour: 'numeric', minute: '2-digit' })}
+                    {planNow.metadata?.durationMinutes !== undefined && ` · ${formatActivityDuration({ durationMinutes: planNow.metadata.durationMinutes })}`}
+                  </span>
+                </div>
                 {spotlightBlock}
                 {planOverlapNote(planNow)}
               </div>
