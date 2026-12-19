@@ -459,6 +459,8 @@ async function main() {
     const start = ist('13:10').toISOString();
     const reminder = { id: 'PLAN:a', type: 'STARTING_SOON', scheduledItemType: 'PLANNED_ACTIVITY', scheduledItemId: 'a', activityTitle: 'Plan a', activityIcon: null, startAt: start, endAt: ist('13:40').toISOString(), timezone: TZ, reminderAt: ist('13:00').toISOString(), minutesUntilStart: 10, target: { type: 'PLAN', id: 'a' } };
     await at('13:00', { ...off, startingSoonReminders: [reminder], myDayAgenda: agenda('13:00', [plan('a', '13:10', '13:40')]) }, (h) => { check('N9 a starting-soon reminder is not repeated in Right Now when Your Day shows that plan', !!planNowCard(h) && !/Plan a/.test(txt(rightNow(h))), txt(rightNow(h))); });
+    await at('13:00', { ...off, startingSoonReminders: [reminder], myDayLoading: true }, (h) => { check('N15 while the day loads the reminder waits for Your Day instead of appearing for a moment', !/Plan a/.test(txt(h.container)), txt(rightNow(h))); });
+    await at('13:00', { ...off, startingSoonReminders: [reminder], myDayUnavailable: true }, (h) => { check('N16 if the day cannot be loaded the reminder is shown', /Plan a/.test(txt(rightNow(h))), txt(rightNow(h))); });
     await at('13:00', { ...off, startingSoonReminders: [{ ...reminder, scheduledItemId: 'other', activityTitle: 'Shared tea' }], myDayAgenda: agenda('13:00', []) }, (h) => { check('N10 a reminder for something Your Day does not show is still there', /Shared tea/.test(txt(rightNow(h))), txt(rightNow(h))); });
   }
   await at('13:00', { ...off, myDayAgenda: agenda('13:00', [plan('b', '18:00', '18:30')]) }, async (h) => {

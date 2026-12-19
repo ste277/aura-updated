@@ -1625,7 +1625,9 @@ export function HomeDashboard({
   };
 
   const startingSoonReminder = selectVisibleStartingSoonReminder(startingSoonReminders, executionFacts);
-  const reminderShownInYourDay = Boolean(planNow && startingSoonReminder?.scheduledItemType === 'PLANNED_ACTIVITY' && planNow.id === `plan:${startingSoonReminder.scheduledItemId}`);
+  // While the day is still loading Your Day is about to show that plan, so its reminder waits too rather than appear
+  // for a moment and push the page down. If the day cannot be loaded, the reminder is shown.
+  const reminderShownInYourDay = Boolean(startingSoonReminder?.scheduledItemType === 'PLANNED_ACTIVITY' && ((myDayLoading && !myDayAgenda) || planNow?.id === `plan:${startingSoonReminder.scheduledItemId}`));
   const nextThing = deriveNextMeaningfulThing({ topMomentUpdate, startingSoonReminder: reminderShownInYourDay ? null : startingSoonReminder, agenda: agendaWithoutResolvedNext(agendaForHome, executionFacts) });
 
   const handleReflection = async (outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW') => {
