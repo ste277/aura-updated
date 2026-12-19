@@ -715,7 +715,7 @@ async function main() {
         await React.act(async () => { (q(h, '[data-home-move-picker]') as HTMLFormElement).dispatchEvent(new (window as any).Event('submit', { bubbles: true, cancelable: true })); });
         await settleAll();
         const panel = txt(q(h, '[data-testid="home-move-overlap"]'));
-        check('MV4 an overlap is never accepted by itself: nothing moved, both plans named, and the choice is explicit', sends().length === 1 && sends()[0].body.allowOverlap === undefined && /Plan c would be/.test(panel) && /“Dinner” is at/.test(panel) && /Nothing has moved yet/.test(panel) && !!byText(h, /^Move anyway to 9:10 PM$/) && !!byText(h, /^Choose another time$/) && document.activeElement?.id === 'home-move-overlap-heading', { panel, sends: sends() });
+        check('MV4 an overlap is never accepted by itself: nothing moved, both plans named, and the choice is explicit', sends().length === 1 && sends()[0].body.allowOverlap === undefined && /Plan c would be/.test(panel) && /“Dinner” is at .*\. Other plans may overlap it too: moving anyway accepts all of them\. Nothing has moved yet\./.test(panel) && /^Move Plan c anyway to .*, accepting every overlap, including Dinner$/.test(byText(h, /^Move anyway to 9:10 PM$/)!.getAttribute('aria-label') ?? '') && !!byText(h, /^Move anyway to 9:10 PM$/) && !!byText(h, /^Choose another time$/) && document.activeElement?.id === 'home-move-overlap-heading', { panel, sends: sends() });
         await choose('21:15');
         check('MV5 another time withdraws that question', !q(h, '[data-testid="home-move-overlap"]') && !!submit());
         await choose('21:10');
@@ -824,7 +824,9 @@ async function main() {
   for (const [code, expected, button] of [
     ['REPLANNED', /Plan a has been planned again since: “Plan a” \(Sat, Nov 28, 9:00 AM – 9:30 AM\)\. Bringing this one back would plan it twice, so it stays as it is\./, /^Open my plans$/],
     ['GOAL_WEEK_FULL', /This week's sessions for Plan a are all planned already\. Skip or move one, then undo this\./, /^Undo$/],
-    ['SLOT_TAKEN', /Plan a's time now overlaps “Plan a” \(Sat, Nov 28/, /^Undo anyway$/],
+    ['SLOT_TAKEN', /Plan a's time now overlaps “Plan a” \(Sat, Nov 28.*\. Other plans may overlap it too: undoing anyway accepts all of them\./, /^Undo anyway$/],
+    // Also the answer when the goal was archived, which nothing on Home can reverse: no later change is suggested.
+    ['CHANGED', /^Aura can't undo this now: Plan a, or what it was for, has changed since\. It stays as it is\.$/, /^Keep as is$/],
   ] as const) {
     const plans = [plan('a', '12:45', '13:30')];
     const other = { planId: 'n', title: 'Plan a', plannedStartAt: '2026-11-28T03:30:00.000Z', plannedEndAt: '2026-11-28T04:00:00.000Z' };

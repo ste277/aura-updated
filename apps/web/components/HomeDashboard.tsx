@@ -1201,7 +1201,7 @@ export function HomeDashboard({
     const at = other ? `“${other.title}” (${formatPlanOverlapTime(other, effectiveTimezone)})` : 'another plan';
     switch (code) {
       case 'SLOT_TAKEN':
-        return { text: `${title}'s time now overlaps ${at}.`, overlap: true, ...(other ? { other } : {}) };
+        return { text: `${title}'s time now overlaps ${at}. Other plans may overlap it too: undoing anyway accepts all of them.`, overlap: true, ...(other ? { other } : {}) };
       case 'REPLANNED':
         return { text: `${title} has been planned again since: ${at}. Bringing this one back would plan it twice, so it stays as it is.`, final: true, ...(other ? { other } : {}) };
       case 'GOAL_WEEK_FULL':
@@ -1213,7 +1213,7 @@ export function HomeDashboard({
       case 'TOO_OLD':
         return { text: `${title} was changed too long ago to undo.`, final: true };
       default:
-        return { text: `${title} has changed since. If that was you, undo the later change first.` };
+        return { text: `Aura can't undo this now: ${title}, or what it was for, has changed since. It stays as it is.` };
     }
   };
   // Undo is its own server write (POST /api/plans/[id]/undo): never optimistic, never retried. The server reverses

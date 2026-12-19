@@ -200,14 +200,16 @@ export function presentMoveOverlap(moving: PlanOverlapProposedView, conflict: Pl
   const when = formatPlanOverlapTime(moving, timezone);
   const startTime = new Date(moving.plannedStartAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: timezone });
   const proposedLine = `${moving.title} would be ${when}.`;
-  const conflictLine = conflict ? `“${conflict.title}” is at ${formatPlanOverlapTime(conflict, timezone)}. Nothing has moved yet.` : 'Another plan is at that time. Nothing has moved yet.';
+  // Only the earliest overlapping plan is known here, and accepting covers every one: the text says so.
+  const all = 'Other plans may overlap it too: moving anyway accepts all of them. Nothing has moved yet.';
+  const conflictLine = conflict ? `“${conflict.title}” is at ${formatPlanOverlapTime(conflict, timezone)}. ${all}` : `Another plan is at that time. ${all}`;
   return {
     headline: 'This time overlaps another plan',
     proposedLine,
     conflictLine,
     detail: `${proposedLine} ${conflictLine}`,
     saveAnywayText: `Move anyway to ${startTime}`,
-    saveAnywayLabel: `Move ${moving.title} anyway to ${when}, overlapping ${conflict ? conflict.title : 'another plan'}`,
+    saveAnywayLabel: `Move ${moving.title} anyway to ${when}, accepting every overlap, including ${conflict ? conflict.title : 'another plan'}`,
   };
 }
 
