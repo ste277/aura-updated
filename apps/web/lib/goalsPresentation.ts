@@ -224,12 +224,11 @@ export function formatGoalActivityRhythmFrequencyLabel(targetPerWeek: number): s
 export function formatGoalActivityRhythmWeeklyProgressLabel(rhythm: GoalActivityRhythmView): string | null {
   if (rhythm.kind !== 'N_PER_WEEK') return null;
   const { completedThisWeek, committedThisWeek } = rhythm;
-  const sessionWord = (n: number) => (n === 1 ? 'session' : 'sessions');
-
-  if (completedThisWeek === 0 && committedThisWeek === 0) return 'No sessions completed this week';
-  if (committedThisWeek === 0) return `${completedThisWeek} ${sessionWord(completedThisWeek)} this week`;
+  // The words My Rhythm uses (formatRhythmWeekLabel): done, planned, left.
+  if (completedThisWeek === 0 && committedThisWeek === 0) return 'None done this week';
+  if (committedThisWeek === 0) return `${completedThisWeek} done this week`;
   if (completedThisWeek === 0) return `${committedThisWeek} planned this week`;
-  return `${completedThisWeek} ${sessionWord(completedThisWeek)} completed this week · ${committedThisWeek} planned`;
+  return `${completedThisWeek} done this week · ${committedThisWeek} planned`;
 }
 
 // ============================================================
@@ -248,8 +247,7 @@ export function formatGoalActivityRhythmWeeklyProgressLabel(rhythm: GoalActivity
 
 export function formatGoalActivityRhythmRemainingCapacityLabel(rhythm: GoalActivityRhythmView): string | null {
   if (rhythm.kind !== 'N_PER_WEEK' || rhythm.remainingThisWeek <= 0) return null;
-  const sessionWord = rhythm.remainingThisWeek === 1 ? 'session' : 'sessions';
-  return `${rhythm.remainingThisWeek} ${sessionWord} remaining this week`;
+  return `${rhythm.remainingThisWeek} left this week`;
 }
 
 // ============================================================

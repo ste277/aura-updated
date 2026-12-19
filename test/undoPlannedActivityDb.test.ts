@@ -9,7 +9,7 @@
  */
 import {
   upsertUserByEmail, createCapture, getCaptureWithLinkedPlanStatus, createGoalWithActivities, addGoalActivity, deleteGoal,
-  listGoalActivitiesWithLinkedPlanStatus, createPlannedActivity, cancelPlannedActivity, beginTransaction,
+  listGoalActivitiesWithLinkedPlanStatus, createPlannedActivity, cancelPlannedActivity, beginTransaction, deleteSavedPerson,
 } from '../apps/web/lib/db';
 import { persistAcceptedConstructedDay } from '../apps/web/lib/dayConstructorAcceptancePersistence';
 import { deriveCaptureState } from '../apps/web/lib/captures';
@@ -189,7 +189,7 @@ async function main() {
     const s3 = await planned('Swim', { goal: swim.id }, '2038-04-08');
     const full = await undo(s1, 'SKIPPED');
     const weekCommitted = async () => Number((await sql(`SELECT count(*)::int AS n FROM "GoalActivityOccurrence" o JOIN "PlannedActivity" p ON p.id = o."plannedActivityId" WHERE o."goalActivityId" = $1 AND p.status = 'UPCOMING'`, [swim.id]))[0].n);
-    check('23. a weekly goal already fully planned without it is not over-planned by Undo', full.status === 409 && full.body.code === 'GOAL_FULL' && (await row(s1)).status === 'SKIPPED' && (await weekCommitted()) === 2, full);
+    check('23. a weekly goal already fully planned without it is not over-planned by Undo', full.status === 409 && full.body.code === 'GOAL_WEEK_FULL' && (await row(s1)).status === 'SKIPPED' && (await weekCommitted()) === 2, full);
     await skip(s3);
     check('24. when there is room again, the same Undo works', (await undo(s1, 'SKIPPED')).status === 200 && (await weekCommitted()) === 2);
 
@@ -255,8 +255,70 @@ async function main() {
     check('35. the preview names the caution periods of the chosen day, and none when there is none', /Rahu Kalam/.test(rahu.body.cautions) && calm.body.cautions === '', { rahu: rahu.body, calm: calm.body });
     await sql(`UPDATE "PlannedActivity" SET "eventTimezone" = 'Europe/London', "eventLocationName" = 'London' WHERE id = $1`, [busy.id]);
     check('36. for a plan with its own location no caution is claimed either way', (await preview(busy.id, new Date('2038-03-02T10:00:00Z'))).body.cautions === null);
-    const before37 = JSON.stringify(await row(mover.id));
-    check('37. a preview changes nothing', JSON.stringify(await row(mover.id)) === before37);
+    const everything = async () => JSON.stringify([await sql(`SELECT * FROM "PlannedActivity" WHERE "userId" = $1 ORDER BY id`, [A.id]), await sql(`SELECT * FROM "GoalActivityOccurrence" WHERE "userId" = $1 ORDER BY id`, [A.id]), await sql(`SELECT * FROM "GoalActivity" WHERE "userId" = $1 ORDER BY id`, [A.id])]);
+    const before37 = await everything();
+    await preview(busy.id, new Date('2038-03-02T10:00:00Z'));
+    await preview(day1, fullWeek);
+    await preview(mover.id, onto);
+    check('37. previews change nothing at all', (await everything()) === before37);
+    const shareIt = (planId: string) => sql(`INSERT INTO "AuraMoment" (id, "ownerUserId", "publicToken", scope, source, "activityId", "activityTitle", "startAt", "endAt", timezone, "plannedActivityId")
+      VALUES (gen_random_uuid()::text, $1, gen_random_uuid()::text, 'SHARED', 'PLAN', 'date-night', 'Shared', now() + interval '40 days', now() + interval '41 days', $2, $3)`, [A.id, TZ, planId]);
+    await shareIt(busy.id);
+    check('37b. a plan shared in a live Moment is said to be unmovable before the user tries', (await preview(busy.id, new Date('2038-03-02T10:00:00Z'))).body.blocked === 'HAS_LINKED_MOMENT' && (await move(busy.id, new Date('2038-03-02T10:00:00Z'))).body.code === 'HAS_LINKED_MOMENT');
+
+    // ---- the once-a-day rule, repeated Skips, a task finished meanwhile, moves undone out of order ----
+    const daily = (await addGoalActivity(A.id, goal.goal.id, { title: 'Stretch', activityId: null, rhythm: { kind: 'N_PER_WEEK', targetPerWeek: 5 } as any }))!;
+    const d1 = await planned('Stretch', { goal: daily.id }, '2038-07-06');
+    await skip(d1);
+    await planned('Stretch', { goal: daily.id }, '2038-07-06');
+    const dayFull = await undo(d1, 'SKIPPED');
+    check('40. one a day: the refusal is about that day, not the week', dayFull.status === 409 && dayFull.body.code === 'GOAL_DAY_FULL' && (await row(d1)).status === 'SKIPPED', dayFull);
+    const linked = (await addGoalActivity(A.id, goal.goal.id, { title: 'Renew pass', activityId: null }))!;
+    const l1 = await planned('Renew pass', { goal: linked.id });
+    await call(skipRoute, l1);
+    const again2 = await skip(l1);
+    check('41. a repeated Skip still knows a link that is in place, and its Undo works', again2.body.links?.goalActivityId === linked.id && (await undo(l1, 'SKIPPED')).status === 200);
+    await skip(l1);
+    await planned('Renew pass', { goal: linked.id });
+    const plainPlan = await mk();
+    await call(skipRoute, plainPlan.id);
+    check('42. a repeated Skip that can no longer know says so (no links), so no Undo is promised', (await call(skipRoute, l1)).body.links === null && (await call(skipRoute, plainPlan.id)).body.links === null);
+    const cap4 = await createCapture(A.id, 'Post letter');
+    const c4 = await planned('Post letter', { capture: cap4.id });
+    await skip(c4);
+    await sql(`UPDATE "Capture" SET "completedAt" = now() WHERE id = $1`, [cap4.id]);
+    check('43. a captured task finished on its own meanwhile is not planned again by Undo', (await undo(c4, 'SKIPPED')).body.code === 'CHANGED' && (await row(c4)).status === 'SKIPPED');
+    const o1 = await mk(900 * HOUR);
+    const o2 = (await move(o1.id, new Date(T0 + 902 * HOUR))).body.plan.id;
+    const o3 = (await move(o2, new Date(T0 + 904 * HOUR))).body.plan.id;
+    const outOfOrder = await undo(o1.id, 'MOVED', undefined, { successorId: o2 });
+    const inOrder = [await undo(o2, 'MOVED', undefined, { successorId: o3 }), await undo(o1.id, 'MOVED', undefined, { successorId: o2 })];
+    check('44. moved twice: undoing the first move first is refused; in order both work', outOfOrder.body.code === 'CHANGED' && inOrder.every((x) => x.status === 200) && (await row(o1.id)).status === 'UPCOMING' && !(await row(o2)) && !(await row(o3)));
+    const p1 = await mk(920 * HOUR);
+    const p2 = (await move(p1.id, new Date(T0 + 925 * HOUR))).body.plan.id;
+    const squatter = await mk(920 * HOUR);
+    const taken = await undo(p1.id, 'MOVED', undefined, { successorId: p2 });
+    check('45. Undo of a Move whose old time was used since names that plan; the moved plan stays until the user accepts', taken.body.code === 'SLOT_TAKEN' && taken.body.other.planId === squatter.id && (await row(p2)).status === 'UPCOMING' && (await undo(p1.id, 'MOVED', undefined, { successorId: p2, allowOverlap: true })).status === 200 && !(await row(p2)));
+
+    const h1 = await mk(940 * HOUR);
+    const h2 = (await move(h1.id, new Date(T0 + 945 * HOUR))).body.plan.id;
+    await shareIt(h2);
+    check('47. a moved plan that was shared since is not removed by Undo', (await undo(h1.id, 'MOVED', undefined, { successorId: h2 })).body.code === 'CHANGED' && (await row(h2)).status === 'UPCOMING');
+
+    // ---- a person deleted while their shared rhythm's Skip is undone: both finish ----
+    let clean = true;
+    for (let i = 0; i < 6; i++) {
+      const person = (await sql(`INSERT INTO "SavedPerson" (id, "ownerUserId", name, "createdAt", "updatedAt") VALUES (gen_random_uuid()::text, $1, $2, now(), now()) RETURNING id`, [A.id, `P${i}`]))[0].id;
+      const g = (await addGoalActivity(A.id, goal.goal.id, { title: `With ${i}`, activityId: null, rhythm: { kind: 'N_PER_WEEK', targetPerWeek: 5 } as any }))!;
+      await sql(`UPDATE "GoalActivity" SET "savedPersonId" = $2 WHERE id = $1`, [g.id, person]);
+      const a = await planned(`With ${i}`, { goal: g.id }, `2039-0${i + 3}-07`);
+      const b = await planned(`With ${i}`, { goal: g.id }, `2039-0${i + 3}-08`);
+      await sql(`UPDATE "PlannedActivity" SET "savedPersonId" = $3 WHERE id IN ($1, $2)`, [a, b, person]);
+      await skip(a);
+      const [u, del] = await Promise.all([undo(a, 'SKIPPED'), deleteSavedPerson(A.id, person).then(() => 'ok', (e: Error) => e.message)]);
+      if (u.status !== 200 || del !== 'ok') { clean = false; console.log('person race', i, u, del); }
+    }
+    check('46. Undo racing the deletion of the person a rhythm is with (x6): no deadlock, both succeed', clean);
 
     // ---- an Undo racing a replan in another tab: one plan for the goal, never two ----
     let single = true;
@@ -302,6 +364,7 @@ async function main() {
     check('18. no log is left behind without its plan', Number(orphans[0].n) === 0);
   } finally {
     for (const id of [A.id, B.id]) {
+      await sql(`DELETE FROM "AuraMoment" WHERE "ownerUserId" = $1`, [id]).catch(() => {});
       await sql(`DELETE FROM "Capture" WHERE "userId" = $1`, [id]).catch(() => {});
       await sql(`DELETE FROM "PlanCreationIdempotency" WHERE "userId" = $1`, [id]).catch(() => {});
       await sql(`DELETE FROM "GoalActivityExecution" WHERE "userId" = $1`, [id]).catch(() => {});

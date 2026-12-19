@@ -567,6 +567,9 @@ function keepFocus(find: () => HTMLElement | null, from: Element | null): void {
   for (const ms of [80, 250, 700]) setTimeout(() => { if (lost()) find()?.focus(); }, ms);
 }
 
+const changeSaid = (outcome: UndoEntry['outcome'], plans: UndoEntry['plans']) => (plans.length === 1
+  ? `${plans[0].title} ${outcome === 'DONE' ? 'marked done' : outcome === 'SKIPPED' ? 'skipped' : 'moved'}.`
+  : `${plans.length} missed activities skipped.`);
 const backInDay = (plans: UndoEntry['plans']) => (plans.length === 1 ? `${plans[0].title} is back in your day.` : `${plans.length} plans are back in your day.`);
 
 export function HomeDashboard({
@@ -906,7 +909,7 @@ export function HomeDashboard({
   // A confirmed log outlives the card that made it: wherever that activity is shown next in the same window, it
   // still reads "Logged at", never a fresh Start now.
   const [generalLogged, setGeneralLogged] = useSessionState<{ key: string; at: string } | null>(null);
-  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
+  const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number; undoId?: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
   // same execution-fact map (so Right Now, the reminder filter and the next-item filter
   // treat A as resolved) PLUS the confirmed successor B, so the day is right even if
@@ -936,7 +939,7 @@ export function HomeDashboard({
   const [moveError, setMoveError] = useSessionState<CompletionError | null>(null);
   const moveDayRef = useRef<HTMLSelectElement>(null);
   // What the chosen time would meet (read-only; keyed by that time), and a Move refused because another plan is there.
-  const [movePreview, setMovePreview] = useSessionState<{ startAt: string; found: MovePreview | null } | null>(null);
+  const [movePreview, setMovePreview] = useSessionState<{ key: string; found: MovePreview | null } | null>(null);
   const [moveOverlap, setMoveOverlap] = useSessionState<{ planId: string; newStartAt: string; conflict: PlanOverlapConflictView | null } | null>(null);
   const moveOverlapHeadingRef = useRef<HTMLDivElement>(null);
 
@@ -1186,12 +1189,14 @@ export function HomeDashboard({
   };
   const titleOf = (planId: string) => homeTimeline.find((item) => item.id === `plan:${planId}`)?.title ?? 'That plan';
   // A new change is offered with its own Undo; the earlier ones stay, except for a plan that just changed again.
-  const offerUndo = (outcome: UndoEntry['outcome'], plans: UndoEntry['plans'], said: string) => {
+  const offerUndo = (outcome: UndoEntry['outcome'], plans: UndoEntry['plans'], said: string): number => {
+    const id = ++undoEntryId.current;
     const again = new Set(plans.map((plan) => plan.planId));
     setRestoredPlanIds((current) => new Set([...current].filter((id) => !again.has(id))));
     setSkipAllMissedNotice(null);
     setUndoSaid(null);
-    setUndos((current) => [...current.map((entry) => ({ ...entry, plans: entry.plans.filter((plan) => !again.has(plan.planId)) })).filter((entry) => entry.plans.length > 0), { id: ++undoEntryId.current, outcome, plans, said }]);
+    setUndos((current) => [...current.map((entry) => ({ ...entry, plans: entry.plans.filter((plan) => !again.has(plan.planId)) })).filter((entry) => entry.plans.length > 0), { id, outcome, plans, said }]);
+    return id;
   };
   const undoRefusal = (title: string, code: string | null, other: UndoOtherPlan | null): NonNullable<UndoEntry['issue']> => {
     const at = other ? `“${other.title}” (${formatPlanOverlapTime(other, effectiveTimezone)})` : 'another plan';
@@ -1200,8 +1205,12 @@ export function HomeDashboard({
         return { text: `${title}'s time now overlaps ${at}.`, overlap: true, ...(other ? { other } : {}) };
       case 'REPLANNED':
         return { text: `${title} has been planned again since: ${at}. Bringing this one back would plan it twice, so it stays as it is.`, final: true, ...(other ? { other } : {}) };
-      case 'GOAL_FULL':
+      case 'GOAL_WEEK_FULL':
         return { text: `This week's sessions for ${title} are all planned already. Skip or move one, then undo this.` };
+      case 'GOAL_DAY_FULL':
+        return { text: `${title} is planned once a day, and that day has another one now. Skip or move it, then undo this.` };
+      case 'GOAL_UNCLEAR':
+        return { text: `Aura can't confirm that ${title} still fits its goal, so it stays as it is.`, final: true };
       case 'TOO_OLD':
         return { text: `${title} was changed too long ago to undo.`, final: true };
       default:
@@ -1218,14 +1227,20 @@ export function HomeDashboard({
     const restored: UndoEntry['plans'] = [];
     const left: UndoEntry['plans'] = [];
     let issue: UndoEntry['issue'];
+    // A plan that can no longer be restored gets its own line, so it never takes the Undo of the others away.
+    const settled: UndoEntry[] = [];
     for (const plan of entry.plans) {
       const result = await planExecutor.current.undo(plan.planId, { outcome: entry.outcome, successorId: plan.successorId, allowOverlap });
       if (result.status === 'RESTORED') { restored.push(plan); continue; }
       if (result.status === 'STALE') { setUndoBusy(false); return; }
-      left.push(plan);
       const refused = result.status === 'REFUSED' ? undoRefusal(plan.title, result.code, result.other) : null;
       // Still skipped, done or moved for certain in the named cases; otherwise the next agenda says.
-      if (!refused?.overlap && !(result.status === 'REFUSED' && ['REPLANNED', 'GOAL_FULL', 'TOO_OLD'].includes(result.code ?? ''))) unsettledUndo.current.add(plan.planId);
+      if (!refused?.overlap && !(result.status === 'REFUSED' && ['REPLANNED', 'GOAL_WEEK_FULL', 'GOAL_DAY_FULL', 'GOAL_UNCLEAR', 'TOO_OLD'].includes(result.code ?? ''))) unsettledUndo.current.add(plan.planId);
+      if (refused?.final && entry.plans.length > 1) {
+        settled.push({ id: ++undoEntryId.current, outcome: entry.outcome, plans: [plan], said: changeSaid(entry.outcome, [plan]), issue: refused });
+        continue;
+      }
+      left.push(plan);
       issue ??= refused ?? { text: result.status === 'BUSY' ? 'That plan is still being saved. Try again in a moment.' : planWriteMessage(result.status === 'NOT_SENT' ? 'not_dispatched' : 'unconfirmed', 'undone', '')! };
     }
     setUndoBusy(false);
@@ -1240,9 +1255,9 @@ export function HomeDashboard({
       // A restored plan whose time has passed is a missed plan again: keep it in view.
       setReviewAllMissed(true);
       // A change made meanwhile stays in front, with its own Undo.
-      if (left.length === 0 && undoEntryId.current === newestAtStart) setUndoSaid(backInDay(restored));
+      if (left.length === 0 && settled.length === 0 && undoEntryId.current === newestAtStart) setUndoSaid(backInDay(restored));
     }
-    setUndos((current) => current.flatMap((each) => (each.id !== entry.id ? [each] : left.length > 0 ? [{ ...each, plans: left, issue }] : [])));
+    setUndos((current) => current.flatMap((each) => (each.id !== entry.id ? [each] : [...settled, ...(left.length > 0 ? [{ ...each, plans: left, issue, said: left.length < each.plans.length ? changeSaid(each.outcome, left) : each.said }] : [])])));
     if (restored.length > 0) focusTimelineRow(restored[0].planId, from);
     try {
       await onPlanCompleted?.();
@@ -1283,7 +1298,7 @@ export function HomeDashboard({
     setExecutionFacts((current) => new Map(current).set(planId, 'COMPLETED'));
     recompositionStore.invalidate(); // the day changed: any open proposal is obsolete
     setCompleteError((current) => (current?.planId === planId ? null : current));
-    offerUndo('DONE', [{ planId, title: titleOf(planId) }], `${titleOf(planId)} marked done.`);
+    offerUndo('DONE', [{ planId, title: titleOf(planId) }], changeSaid('DONE', [{ planId, title: titleOf(planId) }]));
     // The Done button unmounts on success: focus stays in Your Day.
     if (origin === 'TIMELINE') focusTimelineRow(planId, from);
     else keepFocus(yourDayElement, from);
@@ -1325,7 +1340,7 @@ export function HomeDashboard({
     }
     setExecutionFacts((current) => new Map(current).set(planId, 'SKIPPED'));
     recompositionStore.invalidate();
-    offerUndo('SKIPPED', [{ planId, title: titleOf(planId) }], `${titleOf(planId)} skipped.`);
+    if (planExecutor.current.canUndoSkip(planId)) offerUndo('SKIPPED', [{ planId, title: titleOf(planId) }], changeSaid('SKIPPED', [{ planId, title: titleOf(planId) }]));
     setSkipError((current) => (current?.planId === planId ? null : current));
     // The Skip button unmounts on success: hand focus to the stable, updated Right Now region rather than <body>.
     if (origin === 'TIMELINE') focusTimelineRow(planId, from);
@@ -1345,6 +1360,7 @@ export function HomeDashboard({
   const openMovePicker = (planId: string) => {
     setMoveError(null);
     setMoveOverlap(null);
+    setMovePreview(null); // an earlier answer, for this or another plan, says nothing now
     // The plan's own day and time, so a small change is a small change.
     const item = homeTimeline.find((each) => each.id === `plan:${planId}`);
     if (item) setMoveSelection(currentMoveSelection(item.start, new Date(), effectiveTimezone));
@@ -1376,7 +1392,7 @@ export function HomeDashboard({
         found = null; // said as "couldn't check", never as clear
       }
       if (!current) return;
-      setMovePreview({ startAt: moveStartAt, found });
+      setMovePreview({ key: `${movePickerFor}|${moveStartAt}`, found });
       revealPanel('[data-home-move-picker]');
     }, 250);
     return () => { current = false; clearTimeout(timer); };
@@ -1483,12 +1499,12 @@ export function HomeDashboard({
         : moveDestination.reason === 'PAST' ? 'That time has already passed. Choose a later time, or tomorrow.'
         : moveDestinationMessage(moveDestination.reason);
     }
-    if (movePreview?.startAt !== moveDestination.newStartAt) return 'Checking this time…';
+    if (movePreview?.key !== `${movePickerFor}|${moveDestination.newStartAt}`) return 'Checking this time…';
     const found = movePreview.found;
     if (!found) return "Couldn't check this time for caution periods or other plans. You can still move it.";
     return (
       <>
-        {found.blocked && <span data-home-move-blocked style={{ color: tokens.danger }}>{moveFailureMessage(found.blocked)}</span>}
+        {found.blocked && <span data-home-move-blocked style={{ color: tokens.danger }}>{found.blocked === 'INVALID_STATE' ? 'This plan has changed since. Check your day first.' : moveFailureMessage(found.blocked)}</span>}
         {found.overlap && <span data-home-move-clash style={{ color: tokens.textPrimary, fontWeight: 600 }}>Overlaps “{found.overlap.title}” ({formatSuggestionTime(found.overlap.plannedStartAt, found.overlap.plannedEndAt, effectiveTimezone)})</span>}
         {found.cautions ? <span data-home-move-caution style={{ color: tokens.caution, fontWeight: 600 }}>Overlaps {found.cautions}</span> : found.cautions === null ? <span>Caution periods aren&rsquo;t available for this time.</span> : null}
         {!found.blocked && !found.overlap && found.cautions === '' && <span>No caution periods or other plans at this time.</span>}
@@ -1695,8 +1711,10 @@ export function HomeDashboard({
     const summary = summarizeSkipAllOutcome(outcomes);
     const { succeeded } = summary;
     if (outcomes.length > 0 && outcomes.every((o) => o === 'STALE')) return; // the originating session ended: nothing
-    if (skipped.length > 0) offerUndo('SKIPPED', skipped.map((planId) => ({ planId, title: titleOf(planId) })), skipped.length === 1 ? `${titleOf(skipped[0])} skipped.` : `${skipped.length} missed activities skipped.`);
-    setSkipAllMissedNotice(summary);
+    const offered = skipped.filter((planId) => planExecutor.current.canUndoSkip(planId)).map((planId) => ({ planId, title: titleOf(planId) }));
+    const undoId = offered.length > 0 ? offerUndo('SKIPPED', offered, changeSaid('SKIPPED', offered)) : undefined;
+    // It speaks for the entry just added, if any plan was skipped; otherwise for itself alone.
+    setSkipAllMissedNotice({ ...summary, undoId });
     keepFocus(yourDayElement, from);
     if (succeeded > 0 || summary.unconfirmed) {
       recompositionStore.invalidate();
@@ -1775,6 +1793,7 @@ export function HomeDashboard({
   const latestUndo = undoSaid ? undefined : undos[undos.length - 1];
   const earlierUndos = undoSaid ? undos : undos.slice(0, -1);
   const keepAsIs = (entry: UndoEntry) => {
+    setSkipAllMissedNotice(null);
     setUndos((current) => current.filter((each) => each.id !== entry.id));
     keepFocus(yourDayElement, document.activeElement);
   };
@@ -1796,9 +1815,10 @@ export function HomeDashboard({
       )}
       {(undos.length > 0 || undoSaid || skipAllMissedNotice) && (
         <div data-home-undo style={{ ...DAY_NOTICE_STYLE, flexDirection: 'column', alignItems: 'stretch' }}>
-          {skipAllMissedNotice && !latestUndo ? skipAllNotice : undoSaid ? (
-            <span role="status" style={UNDO_TEXT_STYLE}>{undoSaid}</span>
-          ) : latestUndo && renderUndoRow(latestUndo, skipAllMissedNotice ? skipAllNotice : undefined)}
+          {/* Every Undo stands beside the change it reverses: the skip-all result only beside its own entry. */}
+          {skipAllMissedNotice && skipAllMissedNotice.undoId !== latestUndo?.id && <div>{skipAllNotice}</div>}
+          {undoSaid && <span role="status" style={UNDO_TEXT_STYLE}>{undoSaid}</span>}
+          {latestUndo && renderUndoRow(latestUndo, skipAllMissedNotice?.undoId === latestUndo.id ? skipAllNotice : undefined)}
           {earlierUndos.length > 0 && (
             <TextButton onClick={() => setEarlierUndosOpen((open) => !open)} aria-expanded={earlierUndosOpen} color={tokens.textSecondary} style={{ minHeight: 44, padding: 0, alignSelf: 'flex-start' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Earlier changes ({earlierUndos.length})<span aria-hidden="true" style={{ display: 'inline-flex', transform: earlierUndosOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" size={16} /></span></span>

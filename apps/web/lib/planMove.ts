@@ -19,7 +19,7 @@
  */
 import { randomUUID } from 'crypto';
 import type { PoolClient } from 'pg';
-import { beginTransaction, checkDailyOccurrenceEligibility, rollbackOrDiscard, withRepeatableReadSnapshot, type PlannedActivity } from './db';
+import { beginTransaction, checkDailyOccurrenceEligibility, inReadCommitted, rollbackOrDiscard, type PlannedActivity } from './db';
 import { isActivePlanBlocker } from './dayConstructorOrchestrator';
 import { parseSchedulingMode } from './plannedActivitySchedulingMode';
 import { buildGoogleCalendarUrl } from '../../../packages/recommendation/src/dailyAssistant';
@@ -94,6 +94,14 @@ export function validateMoveDestination(plan: Pick<PlannedActivity, 'plannedStar
   return { newStartAt, newEndAt: new Date(newStartAt.getTime() + plan.durationMinutes * MINUTE_MS) };
 }
 
+async function hasLiveMoment(client: PoolClient, planId: string): Promise<boolean> {
+  const moment = await client.query(
+    `SELECT 1 FROM "AuraMoment" WHERE "plannedActivityId" = $1 AND status = 'ACTIVE' AND ("expiresAt" IS NULL OR "expiresAt" > now()) LIMIT 1`,
+    [planId]
+  );
+  return moment.rows.length > 0;
+}
+
 /** Same [start, end) overlap test used throughout the Constructor and acceptance. */
 function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
   return aStart.getTime() < bEnd.getTime() && bStart.getTime() < aEnd.getTime();
@@ -122,11 +130,7 @@ export async function movePlannedActivity(userId: string, planId: string, input:
     }
     if (a.status !== 'UPCOMING') throw new MovePlanError('INVALID_STATE', 'Plan cannot be moved.');
 
-    const moment = await client.query(
-      `SELECT 1 FROM "AuraMoment" WHERE "plannedActivityId" = $1 AND status = 'ACTIVE' AND ("expiresAt" IS NULL OR "expiresAt" > now()) LIMIT 1`,
-      [planId]
-    );
-    if (moment.rows.length > 0) throw new MovePlanError('HAS_LINKED_MOMENT', 'This plan has an active shared moment; reschedule it from the shared moment.');
+    if (await hasLiveMoment(client, planId)) throw new MovePlanError('HAS_LINKED_MOMENT', 'This plan has an active shared moment; reschedule it from the shared moment.');
 
     const now: Date = (await client.query('SELECT clock_timestamp() AS now')).rows[0].now;
     const { newStartAt, newEndAt } = validateMoveDestination(a, input.newStartAt, now);
@@ -155,13 +159,15 @@ export async function movePlannedActivity(userId: string, planId: string, input:
  * Writes nothing. It informs the choice; Move decides again when the user confirms.
  */
 export async function previewMove(userId: string, planId: string, newStartAt: Date): Promise<{ plan: PlannedActivity; overlap: BlockingPlan | null; blocked: MovePlanErrorCode | null }> {
-  return withRepeatableReadSnapshot(async (client) => {
+  return inReadCommitted(async (client) => {
     const found = await client.query(`SELECT * FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2`, [planId, userId]);
     if (found.rows.length === 0) throw new MovePlanError('NOT_FOUND', 'Plan not found.');
     const plan: PlannedActivity = found.rows[0];
     const now: Date = (await client.query('SELECT clock_timestamp() AS now')).rows[0].now;
     const { newEndAt } = validateMoveDestination(plan, newStartAt, now);
     const overlap = await findBlockingPlan(client, userId, [planId], newStartAt, newEndAt, now);
+    if (plan.status !== 'UPCOMING') return { plan, overlap, blocked: 'INVALID_STATE' as const };
+    if (await hasLiveMoment(client, planId)) return { plan, overlap, blocked: 'HAS_LINKED_MOMENT' as const };
     let blocked: MovePlanErrorCode | null = null;
     try {
       await enforceDestinationWeekCapacity(client, userId, plan, newStartAt);

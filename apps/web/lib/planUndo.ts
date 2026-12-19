@@ -22,8 +22,12 @@ export type PlanUndoErrorCode =
   | 'TOO_OLD'
   /** Its goal activity or captured task has another plan now: restoring would plan it twice. */
   | 'REPLANNED'
-  /** Its weekly (or once-a-day) goal target is already fully planned without it. */
-  | 'GOAL_FULL'
+  /** Its weekly goal target is already fully planned without it. */
+  | 'GOAL_WEEK_FULL'
+  /** The goal allows one a day, and that day has another now. */
+  | 'GOAL_DAY_FULL'
+  /** An older session cannot be placed on a day, so the once-a-day rule cannot be confirmed. */
+  | 'GOAL_UNCLEAR'
   /** Another plan occupies its time now; `allowOverlap` restores it anyway. */
   | 'SLOT_TAKEN';
 
@@ -55,7 +59,8 @@ async function lockPlan(client: PoolClient, userId: string, planId: string): Pro
 }
 const withoutRecent = ({ recent: _recent, ...plan }: PlannedActivity & { recent: boolean | null }): PlannedActivity => plan as PlannedActivity;
 
-/** Skip, plus the links it leaves behind (null on a repeat: they can no longer be known). */
+/** Skip, plus the links it leaves behind. On a repeat (the first answer was lost, or another tab) only links that are
+ * still in place can be known; with none left they are null, and this Skip is not offered an Undo. */
 export async function skipPlannedActivityWithLinks(userId: string, planId: string): Promise<{ plan: PlannedActivity; links: SkippedPlanLinks | null }> {
   return inReadCommitted(async (client) => {
     const updated = await client.query(
@@ -63,16 +68,19 @@ export async function skipPlannedActivityWithLinks(userId: string, planId: strin
         WHERE id = $1 AND "userId" = $2 AND status = 'UPCOMING' RETURNING *`,
       [planId, userId]
     );
-    if (updated.rows.length === 0) return null;
+    const repeated = updated.rows.length === 0;
     // A weekly session keeps its own occurrence row; only a one-off goal activity or a captured task points at one plan.
     const links = await client.query(
       `SELECT (SELECT ga.id FROM "GoalActivity" ga WHERE ga."plannedActivityId" = $1 AND ga."userId" = $2
                  AND NOT EXISTS (SELECT 1 FROM "GoalActivityOccurrence" o WHERE o."plannedActivityId" = $1)) AS "goalActivityId",
-              (SELECT c.id FROM "Capture" c WHERE c."plannedActivityId" = $1 AND c."userId" = $2) AS "captureId"`,
+              (SELECT c.id FROM "Capture" c WHERE c."plannedActivityId" = $1 AND c."userId" = $2) AS "captureId",
+              EXISTS (SELECT 1 FROM "GoalActivityOccurrence" o WHERE o."plannedActivityId" = $1 AND o."userId" = $2) AS "session"`,
       [planId, userId]
     );
-    return { plan: updated.rows[0] as PlannedActivity, links: links.rows[0] as SkippedPlanLinks };
-  }).then(async (done) => done ?? { plan: await skipPlannedActivity(userId, planId), links: null });
+    const { session, ...found } = links.rows[0] as SkippedPlanLinks & { session: boolean };
+    const known = !repeated || session || found.goalActivityId !== null || found.captureId !== null;
+    return { plan: (updated.rows[0] ?? null) as PlannedActivity | null, links: known ? found : null };
+  }).then(async ({ plan, links }) => ({ plan: plan ?? (await skipPlannedActivity(userId, planId)), links }));
 }
 
 /**
@@ -107,6 +115,8 @@ export async function undoDone(userId: string, planId: string): Promise<PlannedA
 export async function undoSkip(userId: string, planId: string, links: SkippedPlanLinks, allowOverlap: boolean): Promise<PlannedActivity> {
   return inReadCommitted(async (client) => {
     await lockPlanning(client, userId);
+    // The goal check below locks this activity's other sessions: the person they are with comes first, as everywhere.
+    await lockLinkedPeopleBeforePlans(client, userId, [planId]);
     const plan = await lockPlan(client, userId, planId);
     if (plan.status === 'UPCOMING') return withoutRecent(plan);
     if (plan.status !== 'SKIPPED') throw new PlanUndoError('CHANGED', 'This plan has changed since.');
@@ -172,15 +182,16 @@ async function restore(client: PoolClient, userId: string, planId: string): Prom
 /** The goal activity or captured task must still be this plan's: untouched, or free again because the plan that
  * replaced this one was itself skipped or cancelled (the rule planning uses to relink it). */
 async function reclaim(client: PoolClient, userId: string, planId: string, table: 'GoalActivity' | 'Capture', id: string): Promise<void> {
-  const source = (await client.query(`SELECT "plannedActivityId" FROM "${table}" WHERE id = $1 AND "userId" = $2 FOR UPDATE`, [id, userId])).rows[0] as { plannedActivityId: string | null } | undefined;
-  if (source?.plannedActivityId === planId) return;
-  if (source?.plannedActivityId) {
+  const open = table === 'Capture' ? `status = 'OPEN' AND "completedAt" IS NULL` : `status <> 'DISMISSED'`;
+  const source = (await client.query(`SELECT "plannedActivityId", (${open}) AS open FROM "${table}" WHERE id = $1 AND "userId" = $2 FOR UPDATE`, [id, userId])).rows[0] as { plannedActivityId: string | null; open: boolean } | undefined;
+  if (source?.open && source.plannedActivityId === planId) return;
+  if (source?.plannedActivityId && source.plannedActivityId !== planId) {
     const relinked = table === 'GoalActivity' ? await linkGoalActivityToPlannedActivity(userId, id, planId, client) : await linkCaptureToPlannedActivity(userId, id, planId, client);
     if (relinked) return;
     const other = (await client.query(`SELECT id, title, "plannedStartAt", "plannedEndAt" FROM "PlannedActivity" WHERE id = $1 AND "userId" = $2`, [source.plannedActivityId, userId])).rows[0];
     if (other) throw new PlanUndoError('REPLANNED', 'This has been planned again since.', { planId: other.id, title: other.title, plannedStartAt: other.plannedStartAt, plannedEndAt: other.plannedEndAt });
   }
-  // Removed, or no longer tied to any plan: what this plan stood for is gone.
+  // Removed, completed on its own, or no longer tied to any plan: what this plan stood for is gone.
   throw new PlanUndoError('CHANGED', 'What this plan was for has changed since.');
 }
 
@@ -188,7 +199,11 @@ async function refuseIfGoalFull(client: PoolClient, userId: string, plan: Planne
   try {
     return await enforceDestinationWeekCapacity(client, userId, plan, startAt);
   } catch (err) {
-    if (err instanceof MovePlanError) throw new PlanUndoError('GOAL_FULL', 'The goal target is already planned without this.');
+    if (err instanceof MovePlanError) {
+      if (err.code === 'CAPACITY_EXCEEDED') throw new PlanUndoError('GOAL_WEEK_FULL', 'The weekly goal is already fully planned without this.');
+      if (err.code === 'DAILY_CAPACITY_EXCEEDED') throw new PlanUndoError('GOAL_DAY_FULL', 'That day already has another of these.');
+      throw new PlanUndoError('GOAL_UNCLEAR', 'It cannot be confirmed that this still fits the goal.');
+    }
     throw err;
   }
 }

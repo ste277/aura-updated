@@ -160,6 +160,8 @@ export function createPlanExecutor(fetchImpl: typeof fetch = ambientApiFetch) {
     isBusy: (planId: string) => inFlight.has(planId),
     complete: (planId: string): Promise<CompletePlanResult> => run(planId, 'log', 'DONE'),
     skip: (planId: string): Promise<SkipPlanResult> => run(planId, 'skip', 'SKIPPED'),
+    /** False when the server could not say what the skipped plan was for (a repeated Skip): its Undo would be refused. */
+    canUndoSkip: (planId: string) => Boolean(skipLinks.get(planId)),
     /** AURA-UX-02-I2 -- restores the plan whose Done, Skip or Move was just confirmed; same per-plan guard. */
     undo: async (planId: string, { outcome, successorId, allowOverlap }: UndoRequest): Promise<UndoPlanResult> => {
       if (inFlight.has(planId)) return { status: 'BUSY' };

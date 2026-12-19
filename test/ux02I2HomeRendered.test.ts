@@ -737,10 +737,74 @@ async function main() {
       });
     });
   }
+  // ---------- RV. Every Undo stands beside the change it reverses ----------
+  {
+    const plans = [plan('a', '12:45', '13:30'), plan('x', '09:00', '09:30'), plan('y', '10:00', '10:30')];
+    const undoLabels = (h: H) => buttons(h).filter((b) => /^Undo/.test(txt(b))).map((b) => `${b.getAttribute('aria-label')} <- ${txt(b.parentElement!).replace(/Undo$/, '')}`);
+    const skipBoth = async (h: H) => { await click(byText(h, /^Review 2 missed$/)!); await click(byText(h, /^Skip all missed$/)!); await click(byText(h, /^Skip 2$/)!); await settleAll(); };
+    const doneA = async (h: H) => { await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === 'Done')!); await settleAll(); };
+    await withServer(plans, (call) => (call.url.endsWith('/skip') ? attested(409, { error: 'x' }) : null), async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await doneA(h);
+        await skipBoth(h);
+        check('RV1 when every skip fails, that result stands alone and the earlier Done keeps its own text beside its Undo', /Couldn't skip those/.test(txt(q(h, '[data-testid="home-skip-all-notice"]'))) && undoLabels(h).join() === 'Undo: Plan a marked done. <- Plan a marked done.', undoLabels(h));
+      });
+    });
+    await withServer(plans, (call) => (call.url.endsWith('/undo') ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({}) } : null), async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await doneA(h);
+        await skipBoth(h);
+        const own = undoLabels(h).join();
+        await click(byText(h, /^Undo$/)!);
+        await settleAll();
+        await click(byText(h, /^Keep as is$/)!);
+        check('RV2 after Keep as is the next Undo is shown with its own text, never the skip-all result', /missed activities skipped\. <- Skipped 2 missed activities\.$/.test(own) && undoLabels(h).join() === 'Undo: Plan a marked done. <- Plan a marked done.' && !q(h, '[data-testid="home-skip-all-notice"]'), { own, after: undoLabels(h) });
+      });
+    });
+    const other = { planId: 'n', title: 'Plan x', plannedStartAt: '2026-11-28T03:30:00.000Z', plannedEndAt: '2026-11-28T04:00:00.000Z' };
+    await withServer(plans, (call) => (call.url === '/api/plans/x/undo' ? attested(409, { error: 'x', code: 'REPLANNED', other }) : call.url === '/api/plans/y/undo' ? { ok: false, status: 503, headers: { get: () => null }, json: async () => ({}) } : null), async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await skipBoth(h);
+        await click(byText(h, /^Undo$/)!);
+        await settleAll();
+        check('RV3 one plan that can no longer come back never takes the Undo of the others', undoLabels(h).join() === 'Undo: Plan y skipped. <- Plan y skipped.Aura couldn\'t confirm whether this was undone. Check before trying again.' || /^Undo: Plan y skipped\./.test(undoLabels(h).join()), undoLabels(h));
+        await click(byText(h, /^Earlier changes \(1\)$/)!);
+        check('RV4 ...and it says for itself why it stays', /Plan x has been planned again since/.test(txt(q(h, '[data-home-undo-earlier]'))));
+      });
+    });
+    // The server cannot say what a repeated Skip was for.
+    await withServer(plans, (call) => (call.url.endsWith('/skip') ? { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ plan: stored(plans[0], { status: 'SKIPPED', skippedAt: new Date().toISOString() }), links: null }) } : null), async () => {
+      await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+        await click([...planNowCard(h)!.querySelectorAll('button')].find((b) => txt(b) === 'Skip')!);
+        await settleAll();
+        check('RV5 an Undo that could never work is not offered', !byText(h, /^Undo/) && /Skipped/.test(txt(row(h, 'a'))));
+      });
+    });
+  }
+  {
+    // Two plans, the same time chosen for each: one plan's answer is never shown for the other.
+    const plans = [plan('b', '09:00', '09:30'), plan('d', '10:00', '11:30')];
+    const realFetch = (global as any).fetch;
+    (global as any).fetch = async (url: string) => (/\/plans\/b\/move\?/.test(url) ? { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ cautions: '', overlap: null, blocked: null }) } : new Promise(() => undefined));
+    await at('13:00', { ...off, myDayAgenda: agenda('13:00', plans) }, async (h) => {
+      await click(byText(h, /^Review 2 missed$/)!);
+      const choose = async (id: string) => { await click(q(h, `#home-move-trigger-${id}`)!); await settleAll(); const time = q(h, '#home-move-time') as HTMLInputElement; await React.act(async () => { Object.getOwnPropertyDescriptor((window as any).HTMLInputElement.prototype, 'value')!.set!.call(time, '15:00'); time.dispatchEvent(new (window as any).Event('input', { bubbles: true })); }); };
+      const said = () => txt(q(h, '[data-home-move-check]'));
+      await choose('b');
+      const start = Date.now();
+      while (Date.now() - start < 3000 && !/No caution/.test(said())) await pause();
+      const first = said();
+      await click(byText(h, /^Cancel$/)!);
+      await pause();
+      await choose('d');
+      check('RV6 a time already checked for one plan is checked afresh for another (length and neighbours differ)', /No caution/.test(first) && said() === 'Checking this time…', { first, second: said() });
+    });
+    (global as any).fetch = realFetch;
+  }
   // ---------- CT. Undo after the plan was planned again in another tab ----------
   for (const [code, expected, button] of [
     ['REPLANNED', /Plan a has been planned again since: “Plan a” \(Sat, Nov 28, 9:00 AM – 9:30 AM\)\. Bringing this one back would plan it twice, so it stays as it is\./, /^Open my plans$/],
-    ['GOAL_FULL', /This week's sessions for Plan a are all planned already\. Skip or move one, then undo this\./, /^Undo$/],
+    ['GOAL_WEEK_FULL', /This week's sessions for Plan a are all planned already\. Skip or move one, then undo this\./, /^Undo$/],
     ['SLOT_TAKEN', /Plan a's time now overlaps “Plan a” \(Sat, Nov 28/, /^Undo anyway$/],
   ] as const) {
     const plans = [plan('a', '12:45', '13:30')];
@@ -757,7 +821,7 @@ async function main() {
         check(`CT1 ${code}: Undo says why and what can be done; the plan stays skipped`, expected.test(said) && !!byText(h, button) && !!byText(h, /^Keep as is$/) && !planNowCard(h) && sent.body.links.goalActivityId === 'ga-a', { said, sent });
         if (code === 'REPLANNED') { check('CT2 ...a second copy is never offered; the new plan can be opened', !byText(h, /^Undo/)); await click(byText(h, button)!); check('CT3 the new plan is the one opened', openedPlans.join() === 'plan:n', openedPlans); }
         if (code === 'SLOT_TAKEN') { await click(byText(h, button)!); await settleAll(); check('CT4 Undo anyway is the user\'s own choice, sent as such', calls[calls.length - 1].body.allowOverlap === true && !!planNowCard(h)); }
-        if (code === 'GOAL_FULL') { await click(byText(h, /^Keep as is$/)!); check('CT5 Keep as is settles it', !q(h, '[data-home-undo]')); }
+        if (code === 'GOAL_WEEK_FULL') { await click(byText(h, /^Keep as is$/)!); check('CT5 Keep as is settles it', !q(h, '[data-home-undo]')); }
       });
     });
   }

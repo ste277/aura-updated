@@ -4,7 +4,7 @@ import { undoDone, undoMove, undoSkip, PlanUndoError, type PlanUndoErrorCode, ty
 import { markNotApplied } from '../../../../../lib/writeOutcomeContract';
 import { parseJsonObject } from '../../../../../lib/request';
 
-const STATUS_BY_CODE: Record<PlanUndoErrorCode, number> = { NOT_FOUND: 404, CHANGED: 409, TOO_OLD: 409, REPLANNED: 409, GOAL_FULL: 409, SLOT_TAKEN: 409 };
+const STATUS_BY_CODE: Record<PlanUndoErrorCode, number> = { NOT_FOUND: 404, CHANGED: 409, TOO_OLD: 409, REPLANNED: 409, GOAL_WEEK_FULL: 409, GOAL_DAY_FULL: 409, GOAL_UNCLEAR: 409, SLOT_TAKEN: 409 };
 
 const isIdOrNull = (value: unknown): value is string | null => value === null || (typeof value === 'string' && value.length > 0);
 function parseLinks(value: unknown): SkippedPlanLinks | null {
