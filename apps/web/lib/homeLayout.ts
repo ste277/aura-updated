@@ -63,5 +63,5 @@ export const HOME_SECTION_ORDER: Record<HomeDaypart, readonly string[]> = {
   morning: ['rightNow', 'ask', 'yourDay', 'people', 'briefing', 'reflection'],
   afternoon: ['rightNow', 'ask', 'yourDay', 'people', 'briefing', 'reflection'],
   // Evening: reflection first, then quick entry, then what remains of today.
-  evening: ['rightNow', 'reflection', 'ask', 'yourDay', 'people', 'briefing'],
+  evening: ['rightNow', 'reflection', 'yourDay', 'ask', 'people', 'briefing'],
 };

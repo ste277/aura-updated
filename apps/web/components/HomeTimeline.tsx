@@ -120,6 +120,8 @@ export interface HomeTimelineProps {
   hiddenItemIds?: ReadonlySet<string>;
   /** AURA-UX-02-I2 -- replaces the "Your day is open" empty state (e.g. when My Day failed to load). */
   emptyStateOverride?: React.ReactNode;
+  /** AURA-UX-02-I2 -- evening wording for an open day. */
+  isEvening?: boolean;
   /** The same canonical "what's next" id `DailyAgenda.nextItem` already
    * computes (`YourDayTimeline.tsx`'s own `nextItemId`, carried over
    * unchanged) -- never recomputed here, only used to flag which row gets
@@ -154,6 +156,7 @@ export function HomeTimeline({
   quickCaptureSlot,
   emptyStateExtra,
   emptyStateOverride,
+  isEvening = false,
   hiddenItemIds,
   pendingActivities = [],
   nextItemId,
@@ -162,10 +165,10 @@ export function HomeTimeline({
 }: HomeTimelineProps) {
   const addSomethingAction = onQuickCapture ? (
     <span data-home-add-something>
-      <TextButton onClick={onQuickCapture}>+ Add something</TextButton>
+      <TextButton onClick={onQuickCapture} style={{ minHeight: 44 }}>+ Add something</TextButton>
     </span>
   ) : onAddSomething ? (
-    <TextButton onClick={onAddSomething}>+ Add something</TextButton>
+    <TextButton onClick={onAddSomething} style={{ minHeight: 44 }}>+ Add something</TextButton>
   ) : undefined;
 
   // AURA-UX-02-I2 -- Panchang context bands alone (no plans) read as an empty day, not a
@@ -177,11 +180,16 @@ export function HomeTimeline({
         <SectionHeader label="Your Day" right={addSomethingAction} />
         {quickCaptureSlot}
         {emptyStateOverride ?? (
+        emptyStateExtra ? (
+          // Ideas follow directly below, so the open day is one line, not another invitation.
+          <p style={{ ...typography.body, color: tokens.textSecondary, margin: `0 0 ${spacing.md}px` }}>{isEvening ? 'Your evening is open.' : 'Your day is open.'}</p>
+        ) : (
         <EmptyState
-          title="Your day is open"
+          title={isEvening ? 'Your evening is open' : 'Your day is open'}
           description="Aura can help you make room for something meaningful."
-          action={onAddSomething && !emptyStateExtra ? <TextButton onClick={onAddSomething}>Plan your day →</TextButton> : undefined}
+          action={onAddSomething ? <TextButton onClick={onAddSomething}>Plan your day →</TextButton> : undefined}
         />
+        )
         )}
         {emptyStateExtra}
       </section>
@@ -251,7 +259,7 @@ function ContextBand({ item, timezone }: { item: HomeTimelineItem; timezone: str
     // AURA-UX-02-I2: one quiet line on the rows' own grid (name, then time).
     <div style={{ display: 'grid', gridTemplateColumns: ROW_GRID, alignItems: 'center', gap: spacing.sm, minHeight: 36, padding: '2px 0', marginLeft: 2, borderBottom: `1px solid ${tokens.borderSubtle}` }}>
       <span aria-hidden="true" style={{ justifySelf: 'center', width: 3, height: 18, borderRadius: 2, background: item.status === 'Caution' ? tokens.caution : tokens.borderDefault }} />
-      <span style={{ ...typography.meta, fontWeight: 600, color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{panchangDisplayName(item.title)}</span>
+      <span style={{ ...typography.meta, fontWeight: 600, color: item.status === 'Caution' ? tokens.caution : tokens.textSecondary }}>{panchangDisplayName(item.title)}{item.status === 'Caution' && <span style={{ fontWeight: 400 }}> · Caution</span>}</span>
       <span style={{ ...typography.meta, color: tokens.textMuted, textAlign: 'right' }}>
         {formatItemTime(item.start, timezone)}
         {item.end ? ` – ${formatItemTime(item.end, timezone)}` : ''}
@@ -320,6 +328,11 @@ function TimelineRow({
   // always listed.
   const goalContext = item.metadata?.goalContext;
   const isCompleted = item.metadata?.agendaStatus === 'COMPLETED';
+  // Only a short last word is kept unbroken, so a very long word can still wrap.
+  const lastSpace = item.title.lastIndexOf(' ');
+  const splitAt = lastSpace > 0 && item.title.length - lastSpace <= 16 ? lastSpace + 1 : item.title.length;
+  const titleHead = item.title.slice(0, splitAt);
+  const titleTail = item.title.slice(splitAt);
 
   return (
     <div
@@ -352,14 +365,16 @@ function TimelineRow({
               textDecoration: item.metadata?.agendaStatus === 'COMPLETED' ? 'line-through' : 'none',
               textDecorationColor: tokens.borderDefault,
               overflowWrap: 'anywhere',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
               color: isOpportunity || subdued ? tokens.textSecondary : tokens.textPrimary,
             }}
           >
-            <span style={{ minWidth: 0 }}>{item.title}{isCompleted && <span style={VISUALLY_HIDDEN}> (done)</span>}</span>
-            {!isOpportunity && item.rank === undefined && onOpen && <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0, color: tokens.textMuted }}><Icon name="chevronRight" size={16} /></span>}
+            {/* The chevron stays with the title's last word when the title wraps. */}
+            {titleHead}
+            <span style={{ whiteSpace: 'nowrap' }}>
+              {titleTail}
+              {isCompleted && <span style={VISUALLY_HIDDEN}> (done)</span>}
+              {!isOpportunity && item.rank === undefined && onOpen && <span aria-hidden="true" style={{ display: 'inline-flex', verticalAlign: '-3px', marginLeft: 4, color: tokens.textMuted }}><Icon name="chevronRight" size={16} /></span>}
+            </span>
           </div>
           {/* AURA-UX-02-I2 -- duration sits under the title (one compact row). */}
           {item.metadata?.durationMinutes !== undefined && (

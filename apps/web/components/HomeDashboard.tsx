@@ -1448,11 +1448,6 @@ export function HomeDashboard({
       {/* AURA-UX-02-I2 -- Your Day's two day-level actions share one row under the header. */}
       {(offerRecomposition || missedSkipEligibleCount > 1 || missedRecoveryIds.length > 1) && (
         <div data-home-day-actions style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', marginBottom: spacing.md }}>
-          {offerRecomposition && (
-          <TextButton id="home-recomposition-entry" onClick={() => void recompositionStore.request()} style={DAY_ACTION_PILL_STYLE}>
-            Reorganize the rest of my day
-          </TextButton>
-          )}
           {missedRecoveryIds.length > 1 && (
             <TextButton
               onClick={handleToggleMissedReview}
@@ -1486,6 +1481,11 @@ export function HomeDashboard({
                   ? "Couldn't skip those. Try again."
                   : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
             </span>
+          )}
+          {offerRecomposition && (
+          <TextButton id="home-recomposition-entry" onClick={() => void recompositionStore.request()} style={DAY_ACTION_PILL_STYLE}>
+            Reorganize the rest of my day
+          </TextButton>
           )}
           </span>
           )}
@@ -1835,17 +1835,17 @@ export function HomeDashboard({
   const suggestionLabel = suggestion?.source === 'GOAL' ? 'For your goal: ' : 'Suggested for you: ';
   const renderGreenLight = (asLead: boolean) => greenLightShowable && suggestion && greenLightItem && (
                 <div data-home-green-light style={{ marginTop: 4, display: 'flex', alignItems: asLead ? 'center' : 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  <p style={asLead ? { margin: 0, color: tokens.textSecondary, fontSize: rem(14), lineHeight: 1.4, flex: '1 1 160px' } : { margin: 0, color: tokens.textSecondary, fontSize: rem(12), lineHeight: 1.4 }}>
+                  <div style={asLead ? { margin: 0, color: tokens.textSecondary, fontSize: rem(14), lineHeight: 1.4, flex: '1 1 160px' } : { margin: 0, color: tokens.textSecondary, fontSize: rem(12), lineHeight: 1.4 }}>
                     {/* The label belongs to the suggestion itself; as the lead it sits on its own line and replaces the section heading. */}
-                    <span style={asLead ? { ...typography.sectionEyebrow, display: 'block', marginBottom: spacing.xs } : { color: tokens.textPrimary, fontWeight: 700 }}>{suggestionLabel.slice(0, -2)}<span style={asLead ? VISUALLY_HIDDEN : undefined}>{': '}</span></span>
+                    <span {...(asLead ? { role: 'heading', 'aria-level': 2 } : {})} style={asLead ? { ...typography.sectionEyebrow, display: 'block', marginBottom: spacing.xs } : { color: tokens.textPrimary, fontWeight: 700 }}>{suggestionLabel.slice(0, -2)}<span style={asLead ? VISUALLY_HIDDEN : undefined}>{': '}</span></span>
                     {asLead ? <span style={{ display: 'block', color: tokens.textPrimary, fontSize: rem(17), fontWeight: 700 }}>{suggestion.title}<span style={VISUALLY_HIDDEN}>{' · '}</span></span> : <>{suggestion.title}{' · '}</>}<span style={{ whiteSpace: 'nowrap' }}>{formatSuggestionTime(suggestion.opportunity.start, suggestion.opportunity.end, effectiveTimezone)}</span>
                     {` · ${SUGGESTION_LABEL[suggestion.opportunity.label]}`}
                     {suggestion.opportunity.cautionOverlaps.length > 0 && (
-                      <span style={asLead ? { display: 'block', color: tokens.caution } : undefined}>
-                        {asLead && <span style={VISUALLY_HIDDEN}>{' · '}</span>}{`${asLead ? '' : ' · '}overlaps ${formatCautionOverlapList(suggestion.opportunity.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}`}
+                      <span style={asLead ? { display: 'block', color: tokens.caution, fontSize: rem(13), fontWeight: 600 } : undefined}>
+                        {asLead && <span style={VISUALLY_HIDDEN}>{' · '}</span>}{`${asLead ? 'Overlaps' : ' · overlaps'} ${formatCautionOverlapList(suggestion.opportunity.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}`}
                       </span>
                     )}
-                  </p>
+                  </div>
                   {plannedGreenLightId === greenLightItem.id ? (
                     <span data-home-green-light-planned style={{ color: tokens.positive, fontSize: rem(12), fontWeight: 700 }}>Planned ✓</span>
                   ) : onTimingSearch && (asLead ? (
@@ -2149,7 +2149,7 @@ export function HomeDashboard({
             morningLead ? (
               <div data-home-right-now-morning-lead>
                 <p style={{ ...typography.body, color: tokens.textSecondary }}>
-                  {upcomingPlansToday.length === 1 ? '1 plan ahead. ' : `${upcomingPlansToday.length} plans ahead. `}Next is <span style={{ color: tokens.textPrimary, fontWeight: 600, overflowWrap: 'anywhere' }}>{upcomingPlansToday[0].title}</span> at {new Date(upcomingPlansToday[0].start).toLocaleTimeString('en-US', { timeZone: effectiveTimezone, hour: 'numeric', minute: '2-digit' })}.
+                  {upcomingPlansToday.length === 1 ? '1 plan ahead. ' : `${upcomingPlansToday.length} plans ahead. `}{missedRecoveryIds.length > 0 && `${missedRecoveryIds.length} missed, to review below. `}Next is <span style={{ color: tokens.textPrimary, fontWeight: 600, overflowWrap: 'anywhere' }}>{upcomingPlansToday[0].title}</span> at {new Date(upcomingPlansToday[0].start).toLocaleTimeString('en-US', { timeZone: effectiveTimezone, hour: 'numeric', minute: '2-digit' })}.
                 </p>
                 {onPlanDay && <PrimaryButton onClick={onPlanDay} style={{ marginTop: spacing.md }}>Plan my day</PrimaryButton>}
               </div>
@@ -2183,18 +2183,18 @@ export function HomeDashboard({
           {rightNowHasMore && (
             <details data-home-right-now-more style={{ marginBottom: -spacing.sm }}>
               <summary style={RIGHT_NOW_MORE_SUMMARY_STYLE}>
-                {generalInOptions && goodRightNow[0] ? 'Other options and timing' : greenLightShowable ? 'Timing details and other options' : 'Timing details'}
+                {generalInOptions && goodRightNow[0] ? 'Something to do now, and timing' : greenLightShowable ? 'Timing and your suggestion' : 'Timing details'}
                 <DisclosureChevron />
               </summary>
             <div style={{ paddingBottom: spacing.sm }}>
-              {!descriptionInOpen && <div style={{ marginBottom: spacing.md }}>{rightNowDescription}</div>}
+              {!descriptionInOpen && <div style={{ marginBottom: spacing.lg }}>{rightNowDescription}</div>}
               {personalLead && (
                 <p data-home-right-now-provenance style={{ ...typography.caption, fontSize: rem(13), color: tokens.textSecondary, margin: `0 0 ${spacing.md}px` }}>
                   Your suggestion is checked against your plans, availability, work hours and today&apos;s Panchang.
                 </p>
               )}
               {generalInOptions && goodRightNow[0] && (
-                <div data-home-right-now-general-option style={{ marginBottom: spacing.md }}>
+                <div data-home-right-now-general-option style={RIGHT_NOW_GROUP_STYLE}>
                   <div style={{ ...typography.sectionEyebrow, margin: `0 0 ${spacing.xs}px` }}>{generalHeading}</div>
                   <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
                     General Panchang guidance for this window · not checked against your schedule
@@ -2203,7 +2203,8 @@ export function HomeDashboard({
                 </div>
               )}
               {dailyBriefingStatus === 'available' && dailyBriefing && (
-              <>
+              <div style={RIGHT_NOW_GROUP_STYLE}>
+                <div style={{ ...typography.sectionEyebrow, margin: `0 0 ${spacing.xs}px` }}>Later today</div>
               {/* PANCH-OVERLAP-01-I1 -- PD-01: peakWindow/greenLight only ever
                * name the favorable (ABHIJIT) side; on most weekdays a
                * commencement-caution window (Rahu Kalam/Yama/Gulika) also
@@ -2280,7 +2281,7 @@ export function HomeDashboard({
                   Personal suggestions are unavailable right now.
                 </p>
               )}
-              </>
+              </div>
               )}
                 {rightNowLinks}
           </div>
@@ -2452,6 +2453,7 @@ export function HomeDashboard({
         }
         emptyStateExtra={isTimelineEmpty ? dayBuilderBlock : showDayBuilder ? dayBuilderBlock : undefined}
         emptyStateOverride={myDayNotice}
+        isEvening={daypart === 'evening'}
         hiddenItemIds={collapsedMissedItemIds}
       />
     </>
@@ -2597,8 +2599,9 @@ export function HomeDashboard({
 
       {rightNowSection}
       {daypart === 'evening' && reflectionSection}
-      {askSection}
+      {daypart !== 'evening' && askSection}
       {yourDaySection}
+      {daypart === 'evening' && askSection}
       {peopleSection}
       {briefingSection}
       {daypart !== 'evening' && reflectionSection}
@@ -3121,7 +3124,7 @@ const goodRightNowActionButtonStyle: React.CSSProperties = {
   padding: '0 20px',
   minHeight: 44,
   border: `1px solid ${tokens.accentBorder}`,
-  borderRadius: 999,
+  borderRadius: theme.radius.md,
   background: tokens.positiveSoft,
   color: tokens.positive,
   fontSize: rem(13),
@@ -3174,6 +3177,9 @@ const DAY_ACTION_PILL_STYLE: React.CSSProperties = {
   fontSize: rem(13),
   fontWeight: 700,
 };
+
+/** One group inside Right Now's disclosure, separated from the previous one. */
+const RIGHT_NOW_GROUP_STYLE: React.CSSProperties = { marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` };
 
 const RIGHT_NOW_MORE_SUMMARY_STYLE: React.CSSProperties = {
   minHeight: 44,

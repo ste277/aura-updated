@@ -110,10 +110,16 @@ export function GoalRhythmSuggestionsCard({
           // once-per-day session already exists (it would only be refused).
           const actions = resolveGoalRhythmCardActions(suggestion, shouldOfferWeeklyReview(suggestion.remainingThisWeek));
           return (
-            <SurfaceCard key={suggestion.goalActivityId} padding={spacing.md}>
+            <SurfaceCard key={suggestion.goalActivityId}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ ...typography.bodyStrong, color: tokens.textPrimary }}>{suggestion.title}</div>
+                <div style={{ width: '100%' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, margin: '-10px 0 -6px' }}>
+                    <div style={{ ...typography.bodyStrong, color: tokens.textPrimary, minWidth: 0 }}>{suggestion.title}</div>
+                    {/* AURA-MR3 -- days, time, length and pause live on the goal activity. */}
+                    <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId)); }} color={tokens.textMuted} style={{ minHeight: 44, padding: 0, flexShrink: 0 }}>
+                      Edit rhythm
+                    </TextButton>
+                  </div>
                   <div style={{ ...typography.caption, color: tokens.textSecondary, marginTop: 2 }}>{suggestion.progressLabel}</div>
                   {actions.scheduledTodayNote && (
                     <div style={{ ...typography.caption, color: tokens.textMuted, marginTop: 2 }}>{actions.scheduledTodayNote}</div>
@@ -127,10 +133,6 @@ export function GoalRhythmSuggestionsCard({
                         Plan next week
                       </TextButton>
                     )}
-                    {/* AURA-MR3 -- days, time, length and pause live on the goal activity. */}
-                    <TextButton onClick={() => { sessionOp.navigate(goalActivityRhythmHref(suggestion.goalId, suggestion.goalActivityId)); }} color={tokens.textMuted} style={{ minHeight: 44, padding: '0 0' }}>
-                      Edit rhythm
-                    </TextButton>
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, maxWidth: '100%', flexWrap: 'wrap' }}>

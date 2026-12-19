@@ -72,13 +72,14 @@ async function main() {
     const lead = q(h, '[data-home-right-now-personal-lead]');
     check('S1 ahead of its start it leads, labelled once, with one primary "Plan this"', /^Suggested for you: Deep Work/.test(txt(lead)) && (txt(h.container).match(/Suggested for you/g) ?? []).length === 1 && [...lead!.querySelectorAll('button')].map(txt).join() === 'Plan this');
     check('S2b the explanation of an ordinary window is one tap away, once', !!q(h, '[data-home-right-now-more] [data-home-right-now-description]') && h.container.querySelectorAll('[data-home-right-now-description]').length === 1);
+    check('S1b its label is a heading', q(h, '[data-home-right-now-personal-lead] [role="heading"]')?.textContent?.startsWith('Suggested for you') === true);
     check('S2 its provenance and the general alternative are in the disclosure, labelled as general', !!q(h, '[data-home-right-now-more] [data-home-right-now-provenance]') && /not checked against your schedule/.test(txt(q(h, '[data-home-right-now-more] [data-home-right-now-general]'))));
   });
   await at('14:10', { dailyBriefing: briefing('14:00', '14:30') }, (h) => {
     check('S3 (B1) once its start has passed Right Now falls back to general guidance in the open, never an empty lead', !q(h, '[data-home-right-now-personal-lead]') && !q(h, '[data-home-right-now-provenance]') && !!q(h, '[data-home-right-now-general]') && !q(h, '[data-home-right-now-general]')!.closest('details') && !/Suggested for you/.test(txt(h.container)));
   });
   await at('13:00', { dailyBriefing: briefing('14:00', '14:30', [{ label: 'Gulika Kalam', coverage: 'FULL', overlapMinutes: 30, windowType: 'GULIKA' }]) }, (h) => {
-    check('S4 a suggestion that overlaps a caution period always says so beside its action', /overlaps Gulika Kalam/.test(txt(q(h, '[data-home-right-now-personal-lead]'))), txt(q(h, '[data-home-right-now-personal-lead]')));
+    check('S4 a suggestion that overlaps a caution period always says so beside its action', /Overlaps Gulika Kalam/.test(txt(q(h, '[data-home-right-now-personal-lead]'))), txt(q(h, '[data-home-right-now-personal-lead]')));
   });
   await at('13:00', { liveCommencementCaution: { activeNow: true, activeCautionWindows: [{ name: 'Rahu Kalam', windowType: 'RAHU_KALAM' }] } }, (h) => {
     const t = txt(h.container);
@@ -276,6 +277,14 @@ async function main() {
   });
   await at('13:00', { todayReflection: { outputLevel: 'MODERATE', followedGuidance: true } }, (h) => {
     check('R2 after a check-in the row says so', /Checked in today/.test(txt(q(h, 'details[data-home-reflection-compact] summary'))));
+  });
+  await at('18:00', { workHours: null, myDayAgenda: agenda('18:00', []) }, (h) => {
+    check('W4 an open evening is called an evening', /Your evening is open/.test(txt(h.container)) && !/Your day is open/.test(txt(h.container)));
+    const order = ['[data-home-right-now-evening-lead]', '[data-home-reflection]', '[data-home-timeline-region]', '#home-ask-aura-input'].map((x) => q(h, x)!);
+    check('W5 evening order: Tonight, reflection, the day\'s commitments, quick entry', order.every((e, i) => i === 0 || !!(order[i - 1].compareDocumentPosition(e) & 4)));
+  });
+  await at('08:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('08:00', [plan('a', '07:00', '07:30'), plan('b', '10:00', '10:30')]) }, (h) => {
+    check('W6 the morning lead names the next plan and mentions a missed one', /1 plan ahead\. 1 missed, to review below\. Next is Plan b at 10:00 AM\./.test(txt(q(h, '[data-home-right-now-morning-lead]'))), txt(q(h, '[data-home-right-now-morning-lead]')));
   });
   const hours = { start: '09:00', end: '19:00', days: [1, 2, 3, 4, 5] };
   await at('18:00', { workHours: hours }, (h) => {

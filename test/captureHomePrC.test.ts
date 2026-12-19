@@ -69,7 +69,7 @@ async function main() {
   const composer = strip(read('../apps/web/components/HomeQuickCapture.tsx'));
   const dash = strip(read('../apps/web/components/HomeDashboard.tsx'));
   const timeline = strip(read('../apps/web/components/HomeTimeline.tsx'));
-  check('A. HomeTimeline exposes "+ Add something" that opens capture (onQuickCapture)', /onQuickCapture \? \(\s*<span data-home-add-something>\s*<TextButton onClick=\{onQuickCapture\}>\+ Add something<\/TextButton>/.test(timeline));
+  check('A. HomeTimeline exposes "+ Add something" that opens capture (onQuickCapture)', /onQuickCapture \? \(\s*<span data-home-add-something>\s*<TextButton onClick=\{onQuickCapture\}[^>]*>\+ Add something<\/TextButton>/.test(timeline));
   check("O. the previous Add-something behavior is preserved: handleAddSomething unchanged and reachable via 'See suggestions'", /const handleAddSomething = \(\) => \{\s*if \(dayBuilderBlock\) \{\s*setShowDayBuilder\(\(current\) => !current\);\s*\} else \{\s*onExploreClick\?\.\(\);/.test(dash) && /handleSeeSuggestions = \(\) => \{\s*setCaptureOpen\(false\);\s*handleAddSomething\(\);/.test(dash) && /onAddSomething=\{handleAddSomething\}/.test(dash));
   check('O. the empty-state "Plan your day →" still uses the existing onAddSomething', /action=\{onAddSomething(?: && !emptyStateExtra)? \? <TextButton onClick=\{onAddSomething\}>Plan your day →<\/TextButton> : undefined\}/.test(timeline));
   check('B. the composer asks for a title only (no date/time/duration/importance/deadline/goal/habit/category controls)', !/type="date"|type="time"|<select|SelectInput|durationMinutes|deadline|importance|category|goalId|habit/i.test(composer));

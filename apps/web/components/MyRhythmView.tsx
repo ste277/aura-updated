@@ -81,7 +81,7 @@ export function MyRhythmView({
           />
         </SurfaceCard>
       )}
-      <p style={{ ...typography.caption }}>Rhythms come from your goals. Change or pause them in Goals.</p>
+      <div style={{ ...typography.caption, display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: spacing.sm }}><span>Rhythms come from your goals.</span>{hasRhythm && <TextButton onClick={() => { sessionOp.navigate('/goals'); }} style={{ minHeight: 44, padding: 0 }}>Open Goals →</TextButton>}</div>
     </div>
   );
 }

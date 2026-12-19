@@ -368,11 +368,11 @@ export function DayBuilderCard({
         background: tokens.panelBg,
         border: `1px solid ${tokens.panelBorder}`,
         borderRadius: radius.lg,
-        padding: spacing.xxl,
+        padding: spacing.lg,
       }}
     >
       <div style={{ ...typography.sectionEyebrow }}>Make room for what matters</div>
-      <h2 style={{ ...typography.pageTitle, fontSize: rem(19), margin: '6px 0 0' }}>{dayPhase === 'MORNING' ? 'Shape your day' : 'What would make today feel worthwhile?'}</h2>
+      <h2 style={{ ...typography.bodyStrong, fontSize: rem(16), margin: '4px 0 0' }}>{dayPhase === 'MORNING' ? 'Shape your day' : dayPhase === 'EVENING' ? 'Something for this evening?' : 'What would make today feel worthwhile?'}</h2>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.md, marginTop: spacing.lg }}>
         {shownSuggestions.map((suggestion) => {
@@ -396,7 +396,7 @@ export function DayBuilderCard({
               data-testid="day-builder-suggestion"
               data-activity-id={suggestion.activityId}
               data-group-id={suggestion.groupId}
-              style={{ border: `1px solid ${tokens.borderSubtle}`, borderRadius: radius.md, padding: spacing.lg }}
+              style={{ borderTop: `1px solid ${tokens.borderSubtle}`, paddingTop: spacing.md }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
                 <div style={{ ...typography.bodyStrong }}>
@@ -420,22 +420,23 @@ export function DayBuilderCard({
                     aria-pressed={index === selectedIndex}
                     onClick={() => selectCandidate(suggestion, index)}
                     style={{
-                      border: `1px solid ${index === selectedIndex ? tokens.accentBorder : tokens.borderSubtle}`,
+                      border: `1px solid ${index === selectedIndex ? tokens.positive : tokens.accentBorder}`,
                       borderRadius: radius.sm,
                       background: index === selectedIndex ? tokens.positiveSoft : 'transparent',
                       color: index === selectedIndex ? tokens.positive : tokens.textSecondary,
                       fontSize: rem(12.5),
                       fontWeight: 700,
-                      padding: '6px 10px',
+                      minHeight: 44,
+                      padding: '0 12px',
                       cursor: 'pointer',
                     }}
                   >
                     {formatTimeRange(c.start, c.end)}
-                    {index === 0 && candidates.length > 1 ? ' · Best' : ''}
+                    {index === 0 && candidates.length > 1 ? ' · Best of these' : ''}
                   </button>
                 ))}
                 {!state.showOtherTimes && candidates.length > 2 && (
-                  <TextButton onClick={() => setState(suggestion.id, { showOtherTimes: true })} color={tokens.textMuted}>
+                  <TextButton onClick={() => setState(suggestion.id, { showOtherTimes: true })} color={tokens.textMuted} style={{ minHeight: 44 }}>
                     Other times →
                   </TextButton>
                 )}
@@ -449,7 +450,7 @@ export function DayBuilderCard({
                 {state.addStatus === 'DONE' ? (
                   <StatusBadge label="✓ Added to your day" tone="positive" />
                 ) : (
-                  <SecondaryButton onClick={() => handleAdd(suggestion)} disabled={state.addStatus === 'SAVING'}>
+                  <SecondaryButton onClick={() => handleAdd(suggestion)} disabled={state.addStatus === 'SAVING'} style={{ minHeight: 44 }}>
                     {state.addStatus === 'SAVING' ? 'Adding…' : '+ Add'}
                   </SecondaryButton>
                 )}
@@ -458,19 +459,19 @@ export function DayBuilderCard({
                   (state.inviteStatus === 'DONE' ? (
                     <StatusBadge label="✓ Invite sent" tone="relationship" />
                   ) : (
-                    <SecondaryButton onClick={() => handleInvite(suggestion)} disabled={state.inviteStatus === 'SAVING'}>
+                    <SecondaryButton onClick={() => handleInvite(suggestion)} disabled={state.inviteStatus === 'SAVING'} style={{ minHeight: 44 }}>
                       {state.inviteStatus === 'SAVING' ? 'Sending…' : `Invite ${sharedCandidate.person.name}`}
                     </SecondaryButton>
                   ))}
 
                 {state.addStatus !== 'DONE' && (
-                  <TextButton onClick={() => handleDismiss(suggestion)} color={tokens.textFaint}>
+                  <TextButton onClick={() => handleDismiss(suggestion)} color={tokens.textFaint} style={{ minHeight: 44 }}>
                     {state.dismissStatus === 'SAVING' ? 'Dismissing…' : 'Not today'}
                   </TextButton>
                 )}
 
                 {reserve.length > 0 && state.addStatus !== 'DONE' && (
-                  <TextButton onClick={() => swap(suggestion)} color={tokens.textMuted}>
+                  <TextButton onClick={() => swap(suggestion)} color={tokens.textMuted} style={{ minHeight: 44 }}>
                     Another idea →
                   </TextButton>
                 )}
