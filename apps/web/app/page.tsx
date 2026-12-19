@@ -2562,7 +2562,7 @@ function HomeApp() {
             myDayLoading={!myDay && !myDayUnavailable}
             // Known from the session before My Day answers (or if it fails), so Home never flips daypart after load.
             workHours={myDay ? myDay.workHours ?? null : workHoursFromUser(user)}
-            onRetryMyDay={() => { void loadMyDay(); }}
+            onRetryMyDay={() => { setMyDayUnavailable(false); void loadMyDay(); }}
             myDayStory={myDay?.story}
             myDayReflection={myDay?.reflection}
             myDayTomorrowPreview={myDay?.tomorrowPreview}

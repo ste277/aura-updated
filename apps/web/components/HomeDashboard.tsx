@@ -806,8 +806,8 @@ export function HomeDashboard({
   const skipAllMissedRunningRef = useRef(false);
   const [skipAllMissedBusy, setSkipAllMissedBusy] = useSessionState(false);
   const [reviewAllMissed, setReviewAllMissed] = useSessionState(false);
-  // AURA-UX-02-I2 -- once someone is using the general activity as the lead (e.g. its duration picker is open),
-  // a suggestion that arrives meanwhile waits under Other options instead of taking its place.
+  // AURA-UX-02-I2 -- while the general activity is the lead and busy (duration picker open, saving, or showing an
+  // error), neither an arriving suggestion nor a new daypart takes its place.
   const [generalLeadInUse, setGeneralLeadInUse] = useSessionState(false);
   const [skipAllMissedNotice, setSkipAllMissedNotice] = useSessionState<{ succeeded: number; failed: number; unconfirmed?: number; notSent?: number } | null>(null);
   // Daily Experience V1 PR D3 -- Move. A confirmed Move is recorded as A -> MOVED in the
@@ -1796,12 +1796,14 @@ export function HomeDashboard({
   //   evening   -> "Tonight": wind down and set up tomorrow.
   // Everything else (personal suggestion, general guidance, timing) stays under Other options.
   const upcomingPlansToday = homeTimeline.filter((item) => (item.kind === 'PLAN' || item.kind === 'MOMENT') && Date.parse(item.start) > Date.now() && item.metadata?.agendaStatus !== 'COMPLETED' && item.metadata?.agendaStatus !== 'SKIPPED' && item.metadata?.agendaStatus !== 'MOVED');
-  const morningLead = daypart === 'morning' && !spotlightItem && upcomingPlansToday.length > 0;
-  const eveningLead = daypart === 'evening' && !spotlightItem && Boolean(onPlanTomorrow);
+  // The card itself reports when it is busy, so the hold ends when its picker closes or its save settles.
+  const holdGeneralLead = generalLeadInUse && Boolean(goodRightNow[0]);
+  const morningLead = !holdGeneralLead && daypart === 'morning' && !spotlightItem && upcomingPlansToday.length > 0;
+  const eveningLead = !holdGeneralLead && daypart === 'evening' && !spotlightItem && Boolean(onPlanTomorrow);
   // Offered only while its start is ahead (planned: until its end), re-evaluated every minute tick. The lead,
   // its provenance line and the disclosure label all use this ONE fact, so Right Now can never lead with nothing.
   const greenLightShowable = Boolean(dailyBriefingStatus === 'available' && dailyBriefing && suggestion && greenLightItem) && !greenLightIsSpotlight && Boolean(suggestion && greenLightItem && (plannedGreenLightId === greenLightItem.id ? Date.parse(suggestion.opportunity.end) > Date.now() : Date.parse(suggestion.opportunity.start) > Date.now()));
-  const personalLead = !spotlightItem && !morningLead && !eveningLead && greenLightShowable && !generalLeadInUse;
+  const personalLead = !spotlightItem && !morningLead && !eveningLead && greenLightShowable && !holdGeneralLead;
   const generalInOptions = personalLead || eveningLead || morningLead;
   // The disclosure exists whenever it has something to hold -- also without a briefing (loading, error, no
   // solar event) -- so general guidance and its Start/Log/Plan action are never lost behind a missing briefing.
@@ -2116,12 +2118,12 @@ export function HomeDashboard({
               </div>
             ) : (
             goodRightNow[0] && (
-              <div data-home-right-now-general-lead onClickCapture={() => setGeneralLeadInUse(true)}>
+              <div data-home-right-now-general-lead>
                 {/* AURA-HOME-FIX-02 (H2) -- general guidance, never presented as personalised. */}
                 <div data-home-right-now-general style={{ ...typography.caption, color: tokens.textFaint, margin: `0 0 ${spacing.xs}px` }}>
                   General Panchang guidance for this window · not checked against your schedule
                 </div>
-                <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} />
+                <GoodRightNowCard card={goodRightNow[0]} activeWindowName={activeWindowName} onLogActivity={onLogActivity} operations={operations} onCheckActivity={onCheckActivity} onPlanClick={onPlanClick} onLogged={handleCardLogged} logEntries={logEntries} cautionAppliesNow={cautionAppliesNow} activeCautionWindowNames={activeCautionWindowNames} cautionIsMainWindow={cautionIsMainWindow} onBusyChange={setGeneralLeadInUse} />
               </div>
             )
             )
@@ -2376,6 +2378,7 @@ export function HomeDashboard({
           </div>
         </SurfaceCard>
   );
+  const myDayNotice = myDayAgenda ? undefined : myDayUnavailable ? myDayUnavailableNotice : myDayLoading ? <SurfaceCard><LoadingBlock label="Loading your day" lines={2} /></SurfaceCard> : undefined;
   const yourDaySection = (
     <>
       {/* ============================================================
@@ -2399,6 +2402,8 @@ export function HomeDashboard({
         quickCaptureSlot={
           <>
             {recompositionSlot}
+            {/* With other rows already shown, missing plans are still named as loading or failed. */}
+            {(!isTimelineEmpty || myDayPendingActivities.length > 0) && myDayNotice && <div style={{ marginBottom: spacing.md }}>{myDayNotice}</div>}
             {captureOpen ? (
             <HomeQuickCapture onClose={handleCloseCapture} onSaved={handleCaptureSaved} onSeeSuggestions={handleSeeSuggestions} />
           ) : captureConfirmed ? (
@@ -2410,7 +2415,7 @@ export function HomeDashboard({
           </>
         }
         emptyStateExtra={isTimelineEmpty ? dayBuilderBlock : showDayBuilder ? dayBuilderBlock : undefined}
-        emptyStateOverride={myDayAgenda ? undefined : myDayUnavailable ? myDayUnavailableNotice : myDayLoading ? <SurfaceCard><LoadingBlock label="Loading your day" lines={2} /></SurfaceCard> : undefined}
+        emptyStateOverride={myDayNotice}
         hiddenItemIds={collapsedMissedItemIds}
       />
     </>
@@ -2661,6 +2666,7 @@ function GoodRightNowCard({
   cautionAppliesNow,
   activeCautionWindowNames,
   cautionIsMainWindow = false,
+  onBusyChange,
 }: {
   card: ActionCard;
   activeWindowName: string;
@@ -2674,6 +2680,8 @@ function GoodRightNowCard({
   activeCautionWindowNames?: string;
   /** The caution period IS the current window (not an overlap with another one). */
   cautionIsMainWindow?: boolean;
+  /** Reports while a picker, save or error is showing (stable callback; false again on unmount). */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
   const sessionOp = useSessionOperation();
@@ -2681,6 +2689,11 @@ function GoodRightNowCard({
   const [loggedAtLabel, setLoggedAtLabel] = useSessionState('');
   const [errorText, setErrorText] = useSessionState("Couldn't log. Try again.");
   const [showDurationPicker, setShowDurationPicker] = useSessionState(false);
+  const busy = showDurationPicker || status === 'loading' || status === 'error';
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
   const loggingRef = useRef(false);
   // AURA-ANDROID-REL-04 R15 -- THE operation this card started (its request id), or the still-open operation it
   // reattaches to after a remount / refresh / restart. Its state comes ONLY from the ID-keyed projection; a list,

@@ -94,7 +94,24 @@ async function main() {
     const start = () => buttons(h).find((b) => /^(Start now|Log now|Do now|Plan)$/.test(txt(b)) && !!b.closest('[data-home-right-now-general-lead]'));
     await click(start()!);
     await h.rerender(React.createElement(HomeDashboard, props('13:00', { dailyBriefing: briefing('14:00', '14:30') })));
-    check('S7 a suggestion arriving while the general activity is in use waits under Other options (the lead and its controls stay)', !!q(h, '[data-home-right-now-general-lead]') && !q(h, '[data-home-right-now-personal-lead]') && /Suggested for you: Deep Work/.test(txt(q(h, '[data-home-right-now-more]'))));
+    const inLead = () => !!q(h, '[data-home-right-now-general-lead]') && !q(h, '[data-home-right-now-personal-lead]');
+    check('S7 a suggestion arriving while the general activity is in use waits under Other options (picker kept)', inLead() && buttons(h).some((b) => /^Cancel$/.test(txt(b))) && /Suggested for you: Deep Work/.test(txt(q(h, '[data-home-right-now-more]'))));
+    await click(buttons(h).find((b) => /^Cancel$/.test(txt(b)))!);
+    check('S8 ...and leads as soon as the picker is closed', !!q(h, '[data-home-right-now-personal-lead]') && !q(h, '[data-home-right-now-general-lead]'));
+    await h.unmount();
+    clock.restore();
+  }
+
+  {
+    let clock = pinClock(ist('16:50').getTime());
+    const h = await mount(React.createElement(HomeDashboard, props('16:50', { dailyBriefing: null, dailyBriefingStatus: 'error' })));
+    await click(buttons(h).find((b) => /^(Start now|Log now|Do now)$/.test(txt(b)) && !!b.closest('[data-home-right-now-general-lead]'))!);
+    clock.restore();
+    clock = pinClock(ist('17:01').getTime());
+    await h.rerender(React.createElement(HomeDashboard, props('17:01', { dailyBriefing: null, dailyBriefingStatus: 'error' })));
+    const held = !!q(h, '[data-home-right-now-general-lead]') && !q(h, '[data-home-right-now-evening-lead]');
+    await click(buttons(h).find((b) => /^Cancel$/.test(txt(b)))!);
+    check('S9 the evening starting does not close an open picker; Tonight leads once it is closed', held && !!q(h, '[data-home-right-now-evening-lead]'));
     await h.unmount();
     clock.restore();
   }
