@@ -13,7 +13,7 @@ import { pinClock } from './rel04PinnedClock';
 
 (global as any).HTMLElement = (window as any).HTMLElement;
 (global as any).fetch = () => new Promise(() => undefined);
-const { HomeDashboard } = require('../apps/web/components/HomeDashboard');
+const { HomeDashboard, selectGoodRightNowCards } = require('../apps/web/components/HomeDashboard');
 const { MyRhythmView } = require('../apps/web/components/MyRhythmView');
 const { buildDailyAgenda } = require('../apps/web/lib/dailyAgenda');
 
@@ -154,7 +154,7 @@ async function main() {
     settle('confirmed');
     await pause();
     await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity, activeWindowName: 'NEUTRAL' })));
-    check('S13 a window change during a save never marks the next window\'s activity as logged', !/Logged at/.test(general()) && /Start now|Log now|Do now|Plan/.test(general()), general());
+    check('S13 a window change during a save never marks the next window\'s activity as logged', !/Logged at/.test(general()) && action(h), general());
     await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity })));
     await begin();
     settle('confirmed');
@@ -164,6 +164,21 @@ async function main() {
     clock = pinClock(ist('13:00').getTime() + 24 * 3600_000);
     await h.rerender(React.createElement(HomeDashboard, props('13:00', { ...off, onLogActivity })));
     check('S14 the next day the same activity can be started again', today && !/Logged at/.test(general()) && buttons(h).some((b) => /^Start now$/.test(txt(b))), general());
+    await h.unmount();
+    clock.restore();
+  }
+  for (const first of ['ABHIJIT', 'NEUTRAL']) {
+    // A log that was still open (e.g. before a restart) reattaches, then confirms.
+    const clock = pinClock(ist('13:00').getTime());
+    const card = selectGoodRightNowCards('ABHIJIT', [])[0];
+    const operations = (status: string) => ({ r1: { clientRequestId: 'r1', status, activityTitle: card.title, activityId: card.activityId, logSource: 'AURA_DO_NOW', at: Date.now() - 1000, retryable: true } });
+    const home = (windowName: string, ops?: unknown) => React.createElement(HomeDashboard, props('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', activeWindowName: windowName, operations: ops }));
+    const h = await mount(home(first));
+    const general = () => txt(q(h, '[data-home-right-now-general-lead]'));
+    for (let i = 0; i < 2; i++) { await h.rerender(home('ABHIJIT', operations('pending'))); await pause(); }
+    const pending = /Not confirmed yet/.test(general());
+    for (let i = 0; i < 3; i++) { await h.rerender(home('ABHIJIT', operations('confirmed'))); await pause(); }
+    check(`S15 a reattached log that confirms reads "Logged at", never Start now (card first shown in ${first})`, pending && /Logged at/.test(general()) && !/Start now/.test(general()), general());
     await h.unmount();
     clock.restore();
   }
@@ -206,6 +221,16 @@ async function main() {
     await h.unmount();
     clock.restore();
   }
+
+  await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'error', myDayAgenda: agenda('13:00', [plan('a', '09:00', '09:30'), plan('c', '20:00', '20:30')]) }, async (h) => {
+    const row2 = () => !!q(h, '[data-home-plan-day-row]');
+    const before = row2();
+    await click(byText(h, /^Skip$/)!);
+    await pause();
+    const during = row2();
+    await click(byText(h, /^Ideas$/)!);
+    check('M8 with a planned day Plan my day waits under Ideas, and nothing appears above the list while a Skip is being saved', !before && !during && row2());
+  });
 
   await at('13:00', { dailyBriefing: null, dailyBriefingStatus: 'loading', myDayLoading: true }, (h) => {
     const day = txt(q(h, '[data-home-timeline-region]'));

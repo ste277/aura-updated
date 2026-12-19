@@ -1432,7 +1432,10 @@ export function HomeDashboard({
   // upcoming, nothing conflicting running); whether anything can actually change is F2's call, never Home's.
   const recompositionCardVisible = recomposition.phase !== 'IDLE' || recomposition.updated;
   const planMutationRunning = completingPlanIds.size > 0 || skippingPlanIds.size > 0 || movingPlanIds.size > 0;
-  const offerRecomposition = !recompositionCardVisible && shouldOfferRecomposition({ agendaLocalDate: myDayAgenda?.localDate, now: new Date(), timezone: effectiveTimezone, items: homeTimeline, mutationInFlight: planMutationRunning });
+  const recompositionFacts = { agendaLocalDate: myDayAgenda?.localDate, now: new Date(), timezone: effectiveTimezone, items: homeTimeline };
+  const offerRecomposition = !recompositionCardVisible && shouldOfferRecomposition({ ...recompositionFacts, mutationInFlight: planMutationRunning });
+  // The same fact without the in-flight guard, so nothing on Home moves while a Done, Skip or Move is being saved.
+  const dayIsReorganizable = shouldOfferRecomposition({ ...recompositionFacts, mutationInFlight: false });
   const handleRecompositionDismiss = () => {
     recompositionStore.dismiss();
     setTimeout(() => document.getElementById('home-recomposition-entry')?.focus(), 0);
@@ -2398,7 +2401,7 @@ export function HomeDashboard({
           </button>
         )}
         {/* AURA-UX-02-I2 -- Plan my day is one row in the quick-entry card (the morning "Today" lead carries it instead). */}
-        {onPlanDay && !morningLead && (askAuraIdeasOpen || !offerRecomposition) && (
+        {onPlanDay && !morningLead && (askAuraIdeasOpen || !dayIsReorganizable) && (
           <button
             type="button"
             data-home-plan-day-row
@@ -2767,8 +2770,11 @@ function GoodRightNowCard({
   const operation = operationId ? operations?.[operationId] : undefined;
 
   useEffect(() => {
-    if (!operationId && !separate && attachable && status === 'idle') setOperationId(attachable.clientRequestId);
-  }, [operationId, separate, attachable, status]);
+    if (!operationId && !separate && attachable && status === 'idle') {
+      loggedUnderKeyRef.current = cardKey ?? ''; // the still-open log is this card's own activity, now
+      setOperationId(attachable.clientRequestId);
+    }
+  }, [operationId, separate, attachable, status, cardKey, setOperationId]);
 
   // R15 -- the card follows its operation's outcome (by request id).
   useEffect(() => {
@@ -2856,6 +2862,7 @@ function GoodRightNowCard({
   const checkOperation = async () => {
     if (!onCheckActivity || loggingRef.current) return;
     loggingRef.current = true;
+    if (!operationId) loggedUnderKeyRef.current = cardKey ?? '';
     try {
       const next = await onCheckActivity(operationId ?? undefined);
       if (next === 'confirmed') { setStatus('logged'); setLoggedAtLabel(new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })); }
