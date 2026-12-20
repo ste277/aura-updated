@@ -1,6 +1,6 @@
 'use client';
 
-import { createSessionOperation, NOT_SENT_MESSAGE, SessionOperationProvider, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+import { createSessionOperation, SessionOperationProvider, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import { isNotDispatchedError, isSessionFencedError, sharedTransport } from '../lib/apiTransport';
 import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { computeSolarEphemeris, isSolarError } from '../../../packages/astronomy/src/ephemeris';
@@ -36,8 +36,9 @@ import { UPGRADE_MESSAGE } from '../lib/activitySync';
 import { submitActivityLog, checkActivityOperation, operationStatusOf, OFFLINE_MESSAGE, type HabitLogPayload } from '../lib/activitySync';
 import { UNVERIFIED_ACTIVITY_MESSAGE, ActivityRecoveryRequiredError, findRecoverableOperation, unresolvedOperations, type ActivityLogResult, type ActivityOperationRequest, type ActivityOperations, type ActivityOperationView, type OperationStatus } from '../lib/pendingReplayReconciliation';
 import { refreshAfterHomeCompletion } from '../lib/homeRefresh';
-import { isPlanList, PlanSaveIdentities, sendPlanWrite } from '../lib/planWriteOutcome';
-import type { OutputLevel, ReflectionRecord } from '../lib/reflectionRules';
+import { isPlanList, PlanSaveIdentities } from '../lib/planWriteOutcome';
+import type { ReflectionChange } from '../lib/reflectionClient';
+import { useReflectionDay } from '../lib/useReflectionDay';
 import { emptyAskConversation, type AskConversation } from '../lib/askAuraConversation';
 import { createPlanWriteRefreshRule, type PlanWriteRefreshRule } from '../lib/planWriteRefresh';
 import { selectTodaysPendingActivities } from '../lib/myDayPendingOverlay';
@@ -62,6 +63,7 @@ import { LocationTrustBanner } from '../components/LocationTrustBanner';
 import { OnboardingJourney } from '../components/OnboardingJourney';
 import { PlanWithAuraView } from '../components/PlanWithAuraView';
 import { YouView } from '../components/YouView';
+import { MyReflectionsView } from '../components/MyReflectionsView';
 import { MyRhythmView } from '../components/MyRhythmView';
 import { PanchangCalendarView, type PanchangFindTimeHandoff } from '../components/PanchangCalendarView';
 import { MuhurthamFinderView } from '../components/MuhurthamFinderView';
@@ -126,11 +128,6 @@ interface SessionUser extends UserWorkHoursFields {
   dayBuilderPriorities: string[];
   dayBuilderPriorityPersonIds: string[];
   dayBuilderPrioritiesPromptDismissed: boolean;
-}
-
-interface DailyReflectionState {
-  outputLevel: OutputLevel;
-  followedGuidance: boolean;
 }
 
 interface PlannedActivityState {
@@ -408,7 +405,13 @@ function HomeApp() {
   const [planFocusKey, setPlanFocusKey] = useSessionState(0);
   const [planFocusId, setPlanFocusId] = useSessionState<string | null>(null);
   const [planFocusFilter, setPlanFocusFilter] = useSessionState<'AWAITING_CONFIRMATION' | null>(null);
-  const [todayReflection, setTodayReflection] = useSessionState<DailyReflectionState | null>(null);
+  // AURA-UX-02-I3 -- today's private check-in, by the owner's own calendar day.
+  const todayReflection = useReflectionDay();
+  const reflectionTimezoneRef = useRef<string | null>(null);
+  reflectionTimezoneRef.current = user?.timezone ?? null;
+  const loadTodayReflection = useCallback(() => {
+    if (reflectionTimezoneRef.current) void todayReflection.open(getDatePartsInTimezone(reflectionTimezoneRef.current, new Date()).dateStr);
+  }, [todayReflection.open]);
   const [plannedActivities, setPlannedActivities] = useSessionState<PlannedActivityState[]>([]);
   // Recipient Conversion V1 Hardening (brief section 8) -- an existing
   // user routed here from /find with `?activity=` (their acquisition
@@ -485,8 +488,9 @@ function HomeApp() {
   // AURA-UX-02-I1 (D-2): Insights lives under You but Home's Insights shortcut
   // still opens it -- back (and the dock's current section) follow the origin.
   const [insightsReturnTo, setInsightsReturnTo] = useSessionState<'you' | 'home'>('you');
+  const [reflectionsReturnTo, setReflectionsReturnTo] = useSessionState<'you' | 'home'>('you');
 
-  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'rhythm' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
+  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'rhythm' | 'reflections' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
   // AURA-PALM-01-I1 launch gate: in a production build the Palmistry tab is
   // only reachable once its content has qualified human approval (see
   // isPalmistryAvailable in components/PalmistryView.tsx). AURA-PALM-01-P1:
@@ -496,7 +500,7 @@ function HomeApp() {
   // AURA-NUM-03-I1: same launch-gate shape -- the numerology tab is refused in
   // a production build until packages/numerology/src/review-status.json is APPROVED.
   const numerologyAvailable = isNumerologyAvailable();
-  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
+  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'reflections', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
   // Recipient Conversion V1 (brief section 16/33) -- an already-signed-in
   // visitor who lands on /find (e.g. via "Find your own moment" on a Moment
   // they received) is redirected to `/?tab=plan` rather than the guest
@@ -790,10 +794,10 @@ function HomeApp() {
     const dailyBriefingRequestId = ++dailyBriefingRequestIdRef.current;
     lastBriefingFetchStartedAtRef.current = Date.now();
     try {
-      const [briefingRes, insightRes, reflectionRes, goalReportingRes] = await Promise.all([
+      loadTodayReflection();
+      const [briefingRes, insightRes, goalReportingRes] = await Promise.all([
         authFetch('/api/daily-assistant/briefing'),
         authFetch('/api/daily-assistant/insights'),
-        authFetch('/api/daily-assistant/reflection'),
         authFetch('/api/insights/reporting'),
       ]);
 
@@ -840,14 +844,6 @@ function HomeApp() {
         // (The Daily Assistant briefing deliberately does NOT follow this
         // convention -- see dailyBriefingStatus's own comment above.)
         setGoalReportingStatus((prev) => (prev === 'loaded' ? prev : 'error'));
-      }
-      if (reflectionRes.ok) {
-        const reflection = await reflectionRes.json();
-        // Home's card shows energy; a day without it has no answer there yet.
-        setTodayReflection(reflection?.outputLevel ? {
-          outputLevel: reflection.outputLevel,
-          followedGuidance: Boolean(reflection.followedGuidance),
-        } : null);
       }
     } catch (err) {
       console.error('Failed to load daily assistant signals:', err);
@@ -1272,8 +1268,11 @@ function HomeApp() {
   useEffect(() => {
     if (!user) return;
     if (activeTab === 'home' || activeTab === 'updates') loadAuraUpdates();
-    if (activeTab === 'home') loadMyDay();
-  }, [activeTab, user?.id, loadAuraUpdates, loadMyDay]);
+    if (activeTab === 'home') {
+      loadMyDay();
+      loadTodayReflection(); // today may have been edited in My Reflections
+    }
+  }, [activeTab, user?.id, loadAuraUpdates, loadMyDay, loadTodayReflection]);
 
   // Moment View Navigation Fix -- the owner's own "View details" on a
   // responded-to Moment update must land on the OWNER's canonical Plan/
@@ -2348,27 +2347,17 @@ function HomeApp() {
     });
   }, []);
 
-  const handleSubmitReflection = useCallback(async (
-    outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW',
-    followedGuidance: boolean
-  ) => {
-    // Only the energy answer is sent: the day's mood and journal text stay as they are.
-    const result = await sendPlanWrite(authFetch, '/api/daily-assistant/reflection', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ outputLevel, followedGuidance }),
-    }, (body) => ((body as ReflectionRecord | null)?.outputLevel === outputLevel ? true : null));
-    if (result.kind === 'stale' || result.kind === 'confirmed_not_shown') return;
-    if (result.kind === 'not_dispatched') throw new Error(NOT_SENT_MESSAGE);
-    // Choosing the same answer again saves the same thing, so trying again is always safe.
-    if (result.kind === 'unconfirmed') throw new Error("Aura couldn't confirm your check-in was saved. It's safe to choose it again.");
-    if (result.kind === 'rejected') throw new Error('Could not save check-in. Try again.');
-    setTodayReflection({ outputLevel, followedGuidance });
-    // The check-in is saved: a failed Insights refresh must not read as a failed save.
+  // AURA-UX-02-I3 -- the energy answer is the only one Insights uses, so only it refreshes the comparison.
+  const refreshInsightAfterEnergy = useCallback(async () => {
     const insightRes = await authFetch('/api/daily-assistant/insights').catch(() => null);
     const insight = insightRes?.ok ? await insightRes.json().catch(() => null) : null;
     if (insight) setAssistantInsight(insight);
   }, []);
+  const saveTodayReflection = useCallback(async (change: ReflectionChange) => {
+    const result = await todayReflection.save(change);
+    if (result.kind === 'saved' && change.outputLevel !== undefined) void refreshInsightAfterEnergy();
+    return result;
+  }, [todayReflection.save, refreshInsightAfterEnergy]);
 
   if (user === undefined) {
     return (
@@ -2608,11 +2597,11 @@ function HomeApp() {
             dailyBriefingStatus={dailyBriefingStatus}
             liveCommencementCaution={liveCommencementCaution}
             personalContext={personalContext}
-            todayReflection={todayReflection}
+            reflection={{ day: todayReflection.day, onSave: saveTodayReflection, onReload: loadTodayReflection }}
+            onOpenReflections={() => requestLeave(() => { setReflectionsReturnTo('home'); setActiveTab('reflections'); })}
             onLogActivity={handleLogActivity}
             operations={operations}
             onCheckActivity={handleCheckActivity}
-            onSubmitReflection={handleSubmitReflection}
             onNextShiftClick={() => setHomeTimelineFocusKey(Date.now())}
             focusTimelineKey={homeTimelineFocusKey}
             onPlanClick={handleOpenPlan}
@@ -2727,6 +2716,14 @@ function HomeApp() {
         )}
 
         {/* AURA-UX-02-I2 -- You -> My Rhythm ("Your rhythm this week", moved from Home). */}
+        {activeTab === 'reflections' && (
+          <MyReflectionsView
+            today={getDatePartsInTimezone(user.timezone, new Date()).dateStr}
+            backLabel={reflectionsReturnTo === 'home' ? 'Home' : 'You'}
+            onBack={() => setActiveTab(reflectionsReturnTo)}
+            onEnergySaved={refreshInsightAfterEnergy}
+          />
+        )}
         {activeTab === 'rhythm' && (
           <MyRhythmView
             suggestions={goalRhythmSuggestions}
@@ -2807,6 +2804,7 @@ function HomeApp() {
             onOpenActivityLog={() => setActiveTab('activity')}
             onOpenInsights={() => requestLeave(() => { setInsightsReturnTo('you'); setActiveTab('insights'); })}
             onOpenMyRhythm={() => setActiveTab('rhythm')}
+            onOpenReflections={() => requestLeave(() => { setReflectionsReturnTo('you'); setActiveTab('reflections'); })}
             onOpenPeople={() => requestLeave(() => { setPeopleReturnTo('you'); setActiveTab('people'); })}
             onOpenSharedMoments={handleOpenMomentsFromYou}
             onSignOut={() => requestLeave(() => { void handleLogout(); })}
@@ -2910,7 +2908,7 @@ function HomeApp() {
       </div>
 
       {/* AURA-UX-02-I1 -- five-section dock (Home · Plan · Ask Aura · Explore · You); Insights lives under You. */}
-      <NavDock current={navSectionForTab(activeTab, peopleReturnTo, insightsReturnTo)} onSelect={handleNavSelect} />
+      <NavDock current={navSectionForTab(activeTab, peopleReturnTo, insightsReturnTo, reflectionsReturnTo)} onSelect={handleNavSelect} />
     </main>
   );
 }

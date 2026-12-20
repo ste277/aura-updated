@@ -4,7 +4,7 @@
  *   L  every supported way out asks first: the dock, sub-screens, sign-out, the app's own page links, reload
  *   B  Android's back button, with its history intact after staying
  *   M  the text ends with the session (sign-out, another account) and is never written to the device
- *   H  Home's energy answer sends only that answer and reports each outcome truthfully
+ *   H  Home: an answer sends only itself, reports each outcome truthfully, and never shows the private words unasked
  *
  *   TS_NODE_COMPILER_OPTIONS='{"jsx":"react-jsx"}' npx ts-node --project tsconfig.jsdom-tests.json test/ux02I3UnsavedChangesJsdom.test.ts
  */
@@ -227,24 +227,27 @@ async function memory() {
 async function homeEnergy() {
   const sent: any[] = [];
   let answer: () => Response = () => Response.json({});
-  routes['GET /api/daily-assistant/reflection'] = async () => Response.json({ date: '2026-01-01', mood: 'HEAVY', outputLevel: null, followedGuidance: false, notes: SECRET, notesRevision: 1, updatedAt: '' });
+  const dayOf = (req: any) => new URL(req.url).searchParams.get('date');
+  let today = '';
+  routes['GET /api/daily-assistant/reflection'] = async (req) => Response.json({ date: (today = dayOf(req)!), mood: 'HEAVY', outputLevel: null, followedGuidance: false, notes: SECRET, notesRevision: 1, updatedAt: '' });
   routes['POST /api/daily-assistant/reflection'] = async (req) => { sent.push(await req.json()); return answer(); };
   const h = await page();
   const card = () => document.querySelector('[data-home-reflection]') as HTMLElement;
   const alert = () => card().querySelector('[role="alert"]')?.textContent ?? '';
-  check('H1. a day with only a mood and a journal is not shown as an energy answer, and the journal is not shown', Boolean(button('Low', card())) && !document.body.textContent!.includes(SECRET));
+  check('H1. the mood is shown, energy is not claimed, and the journal is not shown', card().querySelector('[aria-pressed="true"]')?.textContent === 'Heavy' && !card().querySelector('[data-reflection-energy]') && !document.body.textContent!.includes(SECRET));
+  await press(button('Add energy', card()));
 
   answer = () => Response.json({ error: 'boom' }, { status: 500 });
   await press(button('Strong', card()));
   check('H2. an unconfirmed save is not called failed', /couldn't confirm/.test(alert()), alert());
-  check('H3. only the energy answer is sent: no mood, no journal', JSON.stringify(Object.keys(sent[0]).sort()) === '["followedGuidance","outputLevel"]', sent[0]);
+  check('H3. only the energy answer is sent: no mood, no journal', JSON.stringify(Object.keys(sent[0]).sort()) === '["date","followedGuidance","outputLevel"]' && sent[0].date === today, sent[0]);
   answer = () => Response.json({ error: 'no' }, { status: 400, headers: { 'X-Aura-Write-Outcome': 'not-applied' } });
   await press(button('Strong', card()));
-  check('H4. a refusal says it was not saved', alert() === 'Could not save check-in. Try again.', alert());
+  check('H4. a refusal says it was not saved', alert() === 'no' && !card().querySelector('[data-reflection-energy] [aria-pressed="true"]'), alert());
   dev.fault('GET', '/api/daily-assistant/insights', 'network-before');
-  answer = () => Response.json({ date: '2026-01-01', mood: 'HEAVY', outputLevel: 'PEAK_FLOW', followedGuidance: false, notes: SECRET, notesRevision: 1, updatedAt: '' });
+  answer = () => Response.json({ date: today, mood: 'HEAVY', outputLevel: 'PEAK_FLOW', followedGuidance: false, notes: SECRET, notesRevision: 1, updatedAt: '' });
   await press(button('Strong', card()));
-  check('H5. saved is shown as saved, even when Insights could not refresh', /Today feels Strong/.test(card().textContent ?? '') && !alert(), card().textContent);
+  check('H5. saved is shown as saved, even when Insights could not refresh', card().querySelector('[data-reflection-energy] [aria-pressed="true"]')?.textContent === 'Strong' && /Saved/.test(card().textContent ?? '') && !alert(), card().textContent);
   await h.unmount();
 }
 

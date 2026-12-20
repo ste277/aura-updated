@@ -72,6 +72,8 @@ interface YouViewProps {
   onOpenInsights?: () => void;
   /** AURA-UX-02-I2: "Your rhythm this week" moved from Home to You -> My Rhythm. */
   onOpenMyRhythm?: () => void;
+  /** AURA-UX-02-I3: the private record of how days felt. */
+  onOpenReflections?: () => void;
   onOpenPeople: () => void;
   /** Product Structure V2 (brief section 21): "Your Moments" is no longer a
    * primary You destination -- this now navigates into Plan's embedded
@@ -122,6 +124,7 @@ export function YouView({
   onOpenActivityLog,
   onOpenInsights,
   onOpenMyRhythm,
+  onOpenReflections,
   onOpenPeople,
   onOpenSharedMoments,
   onSignOut,
@@ -232,11 +235,12 @@ export function YouView({
 
       {/* AURA-UX-02-I1 (D-2) -- Your journey: Insights, moved here from the
        * navigation dock; unchanged screen, same data, "‹ You" returns here. */}
-      {(onOpenInsights || onOpenMyRhythm) && (
+      {(onOpenInsights || onOpenMyRhythm || onOpenReflections) && (
         <div>
           <SectionHeader label="Your journey" />
           <SurfaceCard padding={0} style={{ overflow: 'hidden' }}>
             {onOpenMyRhythm && <SettingsRow icon="🔁" title="My Rhythm" detail="Your weekly rhythms and this week's progress" onClick={onOpenMyRhythm} />}
+            {onOpenReflections && <SettingsRow icon="🌤️" title="My Reflections" detail="Your days, in your own words" onClick={onOpenReflections} />}
             {onOpenInsights && <SettingsRow icon="📊" title="Insights" detail="Patterns from your journey" onClick={onOpenInsights} />}
           </SurfaceCard>
         </div>

@@ -47,8 +47,6 @@ type FetchState =
 
 interface ReflectionSummary {
   outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW';
-  followedGuidance: boolean;
-  notes?: string | null;
 }
 
 const OUTPUT_LEVEL_LABEL: Record<ReflectionSummary['outputLevel'], string> = {
@@ -158,7 +156,7 @@ export function InsightsDailyBriefingSection({
           const refData = await refRes?.json().catch(() => null);
           if (cancelled) return;
           if (refData && typeof refData.outputLevel === 'string') {
-            setReflection({ outputLevel: refData.outputLevel, followedGuidance: Boolean(refData.followedGuidance), notes: refData.notes ?? null });
+            setReflection({ outputLevel: refData.outputLevel }); // the private words stay in My Reflections
           }
         }
         return;
@@ -250,12 +248,11 @@ export function InsightsDailyBriefingSection({
 
           {selectedDate === 'YESTERDAY' && reflection && (
             <div style={{ marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${colors.borderSubtle}` }}>
-              <div style={{ ...typography.meta, color: colors.textMuted, fontWeight: 800, marginBottom: 4 }}>Your reflection</div>
+              <div style={{ ...typography.meta, color: colors.textMuted, fontWeight: 800, marginBottom: 4 }}>Your energy</div>
               <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
                 <StatusBadge label={OUTPUT_LEVEL_LABEL[reflection.outputLevel]} tone={reflection.outputLevel === 'PEAK_FLOW' ? 'positive' : reflection.outputLevel === 'LOW' ? 'caution' : 'neutral'} />
-                <span style={{ ...typography.caption, color: colors.textFaint }}>how you said yesterday felt -- your own record, not part of the traditional interpretation above</span>
+                <span style={{ ...typography.caption, color: colors.textFaint }}>what you noted for yesterday -- your own record, not part of the traditional interpretation above</span>
               </div>
-              {reflection.notes && <p style={{ ...typography.body, marginTop: spacing.sm }}>{reflection.notes}</p>}
             </div>
           )}
         </SurfaceCard>

@@ -30,11 +30,10 @@ export function UnsavedChangesDialog() {
       describedBy="unsaved-changes-text"
       title="Leave without saving?"
       description="What you wrote isn't saved yet and will be lost."
-      onClose={keep}
     >
       <div ref={keepRef} style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <PrimaryButton onClick={keep}>Keep writing</PrimaryButton>
-        <DestructiveButton onClick={() => { setPending(null); pending.proceed(); }}>Leave without saving</DestructiveButton>
+        <DestructiveButton style={{ minHeight: 44 }} onClick={() => { setPending(null); pending.proceed(); }}>Leave without saving</DestructiveButton>
       </div>
     </ModalShell>
   );

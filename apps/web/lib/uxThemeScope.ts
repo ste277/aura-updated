@@ -5,8 +5,9 @@
  *
  *  - I2: Home, and You > My Rhythm (its card, paused note and weekly
  *    review modal read tokens only).
+ *  - I3: You > My Reflections.
  */
-export const CALM_THEME_TABS: ReadonlySet<string> = new Set(['home', 'rhythm']);
+export const CALM_THEME_TABS: ReadonlySet<string> = new Set(['home', 'rhythm', 'reflections']);
 
 export function calmThemeForTab(tab: string): boolean {
   return CALM_THEME_TABS.has(tab);

@@ -7,6 +7,7 @@
  *   J  the journal: length, characters, versions, lost answers
  *   R  simultaneous saves
  *   I  Insights: the comparison is unchanged by mood-only days and never reads the journal
+ *   H  the history: order, pages, emptied days, only the owner's
  *   P  two accounts, export, account deletion, caching, logs
  *
  *   DATABASE_URL="postgresql://..." npx ts-node test/ux02I3ReflectionDb.test.ts
@@ -22,6 +23,7 @@ const db = require('../apps/web/lib/db');
 const route = require('../apps/web/app/api/daily-assistant/reflection/route');
 const insightsRoute = require('../apps/web/app/api/daily-assistant/insights/route');
 const exportRoute = require('../apps/web/app/api/users/export/route');
+const historyRoute = require('../apps/web/app/api/daily-assistant/reflection/history/route');
 
 let allPassed = true;
 let count = 0;
@@ -242,6 +244,20 @@ async function main() {
   check('I2. 70 newer days with only mood and journal change nothing in it', JSON.stringify(insightsAfter) === JSON.stringify(insightsBefore), { before: insightsBefore.alignment, after: insightsAfter.alignment });
   check('I3. Insights never carries the journal or the mood', !/Private words|HEAVY/.test(JSON.stringify(insightsAfter)));
 
+  // ---------------------------------------------------------------- H history
+  const history = async (token: string | undefined, query = '') => read(await historyRoute.GET(request(token, undefined, query)));
+  const first30 = await history(e.token);
+  const dates = (r: Answer): string[] => r.body.reflections.map((x: any) => x.date);
+  const pages = [first30];
+  while (pages[pages.length - 1].body.nextBefore) pages.push(await history(e.token, `?before=${pages[pages.length - 1].body.nextBefore}`));
+  const everyDay = pages.flatMap(dates);
+  check('H1. the history is newest first, 30 at a time, every day once (110 days)', dates(first30).length === 30 && dates(first30)[0] === today && everyDay.length === 110 && new Set(everyDay).size === 110 && everyDay.join() === [...everyDay].sort().reverse().join(), pages.map((p) => dates(p).length));
+  check('H2. it carries what the owner wrote, no account id, and is never cached', first30.body.reflections[0].notes === 'Private words' && !JSON.stringify(first30.body).includes(e.id) && first30.headers.get('cache-control') === 'private, no-store');
+  await save(e.token, { date: today, mood: null });
+  const cleared1 = await save(e.token, { date: today, notes: null, notesRevision: 1 });
+  check('H3. a day with every answer cleared is not listed', cleared1.status === 200 && dates(await history(e.token))[0] === day(-1));
+  check("H4. another account's history has none of it; signed out gets none; a bad page is refused", (await history(b.token)).body.reflections.length === 0 && (await history(undefined)).status === 401 && (await history(e.token, '?before=nonsense')).status === 400);
+
   // ---------------------------------------------------------------- P privacy
   const theirs = await load(b.token);
   check("P1. another account sees none of it, and its save leaves the first account's day alone", theirs.body === null && (await save(b.token, { mood: 'BRIGHT', userId: a.id })).body.mood === 'BRIGHT' && (await load(a.token)).body.mood === 'HEAVY');
@@ -267,15 +283,17 @@ async function main() {
   };
   let failedSave: Answer;
   let failedLoad: Answer;
+  let failedHistory: Answer;
   try {
     failedSave = await save(a.token, { notes: 'Secret words', notesRevision: 2 });
     failedLoad = await load(a.token);
+    failedHistory = await history(a.token);
   } finally {
     WebPool.prototype.query = realQuery;
     console.error = realError;
   }
-  check('P6. a failed save is answered 500 without claiming nothing was saved', failedSave.status === 500 && !notApplied(failedSave) && failedLoad.status === 500);
-  check('P7. neither the log nor the answer repeats the journal text', logged.length === 2 && logged.every((l) => l.includes('23514')) && !/Secret/.test(logged.join() + JSON.stringify([failedSave.body, failedLoad.body])), logged);
+  check('P6. a failed save is answered 500 without claiming nothing was saved', failedSave.status === 500 && !notApplied(failedSave) && failedLoad.status === 500 && failedHistory.status === 500);
+  check('P7. neither the log nor the answer repeats the journal text', logged.length === 3 && logged.every((l) => l.includes('23514')) && !/Secret/.test(logged.join() + JSON.stringify([failedSave.body, failedLoad.body, failedHistory.body])), logged);
 
   await q('DELETE FROM "User" WHERE id = ANY($1)', [[a.id, b.id, e.id, east.id, west.id, traveller.id]]);
 }

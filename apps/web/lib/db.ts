@@ -3156,6 +3156,17 @@ export async function getDailyReflection(userId: string, date: string): Promise<
   return result.rows[0] ?? null;
 }
 
+/** The days with something in them before `before` (null: from the latest), newest first. */
+export async function listDailyReflectionHistory(userId: string, before: string | null, limit: number): Promise<ReflectionRecord[]> {
+  const result = await pool.query(
+    `SELECT ${REFLECTION_RECORD_COLUMNS} FROM "DailyReflection"
+      WHERE "userId" = $1 AND ($2::date IS NULL OR "reflectionDate" < $2::date) AND COALESCE("mood", "outputLevel", notes) IS NOT NULL
+      ORDER BY "reflectionDate" DESC LIMIT $3`,
+    [userId, before, limit]
+  );
+  return result.rows;
+}
+
 /**
  * The latest energy check-ins for the Insights comparison: never the journal text, and never days without an energy
  * level, which would otherwise push older energy days out of the `limit`.
