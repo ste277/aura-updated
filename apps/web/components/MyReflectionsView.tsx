@@ -23,7 +23,7 @@ interface History {
  * AURA-UX-02-I3 -- You -> My Reflections: the days the user wrote something about, newest first, each open to reading
  * and editing. A quiet record, not a tracker: no counts, streaks, averages or gaps.
  */
-export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySaved, onUnseenFailure, loggedToday }: { today: string; backLabel?: 'You' | 'Home'; onBack: () => void; onEnergySaved?: () => void; onUnseenFailure?: ReportUnseenFailure; /** Whether activities were logged today, sent with today's energy exactly as Home does. */ loggedToday?: boolean }) {
+export function MyReflectionsView({ today, backLabel = 'You', onBack, onUnseenFailure }: { today: string; backLabel?: 'You' | 'Home'; onBack: () => void; onUnseenFailure?: ReportUnseenFailure; }) {
   const fetchImpl = useSessionFetch();
   const [history, setHistory] = useSessionState<History>({ status: 'loading', days: [], nextBefore: null, more: 'idle' });
   const [openDate, setOpenDate] = useSessionState<string | null>(null);
@@ -87,9 +87,8 @@ export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySa
             question={openDate === today ? 'How does today feel?' : 'How did this day feel?'}
             dayName={name}
             journal={journal}
-            showWords
+            showKept
             onUnseenFailure={onUnseenFailure}
-            followedGuidance={openDate === today ? loggedToday : undefined}
             onSave={async (change) => {
               const result = await save(change);
               if (result.kind === 'saved') {
@@ -100,7 +99,6 @@ export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySa
                   const beyond = current.nextBefore !== null && openDate < current.nextBefore;
                   return hasContent(record) && !beyond ? { ...current, days: [...others, record].sort((a, b) => (a.date < b.date ? 1 : -1)) } : { ...current, days: others };
                 });
-                if (change.outputLevel !== undefined) onEnergySaved?.();
               }
               return result;
             }}

@@ -224,7 +224,7 @@ async function memory() {
   await h.unmount();
 }
 
-async function homeEnergy() {
+async function homeCheckIn() {
   const sent: any[] = [];
   let answer: () => Response = () => Response.json({});
   const dayOf = (req: any) => new URL(req.url).searchParams.get('date');
@@ -234,20 +234,19 @@ async function homeEnergy() {
   const h = await page();
   const card = () => document.querySelector('[data-home-reflection]') as HTMLElement;
   const alert = () => card().querySelector('[role="alert"]')?.textContent ?? '';
-  check('H1. the mood is shown, energy is not claimed, and the journal is not shown', card().querySelector('[aria-pressed="true"]')?.textContent === 'Heavy' && !card().querySelector('[data-reflection-energy]') && !document.body.textContent!.includes(SECRET));
-  await press(button('Add energy', card()));
+  check('H1. the mood is shown, energy is not asked, and the journal is not shown', card().querySelector('[aria-pressed="true"]')?.textContent === 'Heavy' && !/energy/i.test(card().textContent!) && !document.body.textContent!.includes(SECRET));
 
   answer = () => Response.json({ error: 'boom' }, { status: 500 });
-  await press(button('Strong', card()));
+  await press(button('Bright', card()));
   check('H2. an unconfirmed save is not called failed', /couldn't confirm/.test(alert()), alert());
-  check('H3. only the energy answer is sent: no mood, no journal', JSON.stringify(Object.keys(sent[0]).sort()) === '["date","followedGuidance","outputLevel"]' && sent[0].date === today, sent[0]);
+  check('H3. only the mood is sent, for its day: no energy, no journal', JSON.stringify(Object.keys(sent[0]).sort()) === '["date","mood"]' && sent[0].date === today, sent[0]);
   answer = () => Response.json({ error: 'no' }, { status: 400, headers: { 'X-Aura-Write-Outcome': 'not-applied' } });
-  await press(button('Strong', card()));
-  check('H4. a refusal says it was not saved', alert() === 'no' && !card().querySelector('[data-reflection-energy] [aria-pressed="true"]'), alert());
-  dev.fault('GET', '/api/daily-assistant/insights', 'network-before');
-  answer = () => Response.json({ date: today, mood: 'HEAVY', outputLevel: 'PEAK_FLOW', followedGuidance: false, notes: SECRET, notesRevision: 1, updatedAt: '' });
-  await press(button('Strong', card()));
-  check('H5. saved is shown as saved, even when Insights could not refresh', card().querySelector('[data-reflection-energy] [aria-pressed="true"]')?.textContent === 'Strong' && /Saved/.test(card().textContent ?? '') && !alert(), card().textContent);
+  await press(button('Bright', card()));
+  check('H4. a refusal says it was not saved', alert() === 'no' && card().querySelector('[aria-pressed="true"]')?.textContent === 'Heavy', alert());
+  const insightReads = dev.count('GET', '/api/daily-assistant/insights');
+  answer = () => Response.json({ date: today, mood: 'BRIGHT', outputLevel: null, followedGuidance: false, notes: SECRET, notesRevision: 1, updatedAt: '' });
+  await press(button('Bright', card()));
+  check('H5. saved is shown as saved; nothing in Insights depends on it', dev.count('GET', '/api/daily-assistant/insights') === insightReads && card().querySelector('[aria-pressed="true"]')?.textContent === 'Bright' && /Saved/.test(card().textContent ?? '') && !alert(), card().textContent);
   await h.unmount();
 }
 
@@ -256,7 +255,7 @@ async function homeEnergy() {
   await leaving();
   await androidBack();
   await memory();
-  await homeEnergy();
+  await homeCheckIn();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error('FAIL crashed', e); process.exit(1); });

@@ -37,7 +37,6 @@ import { submitActivityLog, checkActivityOperation, operationStatusOf, OFFLINE_M
 import { UNVERIFIED_ACTIVITY_MESSAGE, ActivityRecoveryRequiredError, findRecoverableOperation, unresolvedOperations, type ActivityLogResult, type ActivityOperationRequest, type ActivityOperations, type ActivityOperationView, type OperationStatus } from '../lib/pendingReplayReconciliation';
 import { refreshAfterHomeCompletion } from '../lib/homeRefresh';
 import { isPlanList, PlanSaveIdentities } from '../lib/planWriteOutcome';
-import type { ReflectionChange } from '../lib/reflectionClient';
 import { useReflectionDay } from '../lib/useReflectionDay';
 import { emptyAskConversation, type AskConversation } from '../lib/askAuraConversation';
 import { createPlanWriteRefreshRule, type PlanWriteRefreshRule } from '../lib/planWriteRefresh';
@@ -2355,18 +2354,6 @@ function HomeApp() {
     });
   }, []);
 
-  // AURA-UX-02-I3 -- the energy answer is the only one Insights uses, so only it refreshes the comparison.
-  const refreshInsightAfterEnergy = useCallback(async () => {
-    const insightRes = await authFetch('/api/daily-assistant/insights').catch(() => null);
-    const insight = insightRes?.ok ? await insightRes.json().catch(() => null) : null;
-    if (insight) setAssistantInsight(insight);
-  }, []);
-  const saveTodayReflection = useCallback(async (change: ReflectionChange) => {
-    const result = await todayReflection.save(change);
-    if (result.kind === 'saved' && change.outputLevel !== undefined) void refreshInsightAfterEnergy();
-    return result;
-  }, [todayReflection.save, refreshInsightAfterEnergy]);
-
   if (user === undefined) {
     return (
       <main style={{ minHeight: '100vh', background: 'var(--as-bg)', color: 'var(--as-text-muted)', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: sessionUnavailable ? 'center' : 'flex-start', padding: 'calc(env(safe-area-inset-top, 0px) + 16px) 16px 16px', textAlign: 'center' }}>
@@ -2611,7 +2598,7 @@ function HomeApp() {
             dailyBriefingStatus={dailyBriefingStatus}
             liveCommencementCaution={liveCommencementCaution}
             personalContext={personalContext}
-            reflection={{ day: todayReflection.day, onSave: saveTodayReflection, onReload: loadTodayReflection, keep: todayReflection.keep, onUnseenFailure: reportReflectionFailure }}
+            reflection={{ day: todayReflection.day, onSave: todayReflection.save, onReload: loadTodayReflection, keep: todayReflection.keep, onUnseenFailure: reportReflectionFailure }}
             onOpenReflections={() => requestLeave(() => { setReflectionsReturnTo('home'); setActiveTab('reflections'); })}
             onLogActivity={handleLogActivity}
             operations={operations}
@@ -2735,9 +2722,7 @@ function HomeApp() {
             today={getDatePartsInTimezone(user.timezone, new Date()).dateStr}
             backLabel={reflectionsReturnTo === 'home' ? 'Home' : 'You'}
             onBack={() => setActiveTab(reflectionsReturnTo)}
-            onEnergySaved={refreshInsightAfterEnergy}
             onUnseenFailure={reportReflectionFailure}
-            loggedToday={loggedActivitiesToday.length > 0}
           />
         )}
         {activeTab === 'rhythm' && (
@@ -2815,7 +2800,6 @@ function HomeApp() {
               clearWindowNotifications();
             }}
             onLocationChanged={handleLocationChanged}
-            onOpenHome={() => setActiveTab('home')}
             onOpenChart={() => setActiveTab('chart')}
             onOpenActivityLog={() => setActiveTab('activity')}
             onOpenInsights={() => requestLeave(() => { setInsightsReturnTo('you'); setActiveTab('insights'); })}

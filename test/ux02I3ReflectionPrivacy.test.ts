@@ -35,7 +35,7 @@ check('1. only lib/db.ts reads or writes the table', same(table, ['apps/web/lib/
 const readers = using(/\b(getDailyReflection|saveDailyReflection|listAllDailyReflectionsForExport|listEnergyCheckInsForInsights|listDailyReflectionHistory)\b/);
 check('2. only the check-in, Insights and export routes use it: not Ask Aura, not the MCP server, not an AI provider', same(readers, ['apps/web/app/api/daily-assistant/insights/route.ts', 'apps/web/app/api/daily-assistant/reflection/history/route.ts', 'apps/web/app/api/daily-assistant/reflection/route.ts', 'apps/web/app/api/users/export/route.ts', 'apps/web/lib/db.ts']), readers);
 const clients = using(/api\/daily-assistant\/reflection/);
-check('3. only the reflection client and the Insights briefing request it', same(clients, ['apps/web/components/InsightsDailyBriefingSection.tsx', 'apps/web/lib/reflectionClient.ts']), clients);
+check('3. only the reflection client requests it: not Insights', same(clients, ['apps/web/lib/reflectionClient.ts']), clients);
 const clientUsers = using(/from '[^']*(reflectionClient|useReflectionDay|ReflectionEditor)'/);
 check('3b. and only Home and My Reflections use that client: not Ask Aura, not Plan', same(clientUsers, ['apps/web/app/page.tsx', 'apps/web/components/HomeDashboard.tsx', 'apps/web/components/MyReflectionsView.tsx', 'apps/web/components/ReflectionEditor.tsx', 'apps/web/lib/useReflectionDay.ts']), clientUsers);
 const insights = files.find((f) => f.rel === 'apps/web/components/InsightsDailyBriefingSection.tsx')!.code;

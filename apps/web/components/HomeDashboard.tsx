@@ -2892,7 +2892,6 @@ export function HomeDashboard({
               onSave={reflection!.onSave}
               onRetryLoad={reflection!.onReload}
               onUnseenFailure={reflection!.onUnseenFailure}
-              followedGuidance={reflectionIsToday ? loggedActivitiesToday.length > 0 : undefined}
             />
           )}
 

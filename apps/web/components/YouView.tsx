@@ -65,7 +65,6 @@ interface YouViewProps {
     }>
   ) => void;
   onLocationChanged: (city: { cityName: string; latitude: number; longitude: number; timezone: string; locationConfirmedAt: string | null }) => void;
-  onOpenHome: () => void;
   onOpenChart: () => void;
   onOpenActivityLog: () => void;
   /** AURA-UX-02-I1 (D-2): Insights moved from the dock to You. */
@@ -119,7 +118,6 @@ export function YouView({
   dayBuilderPriorityPersonIds,
   onDayBuilderPrefsChange,
   onLocationChanged,
-  onOpenHome,
   onOpenChart,
   onOpenActivityLog,
   onOpenInsights,
@@ -148,7 +146,7 @@ export function YouView({
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, []);
   const [openSettingsPanel, setOpenSettingsPanel] = useSessionState<
-    'location' | 'calendar' | 'checkIn' | 'help' | 'about' | null
+    'location' | 'calendar' | 'help' | 'about' | null
   >(initialOpenPanel ?? null);
   const [calendarCopyState, setCalendarCopyState] = useSessionState<'idle' | 'copied' | 'failed'>('idle');
   // AURA-ANDROID-REL-04 IR-01 (R4): in-app downloads are bound to the account
@@ -298,17 +296,6 @@ export function YouView({
             </div>
           )}
           <SettingsRow icon="📋" title="Activity Log" detail="View logged activities" onClick={onOpenActivityLog} />
-          <SettingsRow icon="✅" title="Daily Check-In" detail="How check-ins affect Insights" expanded={openSettingsPanel === 'checkIn'} onClick={() => toggleSettingsPanel('checkIn')} />
-          {openSettingsPanel === 'checkIn' && (
-            <div style={settingsPanelStyle}>
-              <div style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 1.45 }}>
-                Daily Check-In compares how the day felt with your logged activity timing. Low counts as 0%, Balanced as 50%, and Strong as 100% toward Alignment Proof.
-              </div>
-              <button type="button" onClick={onOpenHome} style={{ ...calendarPrimaryActionStyle, marginTop: spacing.md }}>
-                Update today&apos;s check-in
-              </button>
-            </div>
-          )}
         </SurfaceCard>
       </div>
 

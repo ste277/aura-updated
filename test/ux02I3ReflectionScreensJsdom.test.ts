@@ -3,7 +3,7 @@
  * the real request rules (lib/reflectionRules.ts). The database behaviour itself is in ux02I3ReflectionDb.
  *
  *   M  mood first: none chosen by default, enough alone, the last choice wins, failures told truthfully
- *   E  energy: optional, apart from mood
+ *   E  energy: no longer asked; answers given before are kept, shown with their day and can be cleared
  *   J  the private words: saved, unsaved, failed, too long, conflicting, deleted; never lost
  *   H  Home: the evening beginning, or midnight passing, never takes away what is being written
  *   L  late answers: a save that ends after its words were left touches nothing else
@@ -96,12 +96,11 @@ const announced = () => text('[data-reflection-announcer]');
 const focused = () => (document.activeElement?.textContent ?? '').trim();
 
 let backs = 0;
-let energySaves = 0;
 async function reflections(prepare: (s: Server) => void) {
   server = new Server();
   prepare(server);
   backs = 0;
-  return mount(React.createElement(React.Fragment, null, React.createElement(MyReflectionsView, { today: TODAY, loggedToday: true, onBack: () => { backs++; }, onEnergySaved: () => { energySaves++; } }), React.createElement(UnsavedChangesDialog)));
+  return mount(React.createElement(React.Fragment, null, React.createElement(MyReflectionsView, { today: TODAY, onBack: () => { backs++; } }), React.createElement(UnsavedChangesDialog)));
 }
 /** My Reflections opened on one day: the same editor Home uses. */
 async function openDay(date: string, prepare: (s: Server) => void = () => undefined) {
@@ -122,7 +121,7 @@ async function openToday(prepare: (s: Server) => void = () => undefined) {
 async function moods() {
   let h = await openToday();
   check('M1. five moods, in words, and none chosen', all('[data-mood]').map((b) => b.textContent).join() === 'Heavy,Low,Okay,Good,Bright' && chosen() === '' && server.sent.length === 0);
-  check('M2. energy is not offered before a mood, and nothing asks for words', !button(/energy/i) && Boolean(button(/^Write a few words$/)) && !area());
+  check('M2. nothing asks for words', Boolean(button(/^Write a few words$/)) && !area());
   mood('BRIGHT').focus();
   await click(mood('BRIGHT'));
   await until(() => status() === 'saved');
@@ -169,36 +168,26 @@ async function moods() {
 }
 
 async function energy() {
-  const h = await openToday();
+  let h = await openToday();
   await click(mood('GOOD'));
   await until(() => status() === 'saved');
-  check('E1. after a mood, energy is offered but closed; nothing was inferred', Boolean(button(/^Add energy$/)) && !one('[data-reflection-energy]') && server.days.get(TODAY)!.outputLevel === null);
-  await press(/^Add energy$/);
-  const levels = () => all('[data-reflection-energy] [aria-pressed]');
-  check('E2. it has its own name, words instead of mood symbols, and none chosen', /Your energy/.test(text('[data-reflection-energy]')) && levels().map((b) => b.getAttribute('aria-label')).join() === 'Low energy,Balanced energy,Strong energy' && levels().every((b) => b.getAttribute('aria-pressed') === 'false' && !b.querySelector('svg')));
-  await until(() => levels().includes(document.activeElement as HTMLElement));
-  energySaves = 0;
-  await click(levels()[0]);
-  await until(() => status('energy') === 'saved');
-  check('E3. low energy is saved apart from the mood', server.days.get(TODAY)!.outputLevel === 'LOW' && server.days.get(TODAY)!.mood === 'GOOD' && JSON.stringify(server.sent[server.sent.length - 1]) === JSON.stringify({ date: TODAY, outputLevel: 'LOW', followedGuidance: true }), server.sent[server.sent.length - 1]);
-  check('E4. only an energy answer refreshes Insights', energySaves === 1);
-  await press(/^Clear energy$/);
-  await until(() => server.days.get(TODAY)!.outputLevel === null);
-  await until(() => /Cleared/.test(text('[data-field="energy"]')));
-  check('E5. it can be cleared; the mood stays', chosen() === 'GOOD' && levels().every((b) => b.getAttribute('aria-pressed') === 'false') && /Cleared/.test(text('[data-field="energy"]')));
-  await press(/^Close$/);
-  check('E6. and put away again', !one('[data-reflection-energy]') && Boolean(button(/^Add energy$/)) && focused() === 'How does today feel?');
-  // The mood is refused while the energy answer behind it succeeds.
-  await press(/^Add energy$/);
-  let release!: () => void;
-  server.gate = new Promise((r) => { release = r; });
+  check('E1. energy is never asked, and none is worked out from the mood', !/energy/i.test(text()) && server.days.get(TODAY)!.outputLevel === null && server.sent.every((b) => !('outputLevel' in b)));
+  await h.unmount();
+
+  const day = '2026-12-15';
+  h = await openDay(day);
+  check('E2. an answer given before stays with its day', /Low energy/.test(text('[data-reflection-past-energy]')) && !one('[data-reflection-past-energy] [aria-pressed]'));
+  await click(mood('HEAVY'));
+  await until(() => status() === 'saved');
+  check('E3. a new mood leaves it as it was', server.days.get(day)!.outputLevel === 'LOW' && /Low energy/.test(text('[data-reflection-past-energy]')));
   server.next = ['refused'];
-  await click(mood('LOW'));
-  await click(levels()[2]);
-  release();
-  server.gate = null;
+  await press(/^Clear energy$/);
+  await until(() => status('energy') === 'failed');
+  check('E4. a failed clearing is told, and the answer is still there', /Not today/.test(text('[data-reflection-past-energy]')) && Boolean(button(/^Clear energy$/)) && server.days.get(day)!.outputLevel === 'LOW');
+  await press(/^Clear energy$/);
+  await until(() => server.days.get(day)!.outputLevel === null);
   await until(() => status('energy') === 'saved');
-  check('E7. a failed mood stays told when the energy answer after it is saved', status() === 'failed' && /Not today/.test(text('[data-field="mood"]')) && chosen() === 'GOOD' && server.days.get(TODAY)!.outputLevel === 'PEAK_FLOW', { mood: status(), chosen: chosen() });
+  check('E5. its owner can clear it; mood and words stay, focus is kept', /Cleared/.test(text('[data-field="energy"]')) && server.days.get(day)!.mood === 'HEAVY' && server.days.get(day)!.notes === 'Old words' && focused() === 'How did this day feel?', focused());
   await h.unmount();
 }
 
@@ -338,7 +327,7 @@ async function home() {
   let clock = pinClock(ist('16:50').getTime());
   const go = async (hm: string, day = TODAY) => { clock.restore(); clock = pinClock(ist(hm, day).getTime()); await h.rerender(React.createElement(Page, { now: ist(hm, day) })); };
   // Waiting must not depend on the pinned clock.
-  const settle = async (what: () => unknown) => { for (let i = 0; i < 400 && !what(); i++) await act(async () => { await new Promise((r) => setImmediate(r)); }); return Boolean(what()); };
+  const settle = async (what: () => unknown) => { const end = performance.now() + 4000; while (!what() && performance.now() < end) await act(async () => { await new Promise((r) => setImmediate(r)); }); return Boolean(what()); };
   // The timer that ends "Your words are saved", run by the test instead of waited for.
   const realSetTimeout = global.setTimeout;
   const timers: Array<{ id: unknown; run: () => void }> = [];
@@ -367,6 +356,7 @@ async function home() {
   check('H5. they are saved to that day, not the new one', server.days.get(TODAY)!.notes === 'Halfway through a senten' && !server.days.has('2026-12-22') && server.sent.every((b) => b.date === TODAY));
   await settle(() => one('[data-journal-status="saved"]'));
   await reload();
+  await settle(() => focused() === 'Read or edit your words' && savedTimer());
   const waiting = savedTimer();
   check('H6. "saved" stays to be read, on that day, even through a refresh, with focus kept', /Your words are saved/.test(text('[data-journal-status="saved"]')) && Boolean(one(`[data-reflection-editor="${TODAY}"]`)) && Boolean(row()) && focused() === 'Read or edit your words', focused());
   check('H6a. it is given time to be read', waiting !== undefined);
@@ -388,6 +378,7 @@ async function home() {
   await go('10:00', '2026-12-22');
   check('H7b. Home holds still only while "saved" is being read', !row());
   await act(async () => { savedTimer()!(); await new Promise((r) => setImmediate(r)); });
+  await settle(() => row()?.contains(document.activeElement));
   check('H7c. afterwards it follows the time of day, and focus is not lost', Boolean(row()) && !one('[data-journal-status="saved"]') && row()!.contains(document.activeElement));
   await go('19:00', '2026-12-22');
   // Saved while the app was in the background: coming back must still show it.
@@ -469,7 +460,7 @@ async function late() {
   const { useJournalDraft } = require('../apps/web/components/ReflectionEditor');
   function Card() {
     const journalControl = useJournalDraft(control.keep);
-    return React.createElement(ReflectionEditor, { day: control.day, question: 'Q', dayName: 'today', journal: journalControl, onSave: control.save, onRetryLoad: () => undefined, onUnseenFailure: (answer: string, m: string | null) => { unseen.push(m); if (m) told.set(answer, m); else told.delete(answer); } });
+    return React.createElement(ReflectionEditor, { day: control.day, question: 'Q', dayName: 'today', journal: journalControl, showKept: true, onSave: control.save, onRetryLoad: () => undefined, onUnseenFailure: (answer: string, m: string | null) => { unseen.push(m); if (m) told.set(answer, m); else told.delete(answer); } });
   }
   const unseen: Array<string | null> = [];
   const told = new Map<string, string>();
@@ -500,19 +491,20 @@ async function late() {
   await until(() => unseen.includes(null));
   check('L6. a failed first choice is not reported when the later one was saved', unseen.every((m) => m === null) && server.days.get('2026-12-22')!.mood === 'BRIGHT', unseen);
 
-  // The mood is refused and the energy behind it saved, both after leaving.
+  // The mood is refused and the clearing of a past energy answer behind it saved, both after leaving.
+  server.put('2026-12-22', { ...server.days.get('2026-12-22')!, outputLevel: 'LOW' });
+  await act(async () => { await control.open('2026-12-22'); });
   await h.rerender(React.createElement(Holder, { show: true }));
-  await until(() => button(/^Add energy$/));
-  await press(/^Add energy$/);
+  await until(() => button(/^Clear energy$/));
   finish = slow();
   server.next = ['refused'];
   await click(mood('HEAVY'));
-  await click(all('[data-reflection-energy] [aria-pressed]')[0]);
+  await press(/^Clear energy$/);
   await h.rerender(React.createElement(Holder, { show: false }));
   finish();
-  await until(() => server.days.get('2026-12-22')?.outputLevel === 'LOW');
+  await until(() => server.days.get('2026-12-22')?.outputLevel === null);
   await until(() => false, 40);
-  check('L7. a saved energy answer does not withdraw what was told about the mood', [...told.keys()].join() === '2026-12-22 mood' && /Tuesday, December 22, 2026/.test([...told.values()][0]), [...told]);
+  check('L7. another answer being saved does not withdraw what was told about the mood', [...told.keys()].join() === '2026-12-22 mood' && /Tuesday, December 22, 2026/.test([...told.values()][0]), [...told]);
   await act(async () => { await control.open('2026-12-10'); });
   await h.rerender(React.createElement(Holder, { show: true }));
   await until(() => one('[data-reflection-editor="2026-12-10"]'));
