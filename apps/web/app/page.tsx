@@ -408,7 +408,13 @@ function HomeApp() {
   // AURA-UX-02-I3 -- today's private check-in, by the owner's own calendar day.
   const todayReflection = useReflectionDay();
   // A choice that could not be saved after its card was left. Never says which mood.
-  const [reflectionFailure, setReflectionFailure] = useSessionState<string | null>(null);
+  const [reflectionFailures, setReflectionFailures] = useSessionState<Readonly<Record<string, string>>>({});
+  const reportReflectionFailure = useCallback((answer: string, message: string | null) => setReflectionFailures((current) => {
+    if (message) return { ...current, [answer]: message };
+    if (!(answer in current)) return current;
+    const { [answer]: _madeGood, ...rest } = current;
+    return rest;
+  }), [setReflectionFailures]);
   const reflectionTimezoneRef = useRef<string | null>(null);
   reflectionTimezoneRef.current = user?.timezone ?? null;
   const loadTodayReflection = useCallback(() => {
@@ -2525,10 +2531,10 @@ function HomeApp() {
       {/* Real-Time Solar Phase Shift Toast Banner */}
       <WindowShiftToast activeWindowName={activeType} />
       <UnsavedChangesDialog />
-      {reflectionFailure && (
+      {Object.keys(reflectionFailures).length > 0 && (
         <div role="alert" data-reflection-failure style={{ position: 'sticky', top: 'calc(env(safe-area-inset-top, 0px) + 8px)', zIndex: 30, boxSizing: 'border-box', width: '100%', maxWidth: 560, marginBottom: 12, padding: 12, borderRadius: 10, border: '1px solid var(--as-danger-outline)', background: 'var(--as-surface)', color: 'var(--as-text)', fontSize: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <span>{reflectionFailure}</span>
-          <button type="button" onClick={() => setReflectionFailure(null)} style={{ minHeight: 44, padding: '0 8px', border: 'none', background: 'transparent', color: 'inherit', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}>Close</button>
+          <span>{[...new Set(Object.values(reflectionFailures))].map((message) => <span key={message} style={{ display: 'block' }}>{message}</span>)}</span>
+          <button type="button" onClick={() => setReflectionFailures({})} style={{ minHeight: 44, padding: '0 8px', border: 'none', background: 'transparent', color: 'inherit', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}>Close</button>
         </div>
       )}
 
@@ -2605,7 +2611,7 @@ function HomeApp() {
             dailyBriefingStatus={dailyBriefingStatus}
             liveCommencementCaution={liveCommencementCaution}
             personalContext={personalContext}
-            reflection={{ day: todayReflection.day, onSave: saveTodayReflection, onReload: loadTodayReflection, keep: todayReflection.keep, onUnseenFailure: setReflectionFailure }}
+            reflection={{ day: todayReflection.day, onSave: saveTodayReflection, onReload: loadTodayReflection, keep: todayReflection.keep, onUnseenFailure: reportReflectionFailure }}
             onOpenReflections={() => requestLeave(() => { setReflectionsReturnTo('home'); setActiveTab('reflections'); })}
             onLogActivity={handleLogActivity}
             operations={operations}
@@ -2730,7 +2736,7 @@ function HomeApp() {
             backLabel={reflectionsReturnTo === 'home' ? 'Home' : 'You'}
             onBack={() => setActiveTab(reflectionsReturnTo)}
             onEnergySaved={refreshInsightAfterEnergy}
-            onUnseenFailure={setReflectionFailure}
+            onUnseenFailure={reportReflectionFailure}
             loggedToday={loggedActivitiesToday.length > 0}
           />
         )}

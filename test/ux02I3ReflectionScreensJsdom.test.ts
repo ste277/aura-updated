@@ -291,6 +291,11 @@ async function journal() {
   await click(mood('GOOD'));
   await until(() => status() === 'saved');
   check('J24. words only being read never turn into unsaved ones', !hasUnsavedChanges() && button(/^Save$/)!.disabled);
+  const wasReading = area()!.value;
+  await type('');
+  await press(/^Save$/);
+  await press(/^Keep them$/);
+  check('J24b. Keep them brings back the words that were open, not another device\'s', area()!.value === wasReading && !hasUnsavedChanges(), area()!.value);
   // A save that fails in an unexpected way.
   await type('Mine');
   const realFetch = server.fetch;
@@ -327,7 +332,7 @@ async function home() {
     return React.createElement(React.Fragment, null, React.createElement(HomeDashboard, {
       userName: 'Meera', energyScore: 70, themeText: 'N', timezone: TZ, activeWindowName: 'ABHIJIT', currentMinuteOfDay: 600, nextShift: { windowName: 'N', startsIn: 'Soon', startTime: '--', score: 70, themeText: 'N' },
       dailyBriefingStatus: 'error', dailyBriefing: null, myDayAgenda: agenda, onPlanClick() {}, onPlanTomorrow() {}, onPlanDay() {}, onInsightsClick() {}, onLogActivity: async () => ({}), onTimingSearch: async () => ({ mode: 'CHECK', candidates: [] }),
-      reflection: { day: reflection.day, onSave: reflection.save, onReload: load, keep: reflection.keep, onUnseenFailure: (m: string | null) => { if (m) unseen.push(m); } }, onOpenReflections: () => { opened++; },
+      reflection: { day: reflection.day, onSave: reflection.save, onReload: load, keep: reflection.keep, onUnseenFailure: (_: string, m: string | null) => { if (m) unseen.push(m); } }, onOpenReflections: () => { opened++; },
     }), React.createElement(UnsavedChangesDialog));
   }
   let clock = pinClock(ist('16:50').getTime());
@@ -410,7 +415,7 @@ async function home() {
   release();
   server.gate = null;
   await settle(() => unseen.length > 0);
-  check('H11. a choice that fails after leaving is still told, without naming the mood', unseen.length === 1 && /Your reflection for Wednesday, December 23 wasn't updated/.test(unseen[0]) && !/low/i.test(unseen[0]), unseen);
+  check('H11. a choice that fails after leaving is still told, without naming the mood', unseen.length === 1 && /Your reflection for Wednesday, December 23, 2026 wasn't updated/.test(unseen[0]) && !/low/i.test(unseen[0]), unseen);
   await h.rerender(React.createElement(Page, { now: ist('08:00', '2026-12-23') }));
   await settle(() => one('[data-reflection-moods]'));
   await press(/^My Reflections →$/);
@@ -464,9 +469,10 @@ async function late() {
   const { useJournalDraft } = require('../apps/web/components/ReflectionEditor');
   function Card() {
     const journalControl = useJournalDraft(control.keep);
-    return React.createElement(ReflectionEditor, { day: control.day, question: 'Q', dayName: 'today', journal: journalControl, onSave: control.save, onRetryLoad: () => undefined, onUnseenFailure: (m: string | null) => unseen.push(m) });
+    return React.createElement(ReflectionEditor, { day: control.day, question: 'Q', dayName: 'today', journal: journalControl, onSave: control.save, onRetryLoad: () => undefined, onUnseenFailure: (answer: string, m: string | null) => { unseen.push(m); if (m) told.set(answer, m); else told.delete(answer); } });
   }
   const unseen: Array<string | null> = [];
+  const told = new Map<string, string>();
   const h = await mount(React.createElement(Holder, { show: true }));
   await until(() => one('[data-reflection-moods]'));
   await press(/^Write a few words$/);
@@ -493,6 +499,31 @@ async function late() {
   await until(() => server.days.get('2026-12-22')?.mood === 'BRIGHT');
   await until(() => unseen.includes(null));
   check('L6. a failed first choice is not reported when the later one was saved', unseen.every((m) => m === null) && server.days.get('2026-12-22')!.mood === 'BRIGHT', unseen);
+
+  // The mood is refused and the energy behind it saved, both after leaving.
+  await h.rerender(React.createElement(Holder, { show: true }));
+  await until(() => button(/^Add energy$/));
+  await press(/^Add energy$/);
+  finish = slow();
+  server.next = ['refused'];
+  await click(mood('HEAVY'));
+  await click(all('[data-reflection-energy] [aria-pressed]')[0]);
+  await h.rerender(React.createElement(Holder, { show: false }));
+  finish();
+  await until(() => server.days.get('2026-12-22')?.outputLevel === 'LOW');
+  await until(() => false, 40);
+  check('L7. a saved energy answer does not withdraw what was told about the mood', [...told.keys()].join() === '2026-12-22 mood' && /Tuesday, December 22, 2026/.test([...told.values()][0]), [...told]);
+  await act(async () => { await control.open('2026-12-10'); });
+  await h.rerender(React.createElement(Holder, { show: true }));
+  await until(() => one('[data-reflection-editor="2026-12-10"]'));
+  await click(mood('GOOD'));
+  await until(() => status() === 'saved');
+  check('L8. nor does a mood saved for another day', told.has('2026-12-22 mood'));
+  await act(async () => { await control.open('2026-12-22'); });
+  await until(() => one('[data-reflection-editor="2026-12-22"]'));
+  await click(mood('HEAVY'));
+  await until(() => status() === 'saved');
+  check('L9. saving that same answer does', told.size === 0);
   await h.unmount();
 }
 

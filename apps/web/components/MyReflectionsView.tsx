@@ -7,7 +7,7 @@ import { MOOD_LABEL, type ReflectionRecord } from '../lib/reflectionRules';
 import { requestLeave } from '../lib/unsavedChanges';
 import { useReflectionDay } from '../lib/useReflectionDay';
 import { Icon } from './Icon';
-import { ENERGY_LABEL, MOOD_ICON, ReflectionEditor, useJournalDraft } from './ReflectionEditor';
+import { ENERGY_LABEL, MOOD_ICON, ReflectionEditor, useJournalDraft, type ReportUnseenFailure } from './ReflectionEditor';
 import { LoadingBlock } from './Skeleton';
 import { radius, rem, spacing, tokens, typography } from './theme';
 import { BackLink, EmptyState, PageHeader, PrimaryButton, SecondaryButton, SectionHeader, SurfaceCard, TextButton, TextInput } from './ui';
@@ -23,7 +23,7 @@ interface History {
  * AURA-UX-02-I3 -- You -> My Reflections: the days the user wrote something about, newest first, each open to reading
  * and editing. A quiet record, not a tracker: no counts, streaks, averages or gaps.
  */
-export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySaved, onUnseenFailure, loggedToday }: { today: string; backLabel?: 'You' | 'Home'; onBack: () => void; onEnergySaved?: () => void; onUnseenFailure?: (message: string | null) => void; /** Whether activities were logged today, sent with today's energy exactly as Home does. */ loggedToday?: boolean }) {
+export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySaved, onUnseenFailure, loggedToday }: { today: string; backLabel?: 'You' | 'Home'; onBack: () => void; onEnergySaved?: () => void; onUnseenFailure?: ReportUnseenFailure; /** Whether activities were logged today, sent with today's energy exactly as Home does. */ loggedToday?: boolean }) {
   const fetchImpl = useSessionFetch();
   const [history, setHistory] = useSessionState<History>({ status: 'loading', days: [], nextBefore: null, more: 'idle' });
   const [openDate, setOpenDate] = useSessionState<string | null>(null);

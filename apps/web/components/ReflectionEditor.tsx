@@ -84,6 +84,9 @@ export function useJournalDraft(keepDay: React.MutableRefObject<boolean> | undef
 const QUIET: React.CSSProperties = { minHeight: 44, fontSize: rem(14) };
 const ROW: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.lg };
 
+/** `answer` names one answer of one day. `null`: that same answer was saved after all. */
+export type ReportUnseenFailure = (answer: string, message: string | null) => void;
+
 export interface ReflectionEditorProps {
   day: ReflectionDay;
   /** The question above the moods, e.g. "How did today feel?" */
@@ -94,7 +97,7 @@ export interface ReflectionEditorProps {
   onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>;
   onRetryLoad: () => void;
   /** A mood or energy answer that could not be saved after the editor was left: told somewhere still on screen. */
-  onUnseenFailure?: (message: string | null) => void; // null: a later save made it good
+  onUnseenFailure?: ReportUnseenFailure;
   /** Sent with an energy answer for today: whether activities were logged (Insights' comparison uses it). */
   followedGuidance?: boolean;
   /** My Reflections shows the saved words; Home keeps them out of sight until asked. */
@@ -126,8 +129,9 @@ export function ReflectionEditor({ day, question, dayName, journal, onSave, onRe
     show({ phase: 'saving', value: value as never });
     const result = await onSave({ [field]: value, ...(field === 'outputLevel' && value && followedGuidance !== undefined ? { followedGuidance } : {}) });
     if (turn !== latest.current[field]) return; // a later choice speaks for this answer
-    if (result.kind === 'saved') onUnseenFailure?.(null);
-    else if (result.kind === 'failed' && !mounted.current) onUnseenFailure?.(`Your reflection for ${reflectionDayName(day.date, day.date)} wasn't updated. ${result.message}`);
+    const answer = `${day.date} ${field}`;
+    if (result.kind === 'saved') onUnseenFailure?.(answer, null);
+    else if (result.kind === 'failed' && !mounted.current) onUnseenFailure?.(answer, `Your reflection for ${reflectionDayName(day.date, '')} wasn't updated. ${result.message}`);
     if (result.kind === 'saved') show({ phase: 'saved', text: value === null ? 'Cleared' : 'Saved' });
     else if (result.kind === 'failed') show({ phase: 'failed', text: result.message });
   };
@@ -235,7 +239,7 @@ function EnergyChoice({ value, progress, onChoose, onClear }: { progress: Progre
     <div data-reflection-energy style={{ borderTop: `1px solid ${tokens.borderSubtle}`, padding: `${spacing.sm}px 0 ${spacing.md}px` }}>
       <div style={{ ...ROW, justifyContent: 'space-between' }}>
         <span id="reflection-energy-label" style={{ ...typography.bodyStrong, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="energy" size={18} /> Your energy</span>
-        <TextButton onClick={onClear} disabled={value === null && progress?.phase === 'saving'} color={tokens.textMuted} style={QUIET} ariaLabel={value ? `Clear energy, ${ENERGY_LABEL[value]}` : 'Close energy'}>{value ? 'Clear energy' : 'Close'}</TextButton>
+        <TextButton onClick={() => { if (value !== null || progress?.phase !== 'saving') onClear(); }} color={tokens.textMuted} style={QUIET} ariaLabel={value ? `Clear energy, ${ENERGY_LABEL[value]}` : 'Close energy'}>{value ? 'Clear energy' : 'Close'}</TextButton>
       </div>
       <div role="group" aria-labelledby="reflection-energy-label" style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
         {OUTPUT_LEVELS.map((level) => (
@@ -361,7 +365,7 @@ function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside
         <div role="group" aria-labelledby={`${id}-clear`} style={{ marginTop: spacing.sm }}>
           <p id={`${id}-clear`} data-journal-clear-question tabIndex={-1} style={{ ...typography.body, color: tokens.textPrimary, outline: 'none' }}>Delete your words for {dayName}? They can&apos;t be brought back.</p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm }}>
-            <SecondaryButton disabled={saving} style={{ minHeight: 44 }} onClick={() => { setConfirmClear(false); if (blank) set({ ...draft, text: stored ?? '' }); setTimeout(() => field.current?.focus(), 0); }}>Keep them</SecondaryButton>
+            <SecondaryButton disabled={saving} style={{ minHeight: 44 }} onClick={() => { setConfirmClear(false); if (blank) set({ ...draft, text: draft.from ?? '' }); setTimeout(() => field.current?.focus(), 0); }}>Keep them</SecondaryButton>
             <DestructiveButton disabled={saving} style={{ minHeight: 44 }} onClick={() => void send(null, draft.revision, 'Your words were deleted')}>Delete</DestructiveButton>
           </div>
         </div>

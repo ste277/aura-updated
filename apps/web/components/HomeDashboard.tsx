@@ -41,7 +41,7 @@ import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
 import { eveningStartMinute, homeDaypart, type HomeWorkHours, homeSectionOrder, type HomeSection } from '../lib/homeLayout';
 import { Icon } from './Icon';
-import { ReflectionEditor, useJournalDraft } from './ReflectionEditor';
+import { ReflectionEditor, useJournalDraft, type ReportUnseenFailure } from './ReflectionEditor';
 import { hasContent, reflectionDayName, type ReflectionChange, type ReflectionSaveResult } from '../lib/reflectionClient';
 import { MOOD_LABEL } from '../lib/reflectionRules';
 import type { ReflectionDay } from '../lib/useReflectionDay';
@@ -149,7 +149,7 @@ interface HomeDashboardProps {
     activeCautionWindows: Array<{ name: string; windowType: string }>;
   };
   /** AURA-UX-02-I3 -- today's private check-in (page.tsx reads and saves it). */
-  reflection?: { day: ReflectionDay | null; onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>; onReload: () => void; keep?: React.MutableRefObject<boolean>; onUnseenFailure?: (message: string | null) => void };
+  reflection?: { day: ReflectionDay | null; onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>; onReload: () => void; keep?: React.MutableRefObject<boolean>; onUnseenFailure?: ReportUnseenFailure };
   onOpenReflections?: () => void;
   userChart?: UserChartContext;
   personalContext?: PersonalMuhurtaContext;
