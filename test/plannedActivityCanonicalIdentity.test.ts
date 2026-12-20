@@ -187,7 +187,7 @@ check('saveUpcomingPlanFromCandidate\'s POST body always includes activityId (de
 // ============================================================
 
 const muhurthamFinderSource = fs.readFileSync('apps/web/components/MuhurthamFinderView.tsx', 'utf8');
-check('MuhurthamFinderView.tsx threads its own activityId state into saveUpcomingPlanFromCandidate', /saveUpcomingPlanFromCandidate\(window, durationMinutes, \{ sharedWithName, eventLocation, activityId \}\)/.test(muhurthamFinderSource));
+check('MuhurthamFinderView.tsx saves no plan (AURA-UX-02 Explore)', !/saveUpcomingPlanFromCandidate/.test(muhurthamFinderSource));
 check('Every SUPPORTED_MUHURTHAM_ACTIVITY_IDS value is a real, current FULL_ACTIVITY_CATALOG id (same namespace, not a separate ceremonial catalog)', SUPPORTED_MUHURTHAM_ACTIVITY_IDS.length > 0 && SUPPORTED_MUHURTHAM_ACTIVITY_IDS.every((id) => getActivityProfileById(id) !== undefined));
 check('MuhurthamFinderView.tsx does not modify Muhurtham eligibility/rule logic (no new isMuhurthamEligible/Chaturmas/Kharmas/Adhika Masa/Tara Bala reference introduced)', !stripComments(muhurthamFinderSource).includes('isMuhurthamEligible ='));
 

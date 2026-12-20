@@ -25,11 +25,11 @@ export const NAV_SECTIONS: ReadonlyArray<{ id: NavSection; label: string; icon: 
 
 const SECTION_OF_TAB: Record<string, NavSection> = {
   home: 'home',
-  timeline: 'home',
   updates: 'home',
   plan: 'plan',
   ask: 'ask',
   explore: 'explore',
+  timeline: 'explore',
   panchang: 'explore',
   muhurtham: 'explore',
   planner: 'explore',

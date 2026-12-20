@@ -3,8 +3,8 @@ import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 
 import React, { useRef, useState } from 'react';
-import { PageHeader, SectionHeader, SurfaceCard, ActivityChip, DurationChip, PrimaryButton, SecondaryButton, TextButton, EmptyState, StatusBadge } from './ui';
-import { spacing, typography, colors, backButtonStyle } from './theme';
+import { BackLink, PageHeader, SectionHeader, SurfaceCard, ActivityChip, DurationChip, PrimaryButton, SecondaryButton, TextButton, EmptyState, StatusBadge } from './ui';
+import { spacing, typography, themedColors as colors } from './theme';
 import { formatPlanTimeRange, RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
 import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
@@ -155,10 +155,7 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <button type="button" onClick={onBack} aria-label="Back to Explore" style={backButtonStyle}>
-          <span style={{ fontSize: 16, lineHeight: 1 }}>←</span>
-          Explore
-        </button>
+        <BackLink label="Explore" onClick={onBack} />
       </div>
 
       <PageHeader title="Plan Ahead" subtitle="Find the best future time for something you want to do." />
@@ -194,7 +191,8 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
                 minHeight: 40,
                 borderRadius: 10,
                 border: `1px solid ${colors.borderSubtle}`,
-                background: 'rgba(15, 23, 42, 0.6)',
+                background: 'var(--as-control-bg)',
+                boxSizing: 'border-box',
                 color: colors.textPrimary,
                 fontSize: 14,
                 padding: '0 12px',
@@ -230,7 +228,7 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
               minHeight: 40,
               borderRadius: 10,
               border: `1px solid ${colors.borderSubtle}`,
-              background: 'rgba(15, 23, 42, 0.6)',
+              background: 'var(--as-control-bg)',
               color: colors.textPrimary,
               fontSize: 14,
               padding: '0 12px',
@@ -241,7 +239,7 @@ export function ForwardPlannerView({ timezone, onBack, onOpenBirthProfile }: For
 
       <SurfaceCard>
         <SectionHeader label="Duration" />
-        <div style={{ display: 'flex', gap: spacing.xs }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.xs }}>
           {DURATION_OPTIONS_MINUTES.map((minutes) => (
             <DurationChip key={minutes} label={`${minutes}m`} selected={effectiveDurationMinutes === minutes} onClick={() => setDurationMinutes(minutes)} />
           ))}

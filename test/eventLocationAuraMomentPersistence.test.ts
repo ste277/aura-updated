@@ -211,7 +211,7 @@ check('29. guestState.ts (Recipient Conversion V1) never reads AuraMoment.timezo
 // ============================================================
 
 const viewSource = fs.readFileSync('apps/web/components/MuhurthamFinderView.tsx', 'utf8');
-check('24/25/26. saveDisabled and shareDisabled are BOTH unconditionally false (ordinary and custom Event Location results identically enabled)', /const saveDisabled = false;/.test(viewSource) && /const shareDisabled = false;/.test(viewSource));
+check('24/25. shareDisabled is unconditionally false (ordinary and custom Event Location results identically enabled)', /const shareDisabled = false;/.test(viewSource));
 
 const handleShareMomentSource = viewSource.slice(viewSource.indexOf('const handleShareMoment ='), viewSource.indexOf('const handleShareMoment =') + 1200);
 check('11. handleShareMoment derives eventLocation from resultEventLocation, never the live eventLocation picker state', /const eventLocation = resultEventLocation \? \{ cityName: resultEventLocation\.cityName, timezone: resultEventLocation\.timezone \} : undefined;/.test(handleShareMomentSource));
@@ -224,7 +224,7 @@ check('22. PERSONAL card wires onShareMoment to handleShareMoment with scope PER
 check('23. SHARED card wires onShareMoment to handleShareMoment with scope SHARED', /onShareMoment=\{\(window\) => handleShareMoment\(date\.date, window, 'SHARED', date\.rating, date\.person\.savedPersonId\)\}/.test(viewSource));
 
 check('27. MuhurthamFinderView never PATCHes /api/users/location as part of Share (no User mutation)', !viewSource.includes("fetch('/api/users/location'"));
-check('26. Save path (handleUseThisTime) is untouched by this PR -- still derives eventLocation from resultEventLocation exactly as PR #56 left it', /const handleUseThisTime = async[\s\S]{0,700}const eventLocation = resultEventLocation \? \{ cityName: resultEventLocation\.cityName, timezone: resultEventLocation\.timezone \} : undefined;/.test(viewSource));
+check('26. Muhurtham has no save path any more (AURA-UX-02 Explore)', !/handleUseThisTime/.test(viewSource));
 
 // ============================================================
 // 15/16/17. Recipient rendering (AuraMomentClient.tsx) -- location label

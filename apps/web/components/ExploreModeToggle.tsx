@@ -15,8 +15,8 @@ export function ExploreModeToggle({ active, onSelectCalendar, onSelectMuhurtham 
   return (
     <SegmentedControl
       options={[
-        { value: 'calendar' as const, label: <>📅 Calendar</> },
-        { value: 'muhurtham' as const, label: <>🔎 Muhurtham</> },
+        { value: 'calendar' as const, label: 'Calendar' },
+        { value: 'muhurtham' as const, label: 'Muhurtham' },
       ]}
       value={active}
       onChange={(next) => (next === 'calendar' ? onSelectCalendar?.() : onSelectMuhurtham?.())}

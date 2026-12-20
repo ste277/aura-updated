@@ -136,54 +136,16 @@ check(
 );
 
 // ============================================================
-// 6. Timeline counts -- windowConfirmedCount/windowPendingCount must be
-// derived FRESH from the logEntries prop on every render (no cached
-// local state that could go stale after a replay), unlike pendingLogged
-// (which legitimately IS local state and needed the new reconciliation
-// effect this suite covers above).
+// 6. Timeline.tsx (Today's Rhythm) -- AURA-UX-02 Explore: knowledge only
+// (Product decision 2026-12-20). It shows and submits no activity, so it has
+// no pending state to reconcile. Home, Past Activity and Activity Log below
+// keep every check.
 // ============================================================
 
 const timelineSource = fs.readFileSync('apps/web/components/Timeline.tsx', 'utf8');
-
 check(
-  "(6) Timeline.tsx's windowPendingCount/windowConfirmedCount are computed inline from windowLogs (itself derived from the logEntries prop via getWindowLogs), not from any useState",
-  /const windowPendingCount = windowLogs\.filter\(\(log\) => log\.syncStatus === 'pending'\)\.length;/.test(timelineSource) &&
-    /const windowConfirmedCount = windowLogs\.length - windowPendingCount;/.test(timelineSource) &&
-    !/const \[windowPendingCount|const \[windowConfirmedCount/.test(timelineSource)
-);
-
-check(
-  '(6) Timeline.tsx never caches windowLogs/windowPendingCount/windowConfirmedCount in a useMemo keyed away from logEntries (would go stale after a replay) -- computed directly inside the per-window render, not memoized at all',
-  !/useMemo\(\(\) => \{[\s\S]{0,200}windowPendingCount/.test(timelineSource)
-);
-
-// ============================================================
-// Timeline.tsx -- pendingLogged reconciliation wiring.
-// ============================================================
-
-// R15 (39257, 39256 option B) supersedes the R14-era pin here; see the R15 handover's adjusted-assertion list.
-check(
-  "Timeline.tsx imports the R15 ID-keyed operation helpers from the self-contained pendingReplayReconciliation.ts (not offlineHabitQueue.ts) and no longer uses resolvePendingActivityStatus to release anything",
-  /import \{ isOpen, UNVERIFIED_ACTIVITY_MESSAGE, [^}]*\} from '\.\.\/lib\/pendingReplayReconciliation';/.test(timelineSource) && !/resolvePendingActivityStatus/.test(timelineSource)
-);
-
-// R15 (39257, 39256 option B) supersedes the R14-era pin here; see the R15 handover's adjusted-assertion list.
-check(
-  'Timeline.tsx releases pendingLogged only from the ID-keyed operation projection (useEffect keyed on [operations, timelineOps]; title -> request id), never from logEntries',
-  /useEffect\(\(\) => \{\s*if \(!operations\) return;[\s\S]*?const op = operations\[crid\];\s*if \(!op \|\| isOpen\(op\)\) continue;[\s\S]*?\}, \[operations, timelineOps\]\);/.test(timelineSource)
-);
-
-// R15 (39257, 39256 option B) supersedes the R14-era pin here; see the R15 handover's adjusted-assertion list.
-check(
-  'Timeline.tsx still renders "Pending" vs "Logged" off pendingLogged (R15: an operation still open in the projection also renders "Pending", e.g. after a remount)',
-  /pendingLogged\.includes\(cardTitleNorm\)/.test(timelineSource) &&
-    /pendingLogged\.includes\(card\.title\.toLowerCase\(\)\) \|\| openOperationTitles\.has\(card\.title\.toLowerCase\(\)\) \? 'Pending' : 'Logged'/.test(timelineSource)
-);
-
-// R15 (39257, 39256 option B) supersedes the R14-era pin here; see the R15 handover's adjusted-assertion list.
-check(
-  "Timeline.tsx's onLogActivity resolves to the shared ActivityLogResult and threads the operation request (its request id comes back through onOperation)",
-  /operation\?: ActivityOperationRequest\s*\) => Promise<ActivityLogResult>;/.test(timelineSource)
+  "(6) Today's Rhythm holds no logged or pending activity and submits none",
+  !/logEntries|syncStatus|pendingLogged|optimisticLogged|timelineOps|onLogActivity|pendingReplayReconciliation|Logged/.test(timelineSource)
 );
 
 // ============================================================

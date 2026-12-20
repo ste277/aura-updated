@@ -56,7 +56,7 @@ import { buildReadingModel, usableNameIndexes } from '../lib/numerologyReading';
 import { NumerologyReading } from './NumerologyReading';
 import * as theme from './theme';
 import { spacing, typography } from './theme';
-import { PageHeader, PrimaryButton, SurfaceCard } from './ui';
+import { BackLink, PageHeader, PrimaryButton, SurfaceCard } from './ui';
 import { StyleColourPanel } from './StyleColourPanel';
 
 export const NUMEROLOGY_CONTENT_REVIEW: { status: string } = reviewStatus;
@@ -277,12 +277,9 @@ export function NumerologyView({ onBack, timezone, now = () => new Date(), userI
   const nameLegend = (i: number) => (names.length > 1 ? `Name ${i + 1}` : 'Name');
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl, fontFamily: 'sans-serif', color: theme.colors.textPrimary, maxWidth: 720, width: '100%', margin: '0 auto', minWidth: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl, fontFamily: 'var(--as-font-body, sans-serif)', color: theme.themedColors.textPrimary, maxWidth: 720, width: '100%', margin: '0 auto', minWidth: 0 }}>
       <div>
-        <button type="button" onClick={onBack} aria-label="Back to Explore" style={theme.backButtonStyle}>
-          <span style={{ fontSize: 16, lineHeight: 1 }} aria-hidden="true">←</span>
-          Explore
-        </button>
+        <BackLink label="Explore" onClick={onBack} />
       </div>
       <PageHeader title="Numerology" subtitle="Your numbers, calculated from your birth date and name." />
 
@@ -358,7 +355,7 @@ export function NumerologyView({ onBack, timezone, now = () => new Date(), userI
           )}
 
           {formError && (
-            <p key={attempt} role="alert" style={{ ...typography.body, color: theme.colors.danger }}>{formError}</p>
+            <p key={attempt} role="alert" style={{ ...typography.body, color: theme.themedColors.danger }}>{formError}</p>
           )}
           <PrimaryButton type="submit">Show my numbers</PrimaryButton>
           {/* F5: one always-mounted, short status region so results are announced on every calculation. */}
@@ -371,7 +368,7 @@ export function NumerologyView({ onBack, timezone, now = () => new Date(), userI
         <>
           <ReadingSection profile={profile} catalog={catalog} nameIndex={nameIndex} onSelectName={setNameIndex} />
           <details data-testid="num-calculations">
-            <summary style={{ ...typography.bodyStrong, cursor: 'pointer', color: theme.colors.info, minHeight: 44, display: 'flex', alignItems: 'center' }}>
+            <summary style={{ ...typography.bodyStrong, cursor: 'pointer', color: theme.themedColors.info, minHeight: 44, display: 'flex', alignItems: 'center' }}>
               How each number was calculated
             </summary>
             <div style={{ marginTop: spacing.md }}>
@@ -420,7 +417,7 @@ function ProfileResults({ profile, timezone }: { profile: NumerologyProfile; tim
   return (
     <div data-testid="num-results" style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, minWidth: 0 }}>
       {birthError && (
-        <p role="alert" style={{ ...typography.body, color: theme.colors.danger }}>{numerologyErrorMessage(birthError, 'birthDate')}</p>
+        <p role="alert" style={{ ...typography.body, color: theme.themedColors.danger }}>{numerologyErrorMessage(birthError, 'birthDate')}</p>
       )}
 
       <ResultGroup id="num-indian" title="Indian · Chaldean" note="Aura's main method. Birth date numbers and the Chaldean name number.">
@@ -501,7 +498,7 @@ function NameError({ label, error }: { label: string; error: SectionError }) {
   return (
     <SurfaceCard>
       <p style={typography.cardTitle}>{label}</p>
-      <p role="alert" style={{ ...typography.body, color: theme.colors.danger, marginTop: 6 }}>{numerologyErrorMessage(error, 'name')}</p>
+      <p role="alert" style={{ ...typography.body, color: theme.themedColors.danger, marginTop: 6 }}>{numerologyErrorMessage(error, 'name')}</p>
     </SurfaceCard>
   );
 }
@@ -557,7 +554,7 @@ function Trace({ methodId, warnings = [], children }: { methodId: MethodId; warn
   const notes = Array.from(new Set(warnings.map(numerologyNoteText).filter((t): t is string => Boolean(t))));
   return (
     <details>
-      <summary style={{ ...typography.meta, cursor: 'pointer', color: theme.colors.info }}>How this was calculated</summary>
+      <summary style={{ ...typography.meta, cursor: 'pointer', color: theme.themedColors.info }}>How this was calculated</summary>
       {children}
       {notes.map((t) => (
         <p key={t} style={{ ...typography.caption, marginTop: 6, overflowWrap: 'anywhere' }}>Note: {t}</p>
@@ -583,7 +580,7 @@ function NineYearCard({ profile }: { profile: NumerologyProfile }) {
               <li
                 key={y.intermediate.year}
                 aria-current={current ? 'true' : undefined}
-                style={{ border: `1px solid ${current ? theme.colors.accentBorder : theme.colors.borderSubtle}`, background: current ? theme.colors.accentDim : 'transparent', borderRadius: 10, padding: '6px 4px', textAlign: 'center' }}
+                style={{ border: `1px solid ${current ? theme.themedColors.accentBorder : theme.themedColors.borderSubtle}`, background: current ? theme.themedColors.accentDim : 'transparent', borderRadius: 10, padding: '6px 4px', textAlign: 'center' }}
               >
                 <div style={typography.caption}>{y.intermediate.year}</div>
                 <div style={{ fontWeight: 900, fontSize: 18 }}>{y.reducedValue}</div>
@@ -629,7 +626,7 @@ function LoShuCard({ grid }: { grid: Extract<NumerologyProfile['loShu'], { statu
                       <td
                         key={d}
                         aria-label={count > 0 ? `${d}: appears ${count} ${count === 1 ? 'time' : 'times'}` : `${d}: not in birth date`}
-                        style={{ width: 64, height: 64, borderRadius: 10, border: `1px solid ${theme.colors.borderDefault}`, textAlign: 'center', verticalAlign: 'middle', fontWeight: 900, fontSize: 18, color: count > 0 ? theme.colors.textPrimary : theme.colors.textMuted }}
+                        style={{ width: 64, height: 64, borderRadius: 10, border: `1px solid ${theme.themedColors.borderDefault}`, textAlign: 'center', verticalAlign: 'middle', fontWeight: 900, fontSize: 18, color: count > 0 ? theme.themedColors.textPrimary : theme.themedColors.textMuted }}
                       >
                         {count > 0 ? String(d).repeat(count) : ''}
                       </td>
@@ -661,9 +658,9 @@ const labelStyle: React.CSSProperties = { ...typography.meta, display: 'flex', f
 const inputStyle: React.CSSProperties = {
   minHeight: 44,
   borderRadius: 10,
-  border: `1px solid ${theme.colors.borderDefault}`,
-  background: 'rgba(15, 23, 42, 0.75)',
-  color: theme.colors.textPrimary,
+  border: `1px solid ${theme.themedColors.borderDefault}`,
+  background: 'var(--as-control-bg)',
+  color: theme.themedColors.textPrimary,
   padding: '0 10px',
   fontSize: 16,
   width: '100%',

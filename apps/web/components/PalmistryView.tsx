@@ -21,8 +21,8 @@ import { PalmHandDiagram, PalmMarkGlyph } from './PalmHandDiagram';
 // flag value (PALM_IMAGE_INPUT_FLAG_VALUE, lib/palm-analysis/gate.ts), and is
 // excluded from production builds together with this whole module.
 import { PalmImageInput } from './palm-scan/PalmImageInput';
-import { backButtonStyle, colors, radius, spacing, typography } from './theme';
-import { EmptyState, PageHeader, SectionHeader, SegmentedControl, StatusBadge, SurfaceCard, TextButton } from './ui';
+import { themedColors as colors, radius, spacing, typography } from './theme';
+import { BackLink, EmptyState, PageHeader, SectionHeader, SegmentedControl, StatusBadge, SurfaceCard, TextButton } from './ui';
 
 /**
  * AURA-PALM-01-I1 -- Explore -> Palmistry. An EDUCATIONAL guide only: static,
@@ -140,7 +140,7 @@ export function PalmistryView({ onBack, initialEntryId = null }: PalmistryViewPr
 
   if (PALMISTRY_ENTRIES.length === 0) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, fontFamily: 'sans-serif' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, fontFamily: 'var(--as-font-body)' }}>
         <BackButton onBack={onBack} />
         <PageHeader title="Palmistry" />
         <EmptyState title="Palmistry content is unavailable" description="Please check back later." />
@@ -149,7 +149,7 @@ export function PalmistryView({ onBack, initialEntryId = null }: PalmistryViewPr
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl, color: colors.textPrimary, fontFamily: 'sans-serif' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl, color: colors.textPrimary, fontFamily: 'var(--as-font-body)' }}>
       <BackButton onBack={onBack} />
 
       <PageHeader title="Palmistry" subtitle={PALMISTRY_INTRO.title} />
@@ -293,10 +293,7 @@ export function PalmistryView({ onBack, initialEntryId = null }: PalmistryViewPr
 function BackButton({ onBack }: { onBack: () => void }) {
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-      <button type="button" onClick={onBack} aria-label="Back to Explore" style={backButtonStyle}>
-        <span style={{ fontSize: 16, lineHeight: 1 }}>←</span>
-        Explore
-      </button>
+      <BackLink label="Explore" onClick={onBack} />
     </div>
   );
 }
@@ -317,7 +314,7 @@ function MarkButton({ entry, selected, onSelect }: { entry: PalmistryEntry; sele
         gap: 6,
         borderRadius: radius.md,
         border: `${selected ? 2 : 1}px solid ${selected ? colors.traditional : colors.borderDefault}`,
-        background: selected ? colors.traditionalSoft : 'rgba(2, 6, 23, 0.4)',
+        background: selected ? colors.traditionalSoft : 'var(--as-cell-bg, rgba(2, 6, 23, 0.4))',
         color: colors.textPrimary,
         cursor: 'pointer',
         padding: spacing.sm,

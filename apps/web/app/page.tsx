@@ -47,7 +47,8 @@ import { createAskAuraHandoff, type AskAuraHandoffRequest } from '../lib/homeAsk
 
 // UI Modules
 import { HomeDashboard } from '../components/HomeDashboard';
-import { TimelineView } from '../components/Timeline';
+import { BackLink, PageHeader } from '../components/ui';
+import { TimelineView, toDialSegments, windowTitle } from '../components/Timeline';
 import { AskAuraView } from '../components/AskAuraView';
 import { CalendarViewSection, LoggedEntryItem } from '../components/CalendarViewSection';
 import { InsightsView } from '../components/InsightsView';
@@ -64,7 +65,8 @@ import { PlanWithAuraView } from '../components/PlanWithAuraView';
 import { YouView } from '../components/YouView';
 import { MyReflectionsView } from '../components/MyReflectionsView';
 import { MyRhythmView } from '../components/MyRhythmView';
-import { PanchangCalendarView, type PanchangFindTimeHandoff } from '../components/PanchangCalendarView';
+import { PanchangCalendarView, type PanchangRhythmHandoff } from '../components/PanchangCalendarView';
+import { mapDayTimeline, timelineFromPanchangDay } from '../lib/panchangDayTimeline';
 import { MuhurthamFinderView } from '../components/MuhurthamFinderView';
 import { PeopleView } from '../components/PeopleView';
 import { ExploreView } from '../components/ExploreView';
@@ -576,6 +578,11 @@ function HomeApp() {
     if (section === activeTabRef.current) open();
     else requestLeave(open);
   }, [openTab, showSectionFromTop]);
+  // AURA-UX-02 Explore -- Birth Chart opened from Explore goes back there; every other way in returns to You.
+  const [chartReturnTo, setChartReturnTo] = useSessionState<'you' | 'explore'>('you');
+  useEffect(() => {
+    if (activeTab !== 'chart') setChartReturnTo('you');
+  }, [activeTab, setChartReturnTo]);
   const [panchangDateJump, setPanchangDateJump] = useSessionState<{ date: string; key: number } | null>(null);
   const [muhurthamActivityJump, setMuhurthamActivityJump] = useSessionState<{ activityId: string; key: number } | null>(null);
 
@@ -1713,81 +1720,7 @@ function HomeApp() {
   );
 
   // Dynamically map timeline windows and auto-fill unassigned time gaps as Neutral Flow
-  const mappedTimelineWindows = useMemo(() => {
-    const parseMinute = (val: any) => {
-      if (typeof val === 'number' && !isNaN(val)) return val;
-      if (typeof val === 'string' && val.includes(':')) {
-        const [h, m] = val.split(':').map(Number);
-        if (!isNaN(h) && !isNaN(m)) return h * 60 + m;
-      }
-      return 0;
-    };
-
-    const formatTime = (m: number) => {
-      const totalMins = Math.floor(m) % 1440;
-      const hrs = Math.floor(totalMins / 60);
-      const mins = totalMins % 60;
-      const period = hrs >= 12 ? 'PM' : 'AM';
-      const displayHr = hrs % 12 === 0 ? 12 : hrs % 12;
-      return `${displayHr}:${String(mins).padStart(2, '0')} ${period}`;
-    };
-
-    const rawWindows = windows
-      .map((w: any) => {
-        const windowType = w.type || w.windowType || w.name || 'NEUTRAL';
-        const cleanName = String(windowType).replace('_', ' ');
-
-        const sMin = parseMinute(w.startMinutes ?? w.startMinute ?? w.start);
-        const eMin = parseMinute(w.endMinutes ?? w.endMinute ?? w.end);
-
-        const isFriction = cleanName.includes('RAHU') || cleanName.includes('YAMA');
-        const isAuspicious = cleanName.includes('ABHIJIT') || cleanName.includes('VIJAYA');
-
-        return {
-          name: cleanName,
-          startMinute: sMin,
-          endMinute: eMin,
-          startTime: formatTime(sMin),
-          endTime: formatTime(eMin),
-          type: isFriction ? 'friction' : isAuspicious ? 'auspicious' : 'neutral',
-          color: isFriction ? '#fb6b6b' : isAuspicious ? '#4ade80' : '#facc15',
-        };
-      })
-      .sort((a, b) => a.startMinute - b.startMinute);
-
-    const completeTimeline: typeof rawWindows = [];
-    let currentCursor = 0;
-
-    rawWindows.forEach((win) => {
-      if (win.startMinute > currentCursor) {
-        completeTimeline.push({
-          name: 'Neutral Flow',
-          startMinute: currentCursor,
-          endMinute: win.startMinute,
-          startTime: formatTime(currentCursor),
-          endTime: formatTime(win.startMinute),
-          type: 'neutral',
-          color: '#64748b',
-        });
-      }
-      completeTimeline.push(win);
-      currentCursor = Math.max(currentCursor, win.endMinute);
-    });
-
-    if (currentCursor < 1440) {
-      completeTimeline.push({
-        name: 'Neutral Flow',
-        startMinute: currentCursor,
-        endMinute: 1440,
-        startTime: formatTime(currentCursor),
-        endTime: '12:00 AM',
-        type: 'neutral',
-        color: '#64748b',
-      });
-    }
-
-    return completeTimeline;
-  }, [windows]);
+  const mappedTimelineWindows = useMemo(() => mapDayTimeline(windows), [windows]);
 
   // Quick-Log Habit Handler with Optimistic UI & Offline Queueing
   // AURA-ANDROID-REL-04 R15 -- every call is ONE operation: either an explicit NEW operation (a request id minted
@@ -2308,23 +2241,27 @@ function HomeApp() {
     });
   }, []);
 
-  // AURA-PANCHANG-EXPLORE-01 PX-1 -- Panchang Selected Day -> Find a Time.
-  // Same prefill path as MP-3 (CUSTOM horizon, start = end = the selected
-  // date), with the Good-for activity when one was tapped. Location is the
-  // profile location in both screens, so nothing else needs carrying over.
-  const handleFindTimeFromPanchang = useCallback((handoff: PanchangFindTimeHandoff) => {
-    requestLeave(() => {
-      const activity = handoff.activityId ? FULL_ACTIVITY_CATALOG.find((a) => a.id === handoff.activityId) : undefined;
-      setPlanPrefill({ activity: activity?.title ?? '', activityId: activity?.id, key: Date.now(), horizon: 'CUSTOM', startDate: handoff.date, endDate: handoff.date });
-      setActiveTab('plan');
-      showSectionFromTop();
-    });
-  }, []);
-
   const handleViewFullPanchang = useCallback((dateStr: string) => {
     requestLeave(() => {
       setPanchangDateJump({ date: dateStr, key: Date.now() });
       setActiveTab('panchang');
+    });
+  }, []);
+
+  // AURA-UX-02 Explore -- the day the dial shows: null = today, live. Opened from Panchang Calendar it
+  // carries that date and its already-loaded windows, and goes back to the same date.
+  const [rhythmDay, setRhythmDay] = useSessionState<{ date: string; cityName: string | null; timezone: string; windows: ReturnType<typeof timelineFromPanchangDay> } | null>(null);
+  const datedRhythm = rhythmDay && rhythmDay.date !== todayDateStr ? rhythmDay : undefined;
+  const openTodaysRhythm = useCallback(() => {
+    setRhythmDay(null);
+    setActiveTab('timeline');
+  }, []);
+  const handleExploreRhythmOfDay = useCallback((handoff: PanchangRhythmHandoff) => {
+    requestLeave(() => {
+      setPanchangDateJump({ date: handoff.date, key: Date.now() }); // any way back lands on the same date
+      setRhythmDay({ ...handoff, windows: timelineFromPanchangDay(handoff.windows, handoff.timezone) });
+      setActiveTab('timeline');
+      showSectionFromTop();
     });
   }, []);
 
@@ -2537,42 +2474,10 @@ function HomeApp() {
       </div>
 
       {activeTab === 'chart' && (
-        <header
-          style={{
-            width: '100%',
-            maxWidth: 760,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 16,
-            padding: '0 4px',
-          }}
-        >
-          <div>
-            <h1 style={{ fontSize: 20, margin: 0, lineHeight: 1.15 }}>Birth Chart</h1>
-            <p style={{ fontSize: 12, color: '#b6c2d1', margin: '4px 0 0' }}>
-              Personal timing map and daily transit context.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('you')}
-            aria-label="Back to You"
-            style={{
-              fontSize: 11,
-              color: '#4ade80',
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid #4ade80',
-              borderRadius: 14,
-              padding: '6px 10px',
-              cursor: 'pointer',
-              minHeight: 32,
-              flexShrink: 0,
-            }}
-          >
-            Back to You
-          </button>
-        </header>
+        <div style={{ width: '100%', maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 16 }}>
+          <BackLink label={chartReturnTo === 'explore' ? 'Explore' : 'You'} onClick={() => setActiveTab(chartReturnTo)} />
+          <PageHeader title="Birth Chart" subtitle="Personal timing map and daily transit context." />
+        </div>
       )}
 
       {/* Aura UI Experience V2 (brief section 7/89) -- one shared content
@@ -2660,14 +2565,11 @@ function HomeApp() {
           <TimelineView
             currentWindow={currentWindowInfo}
             currentMinuteOfDay={currentMinuteOfDay}
-            windows={mappedTimelineWindows}
-            logEntries={logEntries}
-            loggedActivitiesToday={loggedActivitiesToday}
-            onLogActivity={handleLogActivity}
-            operations={operations}
-            onCheckActivity={handleCheckActivity}
-            onPlanActivity={handleOpenPlan}
-            onAskAuraClick={() => setActiveTab('ask')}
+            windows={datedRhythm?.windows ?? mappedTimelineWindows}
+            day={datedRhythm}
+            backLabel={rhythmDay ? 'Panchang Calendar' : 'Explore'}
+            onBack={() => (rhythmDay ? handleViewFullPanchang(rhythmDay.date) : setActiveTab('explore'))}
+            onOpenPanchang={() => handleViewFullPanchang(rhythmDay?.date ?? todayDateStr)}
           />
         )}
 
@@ -2677,7 +2579,7 @@ function HomeApp() {
             activeWindow={activeType}
             cityName={user.cityName}
             onPlanLogged={handlePlanLogged}
-            onViewTimeline={() => setActiveTab('timeline')}
+            onViewTimeline={openTodaysRhythm}
             onViewHomeDay={() => requestLeave(() => { setHomeTimelineFocusKey(Date.now()); setActiveTab('home'); })}
             onOpenPlan={handleOpenPlan}
             onOpenPanchang={handleOpenPanchang}
@@ -2845,11 +2747,13 @@ function HomeApp() {
 
         {activeTab === 'explore' && (
           <ExploreView
+            rhythm={activeType === 'UNAVAILABLE' ? undefined : { segments: toDialSegments(mappedTimelineWindows, currentMinuteOfDay), nowMinute: currentMinuteOfDay, title: windowTitle(currentWindowInfo.name), detail: `${currentWindowInfo.timeRemaining} remaining` }}
+            onOpenRhythm={openTodaysRhythm}
+            onOpenBirthChart={() => { setChartReturnTo('explore'); setActiveTab('chart'); }}
             timezone={user.timezone}
             onOpenPanchang={handleOpenPanchang}
             onOpenMuhurtham={() => setActiveTab('muhurtham')}
             onOpenMuhurthamWithActivity={handleOpenMuhurthamWithActivity}
-            onOpenForwardPlanner={() => setActiveTab('planner')}
             onOpenPalmistry={palmistryAvailable ? () => setActiveTab('palmistry') : undefined}
             palmistryCard={PALMISTRY_EXPLORE_CARD}
             onOpenNumerology={numerologyAvailable ? () => setActiveTab('numerology') : undefined}
@@ -2869,12 +2773,10 @@ function HomeApp() {
           <PanchangCalendarView
             timezone={user.timezone}
             onBack={() => setActiveTab('explore')}
-            onViewTodayRhythm={() => setActiveTab('timeline')}
-            onExploreActivities={() => setActiveTab('plan')}
+            onExploreRhythm={handleExploreRhythmOfDay}
             onOpenMuhurtham={() => setActiveTab('muhurtham')}
             initialSelectedDate={panchangDateJump?.date}
             initialSelectedDateKey={panchangDateJump?.key}
-            onFindTime={handleFindTimeFromPanchang}
             onOpenBirthProfile={() => setActiveTab('chart')}
           />
         )}
@@ -2886,7 +2788,6 @@ function HomeApp() {
             onBack={() => setActiveTab('explore')}
             onOpenPanchangCalendar={handleOpenPanchang}
             onViewFullPanchang={handleViewFullPanchang}
-            onPlanLogged={handlePlanLogged}
             onOpenBirthProfile={() => setActiveTab('chart')}
             onOpenPeople={() => requestLeave(() => { setPeopleReturnTo('you'); setActiveTab('people'); })}
             initialActivityId={muhurthamActivityJump?.activityId}
@@ -2908,7 +2809,7 @@ function HomeApp() {
       </div>
 
       {/* AURA-UX-02-I1 -- five-section dock (Home · Plan · Ask Aura · Explore · You); Insights lives under You. */}
-      <NavDock current={navSectionForTab(activeTab, peopleReturnTo, insightsReturnTo, reflectionsReturnTo)} onSelect={handleNavSelect} />
+      <NavDock current={navSectionForTab(activeTab === 'chart' ? chartReturnTo : activeTab, peopleReturnTo, insightsReturnTo, reflectionsReturnTo)} onSelect={handleNavSelect} />
     </main>
   );
 }

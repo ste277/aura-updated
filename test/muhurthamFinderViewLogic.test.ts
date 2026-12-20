@@ -38,7 +38,7 @@ check('daySpan counts inclusive-exclusive day difference', daySpan('2026-09-01',
 // DATE LABEL FORMATTING
 // ============================================================
 
-check('formatDateLabel renders a short weekday + month + day', formatDateLabel('2026-09-01', 'Asia/Kolkata') === new Date(Date.UTC(2026, 8, 1, 12, 0, 0)).toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short', month: 'short', day: 'numeric' }));
+check('formatDateLabel renders a short weekday + month + day', formatDateLabel('2026-09-01') === 'Tue, Sep 1');
 
 // ============================================================
 // RESULTS RENDERING / NO-RESULT STATE (brief sections 13, 15)
