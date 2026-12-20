@@ -1995,7 +1995,7 @@ function HomeApp() {
     // AURA-B5: signed out, unconfirmed or another account -- this account's alerts are cleared (never blocks sign-out).
     if (result.outcome === 'signed-out' || result.outcome === 'signed-out-unconfirmed' || result.outcome === 'account-changed') clearWindowNotifications();
     // AURA-WISDOM-05: nor does a chosen tradition stay behind on the device.
-    if (result.outcome === 'signed-out' || result.outcome === 'signed-out-unconfirmed' || result.outcome === 'account-changed') clearWisdomChoice(leaving);
+    if ((result.outcome === 'signed-out' || result.outcome === 'signed-out-unconfirmed' || result.outcome === 'account-changed') && leaving) clearWisdomChoice(leaving);
     // R4: every other outcome states whether sign-out completed (lib/signOut.ts signOutOutcomeMessage).
     if (note) window.alert(note);
   }, [loadUserDataAndLogs]);

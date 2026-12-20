@@ -147,6 +147,11 @@ const open = async (over: Record<string, unknown> = {}) => { const h = await mou
   saveWisdomChoice('reader', { tradition: 'kural', evening: false });
   answer = () => Response.json({}, { status: 500 });
   h = await open();
+  button('Try again').focus();
+  await click(button('Try again'));
+  await settle(() => button('Try again'));
+  await onTitle();
+  check('32a. a second failure keeps the message and the keyboard', Boolean(document.querySelector('[role="alert"]')) && document.activeElement?.tagName === 'H1');
   answer = () => Response.json({ passages: library });
   button('Try again').focus();
   await click(button('Try again'));

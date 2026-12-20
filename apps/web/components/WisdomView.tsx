@@ -87,9 +87,9 @@ export function WisdomView({ account, today, startWithEvening = false, backLabel
     }, 0);
   }, []);
 
-  // Opened from a row further down another screen, or after "Try again": begin at this screen's title.
-  const ready = library.status === 'loaded';
-  useEffect(() => { if (ready) arrive(); }, [ready, arrive]);
+  // Opened from a row further down another screen, or after "Try again", whether it worked or not: begin at this screen's title.
+  const settled = library.status;
+  useEffect(() => { if (settled !== 'loading') arrive(); }, [settled, arrive]);
 
   const passages = library.status === 'loaded' && choice ? library.passages.filter((p) => p.tradition === choice.tradition) : [];
   const tonight = library.status === 'loaded' && choice && evening ? eveningPassage(library.passages, choice.tradition, date) : null;

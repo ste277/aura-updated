@@ -52,7 +52,7 @@ function scan(root) {
       files++;
       const text = fs.readFileSync(file, 'utf8');
       for (const s of [...SENTINELS, ...APP_SENTINELS]) if (text.includes(s)) hits.push({ file: path.relative(root, file), sentinel: s });
-      if (SOURCE_FILES.test(file)) hits.push({ file: path.relative(root, file), sentinel: 'wisdom source file' });
+      if (SOURCE_FILES.test(path.join(path.sep, path.relative(root, file)))) hits.push({ file: path.relative(root, file), sentinel: 'wisdom source file' });
     }
   }
   return { hits, files };
