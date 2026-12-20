@@ -4,7 +4,7 @@
 // resolvePrefillActivity(), the function behind PlanWithAuraView.tsx's
 // prefill effect. Importing it still pulls in the whole .tsx module (the
 // file's other exports use JSX), so this needs the same --jsx override as
-// test/dailyBriefingEvidenceCompleteness.test.ts and friends (excluded
+// test/nextMomentSurface.test.ts and friends (excluded
 // from the root tsconfig.json program for the identical reason -- see
 // tsconfig.json's own exclude list, which this file joins):
 //

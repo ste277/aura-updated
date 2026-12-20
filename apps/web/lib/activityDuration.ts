@@ -23,20 +23,3 @@ export function formatActivityDuration({ durationMinutes, durationMode }: Format
   const rest = durationMinutes % 60;
   return rest ? `${hours} hr ${rest} min` : `${hours} hr`;
 }
-
-/**
- * "Average session length" must describe actual timed sessions, not
- * completed-instantly activities -- durationMinutes = 0 entries are
- * excluded from both the sum and the divisor. Returns null (not 0 or NaN)
- * when there are no timed entries to average, so a caller can hide the
- * stat entirely rather than claim "sessions average 0 minutes" when there
- * were no sessions at all, only instant completions. Takes already-resolved
- * minute values (callers apply their own fallback for legacy logs with no
- * recorded duration, e.g. `?? 30`, before calling this) rather than raw
- * possibly-undefined log rows, so it stays a plain, easily-tested function.
- */
-export function computeAverageTimedSessionMinutes(durationsMinutes: number[]): number | null {
-  const timed = durationsMinutes.filter((minutes) => minutes > 0);
-  if (timed.length === 0) return null;
-  return Math.round(timed.reduce((sum, minutes) => sum + minutes, 0) / timed.length);
-}

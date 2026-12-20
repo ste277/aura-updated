@@ -84,6 +84,8 @@ export interface MoveChainEvaluation {
   /** The chain's current, live terminal plan id -- the one and only
    * subject this evaluation's resulting suggestion (if any) points at. */
   terminalId: string;
+  /** The terminal plan's own title, to name it. */
+  title?: string;
   /** Count of MOVED hops walked backward from the terminal. Counts
    * chains, never independent plans -- one chain of length N contributes
    * exactly one evaluation, regardless of N. */
@@ -130,7 +132,7 @@ export function evaluateMoveChains(rows: readonly MoveChainLinkRow[]): MoveChain
       cursor = parent.rescheduledFromPlanId;
     }
 
-    evaluations.push({ terminalId: row.id, hopCount, broken });
+    evaluations.push({ terminalId: row.id, title: row.title, hopCount, broken });
   }
 
   return evaluations;
@@ -147,7 +149,7 @@ export function evaluateRepeatedReschedulingSignal(evaluation: MoveChainEvaluati
   return {
     id: `repeated-rescheduling:${evaluation.terminalId}`,
     signal: 'REPEATED_RESCHEDULING',
-    message: 'This activity has been moved a few times. Would another time work better?',
+    message: `${evaluation.title ? `“${evaluation.title}”` : 'This activity'} has been moved a few times. Would another time work better?`,
     evidence: `move-chain-hop-count:${evaluation.hopCount}`,
     // Insights V1 PR7 (finding F-4) -- the chain's own live terminal id,
     // already established as this evaluation's one and only subject

@@ -34,16 +34,21 @@ const table = using(/"DailyReflection"/);
 check('1. only lib/db.ts reads or writes the table', same(table, ['apps/web/lib/db.ts']), table);
 const readers = using(/\b(getDailyReflection|saveDailyReflection|listAllDailyReflectionsForExport|listEnergyCheckInsForInsights|listDailyReflectionHistory)\b/);
 check('2. only the check-in, Insights and export routes use it: not Ask Aura, not the MCP server, not an AI provider', same(readers, ['apps/web/app/api/daily-assistant/insights/route.ts', 'apps/web/app/api/daily-assistant/reflection/history/route.ts', 'apps/web/app/api/daily-assistant/reflection/route.ts', 'apps/web/app/api/users/export/route.ts', 'apps/web/lib/db.ts']), readers);
-const clients = using(/api\/daily-assistant\/reflection/);
-check('3. only the reflection client requests it: not Insights', same(clients, ['apps/web/lib/reflectionClient.ts']), clients);
+const clients = using(/api\/daily-assistant\/reflection(?!\/moods)/);
+check('3. only the reflection client requests it: not Insights, which asks for the moods alone', same(clients, ['apps/web/lib/reflectionClient.ts']), clients);
 const clientUsers = using(/from '[^']*(reflectionClient|useReflectionDay|ReflectionEditor)'/);
 check('3b. and only Home and My Reflections use that client: not Ask Aura, not Plan', same(clientUsers, ['apps/web/app/page.tsx', 'apps/web/components/HomeDashboard.tsx', 'apps/web/components/MyReflectionsView.tsx', 'apps/web/components/ReflectionEditor.tsx', 'apps/web/lib/useReflectionDay.ts']), clientUsers);
-const insights = files.find((f) => f.rel === 'apps/web/components/InsightsDailyBriefingSection.tsx')!.code;
-check('3c. Insights never shows or keeps the private words', !/notes/.test(insights));
+const insights = files.find((f) => f.rel === 'apps/web/components/InsightsView.tsx')!.code;
+check('3c. Insights never shows or keeps the private words', !/notes|journal/i.test(insights));
+const moodReaders = using(/\blistMoodHistory\b/);
+check('3d. the moods alone are read by one route, and only Insights asks for them', same(moodReaders, ['apps/web/app/api/daily-assistant/reflection/moods/route.ts', 'apps/web/lib/db.ts']) && same(using(/reflection\/moods/), ['apps/web/components/InsightsView.tsx']), moodReaders);
 
 const dbCode = files.find((f) => f.rel === 'apps/web/lib/db.ts')!.code;
 const energyQuery = dbCode.slice(dbCode.indexOf('function listEnergyCheckInsForInsights'), dbCode.indexOf('function listAllDailyReflectionsForExport'));
 check('4. the Insights query names its columns and none is the journal or the mood', /SELECT "reflectionDate"::text/.test(energyQuery) && !/notes|mood|\*/.test(energyQuery.split('FROM')[0].split('SELECT')[1]));
+
+const moodQuery = dbCode.slice(dbCode.indexOf('function listMoodHistory'), dbCode.indexOf('function listEnergyCheckInsForInsights'));
+check('4b. the mood query names its columns and none is the journal text', /SELECT "reflectionDate"::text AS "date", "mood" FROM/.test(moodQuery) && !/notes|\*/.test(moodQuery));
 
 const counts = { completedCount: 1, missedCount: 0 };
 const withPrivate = [{ notes: 'x' }, { mood: 'HEAVY' }, { journal: 'x' }].map((extra) => validateProductEvent('DAILY_REFLECTION_VIEWED', { ...counts, ...extra }).ok);

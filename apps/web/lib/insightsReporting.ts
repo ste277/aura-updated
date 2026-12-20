@@ -39,6 +39,7 @@ import type {
 import { deriveGoalActivityState, computeGoalProgress, type DerivedGoalActivityState } from './goals';
 import { normalizeGoalActivityCompletionRequirement } from './goalCompletion';
 import { normalizeGoalActivityRhythm, type GoalActivityRhythmOccurrenceFact } from './goalActivityRhythm';
+import { isGoalActivityRhythmPaused } from './goalActivityRhythmPreferences';
 import { evaluateNewOccurrenceEligibility } from './goalActivityOccurrenceCapacity';
 import { goalHasOngoingRhythmActivity, type GoalActivityRhythmView } from './goalsPresentation';
 
@@ -117,6 +118,35 @@ export function summarizePlanningStatus(plans: readonly Pick<PlannedActivity, 's
 }
 
 // ============================================================
+// AURA-UX-02 Insights -- the plans of one week, each counted once.
+// ============================================================
+
+export interface WeekPlansSummary {
+  /** Scheduled in the week and not over yet. */
+  ahead: number;
+  /** Scheduled in the week and skipped. */
+  skipped: number;
+  /** Plans moved to another time during the week. A plan moved several times is one plan. */
+  moved: number;
+}
+
+/**
+ * Pure. `plans` are the week's rows of listPlannedActivitiesForReporting (a moved row by when it was moved, every
+ * other by its planned start). Completed plans are not repeated here: they are activities. A moved plan that is still
+ * ahead counts in both `moved` and `ahead`, because both are true of it.
+ */
+export function summarizeWeekPlans(plans: readonly Pick<PlannedActivity, 'id' | 'status' | 'plannedEndAt' | 'rescheduledFromPlanId'>[], now: Date): WeekPlansSummary {
+  const movedIds = new Set(plans.filter((plan) => plan.status === 'MOVED').map((plan) => plan.id));
+  const facts = plans.map((plan) => classifyPlanningStatus(plan, now));
+  return {
+    ahead: facts.filter((fact) => fact === 'SCHEDULED').length,
+    skipped: facts.filter((fact) => fact === 'SKIPPED').length,
+    // The first move of each chain within the week stands for the plan.
+    moved: plans.filter((plan) => plan.status === 'MOVED' && !(plan.rescheduledFromPlanId && movedIds.has(plan.rescheduledFromPlanId))).length,
+  };
+}
+
+// ============================================================
 // Goal summaries -- ACROSS every one of a user's Goals in one pass,
 // reusing exactly the per-Goal construction apps/web/app/api/goals/[goalId]/route.ts
 // already uses (never a second eligibility/progress rule).
@@ -149,6 +179,8 @@ export interface GoalActivitySummaryView {
   id: string;
   title: string;
   derivedState: DerivedGoalActivityState;
+  /** A weekly rhythm its owner has paused: it is not waiting to be done. */
+  paused: boolean;
   /** Existing finite progress value (GoalActivityExecution.currentValue,
    * reachable even after plan deletion -- see listGoalActivitiesWithLinkedPlanStatus's
    * own doc comment in db.ts). Always null for a Rhythm activity (no
@@ -203,6 +235,7 @@ export function buildGoalSummary(
       id: row.id,
       title: row.title,
       derivedState: deriveGoalActivityState({ status: row.status, plannedActivityId: row.plannedActivityId, linkedPlanStatus: row.linkedPlanStatus, everCompleted: row.everCompleted }),
+      paused: rhythm.kind === 'N_PER_WEEK' && isGoalActivityRhythmPaused(row),
       currentValue: row.currentValue,
       rhythm,
     };

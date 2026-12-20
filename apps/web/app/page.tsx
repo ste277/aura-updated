@@ -146,6 +146,8 @@ interface PlannedActivityState {
 }
 
 const FALLBACK_TZ = 'Asia/Kolkata';
+/** The back link of a screen opened from more than one place. */
+const RETURN_LABEL = { you: 'You', home: 'Home', insights: 'Insights' } as const;
 
 type LogSource = 'AURA_PLANNED' | 'AURA_DO_NOW' | 'MANUAL' | 'OVERRIDE_CAUTION';
 type ActivitySignificance = 'LOW' | 'MEDIUM' | 'HIGH';
@@ -339,6 +341,8 @@ function HomeApp() {
   const [onboardingActive, setOnboardingActive] = useSessionState(false);
   const onboardingDecidedRef = useRef(false);
   const [logEntries, setLogEntries] = useSessionState<LoggedEntryItem[]>([]);
+  // Whether logEntries holds the saved activities. A later failed refresh keeps the last known list, so it stays 'loaded'.
+  const [logsStatus, setLogsStatus] = useSessionState<'loading' | 'loaded' | 'error'>('loading');
   const [, setHabits] = useSessionState<any[]>([]);
   const [dailyBriefing, setDailyBriefing] = useSessionState<DailyBriefing | null>(null);
   // PA-3C-C1B-03: explicit lifecycle for the Daily Assistant briefing
@@ -383,18 +387,6 @@ function HomeApp() {
   // call. Undefined for an incomplete birth profile, exactly
   // buildPersonalMuhurtaContextForUser's own existing contract.
   const [personalContext, setPersonalContext] = useSessionState<PersonalMuhurtaContext | undefined>(undefined);
-  const [assistantInsight, setAssistantInsight] = useSessionState<any>(null);
-  // Insights V1 PR4 -- Goal/planning reporting, fetched the SAME way as
-  // assistantInsight above (one GET, state set on success, logged (never
-  // thrown) on failure) -- InsightsView renders its own empty state when
-  // this stays null, same as it already does for a null assistantInsight.
-  const [goalReporting, setGoalReporting] = useSessionState<any>(null);
-  // Insights V1 PR7 -- explicit fetch-lifecycle state for goalReporting
-  // (AURA_INSIGHTS_V1_PRODUCT_COMPLETION_AUDIT.md §19 scenario 20), so
-  // InsightsView can show an honest loading/error state instead of
-  // silently staying blank. 'loading' until the first fetch below
-  // resolves one way or the other.
-  const [goalReportingStatus, setGoalReportingStatus] = useSessionState<'loading' | 'loaded' | 'error'>('loading');
   // Insights V1 PR7 (finding F-4) -- the "Review plans"/"Open Plan"/
   // "Review today's plan" CTAs now thread the clicked suggestion's own
   // plan identity through to the Plan tab (planFocusId for a single
@@ -497,7 +489,10 @@ function HomeApp() {
   // AURA-UX-02-I1 (D-2): Insights lives under You but Home's Insights shortcut
   // still opens it -- back (and the dock's current section) follow the origin.
   const [insightsReturnTo, setInsightsReturnTo] = useSessionState<'you' | 'home'>('you');
-  const [reflectionsReturnTo, setReflectionsReturnTo] = useSessionState<'you' | 'home'>('you');
+  const [reflectionsReturnTo, setReflectionsReturnTo] = useSessionState<'you' | 'home' | 'insights'>('you');
+  // AURA-UX-02 Insights -- the screens it links to lead back to it; opened from You they lead back to You.
+  const [activityReturnTo, setActivityReturnTo] = useSessionState<'you' | 'insights'>('you');
+  const [rhythmReturnTo, setRhythmReturnTo] = useSessionState<'you' | 'insights'>('you');
 
   type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'rhythm' | 'reflections' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
   // AURA-PALM-01-I1 launch gate: in a production build the Palmistry tab is
@@ -580,6 +575,9 @@ function HomeApp() {
   }, [openTab, showSectionFromTop]);
   // AURA-UX-02 Explore -- Birth Chart opened from Explore goes back there; every other way in returns to You.
   const [chartReturnTo, setChartReturnTo] = useSessionState<'you' | 'explore'>('you');
+  // A screen opened from Insights belongs to the section Insights was opened from.
+  const openedFrom: Partial<Record<AppTab, string>> = { activity: activityReturnTo, rhythm: rhythmReturnTo, reflections: reflectionsReturnTo };
+  const dockTab = openedFrom[activeTab] === 'insights' ? 'insights' : activeTab === 'chart' ? chartReturnTo : activeTab;
   useEffect(() => {
     if (activeTab !== 'chart') setChartReturnTo('you');
   }, [activeTab, setChartReturnTo]);
@@ -683,8 +681,9 @@ function HomeApp() {
           : new Set(queued.map((item) => item.clientRequestId));
         return mergeConfirmedLogEntries(confirmedEntries, prev, queuedClientRequestIds, ops);
       });
+      setLogsStatus('loaded');
     });
-  }, [applyStoredOperations, readOperationsFenced]);
+  }, [applyStoredOperations, readOperationsFenced, setLogEntries, setLogsStatus]);
 
   // Parallelize Session & Initial Data Fetches
   const loadUserDataAndLogs = useCallback(async () => {
@@ -696,6 +695,7 @@ function HomeApp() {
     // I2-R9 (39280): this session check is bound to the lifecycle context it starts in.
     const verification = authFenceRef.current.beginVerification();
     if (verification === null) return;
+    const logsNotLoaded = () => setLogsStatus((status) => (status === 'loaded' ? status : 'error'));
     try {
       // AURA-AUTH-SESSION-01-I2: 503 / offline = unknown, never signed out (N7).
       // 39309: the answer carries the session's identity (account + session reference) for the one session store.
@@ -769,7 +769,7 @@ function HomeApp() {
         const logs = await logsRes.json();
         if (!current()) return;
         applyConfirmedLogs(logs);
-      }
+      } else logsNotLoaded();
 
       if (habitsRes.ok) {
         const habitsData = await habitsRes.json();
@@ -786,8 +786,9 @@ function HomeApp() {
     } catch {
       // AURA-AUTH-SESSION-01-I2 (N7): a failed refresh after the session check
       // keeps the last known state; only a definitive { user: null } signs out.
+      if (current()) logsNotLoaded();
     }
-  }, [applyConfirmedLogs, applyStoredOperations, readOperationsFenced]);
+  }, [applyConfirmedLogs, applyStoredOperations, readOperationsFenced, setLogsStatus]);
 
   useEffect(() => {
     // I2-R8: a tree mounted after a confirmed sign-out is signed out; it sends no session check of its own.
@@ -809,11 +810,7 @@ function HomeApp() {
     lastBriefingFetchStartedAtRef.current = Date.now();
     try {
       loadTodayReflection();
-      const [briefingRes, insightRes, goalReportingRes] = await Promise.all([
-        authFetch('/api/daily-assistant/briefing'),
-        authFetch('/api/daily-assistant/insights'),
-        authFetch('/api/insights/reporting'),
-      ]);
+      const briefingRes = await authFetch('/api/daily-assistant/briefing');
 
       // PA-3C-C1B-03: an older in-flight request resolving after a newer
       // one must never overwrite the newer result -- skip applying ANY
@@ -845,20 +842,6 @@ function HomeApp() {
         setPersonalContext(undefined);
         setDailyBriefingStatus('error');
       }
-      if (insightRes.ok) setAssistantInsight(await insightRes.json());
-      if (goalReportingRes.ok) {
-        setGoalReporting(await goalReportingRes.json());
-        setGoalReportingStatus('loaded');
-      } else {
-        // loadAssistantSignals can also run again later (e.g. a manual
-        // refresh) after an earlier successful load -- a transient
-        // refetch failure must not tear down already-displayed data back
-        // into a blank error state, only the FIRST load (still 'loading')
-        // surfaces as 'error'. Same reasoning in the catch block below.
-        // (The Daily Assistant briefing deliberately does NOT follow this
-        // convention -- see dailyBriefingStatus's own comment above.)
-        setGoalReportingStatus((prev) => (prev === 'loaded' ? prev : 'error'));
-      }
     } catch (err) {
       console.error('Failed to load daily assistant signals:', err);
       if (dailyBriefingRequestId === dailyBriefingRequestIdRef.current) {
@@ -866,7 +849,6 @@ function HomeApp() {
         setPersonalContext(undefined);
         setDailyBriefingStatus('error');
       }
-      setGoalReportingStatus((prev) => (prev === 'loaded' ? prev : 'error'));
     }
   }, []);
 
@@ -2622,7 +2604,7 @@ function HomeApp() {
         {activeTab === 'reflections' && (
           <MyReflectionsView
             today={getDatePartsInTimezone(user.timezone, new Date()).dateStr}
-            backLabel={reflectionsReturnTo === 'home' ? 'Home' : 'You'}
+            backLabel={RETURN_LABEL[reflectionsReturnTo]}
             onBack={() => setActiveTab(reflectionsReturnTo)}
             onUnseenFailure={reportReflectionFailure}
           />
@@ -2632,7 +2614,8 @@ function HomeApp() {
             suggestions={goalRhythmSuggestions}
             pausedRhythms={pausedGoalRhythms}
             timezone={userTz}
-            onBack={() => setActiveTab('you')}
+            backLabel={RETURN_LABEL[rhythmReturnTo]}
+            onBack={() => setActiveTab(rhythmReturnTo)}
             onWeeklyReviewClosed={handleMyDayOrGuidanceChanged}
             status={goalRhythmStatus}
             onRetry={() => { setGoalRhythmStatus('loading'); void loadGoalRhythmSuggestions(); }}
@@ -2643,13 +2626,14 @@ function HomeApp() {
           <InsightsView
             backLabel={insightsReturnTo === 'home' ? 'Home' : 'You'}
             onBack={() => setActiveTab(insightsReturnTo)}
-            userId={user?.id}
-            onOpenBirthProfile={() => setActiveTab('chart')}
             timezone={user.timezone}
             logEntries={logEntries}
-            assistantInsight={assistantInsight}
-            goalReporting={goalReporting}
-            goalReportingStatus={goalReportingStatus}
+            logsStatus={logsStatus}
+            onReloadLogs={loadUserDataAndLogs}
+            onOpenPlan={() => handleOpenPlan()}
+            onOpenActivityLog={() => requestLeave(() => { setActivityReturnTo('insights'); setActiveTab('activity'); })}
+            onOpenMyRhythm={() => requestLeave(() => { setRhythmReturnTo('insights'); setActiveTab('rhythm'); })}
+            onOpenReflections={() => requestLeave(() => { setReflectionsReturnTo('insights'); setActiveTab('reflections'); })}
             onOpenPlanReview={(target) => {
               requestLeave(() => {
                 // Insights V1 PR7 (finding F-4) -- carry the clicked
@@ -2703,9 +2687,9 @@ function HomeApp() {
             }}
             onLocationChanged={handleLocationChanged}
             onOpenChart={() => setActiveTab('chart')}
-            onOpenActivityLog={() => setActiveTab('activity')}
+            onOpenActivityLog={() => requestLeave(() => { setActivityReturnTo('you'); setActiveTab('activity'); })}
             onOpenInsights={() => requestLeave(() => { setInsightsReturnTo('you'); setActiveTab('insights'); })}
-            onOpenMyRhythm={() => setActiveTab('rhythm')}
+            onOpenMyRhythm={() => requestLeave(() => { setRhythmReturnTo('you'); setActiveTab('rhythm'); })}
             onOpenReflections={() => requestLeave(() => { setReflectionsReturnTo('you'); setActiveTab('reflections'); })}
             onOpenPeople={() => requestLeave(() => { setPeopleReturnTo('you'); setActiveTab('people'); })}
             onOpenSharedMoments={handleOpenMomentsFromYou}
@@ -2741,7 +2725,8 @@ function HomeApp() {
             onLogActivity={handleLogActivity}
             operations={operations}
             onCheckActivity={handleCheckActivity}
-            onBack={() => setActiveTab('you')}
+            backLabel={RETURN_LABEL[activityReturnTo]}
+            onBack={() => setActiveTab(activityReturnTo)}
           />
         )}
 
@@ -2809,7 +2794,7 @@ function HomeApp() {
       </div>
 
       {/* AURA-UX-02-I1 -- five-section dock (Home · Plan · Ask Aura · Explore · You); Insights lives under You. */}
-      <NavDock current={navSectionForTab(activeTab === 'chart' ? chartReturnTo : activeTab, peopleReturnTo, insightsReturnTo, reflectionsReturnTo)} onSelect={handleNavSelect} />
+      <NavDock current={navSectionForTab(dockTab, peopleReturnTo, insightsReturnTo, reflectionsReturnTo === 'home' ? 'home' : 'you')} onSelect={handleNavSelect} />
     </main>
   );
 }

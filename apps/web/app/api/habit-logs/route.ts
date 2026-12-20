@@ -171,9 +171,7 @@ export async function GET(req: NextRequest) {
 
   // Insights Correctness + Historical Integrity V1 -- this is the ONLY
   // caller of this route (apps/web/app/page.tsx's client fetch, which
-  // feeds InsightsView.tsx's own client-side analytics -- This Month, the
-  // 7-day trend, the 30-day heatmap, the active logging streak -- as well
-  // as loggedActivitiesToday/Timeline/HomeDashboard, which only ever
+  // feeds InsightsView.tsx's week and 30-day counts as well as loggedActivitiesToday/Timeline/HomeDashboard, which only ever
   // filter this same list down to a narrower window and are unaffected by
   // receiving more history). Switched from the row-count-capped
   // listHabitLogs() (LIMIT 50, deliberately left unmodified -- see its own

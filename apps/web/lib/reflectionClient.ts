@@ -89,12 +89,3 @@ export async function loadReflectionHistory(fetchImpl: typeof fetch, before: str
 export function hasContent(record: ReflectionRecord | null): record is ReflectionRecord {
   return record !== null && (record.mood !== null || record.outputLevel !== null || record.notes !== null);
 }
-
-/** A calendar day in words; it belongs to no timezone. */
-export function formatDay(date: string, options: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...options }).format(new Date(`${date}T00:00:00.000Z`));
-}
-/** "Friday, December 18"; with the year when it is not `today`'s. */
-export function reflectionDayName(date: string, today: string): string {
-  return formatDay(date, { weekday: 'long', month: 'long', day: 'numeric', ...(date.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) });
-}

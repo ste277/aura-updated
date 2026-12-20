@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
   // local "day" for anyone not near UTC+0, especially in the evening.
   // Insights Window-Alignment Semantic Correction V1 -- classification now
   // goes through the shared classifyInsightsWindow() taxonomy, the same
-  // one InsightsView.tsx uses, replacing this route's own previously
+  // one Insights uses, replacing this route's own previously
   // independent ABHIJIT/BRAHMA/GULIKA-vs-RAHU/YAMA string match. GULIKA
   // now falls into NEUTRAL, counting toward NEITHER `aligned` nor
   // `friction` -- a day with only Gulika/Neutral logs is not evidence for
@@ -59,9 +59,9 @@ export async function GET(req: NextRequest) {
 
   // Canonical Aura Fit Insights V1 -- a SEPARATE, activity-aware metric
   // from the window-only Timing Pattern/Alignment calculations above and
-  // in InsightsView.tsx (C1); never blended with them. CURRENT_MONTH
+  // on the former Insights dashboard (C1); never blended with them. CURRENT_MONTH
   // scope, using the exact same Timing-Location calendar-month semantics
-  // as InsightsView.tsx's own "This Month" card (PR #76's
+  // as that dashboard's "This Month" card (PR #76's
   // getDatePartsInTimezone/isInCalendarMonth), so `auraFit.totalCount`
   // means "current-month HabitLogs," not the full up-to-
   // INSIGHTS_HISTORY_DAYS retrieval set already fetched above. Evaluation

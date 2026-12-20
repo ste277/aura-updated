@@ -185,7 +185,8 @@ export async function computeImprovementSuggestions(input: ComputeImprovementSug
   // capacity alone never promises a feasible slot exists.
   const rhythmOpportunityCandidates = goalSummaries
     .flatMap((goal) => goal.activities.map((activity) => ({ goalId: goal.id, activity })))
-    .filter(({ activity }) => activity.rhythm.kind === 'N_PER_WEEK' && activity.rhythm.remainingThisWeek > 0 && activity.rhythm.eligibleForAnotherOccurrence);
+    // A paused or dismissed activity was set aside by its owner: never suggest more of it.
+    .filter(({ activity }) => !activity.paused && activity.derivedState !== 'DISMISSED' && activity.rhythm.kind === 'N_PER_WEEK' && activity.rhythm.remainingThisWeek > 0 && activity.rhythm.eligibleForAnotherOccurrence);
 
   if (rhythmOpportunityCandidates.length > 0) {
     const activityIdByRowId = new Map(rows.map((row) => [row.id, row.activityId]));

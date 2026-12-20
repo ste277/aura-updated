@@ -391,10 +391,6 @@ check('summarizeAuraFit\'s totalCount, applied to a Timing-Location-scoped curre
 const insightsWindowAlignmentSource = fs.readFileSync('apps/web/lib/insightsWindowAlignment.ts', 'utf8');
 check('insightsWindowAlignment.ts (C1) was not modified by C3 -- no activityId/getActivityProfileById/evaluateActivityFit reference', !/activityId|getActivityProfileById|evaluateActivityFit/.test(insightsWindowAlignmentSource));
 
-const insightsViewSource = fs.readFileSync('apps/web/components/InsightsView.tsx', 'utf8');
-check('InsightsView.tsx\'s existing C1 analytics (alignmentScore/monthAlignmentScore/past7Days/distribution) computation was not touched by the new Aura Fit card -- classifyInsightsWindow import/usage remains present', /classifyInsightsWindow/.test(insightsViewSource));
-check('InsightsView.tsx\'s new Aura Fit card reads assistantInsight.auraFit, a field entirely separate from the analytics object C1 already computes', /assistantInsight\.auraFit/.test(insightsViewSource));
-check('InsightsView.tsx never runs the new auraFit value through labelForScore (C3 shows a raw averageScore percentage, never a re-labeled classification)', !/labelForScore\(\s*assistantInsight\.auraFit/.test(insightsViewSource));
 
 // ============================================================
 // No-schema-change assertion -- semantic, not a brittle migration-count

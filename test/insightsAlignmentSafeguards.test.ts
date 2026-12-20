@@ -108,10 +108,10 @@ check('S2. scoring unchanged: PEAK_FLOW 1, MODERATE 0.5, LOW 0', /PEAK_FLOW: 1, 
 check('S3. "followed" rule unchanged: followedGuidance OR aligned > friction', /reflection\.followedGuidance \|\| Boolean\(dayLogs && dayLogs\.aligned > dayLogs\.friction\)/.test(moduleSrc));
 check('S4. the route still classifies logs with the shared classifyInsightsWindow taxonomy', /classifyInsightsWindow\(log\.activeWindow\)/.test(routeSrc));
 check('S5. Home no longer renders the comparison text or receives the insight', !/insightText|alignmentDeltaPoints|alignment\.summaryText/.test(homeSrc) && !/assistantInsight/.test(homeSrc));
-check('S6. Home is not handed the insight by page.tsx (only Insights is)', (pageSrc.match(/assistantInsight=\{assistantInsight\}/g) ?? []).length === 1);
+check('S6. no screen is handed the insight by page.tsx any more', !/assistantInsight/.test(pageSrc));
 // AURA-UX-02-I3 -- the Energy question and this comparison were retired from the screens (PM decision 2026-12-20).
 // The stored answers, the rules above and the API answer are unchanged; nothing shows or asks for them any more.
-const screens = ['InsightsView', 'InsightsDailyBriefingSection', 'HomeDashboard', 'ReflectionEditor', 'MyReflectionsView', 'YouView'].map((n) => stripComments(read(`../apps/web/components/${n}.tsx`)));
+const screens = ['InsightsView', 'HomeDashboard', 'ReflectionEditor', 'MyReflectionsView', 'YouView'].map((n) => stripComments(read(`../apps/web/components/${n}.tsx`)));
 check('S7. no screen shows the comparison or refers to it', screens.every((src) => !/alignment\.(summaryText|sampleText|caveatText|methodText|status)|insightText|alignmentDeltaPoints|check-in patterns|Alignment Proof/.test(src)));
 check('S8. no screen asks for energy; moods never stand in for it', screens.every((src) => !/OUTPUT_LEVELS|PEAK_FLOW'\)|followedGuidance/.test(src)) && !/mood/i.test(routeSrc) && !/HEAVY|BRIGHT/.test(moduleSrc));
 check('S8b. the API still answers with the comparison', /alignmentDeltaPoints: alignment\.differencePoints/.test(routeSrc) && /insightText: alignment\.summaryText/.test(routeSrc));

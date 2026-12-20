@@ -2,7 +2,7 @@
  * Insights Window-Alignment Semantic Correction V1 -- the single, shared
  * classification for Insights' WINDOW-ONLY behavioral analytics (the
  * lifetime/month/7-day/reflection-grouping/distribution calculations in
- * apps/web/components/InsightsView.tsx and apps/web/app/api/daily-assistant/
+ * the former Insights dashboard and apps/web/app/api/daily-assistant/
  * insights/route.ts). Every one of those calculations previously
  * duplicated its own local `windowName.includes('RAHU')`-style string
  * match -- this module replaces all of them with one definition, so there
