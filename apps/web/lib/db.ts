@@ -16,6 +16,7 @@ import {
 } from './plannedMomentRequest';
 import { derivePlanCompletionHistory } from './planCompletionHistory';
 import { validateCaptureTitle } from './captures';
+import type { Mood, OutputLevel, ReflectionPatch, ReflectionRecord } from './reflectionRules';
 import { parseSchedulingMode, type PlannedActivitySchedulingMode } from './plannedActivitySchedulingMode';
 import { toPersistedCompletionRequirement, normalizeGoalActivityCompletionRequirement, type CompletionRequirement } from './goalCompletion';
 import {
@@ -1211,9 +1212,11 @@ export interface DailyReflection {
   id: string;
   userId: string;
   reflectionDate: Date;
-  outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW';
+  mood: Mood | null;
+  outputLevel: OutputLevel | null;
   followedGuidance: boolean;
-  notes?: string | null;
+  notes: string | null;
+  notesRevision: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -3093,47 +3096,64 @@ export async function listAllHabitLogsForExport(userId: string): Promise<HabitLo
   return result.rows;
 }
 
-export async function upsertDailyReflection(input: {
-  userId: string;
-  reflectionDate: Date;
-  outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW';
-  followedGuidance: boolean;
-  notes?: string;
-}): Promise<DailyReflection> {
-  const id = randomUUID();
-  const result = await pool.query(
-    `INSERT INTO "DailyReflection"
-       (id, "userId", "reflectionDate", "outputLevel", "followedGuidance", notes)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT ("userId", "reflectionDate")
-     DO UPDATE SET "outputLevel" = EXCLUDED."outputLevel",
-                   "followedGuidance" = EXCLUDED."followedGuidance",
-                   notes = EXCLUDED.notes,
-                   "updatedAt" = now()
-     RETURNING *`,
-    [
-      id,
-      input.userId,
-      input.reflectionDate,
-      input.outputLevel,
-      input.followedGuidance,
-      input.notes ?? null,
-    ]
-  );
-  return result.rows[0];
-}
+/** The API's view of one day. The date is read as text, so no server timezone can shift it. */
+const REFLECTION_RECORD_COLUMNS = `"reflectionDate"::text AS "date", "mood", "outputLevel", "followedGuidance", notes, "notesRevision", "updatedAt"`;
 
-export async function getDailyReflection(userId: string, reflectionDate: Date): Promise<DailyReflection | null> {
+/**
+ * AURA-UX-02-I3 -- saves only the fields in `patch`, in one statement, so two saves of different fields at the same
+ * moment both survive and an omitted field (the journal above all) is never overwritten.
+ *
+ * Answers null, with nothing saved, when the journal text was edited from an older version. Repeating a save whose
+ * answer was lost is not a conflict: the text is already the stored one.
+ */
+export async function saveDailyReflection(userId: string, date: string, patch: ReflectionPatch): Promise<ReflectionRecord | null> {
   const result = await pool.query(
-    `SELECT * FROM "DailyReflection" WHERE "userId" = $1 AND "reflectionDate" = $2 LIMIT 1`,
-    [userId, reflectionDate]
+    `INSERT INTO "DailyReflection" AS stored
+       (id, "userId", "reflectionDate", "mood", "outputLevel", "followedGuidance", notes, "notesRevision")
+     VALUES ($1, $2, $3::date, $4, $5, COALESCE($6::boolean, false), $7::text, CASE WHEN $7::text IS NULL THEN 0 ELSE 1 END)
+     ON CONFLICT ("userId", "reflectionDate") DO UPDATE SET
+       "mood" = CASE WHEN $8::boolean THEN EXCLUDED."mood" ELSE stored."mood" END,
+       "outputLevel" = CASE WHEN $9::boolean THEN EXCLUDED."outputLevel" ELSE stored."outputLevel" END,
+       "followedGuidance" = COALESCE($6::boolean, stored."followedGuidance"),
+       notes = CASE WHEN $10::boolean THEN EXCLUDED.notes ELSE stored.notes END,
+       "notesRevision" = stored."notesRevision" + CASE WHEN $10::boolean AND stored.notes IS DISTINCT FROM EXCLUDED.notes THEN 1 ELSE 0 END,
+       "updatedAt" = now()
+     WHERE NOT $10::boolean OR stored."notesRevision" = $11::int OR stored.notes IS NOT DISTINCT FROM EXCLUDED.notes
+     RETURNING ${REFLECTION_RECORD_COLUMNS}`,
+    [
+      randomUUID(),
+      userId,
+      date,
+      patch.mood ?? null,
+      patch.outputLevel ?? null,
+      patch.followedGuidance ?? null,
+      patch.notes?.text ?? null,
+      patch.mood !== undefined,
+      patch.outputLevel !== undefined,
+      patch.notes !== undefined,
+      patch.notes?.expectedRevision ?? 0,
+    ]
   );
   return result.rows[0] ?? null;
 }
 
-export async function listDailyReflections(userId: string, limit = 60): Promise<DailyReflection[]> {
+export async function getDailyReflection(userId: string, date: string): Promise<ReflectionRecord | null> {
   const result = await pool.query(
-    `SELECT * FROM "DailyReflection" WHERE "userId" = $1 ORDER BY "reflectionDate" DESC LIMIT $2`,
+    `SELECT ${REFLECTION_RECORD_COLUMNS} FROM "DailyReflection" WHERE "userId" = $1 AND "reflectionDate" = $2::date`,
+    [userId, date]
+  );
+  return result.rows[0] ?? null;
+}
+
+/**
+ * The latest energy check-ins for the Insights comparison: never the journal text, and never days without an energy
+ * level, which would otherwise push older energy days out of the `limit`.
+ */
+export async function listEnergyCheckInsForInsights(userId: string, limit: number): Promise<{ reflectionDate: string; outputLevel: OutputLevel; followedGuidance: boolean }[]> {
+  const result = await pool.query(
+    `SELECT "reflectionDate"::text AS "reflectionDate", "outputLevel", "followedGuidance"
+       FROM "DailyReflection" WHERE "userId" = $1 AND "outputLevel" IS NOT NULL
+      ORDER BY "reflectionDate" DESC LIMIT $2`,
     [userId, limit]
   );
   return result.rows;

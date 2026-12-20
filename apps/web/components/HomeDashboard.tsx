@@ -1962,8 +1962,7 @@ export function HomeDashboard({
       // The answer buttons are gone: focus moves to the result instead of being lost.
       setTimeout(() => focusIfLost('[data-home-reflection-result]'), 0);
     } catch (err) {
-      console.error('Failed to save reflection:', err);
-      setReflectionError('Could not save check-in. Try again.');
+      setReflectionError(err instanceof Error ? err.message : 'Could not save check-in. Try again.');
     } finally {
       setIsSavingReflection(false);
     }

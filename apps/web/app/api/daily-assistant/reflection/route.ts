@@ -1,76 +1,65 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDailyReflection, upsertDailyReflection } from '../../../../lib/db';
+import { getDailyReflection, saveDailyReflection } from '../../../../lib/db';
 import { SESSION_UNAVAILABLE, sessionUnavailableResponse, getSessionWithUserFromRequest } from '../../../../lib/session';
 import { parseJsonObject } from '../../../../lib/request';
-import { getDatePartsInTimezone } from '../../../../lib/timezone';
+import { checkReflectionDate, checkReflectionPatch } from '../../../../lib/reflectionRules';
+import { markNotApplied } from '../../../../lib/writeOutcomeContract';
 
-const OUTPUT_LEVELS = new Set(['LOW', 'MODERATE', 'PEAK_FLOW']);
+/**
+ * One day's private check-in (rules: lib/reflectionRules.ts). `date` is a calendar day ("YYYY-MM-DD"); omitted, it is
+ * today in the owner's Timing Location.
+ *
+ * The answers can hold journal text: they are never stored by a cache, and a failure logs only its error code (a
+ * database error's own message can quote the row).
+ */
+const PRIVATE = { 'Cache-Control': 'private, no-store' };
+const answer = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: PRIVATE });
+
+function logFailure(action: 'read' | 'save', err: unknown) {
+  const code = (err as { code?: unknown } | null)?.code;
+  console.error(`[daily-reflection] ${action} failed (${typeof code === 'string' ? code : 'no code'})`);
+}
 
 export async function GET(req: NextRequest) {
   const session = await getSessionWithUserFromRequest(req);
   if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
+  if (!session) return answer({ error: 'Not authenticated.' }, 401);
+  if (!session.user) return answer({ error: 'User not found.' }, 404);
 
-  const user = session.user;
-  if (!user) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
-
-  const date = getReflectionDate(req.nextUrl.searchParams.get('date'), user.timezone);
-  const reflection = await getDailyReflection(session.userId, date);
-  return NextResponse.json(reflection);
-}
-
-export async function POST(req: NextRequest) {
-  const session = await getSessionWithUserFromRequest(req);
-  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
-  if (!session) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 });
-
-  const user = session.user;
-  if (!user) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
-
-  const body = await parseJsonObject(req);
-  if (!body) return NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 });
-
-  const outputLevel = String(body?.outputLevel || '').toUpperCase();
-  if (!OUTPUT_LEVELS.has(outputLevel)) {
-    return NextResponse.json({ error: 'Invalid output level.' }, { status: 400 });
+  const date = checkReflectionDate(req.nextUrl.searchParams.get('date') ?? undefined, session.user.timezone);
+  if (!date.ok) return answer({ error: date.error, code: date.code }, 400);
+  try {
+    return answer(await getDailyReflection(session.userId, date.value));
+  } catch (err) {
+    logFailure('read', err);
+    return answer({ error: 'Could not load this reflection.' }, 500);
   }
-
-  const reflection = await upsertDailyReflection({
-    userId: session.userId,
-    reflectionDate: getReflectionDate(typeof body?.date === 'string' ? body.date : null, user.timezone),
-    outputLevel: outputLevel as 'LOW' | 'MODERATE' | 'PEAK_FLOW',
-    followedGuidance: Boolean(body?.followedGuidance),
-    notes: body?.notes ? String(body.notes).trim() : undefined,
-  });
-
-  return NextResponse.json(reflection);
 }
 
 /**
- * Insights Timezone Consistency V1 -- reflectionDate is chosen as a pure
- * semantic calendar date ("YYYY-MM-DD"), then encoded as literal UTC
- * midnight ONLY as a storage mechanism for the @db.Date column -- never
- * re-interpreted through any timezone afterward (db.ts's upsertDailyReflection/
- * getDailyReflection read/write this value verbatim).
- *
- * An explicit, validated `rawDate` (from a caller-supplied `body.date`/
- * `?date=` query param) remains authoritative when supplied -- unchanged
- * contract, still requires the exact "YYYY-MM-DD" shape, still silently
- * falls through to the default below on anything else (invalid input stays
- * fail-safe, matching prior behavior).
- *
- * When omitted -- today's only real caller, page.tsx's
- * handleSubmitReflection (POST, no `date` field) and its own GET fetch (no
- * query string) -- the fallback is now the OWNER'S Timing Location "today"
- * (getDatePartsInTimezone(timezone, now).dateStr), replacing the previous
- * `new Date().toISOString().slice(0,10)`: the server process's own UTC
- * date, which drifted from the user's real local "today" for any user not
- * near UTC+0, especially in the evening (brief section 6/15 of the prior
- * audit).
+ * Saves the supplied fields of one day and leaves every omitted one as it is. A journal text edited from an older
+ * version is refused (409 NOTES_CHANGED, with the stored record) and nothing is saved then.
  */
-function getReflectionDate(rawDate: string | null | undefined, timezone: string, now: Date = new Date()): Date {
-  const dateKey = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
-    ? rawDate
-    : getDatePartsInTimezone(timezone, now).dateStr;
-  return new Date(`${dateKey}T00:00:00.000Z`);
+export async function POST(req: NextRequest) {
+  const session = await getSessionWithUserFromRequest(req);
+  if (session === SESSION_UNAVAILABLE) return sessionUnavailableResponse();
+  if (!session) return markNotApplied(answer({ error: 'Not authenticated.' }, 401));
+  if (!session.user) return markNotApplied(answer({ error: 'User not found.' }, 404));
+
+  const body = await parseJsonObject(req);
+  if (!body) return markNotApplied(answer({ error: 'A valid JSON request body is required.' }, 400));
+  const date = checkReflectionDate(body.date, session.user.timezone);
+  if (!date.ok) return markNotApplied(answer({ error: date.error, code: date.code }, 400));
+  const patch = checkReflectionPatch(body);
+  if (!patch.ok) return markNotApplied(answer({ error: patch.error, code: patch.code }, 400));
+
+  try {
+    const saved = await saveDailyReflection(session.userId, date.value, patch.value);
+    if (saved) return answer(saved);
+    const current = await getDailyReflection(session.userId, date.value);
+    return markNotApplied(answer({ error: 'This journal entry was changed somewhere else. Nothing was replaced.', code: 'NOTES_CHANGED', current }, 409));
+  } catch (err) {
+    logFailure('save', err);
+    return answer({ error: 'Could not save this reflection.' }, 500);
+  }
 }

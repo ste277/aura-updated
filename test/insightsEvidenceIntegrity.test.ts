@@ -121,8 +121,9 @@ check('The signed percentage-point difference (PR #75: followed mean minus other
 // Reflection source-of-truth (brief section 6/43) -- NEEDS DATA MODEL
 // DECISION. DailyReflection.followedGuidance is a non-nullable
 // `Boolean @default(false)` column, and reflection/route.ts's write path
-// stores `Boolean(body?.followedGuidance)` -- omitted/undefined and an
-// explicit `false` both persist as the identical stored value `false`.
+// stores an omitted answer on a new day as the column's `false`, the same
+// stored value as an explicit `false` (AURA-UX-02-I3: on an existing day an
+// omitted answer now leaves the stored one alone).
 // The data model cannot distinguish "explicitly answered no" from "never
 // answered", so an explicit-response-is-authoritative policy cannot be
 // correctly implemented without a schema change (e.g. a nullable
@@ -133,8 +134,8 @@ check('The signed percentage-point difference (PR #75: followed mean minus other
 // (this PR must not silently alter it while the semantics are undecided).
 const schemaSource = fs.readFileSync('apps/web/prisma/schema.prisma', 'utf8');
 check('Sanity check: DailyReflection.followedGuidance is confirmed non-nullable (Boolean, no ?) in the schema', /followedGuidance Boolean @default\(false\)/.test(schemaSource));
-const reflectionRouteSource = fs.readFileSync('apps/web/app/api/daily-assistant/reflection/route.ts', 'utf8');
-check('Sanity check: the write path coerces any input via Boolean(...), confirming missing and explicit-false are indistinguishable at write time', /followedGuidance: Boolean\(body\?\.followedGuidance\)/.test(reflectionRouteSource));
+const reflectionSaveSource = fs.readFileSync('apps/web/lib/db.ts', 'utf8');
+check('Sanity check: a new day stores an omitted answer as false, so missing and explicit-false are indistinguishable there', /COALESCE\(\$6::boolean, false\)/.test(reflectionSaveSource));
 check('NEEDS DATA MODEL DECISION: the explicit-followed-is-authoritative policy (brief section 6) is intentionally NOT implemented -- the pre-existing OR inference is preserved unchanged (now in lib/insightsAlignment.ts)', /const followed = reflection\.followedGuidance \|\| Boolean\(dayLogs && dayLogs\.aligned > dayLogs\.friction\);/.test(alignmentModuleSource));
 
 // ============================================================

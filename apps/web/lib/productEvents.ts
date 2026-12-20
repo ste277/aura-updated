@@ -304,6 +304,9 @@ const FORBIDDEN_METADATA_KEYS = new Set<string>([
   // AURA-MP-1: a person's private note, label, interests and location never reach an event.
   'notes',
   'note',
+  // AURA-UX-02-I3: the private daily check-in (its journal text is `notes`, above).
+  'journal',
+  'mood',
   'relationshiplabel',
   'interests',
   'locationname',
@@ -619,8 +622,8 @@ const EVENT_METADATA_SCHEMAS: Record<ProductEventName, Record<string, FieldSchem
   // names, birth data, or a Moment token (brief's own explicit forbidden
   // list) -- FORBIDDEN_METADATA_KEYS already structurally blocks the
   // sensitive ones (name/email/token/etc) as defense-in-depth, and there is
-  // no free-text field here to forbid in the first place (brief section 12:
-  // no free-text journal storage in V1).
+  // no free-text field here to forbid in the first place. The journal text and
+  // the mood of a daily check-in are private (AURA-UX-02-I3) and never sent.
   DAILY_REFLECTION_VIEWED: {
     completedCount: { type: 'number', min: 0, max: 100 },
     missedCount: { type: 'number', min: 0, max: 100 },

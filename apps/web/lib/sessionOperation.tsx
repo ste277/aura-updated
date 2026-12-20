@@ -29,6 +29,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { sessionStore, type SessionStore } from './sessionStore';
 import { isNotDispatchedError, sharedTransport, type ApiOutcome, type Transport } from './apiTransport';
 import { trackEvent } from './trackEvent';
+import { requestLeave } from './unsavedChanges';
 
 export interface SessionOperation {
   /** The generation this operation originated in (never changes). */
@@ -69,7 +70,8 @@ export function createSessionOperation(store: SessionStore = sessionStore, trans
     fetchWhile: (eligible) => transport.forGeneration(generation, eligible).fetch,
     run: (effect) => (isCurrent() ? (effect(), true) : false),
     deliver: (effect) => (isLive() ? (effect(), true) : false),
-    navigate: (url) => (isCurrent() ? ((window.location.href = url), true) : false),
+    // Unsaved text is asked about first; the session is checked again when the answer comes.
+    navigate: (url) => (isCurrent() ? (requestLeave(() => { if (isCurrent()) window.location.href = url; }), true) : false),
     openWindow: (url, target, features) => (isCurrent() ? (window.open(url, target, features), true) : false),
     track: (...args) => (isCurrent() ? (trackEvent(...args), true) : false),
   };

@@ -1,6 +1,6 @@
 'use client';
 
-import { createSessionOperation, SessionOperationProvider, useSessionOperation, useSessionState } from '../lib/sessionOperation';
+import { createSessionOperation, NOT_SENT_MESSAGE, SessionOperationProvider, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 import { isNotDispatchedError, isSessionFencedError, sharedTransport } from '../lib/apiTransport';
 import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { computeSolarEphemeris, isSolarError } from '../../../packages/astronomy/src/ephemeris';
@@ -36,7 +36,8 @@ import { UPGRADE_MESSAGE } from '../lib/activitySync';
 import { submitActivityLog, checkActivityOperation, operationStatusOf, OFFLINE_MESSAGE, type HabitLogPayload } from '../lib/activitySync';
 import { UNVERIFIED_ACTIVITY_MESSAGE, ActivityRecoveryRequiredError, findRecoverableOperation, unresolvedOperations, type ActivityLogResult, type ActivityOperationRequest, type ActivityOperations, type ActivityOperationView, type OperationStatus } from '../lib/pendingReplayReconciliation';
 import { refreshAfterHomeCompletion } from '../lib/homeRefresh';
-import { isPlanList, PlanSaveIdentities } from '../lib/planWriteOutcome';
+import { isPlanList, PlanSaveIdentities, sendPlanWrite } from '../lib/planWriteOutcome';
+import type { OutputLevel, ReflectionRecord } from '../lib/reflectionRules';
 import { emptyAskConversation, type AskConversation } from '../lib/askAuraConversation';
 import { createPlanWriteRefreshRule, type PlanWriteRefreshRule } from '../lib/planWriteRefresh';
 import { selectTodaysPendingActivities } from '../lib/myDayPendingOverlay';
@@ -56,6 +57,7 @@ import { calmThemeForTab, THEME_HINT_KEY } from '../lib/uxThemeScope';
 import { workHoursFromUser, type HomeWorkHours, type UserWorkHoursFields } from '../lib/homeLayout';
 import { LoadingBlock } from '../components/Skeleton';
 import { WindowShiftToast } from '../components/WindowShiftToast';
+import { UnsavedChangesDialog } from '../components/UnsavedChangesDialog';
 import { LocationTrustBanner } from '../components/LocationTrustBanner';
 import { OnboardingJourney } from '../components/OnboardingJourney';
 import { PlanWithAuraView } from '../components/PlanWithAuraView';
@@ -80,6 +82,7 @@ import { generateClientRequestId } from '../lib/clientId';
 import { fetchSessionBootstrap, SIGN_OUT_FAILED_MESSAGE } from '../lib/sessionClient';
 import { sessionStore } from '../lib/sessionStore';
 
+import { requestLeave } from '../lib/unsavedChanges';
 import { useAndroidBackButton } from '../lib/useAndroidBackButton';
 import { performSignOut, signOutOutcomeMessage, type SignOutResult } from '../lib/signOut';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
@@ -126,7 +129,7 @@ interface SessionUser extends UserWorkHoursFields {
 }
 
 interface DailyReflectionState {
-  outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW';
+  outputLevel: OutputLevel;
   followedGuidance: boolean;
 }
 
@@ -508,10 +511,18 @@ function HomeApp() {
   // While a sign-out is pending or unverified no other view can be opened -- so no view (Plan, People,
   // Ask, ...) can mount and dispatch its own requests; the user stays on You with the signed-in
   // presentation and the designated recovery paths (Sign out, the session re-check).
-  const setActiveTab = useCallback<React.Dispatch<React.SetStateAction<AppTab>>>((next) => {
+  const openTab = useCallback<React.Dispatch<React.SetStateAction<AppTab>>>((next) => {
     if (!authFenceRef.current.usable) return;
     setActiveTabState(next);
   }, []);
+  // AURA-UX-02-I3: leaving a view with unsaved text is asked about first. Staying on the same view loses nothing.
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const setActiveTab = useCallback<React.Dispatch<React.SetStateAction<AppTab>>>((next) => {
+    const target = typeof next === 'function' ? next(activeTabRef.current) : next;
+    if (target === activeTabRef.current) openTab(next);
+    else requestLeave(() => openTab(next));
+  }, [openTab]);
   // AURA-MOBILE-01-M2-B/AND-02 -- Android hardware back button: no-op on
   // web/iOS, see lib/useAndroidBackButton.ts for the full rationale.
   useAndroidBackButton(activeTab, setActiveTab, Boolean(user));
@@ -546,9 +557,13 @@ function HomeApp() {
   }, []);
   const handleNavSelect = useCallback((section: NavSection) => {
     if (!authFenceRef.current.usable) return;
-    setActiveTab(section);
-    showSectionFromTop();
-  }, [setActiveTab, showSectionFromTop]);
+    const open = () => {
+      openTab(section);
+      showSectionFromTop();
+    };
+    if (section === activeTabRef.current) open();
+    else requestLeave(open);
+  }, [openTab, showSectionFromTop]);
   const [panchangDateJump, setPanchangDateJump] = useSessionState<{ date: string; key: number } | null>(null);
   const [muhurthamActivityJump, setMuhurthamActivityJump] = useSessionState<{ activityId: string; key: number } | null>(null);
 
@@ -827,7 +842,8 @@ function HomeApp() {
       }
       if (reflectionRes.ok) {
         const reflection = await reflectionRes.json();
-        setTodayReflection(reflection ? {
+        // Home's card shows energy; a day without it has no answer there yet.
+        setTodayReflection(reflection?.outputLevel ? {
           outputLevel: reflection.outputLevel,
           followedGuidance: Boolean(reflection.followedGuidance),
         } : null);
@@ -2154,8 +2170,6 @@ function HomeApp() {
   // Home-data destinations: refreshed NOW only while one of them is the active view; otherwise marked stale
   // and loaded fresh ONCE when one becomes active. Bound to the originating session: this tree is keyed by
   // the session generation, and a late call from an ended session does nothing. Never navigates.
-  const activeTabRef = useRef(activeTab);
-  activeTabRef.current = activeTab;
   const refreshAfterPlanWriteRef = useRef(refreshAfterPlanWrite);
   refreshAfterPlanWriteRef.current = refreshAfterPlanWrite;
   const planWriteRefresh = useRef<PlanWriteRefreshRule | null>(null);
@@ -2303,16 +2317,22 @@ function HomeApp() {
     outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW',
     followedGuidance: boolean
   ) => {
-    const res = await authFetch('/api/daily-assistant/reflection', {
+    // Only the energy answer is sent: the day's mood and journal text stay as they are.
+    const result = await sendPlanWrite(authFetch, '/api/daily-assistant/reflection', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ outputLevel, followedGuidance }),
-    });
-    if (!res.ok) throw new Error('Unable to save reflection.');
-
-    const insightRes = await authFetch('/api/daily-assistant/insights');
-    if (insightRes.ok) setAssistantInsight(await insightRes.json());
+    }, (body) => ((body as ReflectionRecord | null)?.outputLevel === outputLevel ? true : null));
+    if (result.kind === 'stale' || result.kind === 'confirmed_not_shown') return;
+    if (result.kind === 'not_dispatched') throw new Error(NOT_SENT_MESSAGE);
+    // Choosing the same answer again saves the same thing, so trying again is always safe.
+    if (result.kind === 'unconfirmed') throw new Error("Aura couldn't confirm your check-in was saved. It's safe to choose it again.");
+    if (result.kind === 'rejected') throw new Error('Could not save check-in. Try again.');
     setTodayReflection({ outputLevel, followedGuidance });
+    // The check-in is saved: a failed Insights refresh must not read as a failed save.
+    const insightRes = await authFetch('/api/daily-assistant/insights').catch(() => null);
+    const insight = insightRes?.ok ? await insightRes.json().catch(() => null) : null;
+    if (insight) setAssistantInsight(insight);
   }, []);
 
   if (user === undefined) {
@@ -2478,6 +2498,7 @@ function HomeApp() {
       )}
       {/* Real-Time Solar Phase Shift Toast Banner */}
       <WindowShiftToast activeWindowName={activeType} />
+      <UnsavedChangesDialog />
 
       {/* Onboarding V1 PR 1 -- Location Trust Foundation: the ONE
           centralized disclosure, visible on every tab (rendered once,
@@ -2751,7 +2772,7 @@ function HomeApp() {
             onOpenMyRhythm={() => setActiveTab('rhythm')}
             onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
             onOpenSharedMoments={handleOpenMomentsFromYou}
-            onSignOut={handleLogout}
+            onSignOut={() => requestLeave(() => { void handleLogout(); })}
             signingOut={signingOut}
             sessionLocked={sessionLifecycle !== 'active'}
             signOutError={signOutError}
