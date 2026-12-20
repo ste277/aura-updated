@@ -79,8 +79,8 @@ const stripped = source.replace(/\/\/.*$/gm, '').replace(/\s+/g, ' ');
 // that is unchanged: candidates[0] specifically for Best Match, the own
 // .map iteration item (never a hardcoded index) for every Other Good
 // Option.
-check('Structural: the Best Match card\'s onPlan is built from findResult.candidates[0] specifically', /onPlan=\{\(\) => handleUseFoundCandidate\(findResult\.candidates\[0\]\)\}/.test(stripped));
-check('Structural: every "Other Good Option" card\'s onPlan is built from ITS OWN `candidate` (the current .map iteration item), never a hardcoded index', /findResult\.candidates\.slice\(1\)\.map\(\(candidate\) =>/.test(stripped) && /onPlan=\{\(\) => handleUseFoundCandidate\(candidate\)\}/.test(stripped));
+check('Structural: the first candidate is the Best match, and only it', /findResult\.candidates\.map\(\(candidate, index\) => foundCard\(candidate, index === 0\)\)/.test(stripped));
+check('Structural: every card\'s onPlan is built from ITS OWN `candidate`, never a hardcoded index', /const foundCard = \(candidate: TimingCandidate, best: boolean\) =>/.test(stripped) && /onPlan=\{\(\) => handleUseFoundCandidate\(candidate\)\}/.test(stripped) && !/handleUseFoundCandidate\(findResult/.test(stripped));
 
 // ============================================================
 // 11/12/13. FIND re-run, search-date change, and candidate-detail
@@ -94,7 +94,7 @@ check('Structural: every "Other Good Option" card\'s onPlan is built from ITS OW
 // ============================================================
 
 const setReschedulingPlanIdSites = (stripped.match(/setReschedulingPlanId\(/g) || []).length;
-check('11. re-running FIND (handleFindTime) never calls setReschedulingPlanId -- rerunning the search cannot reset or clear an in-progress reschedule', setReschedulingPlanIdSites === 3 && !/const handleFindTime = async[\s\S]*?setReschedulingPlanId/.test(stripped));
+check('11. re-running FIND (handleFindTime) never calls setReschedulingPlanId -- rerunning the search cannot reset or clear an in-progress reschedule', setReschedulingPlanIdSites === 5 && !/setReschedulingPlanId/.test(stripped.slice(stripped.indexOf('const handleFindTime = async'), stripped.indexOf('const handleCheckTime = async'))));
 check('12. changing the search date/horizon (setHorizon, setCustomStartDate, setCustomEndDate) never touches reschedulingPlanId', !/onChange=\{\(value\) => setHorizon\(value as PlanningHorizon\)\}[\s\S]{0,200}setReschedulingPlanId/.test(stripped) && !/setCustomStartDate\(event\.target\.value\)\)[\s\S]{0,200}setReschedulingPlanId/.test(stripped));
 const timingResultCardStart = source.indexOf('function TimingResultCard({');
 const timingResultCardEnd = source.indexOf('function EverydaySharedResultCard({', timingResultCardStart);

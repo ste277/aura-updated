@@ -33,7 +33,7 @@ export function planDayOf(plan: DayPlan, timezone: string, now: Date): string {
   return planDayLabel(planLocalDate(plan, timezone), getDatePartsInTimezone(timezone, now).dateStr);
 }
 
-/** Keeps the given order; plans on the same day share one group. */
+/** Days in order; plans keep the given order within a day, and plans on the same day share one group. */
 export function groupPlansByDay<T extends DayPlan>(plans: readonly T[], timezone: string, now: Date): Array<{ date: string; label: string; plans: T[] }> {
   const today = getDatePartsInTimezone(timezone, now).dateStr;
   const groups: Array<{ date: string; label: string; plans: T[] }> = [];
@@ -43,7 +43,8 @@ export function groupPlansByDay<T extends DayPlan>(plans: readonly T[], timezone
     if (group) group.plans.push(plan);
     else groups.push({ date, label: planDayLabel(date, today), plans: [plan] });
   }
-  return groups;
+  // Two places can be on different days at one moment, so start order alone does not give day order.
+  return groups.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export function planStartTime(plan: DayPlan, timezone: string): string {

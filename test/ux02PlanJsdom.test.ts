@@ -121,6 +121,8 @@ async function main() {
     const groups = groupPlansByDay(plans, TZ, evening).map((g) => `${g.label}:${g.plans.map((p) => p.id).join('+')}`).join(' ');
     check('G1 plans are grouped by local day', groups === 'Today:1 Tomorrow:2+3 Fri, Dec 25:4 Sat, Jan 2, 2027:5', groups);
     check('G1 a plan at an event location uses that place\'s day', planDayOf({ plannedStartAt: '2026-12-21T01:00:00Z', eventTimezone: 'America/New_York' }, TZ, evening) === 'Today');
+    const cross = groupPlansByDay([{ plannedStartAt: '2026-12-20T23:30:00Z', eventTimezone: TZ }, { plannedStartAt: '2026-12-21T02:00:00Z' }], 'America/New_York', new Date('2026-12-20T20:00:00Z')).map((g) => g.label).join();
+    check('G1 days stay in order when plans are in different places', cross === 'Today,Tomorrow', cross);
     check('G1 the day before reads Yesterday', planDayOf({ plannedStartAt: '2026-12-19T12:00:00Z' }, 'Pacific/Kiritimati', new Date('2026-12-20T12:00:00Z')) === 'Yesterday');
   }
   {
@@ -149,6 +151,10 @@ async function main() {
     const p = await open([A], { focusPlansKey: 1 });
     check('V2 a "my plans" hand-off opens My plans', view(p.root) === 'plans');
     await p.h.unmount();
+    const done = planRecord('p-old', 'LOGGED', { title: 'Old walk', activityType: 'Walk', plannedStartAt: at(-DAY), plannedEndAt: at(-DAY + 1800000), durationMinutes: 30, loggedAt: at(-DAY), habitLogId: 'h' });
+    const d = await open([A, done], { focusPlansKey: 1, focusPlanId: 'p-old' });
+    check('V2 a hand-off to a plan that is already done opens Completed at it', (d.root.querySelector('[data-plans-completed]') as HTMLDetailsElement).open && planRow(d.root, 'p-old')?.querySelector('button')?.getAttribute('aria-expanded') === 'true');
+    await d.h.unmount();
   }
   {
     const { h, root } = await open([A]);
@@ -163,6 +169,14 @@ async function main() {
     await click(button(root, 'Keep the original time'));
     await settle();
     check('V3 "Keep the original time" writes nothing and returns to My plans', view(root) === 'plans' && calls.every((c) => c.method === 'GET') && !select(root, 'Duration').disabled);
+    // Finishing the plan elsewhere ends the move.
+    await act1(root, 'p-a', 'Move');
+    await click(tab(root, 'My plans'));
+    const logged = as('LOGGED', A, { loggedAt: at(0), habitLogId: 'h1' });
+    routes['POST /api/plans/p-a/log'] = () => ({ status: 200, body: { plan: logged, habitLog: { id: 'h1' } } });
+    await act1(root, 'p-a', 'Done');
+    await click(tab(root, 'Find a time'));
+    check('V3 finishing the plan being moved ends the move', !tab(root, 'Find a Better Time') && !select(root, 'Duration').disabled && !/Moving “/.test(root.textContent ?? ''));
     await h.unmount();
   }
   {
@@ -188,7 +202,29 @@ async function main() {
     await click(button(root, 'Undo'));
     await settle();
     check('U1 one undo is sent for that outcome', posts('/undo').length === 1 && JSON.stringify(posts('/undo')[0].body) === '{"outcome":"DONE"}', posts('/undo'));
-    check('U1 the plan is back, from the re-read list', notice(root) === 'Evening walk is back in your plans.' && !!root.querySelector('section [data-plan-row="p-a"]') && !button(root, 'Undo'), notice(root));
+    check('U1 the plan is back, from the re-read list', notice(root).startsWith('Evening walk is back in your plans.') && !!button(root, 'Dismiss') && !!root.querySelector('section [data-plan-row="p-a"]') && !button(root, 'Undo'), notice(root));
+    await h.unmount();
+  }
+  {
+    // Undo of A is still in flight when B is marked done: B keeps its own Undo.
+    const { h, root, setRows } = await open([A, B]);
+    await click(tab(root, 'My plans'));
+    const doneA = as('LOGGED', A, { loggedAt: at(0), habitLogId: 'h1' });
+    const doneB = as('LOGGED', B, { loggedAt: at(0), habitLogId: 'h2' });
+    routes['POST /api/plans/p-a/log'] = () => { setRows([doneA, B]); return { status: 200, body: { plan: doneA, habitLog: { id: 'h1' } } }; };
+    routes['POST /api/plans/p-b/log'] = () => ({ status: 200, body: { plan: doneB, habitLog: { id: 'h2' } } });
+    let answer: (r: Reply) => void = () => {};
+    routes['POST /api/plans/p-a/undo'] = () => new Promise<Reply>((resolve) => { answer = resolve; });
+    await act1(root, 'p-a', 'Done');
+    const undo = button(root, 'Undo');
+    await act(async () => { undo.click(); undo.click(); });
+    await settle();
+    check('U1 a double tap sends one undo', posts('/undo').length === 1);
+    await act1(root, 'p-b', 'Done');
+    setRows([A, doneB]);
+    await act(async () => { answer({ status: 200, body: { plan: A } }); });
+    await settle();
+    check('U1 finishing one undo leaves another plan\'s Undo in place', /Dentist marked done\./.test(notice(root)) && /Evening walk is back in your plans\./.test(notice(root)) && !!button(root, 'Undo'), notice(root));
     await h.unmount();
   }
   {
@@ -246,6 +282,22 @@ async function main() {
     routes['POST /api/plans/p-a/skip'] = () => ({ status: 504, body: '<html/>', raw: true });
     await act1(root, 'p-a', 'Skip');
     check('E1 the failure is beside the list and said once', /couldn't confirm whether this was skipped/.test(notice(root)) && alerts(root).filter((a) => /skipped/.test(a)).length === 1, alerts(root));
+    await h.unmount();
+  }
+  {
+    // A refused Compare save is explained where it happened, with the way to the plans.
+    const { h, root } = await open([A]);
+    await click(button(root, 'Compare'));
+    const inputs = Array.from(root.querySelectorAll('section[aria-label="Compare two times"] input')) as HTMLInputElement[];
+    const day = at(2 * DAY).slice(0, 10);
+    for (const [i, v] of ['Study', day, '10:00', day, '15:00'].entries()) await typeInto(inputs[i], v);
+    await click(button(root, 'Compare Times'));
+    await settle();
+    const uses = byText(root, 'button', 'Use this time');
+    check('E1 Compare offers a save on each option', uses.length === 2, uses.length);
+    routes['POST /api/plans'] = () => ({ status: 409, refused: true, body: { error: 'x', code: 'CAPACITY_EXCEEDED' } });
+    if (uses[1]) { await click(uses[1]); await settle(); }
+    check('E1 a refused Compare save says why, once', alerts(root).length === 1 && !!button(root, 'View your plans'), alerts(root));
     await h.unmount();
   }
   {

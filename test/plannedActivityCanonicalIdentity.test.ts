@@ -165,7 +165,7 @@ check('DayBuilderCard.tsx does not perform a fresh catalog lookup for the Plan-s
 const planWithAuraSource = fs.readFileSync('apps/web/components/PlanWithAuraView.tsx', 'utf8');
 check('PlanWithAuraView.tsx\'s FIND-mode save threads resolvedActivityDefinition?.id (the same exact-match resolution already used for AuraMoment creation)', (planWithAuraSource.match(/durationMinutes\), resolvedActivityDefinition\?\.id\)/g) || []).length === 2);
 check('PlanWithAuraView.tsx\'s CHECK-mode save threads resolveActivitySelection(checkTaskTitle).activityId', (planWithAuraSource.match(/resolveActivitySelection\(checkTaskTitle\)\.activityId/g) || []).length === 2);
-check('PlanWithAuraView.tsx\'s COMPARE-mode save threads resolveActivitySelection(compareTaskTitle).activityId', (planWithAuraSource.match(/resolveActivitySelection\(compareTaskTitle\)\.activityId/g) || []).length === 2);
+check('PlanWithAuraView.tsx\'s COMPARE-mode save threads resolveActivitySelection(compareTaskTitle).activityId', (planWithAuraSource.match(/resolveActivitySelection\(compareTaskTitle\)\.activityId/g) || []).length === 1 /* AURA-UX-02: one mapped card, so one save site for every option */);
 // resolveActivitySelection replicated EXACTLY as implemented (source
 // cross-checked immediately below), never independently reimplemented --
 // same discipline as validatePlanActivityId's own replica of route.ts

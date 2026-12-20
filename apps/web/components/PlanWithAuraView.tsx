@@ -30,7 +30,7 @@ import { useCurrentMinuteOfDay } from '../lib/useCurrentMinuteOfDay';
 import { triggerHaptic } from '../lib/haptics';
 import { DEFAULT_FIND_TIME_PREFERENCE, activityDefaultTimePreference, describeTodayOnlySearch, findATimeClock, resolveAutomaticTimePreference, searchIsTodayOnly, type TodayOnlySearchDescription } from '../lib/findATimeDefaults';
 import { trackEvent } from '../lib/trackEvent';
-import { isKnownSchedulingEligibilityCode, presentSchedulingEligibilityError, type SchedulingEligibilityPresentation, isPlanOverlapResponse, parsePlanOverlapConflict, presentProposedPlanOverlap, presentFindATimeEmptyReason, type FindATimeEmptyContext, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
+import { formatPlanOverlapTime, isKnownSchedulingEligibilityCode, presentSchedulingEligibilityError, type SchedulingEligibilityPresentation, isPlanOverlapResponse, parsePlanOverlapConflict, presentProposedPlanOverlap, presentFindATimeEmptyReason, type FindATimeEmptyContext, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { FindTimeError, FIND_TIME_ERROR_COPY, assertFindTimeCandidates, classifyFindTimeError, withFindTimeTimeout, type FindTimeErrorKind } from '../lib/findTimeErrors';
 // Event Location Plan Persistence V1 closeout: pure plan display/formatting
@@ -603,7 +603,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   const [completedShown, setCompletedShown] = useSessionState(FIRST_COMPLETED);
   // The last Done, Skip or Move made here, with its Undo (the same server Undo Home offers).
   const [planUndo, setPlanUndo] = useSessionState<PlanUndoEntry | null>(null);
-  const [planUndoBusy, setPlanUndoBusy] = useSessionState(false);
+  const [undoingPlanId, setUndoingPlanId] = useSessionState<string | null>(null);
+  const undoingPlanRef = useRef<string | null>(null);
   const [planUndoSaid, setPlanUndoSaid] = useSessionState<string | null>(null);
   const plansNoticeRef = useRef<HTMLDivElement | null>(null);
   // Insights V1 PR7 (finding F-4) -- when an Insights suggestion's
@@ -676,6 +677,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // which may not have arrived yet on a fresh mount (the GET /api/plans
   // fetch is async) -- these two refs let the resolution effect below wait
   // for data instead of guessing from a stale/empty missedPlans.
+  const completedRef = useRef<HTMLDetailsElement | null>(null);
   const pendingFocusRef = useRef<{ planId: string | null; isAwaitingConfirmation: boolean } | null>(null);
   const plansLoadedRef = useRef(false);
   // AURA-UX-P0 -- Find a Time's time-of-day default. An explicit tile pick
@@ -945,8 +947,11 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   useEffect(() => {
     if (!focusMomentsKey) return;
     setPlanView('PLANS');
+    // Two frames: My plans must be showing before it can be scrolled (as in the plans jump below).
     requestAnimationFrame(() => {
-      momentsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      requestAnimationFrame(() => {
+        momentsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     });
   }, [focusMomentsKey]);
 
@@ -986,13 +991,6 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // Defect 2 and is deliberately left untouched server-side -- GET /api/plans
   // has other consumers, see DR4-E1's own PR notes -- so this view must not
   // depend on it beyond "contains the right rows").
-  const upcomingOrCurrentPlans = useMemo(
-    () =>
-      savedPlans
-        .filter((plan) => isUpcomingOrCurrentPlan(plan))
-        .sort((a, b) => new Date(a.plannedStartAt).getTime() - new Date(b.plannedStartAt).getTime()),
-    [savedPlans]
-  );
   // HPG4-3 -- the same per-user, 30s-ticking clock Home already drives its
   // own MISSED/eligibility recomputation from (useCurrentMinuteOfDay), so
   // missedPlans below stays fresh when an activity becomes MISSED purely
@@ -1000,6 +998,13 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // not reimplemented -- no second clock mechanism, no polling tighter than
   // what Home already uses.
   const currentMinuteOfDay = useCurrentMinuteOfDay(timezone || 'UTC');
+  const upcomingOrCurrentPlans = useMemo(
+    () =>
+      savedPlans
+        .filter((plan) => isUpcomingOrCurrentPlan(plan))
+        .sort((a, b) => new Date(a.plannedStartAt).getTime() - new Date(b.plannedStartAt).getTime()),
+    [savedPlans, currentMinuteOfDay]
+  );
   // DR4-E1 -- persisted UPCOMING whose scheduled end has elapsed. No longer
   // part of the default "Upcoming Plans" view or its 3-slot limit (that's
   // the fix), but still reachable via "View all" below, most-recently-missed
@@ -1038,9 +1043,15 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     const isAwaitingConfirmation = pending.isAwaitingConfirmation || (pending.planId ? missedPlans.some((p) => p.id === pending.planId) : false);
     setShowAllPlans(!isAwaitingConfirmation);
     setShowAllMissed(isAwaitingConfirmation);
+    // Already done since: it is in Completed, so open that.
+    const completedAt = savedPlans.filter(isCompletedPlan).findIndex((plan) => plan.id === pending.planId);
+    if (completedAt >= 0) {
+      setCompletedShown((count) => Math.max(count, completedAt + 1));
+      if (completedRef.current) completedRef.current.open = true;
+    }
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        (isAwaitingConfirmation ? missedSectionRef : plansSectionRef).current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        (completedAt >= 0 ? completedRef : isAwaitingConfirmation ? missedSectionRef : plansSectionRef).current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     });
   }, [focusPlansKey, missedPlans]);
@@ -1267,7 +1278,6 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   };
 
   const handleReschedulePlan = (plan: UpcomingPlan) => {
-    setPlanView('FIND');
     // DR4-F2A -- a reschedule always starts on FIND, regardless of which
     // mode tab happened to be active when "Reschedule" was tapped (Upcoming
     // Plans/Missed Activities render outside the FIND/CHECK/COMPARE blocks,
@@ -1276,6 +1286,12 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     // before DR4-F2B; the reschedule-scoped mode switcher rendered below
     // now also offers CHECK ("Choose My Own Time"), prefilled the same way.
     setPlanMode('FIND');
+    setPlanView('FIND');
+    // Moving is for the plan's own times: a person picked for an earlier search would send this one to
+    // the shared search, whose results cannot move a plan.
+    setSelectedPersonId('');
+    setSharedFindResult(null);
+    setQuickAddOpen(false);
     setTaskTitle(plan.title);
     setIsCustomTask(true);
     // HPG1 -- Move always inherits the ORIGINAL plan's own activityId
@@ -1357,8 +1373,9 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // Never optimistic and never retried; the plan list is re-read afterwards, so it shows what the server has.
   const handleUndoPlan = async (allowOverlap = false) => {
     const entry = planUndo;
-    if (!entry || planUndoBusy) return;
-    setPlanUndoBusy(true);
+    if (!entry || undoingPlanRef.current) return;
+    undoingPlanRef.current = entry.planId; // same-tick double taps send one
+    setUndoingPlanId(entry.planId);
     const body = { outcome: entry.outcome, ...(entry.links ? { links: entry.links } : {}), ...(entry.successorId ? { successorId: entry.successorId } : {}), ...(allowOverlap ? { allowOverlap: true } : {}) };
     let outcome: PlanWriteResult<unknown>;
     try {
@@ -1366,10 +1383,12 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     } catch {
       outcome = { kind: 'unconfirmed' } as PlanWriteResult<unknown>;
     }
-    setPlanUndoBusy(false);
+    undoingPlanRef.current = null;
+    setUndoingPlanId(null);
     if (outcome.kind === 'stale') return;
     if (outcome.kind === 'success') {
-      setPlanUndo(null);
+      // Another plan may have been changed meanwhile: its own Undo stays.
+      setPlanUndo((current) => (current && current.planId !== entry.planId ? current : null));
       setPlanUndoSaid(planRestoredSaid(entry.title));
       triggerHaptic('success');
     } else {
@@ -1383,6 +1402,15 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     void reconcilePlans();
     onPlanLogged?.();
   };
+  // The plan being moved was finished, skipped or cancelled in My plans instead: there is nothing left to move.
+  useEffect(() => {
+    if (!reschedulingPlanId || plansLoad !== 'loaded' || savedPlans.some((plan) => plan.id === reschedulingPlanId && plan.status === 'UPCOMING')) return;
+    setReschedulingPlanId(null);
+    setFindResult(null);
+    setCheckResult(null);
+    bumpRequestGeneration();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedPlans, plansLoad, reschedulingPlanId]);
   // The search button is disabled while it runs, which drops keyboard focus: continue at the answer.
   const checkAnswerRef = useRef<HTMLDivElement | null>(null);
   const compareAnswerRef = useRef<HTMLDivElement | null>(null);
@@ -2007,7 +2035,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     const to = new Date(candidate.end).getTime();
     const others = upcomingOrCurrentPlans.filter((plan) => plan.id !== reschedulingPlanId && plan.id !== savedHere && new Date(plan.plannedStartAt).getTime() < to && new Date(plan.plannedEndAt).getTime() > from);
     if (others.length === 0) return undefined;
-    return `Overlaps your plan “${others[0].title}” (${others[0].time})${others.length > 1 ? ` and ${others.length - 1} more` : ''}`;
+    return `Overlaps your plan “${others[0].title}” (${formatPlanOverlapTime(others[0], timezone || 'UTC')})${others.length > 1 ? ` and ${others.length - 1} more` : ''}`;
   };
 
   const pickHorizon = (value: string | number) => { setHorizon(value as PlanningHorizon); bumpRequestGeneration(); };
@@ -2025,9 +2053,21 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   const showSuggestions = !reschedulingPlanId && filteredTasks.length > 0 && (!activityChosen || showMoreActivities);
   const moreGlance = [selectedGoalActivityTitle ? `Goal: ${selectedGoalActivityTitle}` : null, showPersonPicker ? (selectedPersonId ? `With ${savedPeople?.find((p) => p.id === selectedPersonId)?.name ?? 'someone'}` : 'Just me') : null].filter(Boolean).join(' · ');
 
+  const noticeShown = planView === 'PLANS' && Boolean(error || planUndo || planUndoSaid);
   // Shown once, in whichever view the user is on.
   const errorNotice = error ? <div role="alert" style={noticeStyle('danger')}>{error}</div> : null;
   const movingTitle = savedPlans.find((plan) => plan.id === reschedulingPlanId)?.title;
+  const conflictNotice = schedulingConflict ? (
+    <div role="alert" style={noticeStyle('danger')}>
+      <div style={typography.bodyStrong}>{schedulingConflict.headline}</div>
+      <div style={{ ...typography.meta, color: tokens.textSecondary, marginTop: 4 }}>{schedulingConflict.detail}</div>
+      {schedulingConflict.severity === 'conflict' && (
+        <div style={{ marginTop: spacing.sm }}>
+          <SecondaryButton onClick={handleMyPlansClick} style={{ minHeight: 44 }}>View your plans</SecondaryButton>
+        </div>
+      )}
+    </div>
+  ) : null;
   const rescheduleNotice = (text: string) => reschedulingPlanId ? (
     <div style={{ ...typography.meta, color: tokens.textSecondary }}>
       {text}{' '}
@@ -2073,7 +2113,11 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
         ariaLabel="Plan"
         options={[{ value: 'FIND' as const, label: 'Find a time' }, { value: 'PLANS' as const, label: 'My plans' }]}
         value={planView}
-        onChange={(view) => (view === 'PLANS' ? handleMyPlansClick() : setPlanView('FIND'))}
+        onChange={(view) => {
+          setPlanUndoSaid(null);
+          if (view === 'PLANS') handleMyPlansClick();
+          else setPlanView('FIND');
+        }}
       />
 
       <div data-plan-view="find" style={{ ...viewStyle, display: planView === 'FIND' ? 'flex' : 'none' }}>
@@ -2309,17 +2353,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
         )}
         {/* HPG3-A3b -- the dedicated scheduling-eligibility banner, never shown with the generic error (mutually
             exclusive by construction). "View your plans" only for a genuine conflict, never for the 'blocked' codes. */}
-        {schedulingConflict && (
-          <div role="alert" style={noticeStyle('danger')}>
-            <div style={typography.bodyStrong}>{schedulingConflict.headline}</div>
-            <div style={{ ...typography.meta, color: tokens.textSecondary, marginTop: 4 }}>{schedulingConflict.detail}</div>
-            {schedulingConflict.severity === 'conflict' && (
-              <div style={{ marginTop: spacing.sm }}>
-                <SecondaryButton onClick={handleMyPlansClick} style={{ minHeight: 44 }}>View your plans</SecondaryButton>
-              </div>
-            )}
-          </div>
-        )}
+        {conflictNotice}
       </section>
 
       {findResult && (
@@ -2417,12 +2451,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
           </PrimaryButton>
           {checkError && <div role="alert" style={noticeStyle('danger')}>{checkError}</div>}
           {planView === 'FIND' && errorNotice}
-          {schedulingConflict && (
-            <div role="alert" style={noticeStyle('danger')}>
-              <div style={typography.bodyStrong}>{schedulingConflict.headline}</div>
-              <div style={{ ...typography.meta, color: tokens.textSecondary, marginTop: 4 }}>{schedulingConflict.detail}</div>
-            </div>
-          )}
+          {conflictNotice}
 
           {checkResult?.requestedCandidate && (
             <div ref={checkAnswerRef} tabIndex={-1} role="group" aria-label="How this time looks" style={{ outline: 'none' }}>
@@ -2506,6 +2535,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
           </PrimaryButton>
           {compareError && <div role="alert" style={noticeStyle('danger')}>{compareError}</div>}
           {planView === 'FIND' && errorNotice}
+          {conflictNotice}
 
           {compareResult && compareResult.candidates.length >= 2 && (
             <div ref={compareAnswerRef} tabIndex={-1} role="group" aria-label="How these times compare" style={{ outline: 'none' }}>
@@ -2536,24 +2566,30 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
 
       <div data-plan-view="plans" style={{ ...viewStyle, gap: spacing.xxl, display: planView === 'PLANS' ? 'flex' : 'none' }}>
       {/* What the last action here did. It follows the reader down a long list. */}
-      <div ref={plansNoticeRef} tabIndex={-1} data-plans-notice style={{ position: 'sticky', top: spacing.sm, zIndex: 1, outline: 'none', display: planView === 'PLANS' && (error || planUndo || planUndoSaid) ? 'flex' : 'none', flexDirection: 'column', gap: spacing.sm }}>
+      <div ref={plansNoticeRef} tabIndex={-1} data-plans-notice style={{ position: 'sticky', top: spacing.sm, zIndex: 1, outline: 'none', display: noticeShown ? 'flex' : 'none', flexDirection: 'column', gap: spacing.sm }}>
         {planView === 'PLANS' && errorNotice}
         {planUndo ? (
           <div role="status" data-plan-undo style={{ ...noticeStyle('neutral'), display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.md }}>
             <span style={{ ...typography.body, color: tokens.textPrimary, flex: '1 1 180px' }}>{planUndo.issue ? planUndo.issue.text : planUndo.said}</span>
             <span style={{ display: 'inline-flex', gap: spacing.lg }}>
               {!planUndo.issue?.final && (
-                <TextButton onClick={() => void handleUndoPlan(Boolean(planUndo.issue?.overlap))} disabled={planUndoBusy} ariaLabel={`Undo: ${planUndo.said}`} style={{ minHeight: 44 }}>
-                  {planUndoBusy ? 'Undoing…' : planUndo.issue?.overlap ? 'Undo anyway' : planUndo.issue ? 'Try undo again' : 'Undo'}
+                <TextButton onClick={() => void handleUndoPlan(Boolean(planUndo.issue?.overlap))} disabled={undoingPlanId !== null} ariaLabel={`Undo: ${planUndo.said}`} style={{ minHeight: 44 }}>
+                  {undoingPlanId === planUndo.planId ? 'Undoing…' : planUndo.issue?.overlap ? 'Undo anyway' : planUndo.issue ? 'Try undo again' : 'Undo'}
                 </TextButton>
               )}
               <TextButton onClick={() => setPlanUndo(null)} ariaLabel="Dismiss this message" style={{ minHeight: 44 }}>Dismiss</TextButton>
             </span>
           </div>
-        ) : planUndoSaid ? <div role="status" style={noticeStyle('neutral')}>{planUndoSaid}</div> : null}
+        ) : null}
+        {planUndoSaid && (
+          <div role="status" style={{ ...noticeStyle('neutral'), display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md }}>
+            <span>{planUndoSaid}</span>
+            <TextButton onClick={() => setPlanUndoSaid(null)} ariaLabel="Dismiss this message" style={{ minHeight: 44 }}>Dismiss</TextButton>
+          </div>
+        )}
       </div>
 
-      <section ref={plansSectionRef} aria-label="Upcoming plans" style={{ ...viewStyle, scrollMarginTop: 18 }}>
+      <section ref={plansSectionRef} aria-label="Upcoming plans" style={{ ...viewStyle, scrollMarginTop: noticeShown ? 90 : 18 }}>
         {upcomingByDay.map((day) => (
           <div key={day.date}>
             <h2 style={dayHeadingStyle}>{day.label}</h2>
@@ -2604,7 +2640,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
        * when there are none, except while an Insights "awaiting confirmation"
        * deep link is active, which keeps its own empty state. */}
       {(missedPlans.length > 0 || plansFilter === 'AWAITING_CONFIRMATION') && (
-        <section ref={missedSectionRef} style={{ scrollMarginTop: 18 }}>
+        <section ref={missedSectionRef} style={{ scrollMarginTop: noticeShown ? 90 : 18 }}>
           <SectionHeader
             label="Missed"
             right={missedPlans.length >= 2 ? (
@@ -2661,7 +2697,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       )}
 
       {completedPlans.length > 0 && (
-        <details data-plans-completed style={{ borderTop: `1px solid ${tokens.borderSubtle}` }}>
+        <details ref={completedRef} data-plans-completed style={{ borderTop: `1px solid ${tokens.borderSubtle}` }}>
           <summary style={summaryStyle}>
             <span style={{ ...typography.bodyStrong, flex: 1 }}>Completed<span style={{ fontWeight: 400, color: tokens.textMuted }}> · {completedPlans.length}</span></span>
             <span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={18} /></span>
@@ -2693,7 +2729,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
 
       {/* Product Structure V2 (brief section 19): Moments belong to Plan.
        * SharedMomentsView as-is (embedded), never a second implementation. */}
-      <div ref={momentsSectionRef} style={{ scrollMarginTop: 18 }}>
+      <div ref={momentsSectionRef} style={{ scrollMarginTop: noticeShown ? 90 : 18 }}>
         <SharedMomentsView embedded onSeen={onMomentSeen} focusMomentToken={focusMomentToken} />
       </div>
       </div>
