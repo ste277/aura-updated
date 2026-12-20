@@ -41,9 +41,8 @@ import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
 import { eveningStartMinute, homeDaypart, type HomeWorkHours, homeSectionOrder, type HomeSection } from '../lib/homeLayout';
 import { Icon } from './Icon';
-import { reflectionDayName } from './MyReflectionsView';
 import { ReflectionEditor, useJournalDraft } from './ReflectionEditor';
-import { hasContent, type ReflectionChange, type ReflectionSaveResult } from '../lib/reflectionClient';
+import { hasContent, reflectionDayName, type ReflectionChange, type ReflectionSaveResult } from '../lib/reflectionClient';
 import { MOOD_LABEL } from '../lib/reflectionRules';
 import type { ReflectionDay } from '../lib/useReflectionDay';
 import { getDatePartsInTimezone } from '../lib/timezone';
@@ -150,7 +149,7 @@ interface HomeDashboardProps {
     activeCautionWindows: Array<{ name: string; windowType: string }>;
   };
   /** AURA-UX-02-I3 -- today's private check-in (page.tsx reads and saves it). */
-  reflection?: { day: ReflectionDay | null; onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>; onReload: () => void; keep?: React.MutableRefObject<boolean>; onUnseenFailure?: (message: string) => void };
+  reflection?: { day: ReflectionDay | null; onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>; onReload: () => void; keep?: React.MutableRefObject<boolean>; onUnseenFailure?: (message: string | null) => void };
   onOpenReflections?: () => void;
   userChart?: UserChartContext;
   personalContext?: PersonalMuhurtaContext;
@@ -663,12 +662,33 @@ export function HomeDashboard({
   const journal = useJournalDraft(reflection?.keep);
   const settling = journal.draft === null && journal.notice !== null;
   const setJournalNotice = journal.setNotice;
-  // "Saved" has been seen once the user comes back to the app; only then may the card move on.
+  // "Saved" has been read after a while on screen, or once the user leaves the app having had time to see it. Then
+  // Home and the card follow the time of day again.
   useEffect(() => {
     if (!settling) return undefined;
-    const seen = () => { if (document.visibilityState === 'visible') setJournalNotice(null); };
-    document.addEventListener('visibilitychange', seen);
-    return () => document.removeEventListener('visibilitychange', seen);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let shownAt: number | null = null; // null: not on screen, e.g. saved while the app was in the background
+    const read = () => {
+      const focusInside = Boolean(document.activeElement?.closest('[data-home-reflection]'));
+      setJournalNotice(null);
+      if (focusInside) setTimeout(() => focusIfLost('[data-home-reflection] [data-reflection-question], [data-home-reflection] summary'), 0);
+    };
+    const follow = () => {
+      clearTimeout(timer);
+      if (document.visibilityState === 'visible') {
+        shownAt = performance.now();
+        timer = setTimeout(read, SAVED_NOTICE_MS);
+      } else {
+        if (shownAt !== null && performance.now() - shownAt >= SAVED_GLANCE_MS) read();
+        shownAt = null;
+      }
+    };
+    follow();
+    document.addEventListener('visibilitychange', follow);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', follow);
+    };
   }, [settling, setJournalNotice]);
   const todayKey = getDatePartsInTimezone(effectiveTimezone, new Date()).dateStr;
   // A new day: the card follows, once nothing is being written for the day before.
@@ -3487,6 +3507,9 @@ const RIGHT_NOW_MORE_SUMMARY_STYLE: React.CSSProperties = {
   listStyle: 'none',
 };
 
+/** How long "Your words are saved" stays, and how long is enough to have seen it. */
+const SAVED_NOTICE_MS = 30_000;
+const SAVED_GLANCE_MS = 3_000;
 const REFLECTION_ROW_STYLE: React.CSSProperties = {
   background: tokens.cardBg,
   border: `1px solid ${tokens.cardBorder}`,

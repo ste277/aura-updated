@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef } from 'react';
 import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
-import { hasContent, loadReflectionHistory } from '../lib/reflectionClient';
+import { formatDay as format, hasContent, loadReflectionHistory, reflectionDayName } from '../lib/reflectionClient';
 import { MOOD_LABEL, type ReflectionRecord } from '../lib/reflectionRules';
 import { requestLeave } from '../lib/unsavedChanges';
 import { useReflectionDay } from '../lib/useReflectionDay';
@@ -11,12 +11,6 @@ import { ENERGY_LABEL, MOOD_ICON, ReflectionEditor, useJournalDraft } from './Re
 import { LoadingBlock } from './Skeleton';
 import { radius, rem, spacing, tokens, typography } from './theme';
 import { BackLink, EmptyState, PageHeader, PrimaryButton, SecondaryButton, SectionHeader, SurfaceCard, TextButton, TextInput } from './ui';
-
-const format = (date: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...options }).format(new Date(`${date}T00:00:00.000Z`));
-/** "Friday, December 18"; with the year when it is not `today`'s. */
-export function reflectionDayName(date: string, today: string): string {
-  return format(date, { weekday: 'long', month: 'long', day: 'numeric', ...(date.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) });
-}
 
 interface History {
   status: 'loading' | 'loaded' | 'error';
@@ -29,7 +23,7 @@ interface History {
  * AURA-UX-02-I3 -- You -> My Reflections: the days the user wrote something about, newest first, each open to reading
  * and editing. A quiet record, not a tracker: no counts, streaks, averages or gaps.
  */
-export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySaved, onUnseenFailure, loggedToday }: { today: string; backLabel?: 'You' | 'Home'; onBack: () => void; onEnergySaved?: () => void; onUnseenFailure?: (message: string) => void; /** Whether activities were logged today, sent with today's energy exactly as Home does. */ loggedToday?: boolean }) {
+export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySaved, onUnseenFailure, loggedToday }: { today: string; backLabel?: 'You' | 'Home'; onBack: () => void; onEnergySaved?: () => void; onUnseenFailure?: (message: string | null) => void; /** Whether activities were logged today, sent with today's energy exactly as Home does. */ loggedToday?: boolean }) {
   const fetchImpl = useSessionFetch();
   const [history, setHistory] = useSessionState<History>({ status: 'loading', days: [], nextBefore: null, more: 'idle' });
   const [openDate, setOpenDate] = useSessionState<string | null>(null);

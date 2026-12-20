@@ -2526,7 +2526,7 @@ function HomeApp() {
       <WindowShiftToast activeWindowName={activeType} />
       <UnsavedChangesDialog />
       {reflectionFailure && (
-        <div role="alert" data-reflection-failure style={{ width: '100%', maxWidth: 560, marginBottom: 12, padding: 12, borderRadius: 10, border: '1px solid var(--as-danger-outline)', background: 'var(--as-surface)', color: 'var(--as-text)', fontSize: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div role="alert" data-reflection-failure style={{ position: 'sticky', top: 'calc(env(safe-area-inset-top, 0px) + 8px)', zIndex: 30, boxSizing: 'border-box', width: '100%', maxWidth: 560, marginBottom: 12, padding: 12, borderRadius: 10, border: '1px solid var(--as-danger-outline)', background: 'var(--as-surface)', color: 'var(--as-text)', fontSize: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <span>{reflectionFailure}</span>
           <button type="button" onClick={() => setReflectionFailure(null)} style={{ minHeight: 44, padding: '0 8px', border: 'none', background: 'transparent', color: 'inherit', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}>Close</button>
         </div>

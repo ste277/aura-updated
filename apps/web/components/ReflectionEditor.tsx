@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { useSessionState } from '../lib/sessionOperation';
 import { JOURNAL_MAX_CHARACTERS, MOODS, MOOD_LABEL, OUTPUT_LEVELS, journalLength, normalizeJournal, type Mood, type OutputLevel, type ReflectionRecord } from '../lib/reflectionRules';
-import type { ReflectionChange, ReflectionSaveResult } from '../lib/reflectionClient';
+import { reflectionDayName, type ReflectionChange, type ReflectionSaveResult } from '../lib/reflectionClient';
 import { requestLeave } from '../lib/unsavedChanges';
 import type { ReflectionDay } from '../lib/useReflectionDay';
 import { Icon, type IconName } from './Icon';
@@ -18,6 +18,8 @@ export const ENERGY_LABEL: Record<OutputLevel, string> = { LOW: 'Low', MODERATE:
 // ============================================================ the text being written
 
 export interface JournalDraft {
+  /** Which writing this is: a save that ends late must not touch a later one, or another day's. */
+  id: number;
   text: string;
   /** The stored words this text was started from, and their version. */
   from: string | null;
@@ -27,7 +29,9 @@ export interface JournalDraft {
 }
 export interface JournalDraftControl {
   draft: JournalDraft | null;
-  set: (next: JournalDraft | null) => void;
+  set: (next: Omit<JournalDraft, 'id'> | null) => void;
+  /** The outcome of saving draft `id`: applied only while that same draft is open. */
+  settle: (id: number, next: Omit<JournalDraft, 'id'> | null, notice: string | null) => boolean;
   unsaved: boolean;
   /** What became of the words, e.g. "Your words are saved". It outlives the editor being laid out again. */
   notice: string | null;
@@ -44,14 +48,35 @@ export function useJournalDraft(keepDay: React.MutableRefObject<boolean> | undef
   const [draft, setDraft] = useSessionState<JournalDraft | null>(null);
   const [notice, setNoticeState] = useSessionState<string | null>(null);
   const now = useRef<{ draft: JournalDraft | null; notice: string | null }>({ draft: null, notice: null });
+  const alive = useRef(false);
+  const ids = useRef(0);
   const keep = useCallback(() => { if (keepDay) keepDay.current = now.current.draft !== null || now.current.notice !== null; }, [keepDay]);
   // Set at once, not at the next render: a refresh may arrive in between.
-  const set = useCallback((next: JournalDraft | null) => { now.current.draft = next; keep(); setDraft(next); }, [keep, setDraft]);
-  const setNotice = useCallback((text: string | null) => { now.current.notice = text; keep(); setNoticeState(text); }, [keep, setNoticeState]);
-  useEffect(() => () => { if (keepDay) keepDay.current = false; }, [keepDay]);
+  const put = useCallback((draftNow: JournalDraft | null, noticeNow: string | null) => {
+    if (!alive.current) return; // the screen is gone: nothing to show, and no day to keep
+    now.current = { draft: draftNow, notice: noticeNow };
+    keep();
+    setDraft(draftNow);
+    setNoticeState(noticeNow);
+  }, [keep, setDraft, setNoticeState]);
+  // An edit keeps its id; anything opened after a close is a new writing.
+  const set = useCallback<JournalDraftControl['set']>((next) => put(next && { ...next, id: now.current.draft?.id ?? ++ids.current }, now.current.notice), [put]);
+  const setNotice = useCallback((text: string | null) => put(now.current.draft, text), [put]);
+  const settle = useCallback<JournalDraftControl['settle']>((id, next, text) => {
+    if (!alive.current || now.current.draft?.id !== id) return false;
+    put(next && { ...next, id }, text);
+    return true;
+  }, [put]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (keepDay) keepDay.current = false;
+    };
+  }, [keepDay]);
   const unsaved = draft !== null && normalizeJournal(draft.text) !== draft.from;
   useUnsavedChanges(unsaved);
-  return { draft, set, unsaved, notice, setNotice };
+  return { draft, set, settle, unsaved, notice, setNotice };
 }
 
 // ============================================================ the check-in
@@ -69,7 +94,7 @@ export interface ReflectionEditorProps {
   onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>;
   onRetryLoad: () => void;
   /** A mood or energy answer that could not be saved after the editor was left: told somewhere still on screen. */
-  onUnseenFailure?: (message: string) => void;
+  onUnseenFailure?: (message: string | null) => void; // null: a later save made it good
   /** Sent with an energy answer for today: whether activities were logged (Insights' comparison uses it). */
   followedGuidance?: boolean;
   /** My Reflections shows the saved words; Home keeps them out of sight until asked. */
@@ -100,8 +125,9 @@ export function ReflectionEditor({ day, question, dayName, journal, onSave, onRe
     const show = (next: Progress<never>) => setProgress((current) => ({ ...current, [field]: next }));
     show({ phase: 'saving', value: value as never });
     const result = await onSave({ [field]: value, ...(field === 'outputLevel' && value && followedGuidance !== undefined ? { followedGuidance } : {}) });
-    if (result.kind === 'failed' && !mounted.current) onUnseenFailure?.(`Your reflection for ${dayName} wasn't updated. ${result.message}`);
     if (turn !== latest.current[field]) return; // a later choice speaks for this answer
+    if (result.kind === 'saved') onUnseenFailure?.(null);
+    else if (result.kind === 'failed' && !mounted.current) onUnseenFailure?.(`Your reflection for ${reflectionDayName(day.date, day.date)} wasn't updated. ${result.message}`);
     if (result.kind === 'saved') show({ phase: 'saved', text: value === null ? 'Cleared' : 'Saved' });
     else if (result.kind === 'failed') show({ phase: 'failed', text: result.message });
   };
@@ -155,7 +181,11 @@ export function ReflectionEditor({ day, question, dayName, journal, onSave, onRe
         <Icon name="lock" size={14} /> Only you can see your reflections.
       </p>
       {/* Always there, so assistive technology hears every change; the same words are on screen where they belong. */}
-      <div role="status" data-reflection-announcer style={VISUALLY_HIDDEN}>{[spoken('Mood', progress.mood), spoken('Energy', progress.outputLevel), journal.notice].filter(Boolean).join('. ')}</div>
+      <div data-reflection-announcer style={VISUALLY_HIDDEN}>
+        <span role="status">{spoken('Mood', progress.mood)}</span>
+        <span role="status">{spoken('Energy', progress.outputLevel)}</span>
+        <span role="status">{journal.notice ?? (journal.unsaved ? 'Not saved yet' : null)}</span>
+      </div>
     </div>
   );
 }
@@ -205,7 +235,7 @@ function EnergyChoice({ value, progress, onChoose, onClear }: { progress: Progre
     <div data-reflection-energy style={{ borderTop: `1px solid ${tokens.borderSubtle}`, padding: `${spacing.sm}px 0 ${spacing.md}px` }}>
       <div style={{ ...ROW, justifyContent: 'space-between' }}>
         <span id="reflection-energy-label" style={{ ...typography.bodyStrong, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="energy" size={18} /> Your energy</span>
-        <TextButton onClick={onClear} color={tokens.textMuted} style={QUIET} ariaLabel={value ? `Clear energy, ${ENERGY_LABEL[value]}` : 'Close energy'}>{value ? 'Clear energy' : 'Close'}</TextButton>
+        <TextButton onClick={onClear} disabled={value === null && progress?.phase === 'saving'} color={tokens.textMuted} style={QUIET} ariaLabel={value ? `Clear energy, ${ENERGY_LABEL[value]}` : 'Close energy'}>{value ? 'Clear energy' : 'Close'}</TextButton>
       </div>
       <div role="group" aria-labelledby="reflection-energy-label" style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
         {OUTPUT_LEVELS.map((level) => (
@@ -230,7 +260,7 @@ function EnergyChoice({ value, progress, onChoose, onClear }: { progress: Progre
 // ============================================================ a few private words
 
 function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside?: React.ReactNode; showWords: boolean; dayName: string; record: ReflectionRecord | null; journal: JournalDraftControl; onSave: ReflectionEditorProps['onSave'] }) {
-  const { draft, set, unsaved, notice, setNotice } = journal;
+  const { draft, set, settle, unsaved, notice, setNotice } = journal;
   const stored = record?.notes ?? null;
   const [saving, setSaving] = useSessionState(false);
   const [failure, setFailure] = useSessionState<string | null>(null);
@@ -260,8 +290,8 @@ function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside
     const result = await onSave({ notes, notesRevision });
     setSaving(false);
     setConfirmClear(false);
-    if (result.kind === 'saved') close(done);
-    else if (result.kind === 'conflict') set({ ...draft, text: notes ?? '', conflict: { current: result.current } });
+    if (result.kind === 'saved') { if (settle(draft.id, null, done)) focusSoon('button'); }
+    else if (result.kind === 'conflict') settle(draft.id, { ...draft, text: notes ?? '', conflict: { current: result.current } }, null);
     else if (result.kind === 'failed') setFailure(result.message);
   };
 
@@ -331,7 +361,7 @@ function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside
         <div role="group" aria-labelledby={`${id}-clear`} style={{ marginTop: spacing.sm }}>
           <p id={`${id}-clear`} data-journal-clear-question tabIndex={-1} style={{ ...typography.body, color: tokens.textPrimary, outline: 'none' }}>Delete your words for {dayName}? They can&apos;t be brought back.</p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm }}>
-            <SecondaryButton disabled={saving} style={{ minHeight: 44 }} onClick={() => { setConfirmClear(false); setTimeout(() => field.current?.focus(), 0); }}>Keep them</SecondaryButton>
+            <SecondaryButton disabled={saving} style={{ minHeight: 44 }} onClick={() => { setConfirmClear(false); if (blank) set({ ...draft, text: stored ?? '' }); setTimeout(() => field.current?.focus(), 0); }}>Keep them</SecondaryButton>
             <DestructiveButton disabled={saving} style={{ minHeight: 44 }} onClick={() => void send(null, draft.revision, 'Your words were deleted')}>Delete</DestructiveButton>
           </div>
         </div>

@@ -6,6 +6,7 @@
  *   E  energy: optional, apart from mood
  *   J  the private words: saved, unsaved, failed, too long, conflicting, deleted; never lost
  *   H  Home: the evening beginning, or midnight passing, never takes away what is being written
+ *   L  late answers: a save that ends after its words were left touches nothing else
  *   R  My Reflections: history, editing, clearing, earlier days, another day, empty and error states
  *   W  the Wisdom integration point: unused by the app, and never given the private words
  *
@@ -17,6 +18,7 @@ import { verifyClientSessionForTests } from './clientSessionTestSupport';
 import { MOODS, checkReflectionPatch, type ReflectionRecord } from '../apps/web/lib/reflectionRules';
 (global as any).HTMLElement = (window as any).HTMLElement;
 (window as any).scrollTo = () => undefined;
+Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 const { HomeDashboard } = require('../apps/web/components/HomeDashboard');
 const { MyReflectionsView } = require('../apps/web/components/MyReflectionsView');
 const { ReflectionEditor } = require('../apps/web/components/ReflectionEditor');
@@ -90,7 +92,7 @@ const chosen = () => all('[data-mood][aria-pressed="true"]').map((b) => b.datase
 const area = () => one('[data-reflection-journal] textarea') as HTMLTextAreaElement | null;
 const type = async (value: string) => { await act(async () => { const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!; area()!.focus(); set.call(area()!, value); area()!.dispatchEvent(new window.Event('input', { bubbles: true })); }); };
 const status = (field: 'mood' | 'energy' = 'mood') => one(`[data-field="${field}"]`)?.dataset.reflectionStatus;
-const announced = () => text('[role="status"][data-reflection-announcer]');
+const announced = () => text('[data-reflection-announcer]');
 const focused = () => (document.activeElement?.textContent ?? '').trim();
 
 let backs = 0;
@@ -272,6 +274,7 @@ async function journal() {
   await press(/^Save$/);
   check('J23. saving it asks whether to delete the words', /can't be brought back/.test(text('[data-reflection-journal]')) && server.days.get(day)!.notes !== null);
   await press(/^Keep them$/);
+  check('J23b. Keep them brings them back', area()!.value === 'Not sure about this' && !hasUnsavedChanges());
   await press(/^Delete words$/);
   check('J19. deleting asks first', /can't be brought back/.test(text('[data-reflection-journal]')) && server.days.get(day)!.notes !== null);
   await press(/^Keep them$/);
@@ -324,13 +327,20 @@ async function home() {
     return React.createElement(React.Fragment, null, React.createElement(HomeDashboard, {
       userName: 'Meera', energyScore: 70, themeText: 'N', timezone: TZ, activeWindowName: 'ABHIJIT', currentMinuteOfDay: 600, nextShift: { windowName: 'N', startsIn: 'Soon', startTime: '--', score: 70, themeText: 'N' },
       dailyBriefingStatus: 'error', dailyBriefing: null, myDayAgenda: agenda, onPlanClick() {}, onPlanTomorrow() {}, onPlanDay() {}, onInsightsClick() {}, onLogActivity: async () => ({}), onTimingSearch: async () => ({ mode: 'CHECK', candidates: [] }),
-      reflection: { day: reflection.day, onSave: reflection.save, onReload: load, keep: reflection.keep, onUnseenFailure: (m: string) => unseen.push(m) }, onOpenReflections: () => { opened++; },
+      reflection: { day: reflection.day, onSave: reflection.save, onReload: load, keep: reflection.keep, onUnseenFailure: (m: string | null) => { if (m) unseen.push(m); } }, onOpenReflections: () => { opened++; },
     }), React.createElement(UnsavedChangesDialog));
   }
   let clock = pinClock(ist('16:50').getTime());
   const go = async (hm: string, day = TODAY) => { clock.restore(); clock = pinClock(ist(hm, day).getTime()); await h.rerender(React.createElement(Page, { now: ist(hm, day) })); };
   // Waiting must not depend on the pinned clock.
   const settle = async (what: () => unknown) => { for (let i = 0; i < 400 && !what(); i++) await act(async () => { await new Promise((r) => setImmediate(r)); }); return Boolean(what()); };
+  // The timer that ends "Your words are saved", run by the test instead of waited for.
+  const realSetTimeout = global.setTimeout;
+  const timers: Array<{ id: unknown; run: () => void }> = [];
+  const realClear = global.clearTimeout;
+  (global as any).setTimeout = (run: () => void, ms?: number, ...rest: unknown[]) => { if (ms !== 30_000) return (realSetTimeout as any)(run, ms, ...rest); const id = {}; timers.push({ id, run }); return id; };
+  (global as any).clearTimeout = (id: unknown) => { const i = timers.findIndex((x) => x.id === id); if (i >= 0) timers.splice(i, 1); else realClear(id as any); };
+  const savedTimer = () => timers[timers.length - 1]?.run;
   const h = await mount(React.createElement(Page, { now: ist('16:50') }));
   await settle(() => one('[data-reflection-moods]'));
   const row = () => one('details[data-home-reflection-compact]') as HTMLDetailsElement | null;
@@ -352,7 +362,9 @@ async function home() {
   check('H5. they are saved to that day, not the new one', server.days.get(TODAY)!.notes === 'Halfway through a senten' && !server.days.has('2026-12-22') && server.sent.every((b) => b.date === TODAY));
   await settle(() => one('[data-journal-status="saved"]'));
   await reload();
+  const waiting = savedTimer();
   check('H6. "saved" stays to be read, on that day, even through a refresh, with focus kept', /Your words are saved/.test(text('[data-journal-status="saved"]')) && Boolean(one(`[data-reflection-editor="${TODAY}"]`)) && Boolean(row()) && focused() === 'Read or edit your words', focused());
+  check('H6a. it is given time to be read', waiting !== undefined);
   await press(/^Reflect on today$/);
   await settle(() => one('[data-reflection-editor="2026-12-22"]'));
   check('H6b. then the card turns to the new day, empty', Boolean(one('[data-reflection-editor="2026-12-22"]')) && chosen() === '' && !one('[data-journal-status="saved"]'));
@@ -362,7 +374,27 @@ async function home() {
   await type('Private');
   await press(/^Save$/);
   await settle(() => button(/^Read or edit your words$/));
-  check('H8. Home keeps saved words out of sight until asked', !/Private\b/.test(text('[data-home-reflection]')) && Boolean(button(/^Read or edit your words$/)));
+  check('H8. Home keeps saved words out of sight until asked', !/Private\b/.test(text('[data-home-reflection]').replace('Only you can see', '')) && Boolean(button(/^Read or edit your words$/)));
+  // The app stays open for hours after a save: the notice ends, and Home follows the day again.
+  await press(/^Read or edit your words$/);
+  await type('Private, twice');
+  await press(/^Save$/);
+  await settle(() => one('[data-journal-status="saved"]'));
+  await go('10:00', '2026-12-22');
+  check('H7b. Home holds still only while "saved" is being read', !row());
+  await act(async () => { savedTimer()!(); await new Promise((r) => setImmediate(r)); });
+  check('H7c. afterwards it follows the time of day, and focus is not lost', Boolean(row()) && !one('[data-journal-status="saved"]') && row()!.contains(document.activeElement));
+  await go('19:00', '2026-12-22');
+  // Saved while the app was in the background: coming back must still show it.
+  await press(/^Read or edit your words$/);
+  await type('Private');
+  const visibility = async (state: 'visible' | 'hidden') => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: state }); await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); }); };
+  await visibility('hidden');
+  await press(/^Save$/);
+  await settle(() => one('[data-journal-status="saved"]'));
+  await visibility('visible');
+  check('H7d. "saved" that nobody has seen yet is still there on returning', Boolean(one('[data-journal-status="saved"]')));
+
   await press(/^Read or edit your words$/);
   await go('08:00', '2026-12-23');
   await reload();
@@ -378,14 +410,90 @@ async function home() {
   release();
   server.gate = null;
   await settle(() => unseen.length > 0);
-  check('H11. a choice that fails after leaving is still told, without naming the mood', unseen.length === 1 && /Your reflection for today wasn't updated/.test(unseen[0]) && !/low/i.test(unseen[0]), unseen);
+  check('H11. a choice that fails after leaving is still told, without naming the mood', unseen.length === 1 && /Your reflection for Wednesday, December 23 wasn't updated/.test(unseen[0]) && !/low/i.test(unseen[0]), unseen);
   await h.rerender(React.createElement(Page, { now: ist('08:00', '2026-12-23') }));
   await settle(() => one('[data-reflection-moods]'));
   await press(/^My Reflections →$/);
   check('H9. My Reflections is one tap away', opened === 1);
   check('H10. nothing counts, scores or urges', !/streak|score|average|in a row|days? logged|goal|keep it up|well done|don't forget|should/i.test(text('[data-home-reflection]')), text('[data-home-reflection]'));
   await act(async () => { await h.unmount(); });
+  (global as any).setTimeout = realSetTimeout;
+  (global as any).clearTimeout = realClear;
   clock.restore();
+}
+
+async function late() {
+  const slow = () => { let release!: () => void; server.gate = new Promise((r) => { release = r; }); return () => { release(); server.gate = null; }; };
+  const leaveMidSave = async (words: string) => {
+    await press(/^Edit your words$/);
+    await type(words);
+    await press(/^Save$/);
+    await press(/^My Reflections$/);
+    await until(() => one('[role="dialog"]'));
+    await press(/^Leave without saving$/);
+    await until(() => one('[data-reflection-day="2026-12-10"]'));
+    await click(one('[data-reflection-day="2026-12-10"]')!);
+    await until(() => one('[data-reflection-editor="2026-12-10"]'));
+    await press(/^Edit your words$/);
+    await type('Being written for the tenth');
+  };
+  for (const outcome of ['saved', 'conflicting'] as const) {
+    const h = await openDay('2026-12-15', (s) => { s.put('2026-12-10', { mood: 'LOW', notes: 'The tenth', notesRevision: 1 }); });
+    const finish = slow();
+    await leaveMidSave('For the fifteenth');
+    if (outcome === 'conflicting') server.put('2026-12-15', { mood: 'OKAY', notes: 'Elsewhere', notesRevision: 7 });
+    const before = server.sent.length;
+    finish();
+    await until(() => outcome === 'conflicting' || server.days.get('2026-12-15')!.notes === 'For the fifteenth');
+    await until(() => false, 40);
+    check(`L1. a ${outcome} save for another day leaves the words being written here alone`, area()?.value === 'Being written for the tenth' && !one('[data-journal-conflict]') && !one('[data-journal-status="saved"]') && hasUnsavedChanges() && server.sent.length === before, text('[data-reflection-editor]').slice(0, 200));
+    await press(/^Save$/);
+    await until(() => one('[data-journal-status="saved"]'));
+    check('L2. and they are saved to their own day', server.days.get('2026-12-10')!.notes === 'Being written for the tenth' && server.days.get('2026-12-15')!.notes === (outcome === 'saved' ? 'For the fifteenth' : 'Elsewhere'));
+    await h.unmount();
+  }
+
+  // Home left in the middle of a save: the day must not stay held.
+  server = new Server();
+  let control: any;
+  function Holder({ show }: { show: boolean }) {
+    control = useReflectionDay();
+    React.useEffect(() => { void control.open(TODAY); }, []);
+    return show && control.day ? React.createElement(Card) : null;
+  }
+  const { useJournalDraft } = require('../apps/web/components/ReflectionEditor');
+  function Card() {
+    const journalControl = useJournalDraft(control.keep);
+    return React.createElement(ReflectionEditor, { day: control.day, question: 'Q', dayName: 'today', journal: journalControl, onSave: control.save, onRetryLoad: () => undefined, onUnseenFailure: (m: string | null) => unseen.push(m) });
+  }
+  const unseen: Array<string | null> = [];
+  const h = await mount(React.createElement(Holder, { show: true }));
+  await until(() => one('[data-reflection-moods]'));
+  await press(/^Write a few words$/);
+  check('L3. open words keep their day at once', control.keep.current === true);
+  await type('Leaving soon');
+  let finish = slow();
+  await press(/^Save$/);
+  await h.rerender(React.createElement(Holder, { show: false }));
+  finish();
+  await until(() => server.days.get(TODAY)?.notes);
+  await until(() => false, 40);
+  check('L4. after leaving, a save that ends late does not hold the day', control.keep.current === false);
+  await act(async () => { await control.open('2026-12-22'); });
+  check('L5. so the next day can open', control.day.date === '2026-12-22');
+
+  await h.rerender(React.createElement(Holder, { show: true }));
+  await until(() => one('[data-reflection-moods]'));
+  finish = slow();
+  server.next = ['refused'];
+  await click(mood('LOW'));
+  await click(mood('BRIGHT'));
+  await h.rerender(React.createElement(Holder, { show: false }));
+  finish();
+  await until(() => server.days.get('2026-12-22')?.mood === 'BRIGHT');
+  await until(() => unseen.includes(null));
+  check('L6. a failed first choice is not reported when the later one was saved', unseen.every((m) => m === null) && server.days.get('2026-12-22')!.mood === 'BRIGHT', unseen);
+  await h.unmount();
 }
 
 async function history() {
@@ -459,7 +567,7 @@ async function history() {
 
 async function companion() {
   const day = { date: TODAY, status: 'loaded', record: { ...empty(TODAY), mood: 'LOW', notes: 'a secret' } };
-  const journalControl = { draft: null, set: () => undefined, unsaved: false, notice: null, setNotice: () => undefined };
+  const journalControl = { draft: null, set: () => undefined, settle: () => false, unsaved: false, notice: null, setNotice: () => undefined };
   const seen: unknown[] = [];
   const base = { day, question: 'Q', dayName: 'today', journal: journalControl, onSave: async () => ({ kind: 'ended' }), onRetryLoad: () => undefined };
   let h = await mount(React.createElement(ReflectionEditor, { ...base, renderCompanion: (c: unknown) => { seen.push(c); return React.createElement('p', { id: 'companion' }, 'A thought'); } }));
@@ -474,7 +582,7 @@ async function companion() {
 }
 
 (async () => {
-  for (const part of [moods, energy, journal, home, history, companion]) await part();
+  for (const part of [moods, energy, journal, home, late, history, companion]) await part();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error('FAIL crashed', e); process.exit(1); });
