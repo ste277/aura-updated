@@ -89,7 +89,8 @@ const mood = (m: string) => one(`[data-mood="${m}"]`)!;
 const chosen = () => all('[data-mood][aria-pressed="true"]').map((b) => b.dataset.mood).join();
 const area = () => one('[data-reflection-journal] textarea') as HTMLTextAreaElement | null;
 const type = async (value: string) => { await act(async () => { const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!; area()!.focus(); set.call(area()!, value); area()!.dispatchEvent(new window.Event('input', { bubbles: true })); }); };
-const status = () => one('[data-reflection-status]')?.dataset.reflectionStatus;
+const status = (field: 'mood' | 'energy' = 'mood') => one(`[data-field="${field}"]`)?.dataset.reflectionStatus;
+const announced = () => text('[role="status"][data-reflection-announcer]');
 const focused = () => (document.activeElement?.textContent ?? '').trim();
 
 let backs = 0;
@@ -98,7 +99,7 @@ async function reflections(prepare: (s: Server) => void) {
   server = new Server();
   prepare(server);
   backs = 0;
-  return mount(React.createElement(React.Fragment, null, React.createElement(MyReflectionsView, { today: TODAY, onBack: () => { backs++; }, onEnergySaved: () => { energySaves++; } }), React.createElement(UnsavedChangesDialog)));
+  return mount(React.createElement(React.Fragment, null, React.createElement(MyReflectionsView, { today: TODAY, loggedToday: true, onBack: () => { backs++; }, onEnergySaved: () => { energySaves++; } }), React.createElement(UnsavedChangesDialog)));
 }
 /** My Reflections opened on one day: the same editor Home uses. */
 async function openDay(date: string, prepare: (s: Server) => void = () => undefined) {
@@ -125,6 +126,7 @@ async function moods() {
   await until(() => status() === 'saved');
   check('M3. one tap is a complete check-in: only the mood and its day are sent', JSON.stringify(server.sent) === JSON.stringify([{ date: TODAY, mood: 'BRIGHT' }]) && chosen() === 'BRIGHT' && /Saved/.test(text('[data-reflection-status]')), server.sent);
   check('M3b. only the chosen mood has a ground behind its icon', all('[data-mood-ground]').length === 1 && mood('BRIGHT').contains(one('[data-mood-ground]')));
+  check('M3c. it is announced through a region that was already there', announced() === 'Mood: Saved', announced());
   check('M4. focus stays on the chosen mood', document.activeElement === mood('BRIGHT'));
   await click(mood('BRIGHT'));
   check('M5. tapping the chosen mood again changes nothing', chosen() === 'BRIGHT' && server.sent.length === 1);
@@ -175,13 +177,26 @@ async function energy() {
   await until(() => levels().includes(document.activeElement as HTMLElement));
   energySaves = 0;
   await click(levels()[0]);
-  await until(() => status() === 'saved');
-  check('E3. low energy is saved apart from the mood', server.days.get(TODAY)!.outputLevel === 'LOW' && server.days.get(TODAY)!.mood === 'GOOD' && JSON.stringify(server.sent[server.sent.length - 1]) === JSON.stringify({ date: TODAY, outputLevel: 'LOW' }), server.sent[server.sent.length - 1]);
+  await until(() => status('energy') === 'saved');
+  check('E3. low energy is saved apart from the mood', server.days.get(TODAY)!.outputLevel === 'LOW' && server.days.get(TODAY)!.mood === 'GOOD' && JSON.stringify(server.sent[server.sent.length - 1]) === JSON.stringify({ date: TODAY, outputLevel: 'LOW', followedGuidance: true }), server.sent[server.sent.length - 1]);
   check('E4. only an energy answer refreshes Insights', energySaves === 1);
   await press(/^Clear energy$/);
   await until(() => server.days.get(TODAY)!.outputLevel === null);
-  await until(() => status() === 'saved');
-  check('E5. it can be cleared; the mood stays', chosen() === 'GOOD' && !one('[data-reflection-energy]') && Boolean(button(/^Add energy$/)));
+  await until(() => /Cleared/.test(text('[data-field="energy"]')));
+  check('E5. it can be cleared; the mood stays', chosen() === 'GOOD' && levels().every((b) => b.getAttribute('aria-pressed') === 'false') && /Cleared/.test(text('[data-field="energy"]')));
+  await press(/^Close$/);
+  check('E6. and put away again', !one('[data-reflection-energy]') && Boolean(button(/^Add energy$/)) && focused() === 'How does today feel?');
+  // The mood is refused while the energy answer behind it succeeds.
+  await press(/^Add energy$/);
+  let release!: () => void;
+  server.gate = new Promise((r) => { release = r; });
+  server.next = ['refused'];
+  await click(mood('LOW'));
+  await click(levels()[2]);
+  release();
+  server.gate = null;
+  await until(() => status('energy') === 'saved');
+  check('E7. a failed mood stays told when the energy answer after it is saved', status() === 'failed' && /Not today/.test(text('[data-field="mood"]')) && chosen() === 'GOOD' && server.days.get(TODAY)!.outputLevel === 'PEAK_FLOW', { mood: status(), chosen: chosen() });
   await h.unmount();
 }
 
@@ -252,6 +267,11 @@ async function journal() {
   await press(/^Save$/);
   await until(() => one('[data-journal-words]'));
   await press(/^Edit your words$/);
+  await type('');
+  check('J22. an emptied field is not a dead end', !button(/^Save$/)!.disabled);
+  await press(/^Save$/);
+  check('J23. saving it asks whether to delete the words', /can't be brought back/.test(text('[data-reflection-journal]')) && server.days.get(day)!.notes !== null);
+  await press(/^Keep them$/);
   await press(/^Delete words$/);
   check('J19. deleting asks first', /can't be brought back/.test(text('[data-reflection-journal]')) && server.days.get(day)!.notes !== null);
   await press(/^Keep them$/);
@@ -259,6 +279,23 @@ async function journal() {
   await press(/^Delete$/);
   await until(() => one('[data-journal-status="saved"]'));
   check('J20. only the words are deleted', server.days.get(day)!.notes === null && server.days.get(day)!.mood === 'BRIGHT' && server.days.get(day)!.outputLevel === 'LOW');
+  await h.unmount();
+
+  // Only being read, while another device changes the words.
+  h = await openDay(day);
+  await press(/^Edit your words$/);
+  server.put(day, { ...server.days.get(day)!, notes: 'Changed elsewhere', notesRevision: 9 });
+  await click(mood('GOOD'));
+  await until(() => status() === 'saved');
+  check('J24. words only being read never turn into unsaved ones', !hasUnsavedChanges() && button(/^Save$/)!.disabled);
+  // A save that fails in an unexpected way.
+  await type('Mine');
+  const realFetch = server.fetch;
+  server.fetch = async () => { throw Object.assign(new Error('Signed in to another account.'), { name: 'AccountUnavailableError' }); };
+  await press(/^Save$/);
+  await until(() => one('[data-reflection-journal] [role="alert"]'));
+  check('J25. an unexpected failure never locks the words in', !area()!.readOnly && !button(/^Save$/)!.disabled && /another account/.test(text('[data-reflection-journal]')));
+  server.fetch = realFetch;
   await h.unmount();
 
   h = await openToday();
@@ -275,15 +312,19 @@ const ist = (hm: string, day = TODAY) => new Date(`${day}T${hm}:00+05:30`);
 async function home() {
   server = new Server();
   let opened = 0;
+  const unseen: string[] = [];
+  let reload: () => Promise<void> = async () => undefined;
   function Page({ now }: { now: Date }) {
     const reflection = useReflectionDay();
     const load = React.useCallback(() => { void reflection.open(new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)); }, [reflection.open]);
     React.useEffect(() => { load(); }, [load]);
+    // As page.tsx does on its own timers, on resume and after a location change.
+    reload = async () => { load(); for (let i = 0; i < 20; i++) await act(async () => { await new Promise((r) => setImmediate(r)); }); };
     const agenda = buildDailyAgenda({ now, localDate: TODAY, timezone: TZ, plans: [], moments: [], momentIdsWithSuccessor: new Set(), habitLogs: [] });
     return React.createElement(React.Fragment, null, React.createElement(HomeDashboard, {
       userName: 'Meera', energyScore: 70, themeText: 'N', timezone: TZ, activeWindowName: 'ABHIJIT', currentMinuteOfDay: 600, nextShift: { windowName: 'N', startsIn: 'Soon', startTime: '--', score: 70, themeText: 'N' },
       dailyBriefingStatus: 'error', dailyBriefing: null, myDayAgenda: agenda, onPlanClick() {}, onPlanTomorrow() {}, onPlanDay() {}, onInsightsClick() {}, onLogActivity: async () => ({}), onTimingSearch: async () => ({ mode: 'CHECK', candidates: [] }),
-      reflection: { day: reflection.day, onSave: reflection.save, onReload: load }, onOpenReflections: () => { opened++; },
+      reflection: { day: reflection.day, onSave: reflection.save, onReload: load, keep: reflection.keep, onUnseenFailure: (m: string) => unseen.push(m) }, onOpenReflections: () => { opened++; },
     }), React.createElement(UnsavedChangesDialog));
   }
   let clock = pinClock(ist('16:50').getTime());
@@ -298,7 +339,9 @@ async function home() {
   await settle(() => status() === 'saved');
   check('H2. the row says how today feels', /Feeling good/.test(row()!.querySelector('summary')!.textContent!));
   await press(/^Write a few words$/);
+  check('H2b. the closed row tells of unsaved words only when there are some', /Feeling good/.test(row()!.querySelector('summary')!.textContent!));
   await type('Halfway through a senten');
+  check('H2c. it says they are not saved yet', /Not saved yet/.test(row()!.querySelector('summary')!.textContent!));
   const field = area();
   await go('17:01');
   check('H3. the evening beginning does not rebuild the card under someone writing: same field, same words, focus kept', area() === field && field!.value === 'Halfway through a senten' && document.activeElement === field && Boolean(row()));
@@ -307,8 +350,12 @@ async function home() {
   await press(/^Save$/);
   await settle(() => server.days.get(TODAY)?.notes);
   check('H5. they are saved to that day, not the new one', server.days.get(TODAY)!.notes === 'Halfway through a senten' && !server.days.has('2026-12-22') && server.sent.every((b) => b.date === TODAY));
+  await settle(() => one('[data-journal-status="saved"]'));
+  await reload();
+  check('H6. "saved" stays to be read, on that day, even through a refresh, with focus kept', /Your words are saved/.test(text('[data-journal-status="saved"]')) && Boolean(one(`[data-reflection-editor="${TODAY}"]`)) && Boolean(row()) && focused() === 'Read or edit your words', focused());
+  await press(/^Reflect on today$/);
   await settle(() => one('[data-reflection-editor="2026-12-22"]'));
-  check('H6. then the card turns to the new day, empty', Boolean(one('[data-reflection-editor="2026-12-22"]')) && chosen() === '');
+  check('H6b. then the card turns to the new day, empty', Boolean(one('[data-reflection-editor="2026-12-22"]')) && chosen() === '' && !one('[data-journal-status="saved"]'));
   await go('19:00', '2026-12-22');
   check('H7. in the evening it is open, as "How did today feel?"', !row() && /How did today feel\?/.test(text('[data-home-reflection]')));
   await press(/^Write a few words$/);
@@ -316,6 +363,24 @@ async function home() {
   await press(/^Save$/);
   await settle(() => button(/^Read or edit your words$/));
   check('H8. Home keeps saved words out of sight until asked', !/Private\b/.test(text('[data-home-reflection]')) && Boolean(button(/^Read or edit your words$/)));
+  await press(/^Read or edit your words$/);
+  await go('08:00', '2026-12-23');
+  await reload();
+  check('H8b. words opened only to read never move to the next day', Boolean(one('[data-reflection-editor="2026-12-22"]')) && area()!.value === 'Private' && !hasUnsavedChanges());
+  await press(/^Close$/);
+  await settle(() => one('[data-reflection-editor="2026-12-23"]'));
+  check('H8c. once closed, the new day comes, with nothing carried over', Boolean(one('[data-reflection-editor="2026-12-23"]')) && !server.days.has('2026-12-23') && !area());
+  server.next = ['refused'];
+  let release!: () => void;
+  server.gate = new Promise((r) => { release = r; });
+  await click(mood('LOW'));
+  await h.rerender(React.createElement('p', null, 'Another section'));
+  release();
+  server.gate = null;
+  await settle(() => unseen.length > 0);
+  check('H11. a choice that fails after leaving is still told, without naming the mood', unseen.length === 1 && /Your reflection for today wasn't updated/.test(unseen[0]) && !/low/i.test(unseen[0]), unseen);
+  await h.rerender(React.createElement(Page, { now: ist('08:00', '2026-12-23') }));
+  await settle(() => one('[data-reflection-moods]'));
   await press(/^My Reflections →$/);
   check('H9. My Reflections is one tap away', opened === 1);
   check('H10. nothing counts, scores or urges', !/streak|score|average|in a row|days? logged|goal|keep it up|well done|don't forget|should/i.test(text('[data-home-reflection]')), text('[data-home-reflection]'));
@@ -394,7 +459,7 @@ async function history() {
 
 async function companion() {
   const day = { date: TODAY, status: 'loaded', record: { ...empty(TODAY), mood: 'LOW', notes: 'a secret' } };
-  const journalControl = { draft: null, set: () => undefined, unsaved: false };
+  const journalControl = { draft: null, set: () => undefined, unsaved: false, notice: null, setNotice: () => undefined };
   const seen: unknown[] = [];
   const base = { day, question: 'Q', dayName: 'today', journal: journalControl, onSave: async () => ({ kind: 'ended' }), onRetryLoad: () => undefined };
   let h = await mount(React.createElement(ReflectionEditor, { ...base, renderCompanion: (c: unknown) => { seen.push(c); return React.createElement('p', { id: 'companion' }, 'A thought'); } }));

@@ -19,7 +19,8 @@ export const ENERGY_LABEL: Record<OutputLevel, string> = { LOW: 'Low', MODERATE:
 
 export interface JournalDraft {
   text: string;
-  /** The stored version this text was started from. */
+  /** The stored words this text was started from, and their version. */
+  from: string | null;
   revision: number;
   /** The stored day, when it was changed somewhere else meanwhile. */
   conflict?: { current: ReflectionRecord | null };
@@ -28,17 +29,29 @@ export interface JournalDraftControl {
   draft: JournalDraft | null;
   set: (next: JournalDraft | null) => void;
   unsaved: boolean;
+  /** What became of the words, e.g. "Your words are saved". It outlives the editor being laid out again. */
+  notice: string | null;
+  setNotice: (text: string | null) => void;
 }
 
 /**
  * The text being written, in memory only. The screen that shows the editor owns it, so the text survives the editor
  * being laid out again (Home does so when the evening begins). Unsaved text holds the page (lib/unsavedChanges.ts).
+ *
+ * `keepDay` (useReflectionDay): words open on one day, even only being read, never end up on another.
  */
-export function useJournalDraft(day: ReflectionDay | null): JournalDraftControl {
-  const [draft, set] = useSessionState<JournalDraft | null>(null);
-  const unsaved = draft !== null && normalizeJournal(draft.text) !== (day?.record?.notes ?? null);
+export function useJournalDraft(keepDay: React.MutableRefObject<boolean> | undefined): JournalDraftControl {
+  const [draft, setDraft] = useSessionState<JournalDraft | null>(null);
+  const [notice, setNoticeState] = useSessionState<string | null>(null);
+  const now = useRef<{ draft: JournalDraft | null; notice: string | null }>({ draft: null, notice: null });
+  const keep = useCallback(() => { if (keepDay) keepDay.current = now.current.draft !== null || now.current.notice !== null; }, [keepDay]);
+  // Set at once, not at the next render: a refresh may arrive in between.
+  const set = useCallback((next: JournalDraft | null) => { now.current.draft = next; keep(); setDraft(next); }, [keep, setDraft]);
+  const setNotice = useCallback((text: string | null) => { now.current.notice = text; keep(); setNoticeState(text); }, [keep, setNoticeState]);
+  useEffect(() => () => { if (keepDay) keepDay.current = false; }, [keepDay]);
+  const unsaved = draft !== null && normalizeJournal(draft.text) !== draft.from;
   useUnsavedChanges(unsaved);
-  return { draft, set, unsaved };
+  return { draft, set, unsaved, notice, setNotice };
 }
 
 // ============================================================ the check-in
@@ -55,6 +68,8 @@ export interface ReflectionEditorProps {
   journal: JournalDraftControl;
   onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>;
   onRetryLoad: () => void;
+  /** A mood or energy answer that could not be saved after the editor was left: told somewhere still on screen. */
+  onUnseenFailure?: (message: string) => void;
   /** Sent with an energy answer for today: whether activities were logged (Insights' comparison uses it). */
   followedGuidance?: boolean;
   /** My Reflections shows the saved words; Home keeps them out of sight until asked. */
@@ -67,26 +82,28 @@ export interface ReflectionEditorProps {
 }
 
 /** One day's check-in: a mood is enough; energy and a few private words are there for whoever wants them. */
-export function ReflectionEditor({ day, question, dayName, journal, onSave, onRetryLoad, followedGuidance, showWords = false, renderCompanion }: ReflectionEditorProps) {
+export function ReflectionEditor({ day, question, dayName, journal, onSave, onRetryLoad, onUnseenFailure, followedGuidance, showWords = false, renderCompanion }: ReflectionEditorProps) {
   const { record } = day;
-  // The choice just made shows at once; the stored one takes over when its save ends.
-  const [chosen, setChosen] = useSessionState<{ mood?: Mood | null; outputLevel?: OutputLevel | null }>({});
-  const [status, setStatus] = useSessionState<{ kind: 'saving' | 'saved' | 'failed'; text: string } | null>(null);
+  // Each answer has its own progress, so one being saved never hides that the other was not.
+  const [progress, setProgress] = useSessionState<{ mood?: Progress<Mood>; outputLevel?: Progress<OutputLevel> }>({});
   const [energyOpen, setEnergyOpen] = useSessionState(false);
-  const latest = useRef(0);
+  const latest = useRef({ mood: 0, outputLevel: 0 });
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const root = useRef<HTMLDivElement>(null);
-  const mood = chosen.mood !== undefined ? chosen.mood : record?.mood ?? null;
-  const energy = chosen.outputLevel !== undefined ? chosen.outputLevel : record?.outputLevel ?? null;
+  // The choice just made shows at once; the stored one takes over when its save ends.
+  const mood = progress.mood?.phase === 'saving' ? progress.mood.value : record?.mood ?? null;
+  const energy = progress.outputLevel?.phase === 'saving' ? progress.outputLevel.value : record?.outputLevel ?? null;
 
-  const choose = async (change: { mood?: Mood | null; outputLevel?: OutputLevel | null }) => {
-    const turn = ++latest.current;
-    setChosen((current) => ({ ...current, ...change }));
-    setStatus({ kind: 'saving', text: 'Saving…' });
-    const result = await onSave(change.outputLevel && followedGuidance !== undefined ? { ...change, followedGuidance } : change);
-    if (turn !== latest.current) return; // a later choice speaks for the card
-    setChosen({});
-    if (result.kind === 'saved') setStatus({ kind: 'saved', text: 'Saved' });
-    else if (result.kind === 'failed') setStatus({ kind: 'failed', text: result.message });
+  const choose = async (field: 'mood' | 'outputLevel', value: Mood | OutputLevel | null) => {
+    const turn = ++latest.current[field];
+    const show = (next: Progress<never>) => setProgress((current) => ({ ...current, [field]: next }));
+    show({ phase: 'saving', value: value as never });
+    const result = await onSave({ [field]: value, ...(field === 'outputLevel' && value && followedGuidance !== undefined ? { followedGuidance } : {}) });
+    if (result.kind === 'failed' && !mounted.current) onUnseenFailure?.(`Your reflection for ${dayName} wasn't updated. ${result.message}`);
+    if (turn !== latest.current[field]) return; // a later choice speaks for this answer
+    if (result.kind === 'saved') show({ phase: 'saved', text: value === null ? 'Cleared' : 'Saved' });
+    else if (result.kind === 'failed') show({ phase: 'failed', text: result.message });
   };
   // Removing an answer removes its button: focus goes to the question instead of being lost.
   const focusQuestion = () => root.current?.querySelector<HTMLElement>('[data-reflection-question]')?.focus();
@@ -101,20 +118,18 @@ export function ReflectionEditor({ day, question, dayName, journal, onSave, onRe
     );
   }
 
-  const energyShown = energyOpen || energy !== null;
+  // Once used, the energy row stays: clearing it does not pull it from under the finger.
+  const energyShown = energyOpen || energy !== null || progress.outputLevel !== undefined;
   return (
     <div ref={root} data-reflection-editor={day.date}>
       <h3 id={`reflection-question-${day.date}`} data-reflection-question tabIndex={-1} style={{ ...typography.sectionTitle, fontFamily: 'var(--as-title-font, inherit)', fontWeight: 'var(--as-title-weight, 800)' as unknown as number, outline: 'none' }}>{question}</h3>
       <div role="group" aria-labelledby={`reflection-question-${day.date}`} data-reflection-moods style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', marginTop: spacing.md }}>
-        {MOODS.map((value) => <MoodButton key={value} mood={value} selected={mood === value} onClick={() => { if (mood !== value) void choose({ mood: value }); }} />)}
+        {MOODS.map((value) => <MoodButton key={value} mood={value} selected={mood === value} onClick={() => { if (mood !== value) void choose('mood', value); }} />)}
       </div>
 
       <div style={{ ...ROW, minHeight: 44, justifyContent: 'space-between' }}>
-        <span role={status?.kind === 'failed' ? 'alert' : 'status'} data-reflection-status={status?.kind ?? 'none'} style={{ ...typography.body, color: status?.kind === 'failed' ? tokens.danger : tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          {status?.kind === 'saved' && <Icon name="check" size={16} />}
-          {status ? status.text : mood === null ? 'Choose what fits, if you like.' : null}
-        </span>
-        {mood !== null && <TextButton onClick={() => { focusQuestion(); void choose({ mood: null }); }} color={tokens.textMuted} style={QUIET} ariaLabel={`Clear mood, ${MOOD_LABEL[mood]}`}>Clear mood</TextButton>}
+        <ProgressLine field="mood" progress={progress.mood} idle={mood === null ? 'Choose what fits, if you like.' : null} />
+        {mood !== null && <TextButton onClick={() => { focusQuestion(); void choose('mood', null); }} color={tokens.textMuted} style={QUIET} ariaLabel={`Clear mood, ${MOOD_LABEL[mood]}`}>Clear mood</TextButton>}
       </div>
 
       {mood !== null && record?.mood === mood && renderCompanion?.({ date: day.date, mood })}
@@ -122,8 +137,14 @@ export function ReflectionEditor({ day, question, dayName, journal, onSave, onRe
       {energyShown && (
         <EnergyChoice
           value={energy}
-          onChoose={(value) => void choose({ outputLevel: value })}
-          onClear={() => { focusQuestion(); setEnergyOpen(false); if (energy !== null) void choose({ outputLevel: null }); }}
+          progress={progress.outputLevel}
+          onChoose={(value) => void choose('outputLevel', value)}
+          onClear={() => {
+            if (energy !== null) { void choose('outputLevel', null); return; }
+            focusQuestion();
+            setEnergyOpen(false);
+            setProgress((current) => ({ mood: current.mood }));
+          }}
         />
       )}
       {/* Offered, never asked for. */}
@@ -133,7 +154,25 @@ export function ReflectionEditor({ day, question, dayName, journal, onSave, onRe
       <p style={{ ...typography.caption, display: 'flex', alignItems: 'center', gap: 6, marginTop: spacing.sm }}>
         <Icon name="lock" size={14} /> Only you can see your reflections.
       </p>
+      {/* Always there, so assistive technology hears every change; the same words are on screen where they belong. */}
+      <div role="status" data-reflection-announcer style={VISUALLY_HIDDEN}>{[spoken('Mood', progress.mood), spoken('Energy', progress.outputLevel), journal.notice].filter(Boolean).join('. ')}</div>
     </div>
+  );
+}
+
+type Progress<T> = { phase: 'saving'; value: T | null } | { phase: 'saved' | 'failed'; text: string };
+const spoken = (name: string, p: Progress<unknown> | undefined) => (p?.phase === 'saved' ? `${name}: ${p.text}` : null);
+const VISUALLY_HIDDEN: React.CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 };
+
+/** What became of the last mood or energy choice. Only a failure interrupts; the rest is spoken by the announcer. */
+function ProgressLine({ field, progress, idle }: { field: string; progress: Progress<unknown> | undefined; idle: string | null }) {
+  const base: React.CSSProperties = { ...typography.body, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 };
+  if (progress?.phase === 'failed') return <span key="failed" role="alert" data-reflection-status="failed" data-field={field} style={{ ...base, color: tokens.danger }}>{progress.text}</span>;
+  return (
+    <span key="quiet" data-reflection-status={progress?.phase ?? 'none'} data-field={field} style={base}>
+      {progress?.phase === 'saved' && <Icon name="check" size={16} />}
+      {progress ? (progress.phase === 'saving' ? 'Saving…' : progress.text) : idle}
+    </span>
   );
 }
 
@@ -161,12 +200,12 @@ function MoodButton({ mood, selected, onClick }: { mood: Mood; selected: boolean
 }
 
 /** Deliberately unlike the moods: words in a quiet row, under its own name. */
-function EnergyChoice({ value, onChoose, onClear }: { value: OutputLevel | null; onChoose: (value: OutputLevel) => void; onClear: () => void }) {
+function EnergyChoice({ value, progress, onChoose, onClear }: { progress: Progress<OutputLevel> | undefined; value: OutputLevel | null; onChoose: (value: OutputLevel) => void; onClear: () => void }) {
   return (
     <div data-reflection-energy style={{ borderTop: `1px solid ${tokens.borderSubtle}`, padding: `${spacing.sm}px 0 ${spacing.md}px` }}>
       <div style={{ ...ROW, justifyContent: 'space-between' }}>
         <span id="reflection-energy-label" style={{ ...typography.bodyStrong, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="energy" size={18} /> Your energy</span>
-        <TextButton onClick={onClear} color={tokens.textMuted} style={QUIET} ariaLabel={value ? `Clear energy, ${ENERGY_LABEL[value]}` : 'Close energy'}>{value ? 'Clear energy' : 'Not now'}</TextButton>
+        <TextButton onClick={onClear} color={tokens.textMuted} style={QUIET} ariaLabel={value ? `Clear energy, ${ENERGY_LABEL[value]}` : 'Close energy'}>{value ? 'Clear energy' : 'Close'}</TextButton>
       </div>
       <div role="group" aria-labelledby="reflection-energy-label" style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
         {OUTPUT_LEVELS.map((level) => (
@@ -182,6 +221,7 @@ function EnergyChoice({ value, onChoose, onClear }: { value: OutputLevel | null;
           </button>
         ))}
       </div>
+      {progress && <div style={{ marginTop: spacing.sm }}><ProgressLine field="energy" progress={progress} idle={null} /></div>}
       <p style={{ ...typography.caption, marginTop: spacing.sm }}>Insights can compare your energy with the activities you log. Your mood and your words are not used.</p>
     </div>
   );
@@ -190,10 +230,10 @@ function EnergyChoice({ value, onChoose, onClear }: { value: OutputLevel | null;
 // ============================================================ a few private words
 
 function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside?: React.ReactNode; showWords: boolean; dayName: string; record: ReflectionRecord | null; journal: JournalDraftControl; onSave: ReflectionEditorProps['onSave'] }) {
-  const { draft, set, unsaved } = journal;
+  const { draft, set, unsaved, notice, setNotice } = journal;
   const stored = record?.notes ?? null;
   const [saving, setSaving] = useSessionState(false);
-  const [message, setMessage] = useSessionState<{ kind: 'saved' | 'failed'; text: string } | null>(null);
+  const [failure, setFailure] = useSessionState<string | null>(null);
   const [confirmClear, setConfirmClear] = useSessionState(false);
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -202,25 +242,27 @@ function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside
   useEffect(() => { if (conflict) focusSoon('[data-journal-conflict]'); }, [conflict, focusSoon]);
 
   const write = () => {
-    setMessage(null);
-    set({ text: stored ?? '', revision: record?.notesRevision ?? 0 });
+    setNotice(null);
+    set({ text: stored ?? '', from: stored, revision: record?.notesRevision ?? 0 });
     setTimeout(() => field.current?.focus(), 0);
   };
   const close = (text: string | null) => {
+    setNotice(text); // before the text goes, so the day stays while this is read
     set(null);
-    setMessage(text ? { kind: 'saved', text } : null);
+    setFailure(null);
     focusSoon('button');
   };
+  const askToDelete = () => { setConfirmClear(true); focusSoon('[data-journal-clear-question]'); };
   const send = async (notes: string | null, notesRevision: number, done: string) => {
-    if (saving) return;
+    if (saving || !draft) return;
     setSaving(true);
-    setMessage(null);
+    setFailure(null);
     const result = await onSave({ notes, notesRevision });
     setSaving(false);
     setConfirmClear(false);
     if (result.kind === 'saved') close(done);
-    else if (result.kind === 'conflict') set({ text: notes ?? '', revision: notesRevision, conflict: { current: result.current } });
-    else if (result.kind === 'failed') setMessage({ kind: 'failed', text: result.message });
+    else if (result.kind === 'conflict') set({ ...draft, text: notes ?? '', conflict: { current: result.current } });
+    else if (result.kind === 'failed') setFailure(result.message);
   };
 
   if (!draft) {
@@ -229,7 +271,7 @@ function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside
         {showWords && stored !== null && <p data-journal-words style={{ ...typography.body, flexBasis: '100%', margin: `${spacing.sm}px 0 0`, fontSize: rem(16), lineHeight: 1.6, color: tokens.textPrimary, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{stored}</p>}
         <TextButton onClick={write} style={QUIET}>{stored === null ? 'Write a few words' : showWords ? 'Edit your words' : 'Read or edit your words'}</TextButton>
         {aside}
-        {message && <span role="status" data-journal-status={message.kind} style={{ ...typography.body, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="check" size={16} /> {message.text}</span>}
+        {notice && <span data-journal-status="saved" style={{ ...typography.body, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="check" size={16} /> {notice}</span>}
       </div>
     );
   }
@@ -250,11 +292,11 @@ function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside
           </div>
           <Version title="Yours, not saved yet" text={blank ? null : draft.text} empty="Cleared" />
           <Version title="Saved somewhere else" text={theirs} empty="Cleared" />
-          {message?.kind === 'failed' && <div role="alert"><FieldError>{message.text}</FieldError></div>}
+          {failure && <div role="alert"><FieldError>{failure}</FieldError></div>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
             <PrimaryButton disabled={saving} onClick={() => void send(blank ? null : draft.text, conflict.current?.notesRevision ?? 0, 'Yours is saved')}>{saving ? 'Saving…' : 'Keep mine'}</PrimaryButton>
             <SecondaryButton disabled={saving} style={{ minHeight: 44 }} onClick={() => close('Kept the other version')}>Keep the other</SecondaryButton>
-            <TextButton disabled={saving} style={QUIET} onClick={() => { set({ text: draft.text, revision: conflict.current?.notesRevision ?? 0 }); setTimeout(() => field.current?.focus(), 0); }}>Keep writing</TextButton>
+            <TextButton disabled={saving} style={QUIET} onClick={() => { set({ text: draft.text, from: theirs, revision: conflict.current?.notesRevision ?? 0 }); setTimeout(() => field.current?.focus(), 0); }}>Keep writing</TextButton>
           </div>
         </div>
       </div>
@@ -276,15 +318,15 @@ function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside
         aria-invalid={tooLong || undefined}
         aria-describedby={`${id}-state`}
         placeholder="Whatever comes to mind."
-        onChange={(event) => { setMessage(null); set({ ...draft, text: event.target.value }); }}
+        onChange={(event) => { setFailure(null); set({ ...draft, text: event.target.value }); }}
         style={{ marginTop: spacing.sm, fontSize: rem(16), lineHeight: 1.5 }}
       />
       <div id={`${id}-state`} style={{ ...ROW, justifyContent: 'space-between', minHeight: 24, marginTop: 4 }}>
-        <span role="status" data-journal-status={unsaved ? 'unsaved' : 'unchanged'} style={{ ...typography.caption, color: tokens.textSecondary }}>{saving ? 'Saving…' : unsaved ? 'Not saved yet' : stored !== null ? 'Saved' : ''}</span>
+        <span data-journal-status={unsaved ? 'unsaved' : 'unchanged'} style={{ ...typography.caption, color: tokens.textSecondary }}>{saving ? 'Saving…' : unsaved ? 'Not saved yet' : stored !== null ? 'Saved' : ''}</span>
         {length > JOURNAL_MAX_CHARACTERS * 0.9 && <span style={{ ...typography.caption, color: tooLong ? tokens.danger : tokens.textSecondary }}>{length.toLocaleString('en-US')} of {JOURNAL_MAX_CHARACTERS.toLocaleString('en-US')}</span>}
       </div>
       {tooLong && <div role="alert"><FieldError>That&apos;s a little long. Shorten it by {(length - JOURNAL_MAX_CHARACTERS).toLocaleString('en-US')} to save.</FieldError></div>}
-      {message?.kind === 'failed' && <div role="alert"><FieldError>{message.text} Your words are still here.</FieldError></div>}
+      {failure && <div role="alert"><FieldError>{failure} Your words are still here.</FieldError></div>}
       {confirmClear ? (
         <div role="group" aria-labelledby={`${id}-clear`} style={{ marginTop: spacing.sm }}>
           <p id={`${id}-clear`} data-journal-clear-question tabIndex={-1} style={{ ...typography.body, color: tokens.textPrimary, outline: 'none' }}>Delete your words for {dayName}? They can&apos;t be brought back.</p>
@@ -295,10 +337,11 @@ function Journal({ dayName, record, journal, onSave, showWords, aside }: { aside
         </div>
       ) : (
         <div style={{ ...ROW, marginTop: spacing.sm }}>
-          <PrimaryButton disabled={saving || !unsaved || tooLong || blank} onClick={() => void send(draft.text, draft.revision, 'Your words are saved')}>{saving ? 'Saving…' : 'Save'}</PrimaryButton>
+          {/* Saving an emptied field means deleting the words, so it asks the same question. */}
+          <PrimaryButton disabled={saving || !unsaved || tooLong} onClick={() => (blank ? askToDelete() : void send(draft.text, draft.revision, 'Your words are saved'))}>{saving ? 'Saving…' : 'Save'}</PrimaryButton>
           {/* With unsaved text this asks first. */}
           <TextButton disabled={saving} style={QUIET} onClick={() => requestLeave(() => close(null))}>{unsaved ? 'Cancel' : 'Close'}</TextButton>
-          {stored !== null && <TextButton disabled={saving} color={tokens.danger} style={{ ...QUIET, marginLeft: 'auto' }} onClick={() => { setConfirmClear(true); focusSoon('[data-journal-clear-question]'); }}>Delete words</TextButton>}
+          {stored !== null && <TextButton disabled={saving} color={tokens.danger} style={{ ...QUIET, marginLeft: 'auto' }} onClick={askToDelete}>Delete words</TextButton>}
         </div>
       )}
     </div>

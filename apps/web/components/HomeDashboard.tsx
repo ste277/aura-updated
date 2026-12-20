@@ -150,7 +150,7 @@ interface HomeDashboardProps {
     activeCautionWindows: Array<{ name: string; windowType: string }>;
   };
   /** AURA-UX-02-I3 -- today's private check-in (page.tsx reads and saves it). */
-  reflection?: { day: ReflectionDay | null; onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>; onReload: () => void };
+  reflection?: { day: ReflectionDay | null; onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>; onReload: () => void; keep?: React.MutableRefObject<boolean>; onUnseenFailure?: (message: string) => void };
   onOpenReflections?: () => void;
   userChart?: UserChartContext;
   personalContext?: PersonalMuhurtaContext;
@@ -660,10 +660,19 @@ export function HomeDashboard({
     });
   };
   // AURA-UX-02-I3 -- the journal text being written is kept here, above the sections Home lays out again.
-  const journal = useJournalDraft(reflection?.day ?? null);
+  const journal = useJournalDraft(reflection?.keep);
+  const settling = journal.draft === null && journal.notice !== null;
+  const setJournalNotice = journal.setNotice;
+  // "Saved" has been seen once the user comes back to the app; only then may the card move on.
+  useEffect(() => {
+    if (!settling) return undefined;
+    const seen = () => { if (document.visibilityState === 'visible') setJournalNotice(null); };
+    document.addEventListener('visibilitychange', seen);
+    return () => document.removeEventListener('visibilitychange', seen);
+  }, [settling, setJournalNotice]);
   const todayKey = getDatePartsInTimezone(effectiveTimezone, new Date()).dateStr;
   // A new day: the card follows, once nothing is being written for the day before.
-  const reflectionStale = Boolean(reflection?.day && reflection.day.date !== todayKey && journal.draft === null);
+  const reflectionStale = Boolean(reflection?.day && reflection.day.date !== todayKey && journal.draft === null && journal.notice === null);
   const reloadReflection = reflection?.onReload;
   useEffect(() => { if (reflectionStale) reloadReflection?.(); }, [reflectionStale, reloadReflection]);
   // Home UI V2 -- one expanded timeline item at a time (Why Aura), keyed by
@@ -2844,8 +2853,9 @@ export function HomeDashboard({
   );
   // AURA-UX-02-I2 (B) -- before the evening, Daily Reflection is one compact, accessible row that
   // expands in place (native <details>: keyboard and screen-reader operable); in the evening it is open.
-  // AURA-UX-02-I3 -- while someone is writing, neither its form nor its place on Home changes under them.
-  const writing = journal.draft !== null;
+  // AURA-UX-02-I3 -- while someone is writing, or reading that it was saved, neither its form, its place on Home
+  // nor its day changes under them.
+  const writing = journal.draft !== null || journal.notice !== null;
   if (!writing) reflectionEveningRef.current = daypart === 'evening';
   const reflectionInEvening = reflectionEveningRef.current;
   const reflectionDay = reflection?.day ?? null;
@@ -2861,10 +2871,12 @@ export function HomeDashboard({
               journal={journal}
               onSave={reflection!.onSave}
               onRetryLoad={reflection!.onReload}
+              onUnseenFailure={reflection!.onUnseenFailure}
               followedGuidance={reflectionIsToday ? loggedActivitiesToday.length > 0 : undefined}
             />
           )}
 
+          {!reflectionIsToday && settling && <PrimaryButton onClick={() => setJournalNotice(null)} style={{ marginTop: spacing.md }}>Reflect on today</PrimaryButton>}
           {myDayReflection && (
             <p style={{ margin: `${spacing.lg}px 0 0`, color: tokens.textSecondary, fontSize: rem(13.5), lineHeight: 1.4 }}>{myDayReflection.summary}</p>
           )}
@@ -2894,6 +2906,9 @@ export function HomeDashboard({
         </>
   );
   const reflectedToday = reflectionIsToday && hasContent(reflectionDay?.record ?? null) ? reflectionDay!.record : null;
+  const reflectionRowState = journal.unsaved ? 'Not saved yet'
+    : reflectionDay?.status === 'error' ? "Couldn't open"
+    : reflectedToday ? (reflectedToday.mood ? `Feeling ${MOOD_LABEL[reflectedToday.mood].toLowerCase()}` : 'Noted today') : 'Whenever you like';
   const reflectionSection = reflectionInEvening ? (
     <div data-home-reflection style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
       <SectionHeader label="Daily Reflection" />
@@ -2903,7 +2918,7 @@ export function HomeDashboard({
     <details data-home-reflection data-home-reflection-compact style={REFLECTION_ROW_STYLE}>
       <summary style={REFLECTION_SUMMARY_STYLE}>
         <h2 style={{ ...typography.bodyStrong }}>Daily Reflection</h2>
-        <span style={{ ...typography.caption, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6 }}>{reflectedToday ? (reflectedToday.mood ? `Feeling ${MOOD_LABEL[reflectedToday.mood].toLowerCase()}` : 'Noted today') : 'Whenever you like'} <DisclosureChevron /></span>
+        <span style={{ ...typography.caption, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6 }}>{reflectionRowState} <DisclosureChevron /></span>
       </summary>
       <div style={{ padding: `${spacing.sm}px 0 ${spacing.md}px` }}>{reflectionContent}</div>
     </details>

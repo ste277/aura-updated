@@ -29,14 +29,14 @@ interface History {
  * AURA-UX-02-I3 -- You -> My Reflections: the days the user wrote something about, newest first, each open to reading
  * and editing. A quiet record, not a tracker: no counts, streaks, averages or gaps.
  */
-export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySaved }: { today: string; backLabel?: 'You' | 'Home'; onBack: () => void; onEnergySaved?: () => void }) {
+export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySaved, onUnseenFailure, loggedToday }: { today: string; backLabel?: 'You' | 'Home'; onBack: () => void; onEnergySaved?: () => void; onUnseenFailure?: (message: string) => void; /** Whether activities were logged today, sent with today's energy exactly as Home does. */ loggedToday?: boolean }) {
   const fetchImpl = useSessionFetch();
   const [history, setHistory] = useSessionState<History>({ status: 'loading', days: [], nextBefore: null, more: 'idle' });
   const [openDate, setOpenDate] = useSessionState<string | null>(null);
   const [picking, setPicking] = useSessionState(false);
   const [picked, setPicked] = useSessionState('');
-  const { day, open, save } = useReflectionDay();
-  const journal = useJournalDraft(day);
+  const { day, open, save, keep } = useReflectionDay();
+  const journal = useJournalDraft(keep);
   const root = useRef<HTMLDivElement>(null);
   const scrollBack = useRef(0);
 
@@ -62,6 +62,7 @@ export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySa
   const openDay = (date: string) => {
     scrollBack.current = window.scrollY;
     journal.set(null);
+    journal.setNotice(null);
     setPicking(false);
     setOpenDate(date);
     void open(date);
@@ -70,6 +71,7 @@ export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySa
   const closeDay = () => requestLeave(() => {
     const date = openDate;
     journal.set(null);
+    journal.setNotice(null);
     setOpenDate(null);
     setTimeout(() => {
       window.scrollTo?.(0, scrollBack.current);
@@ -92,6 +94,8 @@ export function MyReflectionsView({ today, backLabel = 'You', onBack, onEnergySa
             dayName={name}
             journal={journal}
             showWords
+            onUnseenFailure={onUnseenFailure}
+            followedGuidance={openDate === today ? loggedToday : undefined}
             onSave={async (change) => {
               const result = await save(change);
               if (result.kind === 'saved') {
