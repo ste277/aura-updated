@@ -148,7 +148,8 @@ async function open(logEntries: unknown[] = [], over: Record<string, unknown> = 
   h = await open(logs);
   check('26. moods could not be loaded: said so, not shown as none', /Couldn't load your moods\. Nothing has changed\./.test(text('[role="alert"]')) && shown() === 'week,noticing,goals,activities,timing');
   await click(button('Not now'));
-  await settle(() => !document.querySelector('[data-suggestion="AWAITING_CONFIRMATION"]'));
+  // "Not now" hands focus on a moment later; wait for that, so it cannot take it back below.
+  await settle(() => !document.querySelector('[data-suggestion="AWAITING_CONFIRMATION"]') && section('noticing')!.contains(document.activeElement));
   asked.length = 0;
   button('Try again').focus();
   await click(button('Try again'));
