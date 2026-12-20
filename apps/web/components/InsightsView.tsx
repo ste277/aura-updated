@@ -788,10 +788,6 @@ export function InsightsView({ onBack, backLabel = 'You', userId, onOpenBirthPro
                   Based on {assistantInsight.auraFit.eligibleCount} of {assistantInsight.auraFit.totalCount} logged activities this month
                 </div>
               )}
-
-              <div style={{ fontSize: 11, color: colors.textFaint, lineHeight: 1.4, marginTop: spacing.xs }}>
-                Aura Fit reflects the specific activity.
-              </div>
             </SurfaceCard>
           )}
 

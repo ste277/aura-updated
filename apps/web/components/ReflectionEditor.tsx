@@ -115,6 +115,7 @@ export function ReflectionEditor({ day, question, dayName, journal, onSave, onRe
   const { record } = day;
   // Each answer has its own progress, so one being saved never hides that the other was not.
   const [progress, setProgress] = useSessionState<{ mood?: Progress<Mood>; outputLevel?: Progress<OutputLevel> }>({});
+  const [confirmEnergy, setConfirmEnergy] = useSessionState(false);
   const latest = useRef({ mood: 0, outputLevel: 0 });
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -166,7 +167,17 @@ export function ReflectionEditor({ day, question, dayName, journal, onSave, onRe
         <div data-reflection-past-energy style={{ ...ROW, justifyContent: 'space-between', borderTop: `1px solid ${tokens.borderSubtle}` }}>
           {progress.outputLevel ? <ProgressLine field="energy" progress={progress.outputLevel} idle={null} />
             : <span style={{ ...typography.body, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="energy" size={18} /> {ENERGY_LABEL[pastEnergy!]} energy</span>}
-          {pastEnergy !== null && <TextButton onClick={() => { focusQuestion(); void choose('outputLevel', null); }} color={tokens.textMuted} style={QUIET} ariaLabel={`Clear energy, ${ENERGY_LABEL[pastEnergy]}`}>Clear energy</TextButton>}
+          {pastEnergy !== null && !confirmEnergy && <TextButton onClick={() => { setConfirmEnergy(true); setTimeout(() => root.current?.querySelector<HTMLElement>('[data-energy-delete-question]')?.focus(), 0); }} color={tokens.textMuted} style={QUIET}>Delete energy</TextButton>}
+          {/* It cannot be entered again, so it is never one tap away from being lost. */}
+          {pastEnergy !== null && confirmEnergy && (
+            <div role="group" aria-labelledby={`energy-delete-${day.date}`} style={{ flexBasis: '100%', paddingBottom: spacing.md }}>
+              <p id={`energy-delete-${day.date}`} data-energy-delete-question tabIndex={-1} style={{ ...typography.body, color: tokens.textPrimary, outline: 'none' }}>Delete your energy for {dayName}? It can&apos;t be brought back.</p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm }}>
+                <SecondaryButton style={{ minHeight: 44 }} onClick={() => { setConfirmEnergy(false); focusQuestion(); }}>Keep it</SecondaryButton>
+                <DestructiveButton style={{ minHeight: 44 }} onClick={() => { setConfirmEnergy(false); focusQuestion(); void choose('outputLevel', null); }}>Delete</DestructiveButton>
+              </div>
+            </div>
+          )}
         </div>
       )}
       {/* Offered, never asked for. */}
