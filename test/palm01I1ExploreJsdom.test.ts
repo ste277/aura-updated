@@ -289,7 +289,7 @@ async function run() {
   check('E4. Palmistry renders inside the shell with Back -> Explore, behind the gate', /activeTab === 'palmistry' && palmistryAvailable && <PalmistryView onBack=\{\(\) => setActiveTab\('explore'\)\} \/>/.test(page));
   // AURA-UX-02-I1: the dock moved to components/NavDock.tsx (five sections); the tab -> section map lives there.
   const navDock = fs.readFileSync(path.join(__dirname, '../apps/web/components/NavDock.tsx'), 'utf8');
-  check('E5. the Explore dock item stays highlighted on the palmistry tab', /^\s*palmistry: 'explore',$/m.test(navDock) && /<NavDock current=\{navSectionForTab\(activeTab, peopleReturnTo, insightsReturnTo, reflectionsReturnTo\)\}/.test(page));
+  check('E5. the Explore dock item stays highlighted on the palmistry tab', /^\s*palmistry: 'explore',$/m.test(navDock) && /<NavDock current=\{navSectionForTab\(dockTab, peopleReturnTo, insightsReturnTo, reflectionsReturnTo === 'home' \? 'home' : 'you'\)\}/.test(page));
   check('E6. GUIDE_OPENED fires from the existing per-tab effect', /activeTab === 'palmistry'\) sessionOp\.track\('PALMISTRY_GUIDE_OPENED'\)/.test(page) /* I2-R9: authenticated telemetry through the session operation */);
   check('E7. no new routing framework (no next/navigation router push for palmistry)', !/router\.push\([^)]*palm/i.test(page) && !fs.existsSync(path.join(__dirname, '../apps/web/app/palmistry')));
   check('E8. Palmistry adds no dock item (the dock keeps its five sections)', (navDock.match(/^\s*\{ id: '[a-z]+', label: /gm) ?? []).length === 5 && !/palmistry/i.test(navDock.slice(navDock.indexOf('NAV_SECTIONS'), navDock.indexOf('SECTION_OF_TAB'))));

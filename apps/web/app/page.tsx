@@ -339,6 +339,8 @@ function HomeApp() {
   const [onboardingActive, setOnboardingActive] = useSessionState(false);
   const onboardingDecidedRef = useRef(false);
   const [logEntries, setLogEntries] = useSessionState<LoggedEntryItem[]>([]);
+  // Whether logEntries holds the saved activities. A later failed refresh keeps the last known list, so it stays 'loaded'.
+  const [logsStatus, setLogsStatus] = useSessionState<'loading' | 'loaded' | 'error'>('loading');
   const [, setHabits] = useSessionState<any[]>([]);
   const [dailyBriefing, setDailyBriefing] = useSessionState<DailyBriefing | null>(null);
   // PA-3C-C1B-03: explicit lifecycle for the Daily Assistant briefing
@@ -560,6 +562,9 @@ function HomeApp() {
     if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(move);
     else window.setTimeout(move, 0);
   }, []);
+  // A screen opened from Insights belongs to the section Insights was opened from.
+  const openedFrom: Partial<Record<AppTab, string>> = { activity: activityReturnTo, rhythm: rhythmReturnTo, reflections: reflectionsReturnTo };
+  const dockTab = openedFrom[activeTab] === 'insights' ? 'insights' : activeTab;
   const handleNavSelect = useCallback((section: NavSection) => {
     if (!authFenceRef.current.usable) return;
     const open = () => {
@@ -669,8 +674,9 @@ function HomeApp() {
           : new Set(queued.map((item) => item.clientRequestId));
         return mergeConfirmedLogEntries(confirmedEntries, prev, queuedClientRequestIds, ops);
       });
+      setLogsStatus('loaded');
     });
-  }, [applyStoredOperations, readOperationsFenced]);
+  }, [applyStoredOperations, readOperationsFenced, setLogEntries, setLogsStatus]);
 
   // Parallelize Session & Initial Data Fetches
   const loadUserDataAndLogs = useCallback(async () => {
@@ -682,6 +688,7 @@ function HomeApp() {
     // I2-R9 (39280): this session check is bound to the lifecycle context it starts in.
     const verification = authFenceRef.current.beginVerification();
     if (verification === null) return;
+    const logsNotLoaded = () => setLogsStatus((status) => (status === 'loaded' ? status : 'error'));
     try {
       // AURA-AUTH-SESSION-01-I2: 503 / offline = unknown, never signed out (N7).
       // 39309: the answer carries the session's identity (account + session reference) for the one session store.
@@ -755,7 +762,7 @@ function HomeApp() {
         const logs = await logsRes.json();
         if (!current()) return;
         applyConfirmedLogs(logs);
-      }
+      } else logsNotLoaded();
 
       if (habitsRes.ok) {
         const habitsData = await habitsRes.json();
@@ -772,8 +779,9 @@ function HomeApp() {
     } catch {
       // AURA-AUTH-SESSION-01-I2 (N7): a failed refresh after the session check
       // keeps the last known state; only a definitive { user: null } signs out.
+      if (current()) logsNotLoaded();
     }
-  }, [applyConfirmedLogs, applyStoredOperations, readOperationsFenced]);
+  }, [applyConfirmedLogs, applyStoredOperations, readOperationsFenced, setLogsStatus]);
 
   useEffect(() => {
     // I2-R8: a tree mounted after a confirmed sign-out is signed out; it sends no session check of its own.
@@ -2718,6 +2726,8 @@ function HomeApp() {
             onBack={() => setActiveTab(insightsReturnTo)}
             timezone={user.timezone}
             logEntries={logEntries}
+            logsStatus={logsStatus}
+            onReloadLogs={loadUserDataAndLogs}
             onOpenPlan={() => handleOpenPlan()}
             onOpenActivityLog={() => requestLeave(() => { setActivityReturnTo('insights'); setActiveTab('activity'); })}
             onOpenMyRhythm={() => requestLeave(() => { setRhythmReturnTo('insights'); setActiveTab('rhythm'); })}
@@ -2883,7 +2893,7 @@ function HomeApp() {
       </div>
 
       {/* AURA-UX-02-I1 -- five-section dock (Home · Plan · Ask Aura · Explore · You); Insights lives under You. */}
-      <NavDock current={navSectionForTab(activeTab, peopleReturnTo, insightsReturnTo, reflectionsReturnTo === 'insights' ? insightsReturnTo : reflectionsReturnTo)} onSelect={handleNavSelect} />
+      <NavDock current={navSectionForTab(dockTab, peopleReturnTo, insightsReturnTo, reflectionsReturnTo === 'home' ? 'home' : 'you')} onSelect={handleNavSelect} />
     </main>
   );
 }

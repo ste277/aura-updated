@@ -39,6 +39,7 @@ import type {
 import { deriveGoalActivityState, computeGoalProgress, type DerivedGoalActivityState } from './goals';
 import { normalizeGoalActivityCompletionRequirement } from './goalCompletion';
 import { normalizeGoalActivityRhythm, type GoalActivityRhythmOccurrenceFact } from './goalActivityRhythm';
+import { isGoalActivityRhythmPaused } from './goalActivityRhythmPreferences';
 import { evaluateNewOccurrenceEligibility } from './goalActivityOccurrenceCapacity';
 import { goalHasOngoingRhythmActivity, type GoalActivityRhythmView } from './goalsPresentation';
 
@@ -178,6 +179,8 @@ export interface GoalActivitySummaryView {
   id: string;
   title: string;
   derivedState: DerivedGoalActivityState;
+  /** A weekly rhythm its owner has paused: it is not waiting to be done. */
+  paused: boolean;
   /** Existing finite progress value (GoalActivityExecution.currentValue,
    * reachable even after plan deletion -- see listGoalActivitiesWithLinkedPlanStatus's
    * own doc comment in db.ts). Always null for a Rhythm activity (no
@@ -232,6 +235,7 @@ export function buildGoalSummary(
       id: row.id,
       title: row.title,
       derivedState: deriveGoalActivityState({ status: row.status, plannedActivityId: row.plannedActivityId, linkedPlanStatus: row.linkedPlanStatus, everCompleted: row.everCompleted }),
+      paused: rhythm.kind === 'N_PER_WEEK' && isGoalActivityRhythmPaused(row),
       currentValue: row.currentValue,
       rhythm,
     };

@@ -70,6 +70,14 @@ async function main() {
   check('W4. what the route answered before is still there', report.body.planningStatus?.total >= 0 && Array.isArray(report.body.goals) && 'suggestions' in report.body && report.body.range);
   check('W5. another account has its own', (await get(reporting, b.token, '/api/insights/reporting')).body.week.plans.skipped === 1);
 
+  const { goal } = await db.createGoalWithActivities({ userId: a.id, title: 'Feel stronger', targetDate: null, activities: [] });
+  const ids: string[] = [];
+  for (const title of ['Run', 'Swim', 'Yoga']) ids.push((await db.addGoalActivity(a.id, goal.id, { title, activityId: null, rhythm: { kind: 'N_PER_WEEK', targetPerWeek: 2 } })).id);
+  await q('UPDATE "GoalActivity" SET "rhythmPausedAt" = now() WHERE id = $1', [ids[1]]);
+  await q(`UPDATE "GoalActivity" SET status = 'DISMISSED' WHERE id = $1`, [ids[2]]);
+  const activities = (await get(reporting, a.token, '/api/insights/reporting')).body.goals[0].activities;
+  check('W6. a paused and a dismissed routine are told apart from an open one', JSON.stringify(activities.map((x: any) => [x.title, x.paused, x.derivedState])) === JSON.stringify([['Run', false, 'SUGGESTED'], ['Swim', true, 'SUGGESTED'], ['Yoga', false, 'DISMISSED']]), activities);
+
   const addDay = (userId: string, date: string, mood: string | null, notes: string | null) => q(`INSERT INTO "DailyReflection" (id, "userId", "reflectionDate", mood, notes, "outputLevel") VALUES ($1,$2,$3::date,$4,$5,'LOW')`, [randomUUID(), userId, date, mood, notes]);
   await addDay(a.id, today, 'GOOD', 'Private words');
   await addDay(a.id, addDaysToDateStr(today, -29), 'HEAVY', null);

@@ -4439,11 +4439,12 @@ export interface MoveChainLinkRow {
   status: PlannedActivity['status'];
   rescheduledFromPlanId: string | null;
   movedAt: Date | null;
+  title?: string;
 }
 
 export async function listMoveChainLinksForUser(userId: string): Promise<MoveChainLinkRow[]> {
   const result = await pool.query(
-    `SELECT id, status, "rescheduledFromPlanId", "movedAt" FROM "PlannedActivity"
+    `SELECT id, status, "rescheduledFromPlanId", "movedAt", title FROM "PlannedActivity"
      WHERE "userId" = $1 AND (status = 'MOVED' OR "rescheduledFromPlanId" IS NOT NULL)`,
     [userId]
   );

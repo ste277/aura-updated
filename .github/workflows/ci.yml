@@ -2569,6 +2569,8 @@ jobs:
       # AURA-UX-02 Insights -- this week's plans by local week, the moods without the journal text, two accounts.
       - name: Run Insights page data DB test
         run: npx ts-node test/insightsPageDb.test.ts
+      - name: Run Insights suggestions DB test (paused and dismissed routines are never suggested)
+        run: npx ts-node test/improvementSignalsDb.test.ts
       # AURA-PLAN-WRITE-01-I1 -- the Plan write routes against this job's Postgres: attested refusals (rollback-gated),
       # idempotent cancel / explicit remove, save identity replay, lost-answer and failed-ROLLBACK fault injection.
       - name: Run Plan write lifecycle DB test (PLAN-WRITE-01-I1)

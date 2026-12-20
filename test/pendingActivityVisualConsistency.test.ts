@@ -129,7 +129,7 @@ const week = countWeekActivities(logs, { startDate: '2026-12-21', endDate: '2026
 check('the week counts confirmed activities only', week.total === 1 && week.planned === 1);
 const recent = summarizeRecentActivities(logs, 'Asia/Kolkata', new Date('2026-12-21T12:00:00Z'));
 check('the last 30 days, the calendar and the timing details count confirmed activities only', recent.total === 1 && recent.days.filter((d) => d.count > 0).length === 1 && recent.periods.reduce((n, p) => n + p.count, 0) === 1);
-check('InsightsView takes every count from those functions, never from the raw entries', (insightsSource.match(/logEntries/g) ?? []).length === 5 && !/logEntries\.(length|filter|map|slice)/.test(insightsSource));
+check('InsightsView takes every count from those functions, never from the raw entries', !/logEntries[.[]/.test(insightsSource));
 
 // ============================================================
 // Regression guards -- PR #86 (direct-log classification/queue) and

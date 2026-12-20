@@ -278,6 +278,16 @@ async function main() {
     check('12. feasible slot found this week -- WEEKLY_GOAL_OPPORTUNITY fires', opportunitySuggestion !== null);
     check('12. opportunity CTA links to the real, correct Goal', opportunitySuggestion?.cta.action === 'OPEN_GOAL' && opportunitySuggestion?.cta.goalId === goalRhythm.id);
 
+    // 12c. AURA-UX-02 Insights: what its owner paused or set aside is never suggested again, whatever room the week has.
+    const opportunity = async () => findSuggestion(await computeFor(goalUser, REF_NOW), `weekly-goal-opportunity:${goalRhythm.id}`);
+    await sql(`UPDATE "GoalActivity" SET "rhythmPausedAt" = now() WHERE id = $1`, [rhythmActivity!.id]);
+    ({ goalSummaries } = await buildGoalSummariesAndRows(goalUser.id, goalUser.timezone, '2028-03-18'));
+    check('12c. a paused rhythm is reported as paused and never suggested', goalSummaries.find((g) => g.id === goalRhythm.id)!.activities[0].paused === true && (await opportunity()) === null);
+    await sql(`UPDATE "GoalActivity" SET "rhythmPausedAt" = NULL, status = 'DISMISSED' WHERE id = $1`, [rhythmActivity!.id]);
+    check('12c. nor is a dismissed one', (await opportunity()) === null);
+    await sql(`UPDATE "GoalActivity" SET status = 'SUGGESTED' WHERE id = $1`, [rhythmActivity!.id]);
+    check('12c. resumed, it is suggested again', (await opportunity()) !== null);
+
     // 25. VALID CTA DESTINATION -- checked here, while this suggestion is
     // still live (scenario 14 below deliberately exhausts this same
     // Goal's weekly capacity, so the suggestion -- correctly -- no longer

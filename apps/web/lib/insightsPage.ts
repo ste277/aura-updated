@@ -4,8 +4,9 @@
  * nothing here connects moods, activities and timing with one another.
  *
  * What is counted:
- *   activity  one confirmed log, dated by when it was logged: for a plan, when it was marked done, which can be later
- *             than its planned time. A plan marked done is one activity, not a second one.
+ *   activity  one confirmed log, dated by its recorded time: the time the user gave for something past, otherwise the
+ *             moment of logging. For a plan that is when it was marked done, which can be later than its planned time.
+ *             A plan marked done is one activity, not a second one.
  *   plan      see summarizeWeekPlans (lib/insightsReporting.ts).
  */
 import { lastNCalendarDateKeys, toInsightsObservation, type InsightsDayPart } from './insightsTimezone';

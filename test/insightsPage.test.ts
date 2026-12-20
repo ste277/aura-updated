@@ -58,6 +58,14 @@ check('13. nothing logged: zero, and nothing is made up', none.total === 0 && no
 const weeks = calendarWeeks(recent.days);
 check('14. the calendar starts on Monday and keeps every day once, in order', weeks.every((w) => w.length === 7) && weeks[0][1]?.date === '2026-11-24' && weeks[0][0] === null && weeks.flat().filter(Boolean).length === 30 && weeks[weeks.length - 1][2]?.date === '2026-12-23');
 
+// ---------- clocks that change (New York, 1 November 2026: 25 hours)
+const NY = 'America/New_York';
+const utc = (iso: string) => ({ ...log('2026-01-01T00:00'), loggedAt: new Date(iso) });
+const edges = [utc('2026-10-26T03:59:00Z'), utc('2026-10-26T04:00:00Z'), utc('2026-11-02T04:59:00Z'), utc('2026-11-02T05:00:00Z')];
+check('14b. a week with a clock change keeps its local midnights', countWeekActivities(edges, { startDate: '2026-10-26', endDate: '2026-11-01' }, NY).total === 2);
+const dst = summarizeRecentActivities(edges, NY, new Date('2026-11-10T12:00:00Z'));
+check('14c. the 30 days across it are 30 different days', new Set(dst.days.map((d) => d.date)).size === 30 && dst.days.find((d) => d.date === '2026-11-01')!.count === 1 && dst.days.find((d) => d.date === '2026-11-02')!.count === 1);
+
 // ---------- what the page may never become again
 const strip = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 const view = strip(fs.readFileSync('apps/web/components/InsightsView.tsx', 'utf8')) + strip(fs.readFileSync('apps/web/lib/insightsPage.ts', 'utf8'));
