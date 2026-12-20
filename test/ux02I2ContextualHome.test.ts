@@ -74,7 +74,7 @@ check('B5 the sections keep their existing content: Ask Aura input, Plan my day,
 // ============================================================
 // C. Calm theme on Home, tokens everywhere Home renders
 // ============================================================
-check('C1 Home and My Rhythm are on the calm theme in this stage; other tabs stay legacy', calmThemeForTab('home') && calmThemeForTab('rhythm') && [...CALM_THEME_TABS].length === 2 && !calmThemeForTab('plan') && !calmThemeForTab('you') && !calmThemeForTab('insights'));
+check('C1 Home, My Rhythm and every Explore screen are on the calm theme; Plan, You and Insights stay legacy', ['home', 'rhythm', 'explore', 'timeline', 'panchang', 'muhurtham', 'planner', 'palmistry', 'numerology', 'chart'].every(calmThemeForTab) && !calmThemeForTab('plan') && !calmThemeForTab('you') && !calmThemeForTab('insights'));
 const page = read('app/page.tsx');
 check('C2 page.tsx applies the scope on <html> for the active tab, signed in only (left as-is while the session is unknown)', /useThemeScope\(user === undefined \? 'inherit' : user && calmThemeForTab\(activeTab\) \? 'calm' : 'legacy'\);/.test(page));
 const { FIRST_PAINT_THEME_SCRIPT, THEME_HINT_KEY } = require('../apps/web/lib/uxThemeScope');

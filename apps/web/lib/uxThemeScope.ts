@@ -5,8 +5,14 @@
  *
  *  - I2: Home, and You > My Rhythm (its card, paused note and weekly
  *    review modal read tokens only).
+ *  - Explore: its landing screen, Today's Rhythm ('timeline') and every
+ *    screen opened from it, including Birth Chart.
  */
-export const CALM_THEME_TABS: ReadonlySet<string> = new Set(['home', 'rhythm']);
+export const CALM_THEME_TABS: ReadonlySet<string> = new Set([
+  'home',
+  'rhythm',
+  'explore', 'timeline', 'panchang', 'muhurtham', 'planner', 'palmistry', 'numerology', 'chart',
+]);
 
 export function calmThemeForTab(tab: string): boolean {
   return CALM_THEME_TABS.has(tab);

@@ -47,7 +47,8 @@ import { createAskAuraHandoff, type AskAuraHandoffRequest } from '../lib/homeAsk
 
 // UI Modules
 import { HomeDashboard } from '../components/HomeDashboard';
-import { TimelineView } from '../components/Timeline';
+import { BackLink, PageHeader } from '../components/ui';
+import { TimelineView, toDialSegments, windowTitle } from '../components/Timeline';
 import { AskAuraView } from '../components/AskAuraView';
 import { CalendarViewSection, LoggedEntryItem } from '../components/CalendarViewSection';
 import { InsightsView } from '../components/InsightsView';
@@ -565,6 +566,11 @@ function HomeApp() {
     if (section === activeTabRef.current) open();
     else requestLeave(open);
   }, [openTab, showSectionFromTop]);
+  // AURA-UX-02 Explore -- Birth Chart opened from Explore goes back there; every other way in returns to You.
+  const [chartReturnTo, setChartReturnTo] = useSessionState<'you' | 'explore'>('you');
+  useEffect(() => {
+    if (activeTab !== 'chart') setChartReturnTo('you');
+  }, [activeTab, setChartReturnTo]);
   const [panchangDateJump, setPanchangDateJump] = useSessionState<{ date: string; key: number } | null>(null);
   const [muhurthamActivityJump, setMuhurthamActivityJump] = useSessionState<{ activityId: string; key: number } | null>(null);
 
@@ -2547,42 +2553,10 @@ function HomeApp() {
       </div>
 
       {activeTab === 'chart' && (
-        <header
-          style={{
-            width: '100%',
-            maxWidth: 760,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 16,
-            padding: '0 4px',
-          }}
-        >
-          <div>
-            <h1 style={{ fontSize: 20, margin: 0, lineHeight: 1.15 }}>Birth Chart</h1>
-            <p style={{ fontSize: 12, color: '#b6c2d1', margin: '4px 0 0' }}>
-              Personal timing map and daily transit context.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('you')}
-            aria-label="Back to You"
-            style={{
-              fontSize: 11,
-              color: '#4ade80',
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid #4ade80',
-              borderRadius: 14,
-              padding: '6px 10px',
-              cursor: 'pointer',
-              minHeight: 32,
-              flexShrink: 0,
-            }}
-          >
-            Back to You
-          </button>
-        </header>
+        <div style={{ width: '100%', maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 16 }}>
+          <BackLink label={chartReturnTo === 'explore' ? 'Explore' : 'You'} onClick={() => setActiveTab(chartReturnTo)} />
+          <PageHeader title="Birth Chart" subtitle="Personal timing map and daily transit context." />
+        </div>
       )}
 
       {/* Aura UI Experience V2 (brief section 7/89) -- one shared content
@@ -2678,6 +2652,8 @@ function HomeApp() {
             onCheckActivity={handleCheckActivity}
             onPlanActivity={handleOpenPlan}
             onAskAuraClick={() => setActiveTab('ask')}
+            onBack={() => setActiveTab('explore')}
+            onOpenPanchang={handleOpenPanchang}
           />
         )}
 
@@ -2847,6 +2823,9 @@ function HomeApp() {
 
         {activeTab === 'explore' && (
           <ExploreView
+            rhythm={activeType === 'UNAVAILABLE' ? undefined : { segments: toDialSegments(mappedTimelineWindows, currentMinuteOfDay), nowMinute: currentMinuteOfDay, title: windowTitle(currentWindowInfo.name), detail: `${currentWindowInfo.timeRemaining} remaining` }}
+            onOpenRhythm={() => setActiveTab('timeline')}
+            onOpenBirthChart={() => { setChartReturnTo('explore'); setActiveTab('chart'); }}
             timezone={user.timezone}
             onOpenPanchang={handleOpenPanchang}
             onOpenMuhurtham={() => setActiveTab('muhurtham')}
@@ -2910,7 +2889,7 @@ function HomeApp() {
       </div>
 
       {/* AURA-UX-02-I1 -- five-section dock (Home · Plan · Ask Aura · Explore · You); Insights lives under You. */}
-      <NavDock current={navSectionForTab(activeTab, peopleReturnTo, insightsReturnTo)} onSelect={handleNavSelect} />
+      <NavDock current={navSectionForTab(activeTab === 'chart' ? chartReturnTo : activeTab, peopleReturnTo, insightsReturnTo)} onSelect={handleNavSelect} />
     </main>
   );
 }

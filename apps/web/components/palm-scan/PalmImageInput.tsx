@@ -28,7 +28,8 @@ import { PALM_UPLOAD_ACCEPT } from '../../lib/palm-analysis/validate';
 // The V1R engine is untyped ESM; the Next build (allowJs) types it, the root jsdom test config cannot (TS7016 only).
 // @ts-ignore
 import { generateV1RReading as readV1R } from '../../../../packages/palm-reading-engine/v1r/src/reading.mjs';
-import { colors, radius, spacing, typography } from '../theme';
+// The screen follows the theme; lines drawn over the photo keep fixed, high-contrast colours (overlayColors).
+import { themedColors as colors, colors as overlayColors, radius, spacing, typography } from '../theme';
 import { SectionHeader, StatusBadge, SurfaceCard } from '../ui';
 
 /**
@@ -428,7 +429,7 @@ const primaryButtonStyle: React.CSSProperties = {
   ...buttonBase,
   border: 'none',
   background: colors.traditional,
-  color: '#0b1020',
+  color: 'var(--as-on-accent, #0b1020)',
 };
 
 const secondaryButtonStyle: React.CSSProperties = {
@@ -1358,7 +1359,7 @@ export function PalmTracingPanel({ context, imageSource, onClose, onRestart }: P
                   data-status={v.status}
                   points={pathOf(v.points)}
                   fill="none"
-                  stroke={v.line === lineId ? (v.status === 'confirmed' ? colors.positive : colors.info) : 'rgba(248,250,252,0.55)'}
+                  stroke={v.line === lineId ? (v.status === 'confirmed' ? overlayColors.positive : overlayColors.info) : 'rgba(248,250,252,0.55)'}
                   strokeWidth={px(v.line === lineId ? 4 : 2.5)}
                   strokeDasharray={v.status === 'confirmed' ? undefined : `${px(8)} ${px(5)}`}
                   strokeLinecap="round"
@@ -1366,10 +1367,10 @@ export function PalmTracingPanel({ context, imageSource, onClose, onRestart }: P
                 />
               ))}
               {view.points.length > 0 && view.status !== 'confirmed' && (view.points as TracingPoint[]).map((p, k) => (
-                <circle key={k} data-point={k} cx={p.x * imgW} cy={p.y * imgH} r={px(4)} fill={colors.info} />
+                <circle key={k} data-point={k} cx={p.x * imgW} cy={p.y * imgH} r={px(4)} fill={overlayColors.info} />
               ))}
               {draft && draft.length > 0 && (
-                <polyline data-draft="1" points={pathOf(draft)} fill="none" stroke={colors.warning} strokeWidth={px(3)} strokeLinecap="round" strokeLinejoin="round" />
+                <polyline data-draft="1" points={pathOf(draft)} fill="none" stroke={overlayColors.warning} strokeWidth={px(3)} strokeLinecap="round" strokeLinejoin="round" />
               )}
             </svg>
           </>
@@ -1435,7 +1436,7 @@ const stageStyle: React.CSSProperties = {
   borderRadius: radius.md,
 };
 const tracingButtonBase: React.CSSProperties = { minHeight: 48, minWidth: 48, padding: `0 ${spacing.md}px`, borderRadius: radius.md, fontSize: 15, fontWeight: 800, cursor: 'pointer' };
-const primaryButton: React.CSSProperties = { ...tracingButtonBase, border: 'none', background: colors.traditional, color: '#0b1020' };
+const primaryButton: React.CSSProperties = { ...tracingButtonBase, border: 'none', background: colors.traditional, color: 'var(--as-on-accent, #0b1020)' };
 const secondaryButton: React.CSSProperties = { ...tracingButtonBase, border: `1px solid ${colors.borderDefault}`, background: colors.surfaceSubtle, color: colors.textPrimary };
 const disabledButton: React.CSSProperties = { ...secondaryButton, opacity: 0.5, cursor: 'not-allowed' };
 const actionsRow: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: spacing.sm };

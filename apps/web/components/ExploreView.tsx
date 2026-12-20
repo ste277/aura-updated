@@ -3,29 +3,38 @@
 import React from 'react';
 import { SUPPORTED_MUHURTHAM_ACTIVITY_IDS } from '../../../packages/recommendation/src/muhurthamFinder';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
-import * as theme from './theme';
-import { typography } from './theme';
-import { PageHeader } from './ui';
+import { Dial, type DialSegment } from './Dial';
+import { Icon, type IconName } from './Icon';
+import { rem, spacing, tokens, typography } from './theme';
+import { PageHeader, SectionHeader, TextButton } from './ui';
 
 /**
  * Product Structure V2 -- Explore owns Panchang + Muhurtham (brief section
- * 23). A small landing/discovery screen, not a rewrite of either existing
- * view: PanchangCalendarView and MuhurthamFinderView are unchanged, just
- * reached from here instead of buried under You. Deliberately does NOT mix
- * in "Your Moments" (brief section 23: "Do not mix Your Moments into this
- * screen" -- that lives in Plan).
+ * 23). Deliberately does NOT mix in "Your Moments" (that lives in Plan).
  *
- * Redesigned for visual parity with the Home/Plan screens: two distinct
- * feature-destination cards (Panchang = "what does today hold", Muhurtham =
- * "when is a favorable time"), plus a Quick Explore grid of shortcuts into
- * Muhurtham Finder with an occasion preselected. The occasion list is never
- * a second catalog -- it's SUPPORTED_MUHURTHAM_ACTIVITY_IDS, the exact same
- * list Muhurtham Finder's own "What are you planning?" dropdown uses.
+ * AURA-UX-02 -- one calm landing screen in three parts:
+ *   1. Today's Rhythm, the live Panchang dial (the primary entry);
+ *   2. Find the right time: Panchang Calendar, Muhurtham Finder, Plan Ahead,
+ *      and shortcuts into Muhurtham Finder with an occasion preselected;
+ *   3. Know yourself: Birth Chart, Palmistry, Numerology.
+ *
+ * Part 3 is gated by its callers: an entry exists only when page.tsx passes
+ * both its handler and (for gated guides) its card copy, so a closed launch
+ * gate leaves no trace here -- no "coming soon" text. A later tradition
+ * (Wisdom, Kabala) joins by adding one gated ExploreRow to that list.
+ *
+ * The occasion list is never a second catalog -- it's
+ * SUPPORTED_MUHURTHAM_ACTIVITY_IDS, the exact same list Muhurtham Finder's
+ * own "What are you planning?" dropdown uses.
  */
 interface ExploreViewProps {
-  /** Used only to format the Panchang card's "Today · <date>" footer in the
-   * owner's own timezone -- never a hardcoded date. */
+  /** Used only to format today's date in the owner's own timezone. */
   timezone: string;
+  /** Today's windows, the current one and the minute of day -- already computed by page.tsx. */
+  rhythm?: { segments: DialSegment[]; nowMinute: number; title: string; detail: string };
+  onOpenRhythm?: () => void;
+  /** Opens the existing Birth Chart screen (no gate: it is already available under You). */
+  onOpenBirthChart?: () => void;
   onOpenPanchang: () => void;
   onOpenMuhurtham: () => void;
   /** Quick Explore shortcuts: open Muhurtham Finder with this occasion
@@ -54,210 +63,123 @@ interface ExploreViewProps {
   numerologyCard?: { kicker: string; actionLabel: string; description: string; footer: string } | null;
 }
 
-export function ExploreView({ timezone, onOpenPanchang, onOpenMuhurtham, onOpenMuhurthamWithActivity, onOpenForwardPlanner, onOpenPalmistry, palmistryCard, onOpenNumerology, numerologyCard }: ExploreViewProps) {
-  const todayLabel = new Date().toLocaleDateString('en-US', { timeZone: timezone, month: 'short', day: 'numeric', year: 'numeric' });
+type ExploreCardCopy = { kicker: string; actionLabel: string; description: string };
+
+const FIRST_OCCASIONS = 4;
+
+export function ExploreView({ timezone, rhythm, onOpenRhythm, onOpenBirthChart, onOpenPanchang, onOpenMuhurtham, onOpenMuhurthamWithActivity, onOpenForwardPlanner, onOpenPalmistry, palmistryCard, onOpenNumerology, numerologyCard }: ExploreViewProps) {
+  const todayLabel = new Date().toLocaleDateString('en-US', { timeZone: timezone, weekday: 'long', month: 'long', day: 'numeric' });
+  const [showAllOccasions, setShowAllOccasions] = React.useState(false);
 
   // Reuses the SAME occasion list Muhurtham Finder's own dropdown is built
   // from -- no duplicate catalog, and no invented occasions (there's no
   // "Marriage" entry in the real catalog, so it isn't offered here either).
-  const quickOccasions = SUPPORTED_MUHURTHAM_ACTIVITY_IDS
+  const occasions = SUPPORTED_MUHURTHAM_ACTIVITY_IDS
     .map((id) => FULL_ACTIVITY_CATALOG.find((activity) => activity.id === id))
     .filter((activity): activity is NonNullable<typeof activity> => Boolean(activity));
+  const visibleOccasions = showAllOccasions ? occasions : occasions.slice(0, FIRST_OCCASIONS);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingBottom: 24, fontFamily: 'sans-serif', color: theme.colors.textPrimary }}>
-      <PageHeader
-        title={<>Explore ✨</>}
-        subtitle={<>Understand today.<br />Find the right day for something important.</>}
-      />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xxl, paddingBottom: spacing.xxl, fontFamily: 'var(--as-font-body)', color: tokens.textPrimary }}>
+      <PageHeader title="Explore" subtitle="Understand today. Find the right time." />
 
-      <ExploreFeatureCard
-        kicker="Panchang Calendar"
-        actionLabel="Explore the day"
-        description="See Tithi, Nakshatra, Yoga, Karana and favorable & caution periods."
-        icon="🗓️"
-        accent={theme.colors.info}
-        footerIcon="📅"
-        footer={`Today · ${todayLabel}`}
-        onClick={onOpenPanchang}
-      />
-
-      <ExploreFeatureCard
-        kicker="Muhurtham Finder"
-        actionLabel="Find an auspicious time"
-        description="Choose an occasion and Aura will find favorable dates and times."
-        icon="✨"
-        accent={theme.colors.warning}
-        footerIcon="✨"
-        footer="Browse important occasions"
-        onClick={onOpenMuhurtham}
-      />
-
-      <ExploreFeatureCard
-        kicker="Plan Ahead"
-        actionLabel="Find the best future time"
-        description="Pick an activity and a future date range — Aura finds your best personalized time."
-        icon="📅"
-        accent={theme.colors.positive}
-        footerIcon="🔭"
-        footer="Tomorrow, this weekend, or next 7 days"
-        onClick={onOpenForwardPlanner}
-      />
-
-      {onOpenPalmistry && palmistryCard && (
-        <ExploreFeatureCard
-          kicker={palmistryCard.kicker}
-          actionLabel={palmistryCard.actionLabel}
-          description={palmistryCard.description}
-          icon="✋"
-          accent={theme.colors.traditional}
-          footerIcon="📜"
-          footer={palmistryCard.footer}
-          onClick={onOpenPalmistry}
-        />
-      )}
-
-      {onOpenNumerology && numerologyCard && (
-        <ExploreFeatureCard
-          kicker={numerologyCard.kicker}
-          actionLabel={numerologyCard.actionLabel}
-          description={numerologyCard.description}
-          icon="🔢"
-          accent={theme.colors.purple}
-          footerIcon="🧮"
-          footer={numerologyCard.footer}
-          onClick={onOpenNumerology}
-        />
+      {onOpenRhythm && (
+        <button type="button" data-explore-rhythm aria-label={`Today’s Rhythm${rhythm ? `: ${rhythm.title}, ${rhythm.detail}` : ''}`} onClick={onOpenRhythm} style={{ ...groupStyle, display: 'flex', alignItems: 'center', gap: spacing.lg, padding: spacing.lg, width: '100%', textAlign: 'left', cursor: 'pointer', color: tokens.textPrimary }}>
+          {rhythm && (
+            <span style={{ width: 104, flexShrink: 0 }}>
+              <Dial segments={rhythm.segments} nowMinute={rhythm.nowMinute} />
+            </span>
+          )}
+          <span style={{ minWidth: 0, flex: 1 }}>
+            <span style={{ ...typography.meta, display: 'block' }}>{todayLabel}</span>
+            <span style={{ ...typography.sectionTitle, display: 'block', marginTop: 4, fontFamily: 'var(--as-title-font, inherit)', fontWeight: 700 }}>Today’s Rhythm</span>
+            {rhythm && (
+              <span style={{ ...typography.body, display: 'block', marginTop: 4 }}>
+                {rhythm.title}<br />{rhythm.detail}
+              </span>
+            )}
+          </span>
+          <Icon name="chevronRight" size={18} />
+        </button>
       )}
 
       <section>
-        <div style={typography.sectionEyebrow}>Quick Explore</div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10, marginTop: 12 }}>
-          {quickOccasions.map((activity) => (
-            <button
-              key={activity.id}
-              type="button"
-              onClick={() => onOpenMuhurthamWithActivity(activity.id)}
-              style={quickOccasionStyle}
-            >
-              <span style={{ fontSize: 20 }} aria-hidden="true">{activity.icon}</span>
-              <span style={{ fontSize: 13, fontWeight: 800 }}>{activity.title}</span>
+        <SectionHeader label="Find the right time" />
+        <div style={groupStyle}>
+          <ExploreRow icon="plan" copy={{ kicker: 'Panchang Calendar', actionLabel: 'Explore the day', description: 'Tithi, Nakshatra, Yoga and Karana for any date.' }} onClick={onOpenPanchang} first />
+          <ExploreRow icon="sunrise" copy={{ kicker: 'Muhurtham Finder', actionLabel: 'Find an auspicious time', description: 'Favorable dates for an important occasion.' }} onClick={onOpenMuhurtham} />
+          <ExploreRow icon="search" copy={{ kicker: 'Plan Ahead', actionLabel: 'Find the best future time', description: 'Your best time for an activity in the coming days.' }} onClick={onOpenForwardPlanner} />
+        </div>
+
+        <h3 style={{ ...typography.sectionEyebrow, margin: `${spacing.lg}px 0 ${spacing.sm}px` }}>Start with an occasion</h3>
+        <div id="explore-occasions" style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
+          {visibleOccasions.map((activity) => (
+            <button key={activity.id} type="button" onClick={() => onOpenMuhurthamWithActivity(activity.id)} style={occasionStyle}>
+              {activity.title}
             </button>
           ))}
         </div>
+        {occasions.length > FIRST_OCCASIONS && (
+          <TextButton aria-expanded={showAllOccasions} onClick={() => setShowAllOccasions((v) => !v)} style={{ minHeight: 44 }}>
+            {showAllOccasions ? 'Show fewer' : `Show all ${occasions.length} occasions`}
+          </TextButton>
+        )}
       </section>
 
-      <div style={{ textAlign: 'center', marginTop: 4 }}>
-        <button type="button" onClick={onOpenMuhurtham} style={viewAllStyle}>
-          View all occasions →
-        </button>
-        <p style={{ fontSize: 12, color: theme.colors.textMuted, marginTop: 6, lineHeight: 1.4 }}>
-          Aura supports important occasions and new beginnings.
-        </p>
-      </div>
+      {(onOpenBirthChart || (onOpenPalmistry && palmistryCard) || (onOpenNumerology && numerologyCard)) && (
+        <section>
+          <SectionHeader label="Know yourself" />
+          <div style={groupStyle}>
+            {onOpenBirthChart && (
+              <ExploreRow icon="moon" copy={{ kicker: 'Birth Chart', actionLabel: 'See your chart', description: 'Your Janma Rashi, Nakshatra and today’s transits.' }} onClick={onOpenBirthChart} first />
+            )}
+            {onOpenPalmistry && palmistryCard && <ExploreRow icon="leaf" copy={palmistryCard} onClick={onOpenPalmistry} first={!onOpenBirthChart} />}
+            {onOpenNumerology && numerologyCard && <ExploreRow icon="insights" copy={numerologyCard} onClick={onOpenNumerology} first={!onOpenBirthChart && !(onOpenPalmistry && palmistryCard)} />}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
 
-function ExploreFeatureCard({
-  kicker,
-  actionLabel,
-  description,
-  icon,
-  accent,
-  footerIcon,
-  footer,
-  onClick,
-}: {
-  kicker: string;
-  actionLabel: string;
-  description: string;
-  icon: string;
-  accent: string;
-  footerIcon: string;
-  footer: string;
-  onClick: () => void;
-}) {
+/** One destination: icon, name, one line, chevron -- the same for every part of Explore. */
+function ExploreRow({ icon, copy, onClick, first = false }: { icon: IconName; copy: ExploreCardCopy; onClick: () => void; first?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label={`${kicker} — ${actionLabel}`}
-      style={{
-        ...theme.panelStyle,
-        display: 'block',
-        width: '100%',
-        textAlign: 'left',
-        cursor: 'pointer',
-        border: `1px solid ${accent}45`,
-        background: `linear-gradient(160deg, ${accent}14, rgba(13, 28, 62, 0.86))`,
-        padding: 20,
-        boxSizing: 'border-box',
-      }}
+      aria-label={`${copy.kicker} — ${copy.actionLabel}`}
+      style={{ display: 'flex', alignItems: 'center', gap: spacing.md, width: '100%', boxSizing: 'border-box', minHeight: 68, padding: `${spacing.md}px ${spacing.lg}px`, border: 'none', borderTop: first ? 'none' : `1px solid ${tokens.borderSubtle}`, background: 'transparent', color: tokens.textPrimary, textAlign: 'left', cursor: 'pointer' }}
     >
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 16 }}>
-        <div
-          style={{
-            width: 60,
-            height: 60,
-            flexShrink: 0,
-            borderRadius: 30,
-            background: `${accent}1c`,
-            border: `1px solid ${accent}40`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 28,
-          }}
-          aria-hidden="true"
-        >
-          {icon}
-        </div>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ color: accent, fontSize: 12, fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.04em', fontFamily: 'var(--as-font-mono)' }}>
-            {kicker}
-          </div>
-          <div style={{ color: theme.colors.textPrimary, fontSize: 19, fontWeight: 800, marginTop: 6, lineHeight: 1.25 }}>{actionLabel}</div>
-          <p style={{ color: theme.colors.textFaint, fontSize: 13, lineHeight: 1.5, margin: '8px 0 0' }}>{description}</p>
-        </div>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 16, paddingTop: 14, borderTop: `1px solid ${accent}22` }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: theme.colors.textFaint, minWidth: 0 }}>
-          <span aria-hidden="true">{footerIcon}</span>
-          {footer}
-        </span>
-        <span
-          style={{ width: 34, height: 34, flexShrink: 0, borderRadius: 17, border: `1px solid ${accent}55`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: accent, fontSize: 15 }}
-          aria-hidden="true"
-        >
-          →
-        </span>
-      </div>
+      <span aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 20, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: tokens.positiveSoft, color: tokens.accent }}>
+        <Icon name={icon} size={20} />
+      </span>
+      <span style={{ minWidth: 0, flex: 1 }}>
+        <span style={{ ...typography.bodyStrong, display: 'block', fontSize: rem(15) }}>{copy.kicker}</span>
+        <span style={{ ...typography.meta, display: 'block', marginTop: 2 }}>{copy.description}</span>
+      </span>
+      <span style={{ color: tokens.textMuted }}><Icon name="chevronRight" size={18} /></span>
     </button>
   );
 }
 
-const quickOccasionStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  minHeight: 52,
-  border: '1px solid rgba(148, 163, 184, 0.2)',
-  borderRadius: 14,
-  background: 'rgba(2, 6, 23, 0.4)',
-  color: theme.colors.textPrimary,
-  padding: '12px 14px',
-  cursor: 'pointer',
-  textAlign: 'left',
+const groupStyle: React.CSSProperties = {
+  background: tokens.cardBg,
+  border: `1px solid ${tokens.cardBorder}`,
+  borderRadius: 16,
+  boxShadow: tokens.cardShadow,
+  boxSizing: 'border-box',
+  overflow: 'hidden',
 };
 
-const viewAllStyle: React.CSSProperties = {
-  border: 'none',
-  background: 'transparent',
-  color: theme.colors.info,
-  fontSize: 15,
-  fontWeight: 850,
+const occasionStyle: React.CSSProperties = {
+  minHeight: 44,
+  border: `1px solid ${tokens.borderDefault}`,
+  borderRadius: 999,
+  background: tokens.controlBg,
+  color: tokens.textPrimary,
+  padding: '0 16px',
+  fontSize: rem(13),
+  fontWeight: 600,
   cursor: 'pointer',
-  padding: 0,
 };

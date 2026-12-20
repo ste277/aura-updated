@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { getActionCards, getActivityDiscoveryCards, ActionCard } from '../../../packages/recommendation/src/actionCards';
 import { describeCautionOverlaps, formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
 import { isInauspiciousCommencementWindow } from '../../../packages/panchang/src/windows';
@@ -9,7 +9,10 @@ import { CANONICAL_WINDOW_LABEL, toSolarWindowType } from '../lib/cautionOverlap
 export { toSolarWindowType };
 import { LoggedEntryItem } from './CalendarViewSection';
 import { triggerHaptic } from '../lib/haptics';
-import { StatusBadge } from './ui';
+import { BackLink, PageHeader, PrimaryButton, SecondaryButton, StatusBadge, SurfaceCard, TextButton } from './ui';
+import { Icon } from './Icon';
+import { Dial, DIAL_COLOR, type DialSegment } from './Dial';
+import { rem, spacing, tokens, typography } from './theme';
 import { isOpen, UNVERIFIED_ACTIVITY_MESSAGE, recoveryOperationOf, type ActivityLogResult, type ActivityOperationRequest, type ActivityOperations, type CheckActivity } from '../lib/pendingReplayReconciliation';
 
 export interface TimelineWindowItem {
@@ -55,6 +58,10 @@ export interface TimelineViewProps {
   // a genuine, resolved catalog id. Never inferred from the title text.
   onPlanActivity?: (activityTitle: string, activityId?: string) => void;
   onAskAuraClick?: () => void;
+  /** AURA-UX-02 Explore -- Today's Rhythm is opened from Explore; the link back to it. */
+  onBack?: () => void;
+  /** Today's full Panchangam (Panchang Calendar on today's date). */
+  onOpenPanchang?: () => void;
 }
 
 function getWindowMeta(typeStr: string) {
@@ -63,60 +70,13 @@ function getWindowMeta(typeStr: string) {
   // honestly, never as 'Neutral Flow' (which implies a real computed
   // judgment -- "nothing special active" -- rather than "could not be
   // computed at all").
-  if (clean.includes('UNAVAILABLE')) {
-    return {
-      title: 'Solar Timing Unavailable',
-      color: '#94a3b8',
-      gradient: ['#64748b', '#334155'],
-      icon: '—',
-    };
-  }
-  if (clean.includes('BRAHMA')) {
-    return {
-      title: 'Deep Focus (Brahma)',
-      color: '#f97316',
-      gradient: ['#fb923c', '#ea580c'],
-      icon: '🌅',
-    };
-  }
-  if (clean.includes('ABHIJIT')) {
-    return {
-      title: 'Peak Productivity (Abhijit)',
-      color: '#38bdf8',
-      gradient: ['#38bdf8', '#0284c7'],
-      icon: '⚡',
-    };
-  }
-  if (clean.includes('RAHU')) {
-    return {
-      title: 'Proceed Carefully (Rahu Kalam)',
-      color: '#f43f5e',
-      gradient: ['#fb7185', '#e11d48'],
-      icon: '⚠️',
-    };
-  }
-  if (clean.includes('GULIKA')) {
-    return {
-      title: 'Steady Progress (Gulika)',
-      color: '#8b5cf6',
-      gradient: ['#a78bfa', '#6d28d9'],
-      icon: '🌙',
-    };
-  }
-  if (clean.includes('YAMA')) {
-    return {
-      title: 'Slow Down (Yama)',
-      color: '#eab308',
-      gradient: ['#fde047', '#ca8a04'],
-      icon: '🐢',
-    };
-  }
-  return {
-    title: 'Neutral Flow',
-    color: '#64748b',
-    gradient: ['#475569', '#1e293b'],
-    icon: '✨',
-  };
+  if (clean.includes('UNAVAILABLE')) return { title: 'Solar Timing Unavailable', color: tokens.textMuted };
+  if (clean.includes('BRAHMA')) return { title: 'Deep Focus (Brahma)', color: DIAL_COLOR.BRAHMA! };
+  if (clean.includes('ABHIJIT')) return { title: 'Peak Productivity (Abhijit)', color: DIAL_COLOR.ABHIJIT! };
+  if (clean.includes('RAHU')) return { title: 'Proceed Carefully (Rahu Kalam)', color: DIAL_COLOR.RAHU_KALAM! };
+  if (clean.includes('GULIKA')) return { title: 'Steady Progress (Gulika)', color: DIAL_COLOR.GULIKA! };
+  if (clean.includes('YAMA')) return { title: 'Slow Down (Yama)', color: DIAL_COLOR.YAMA! };
+  return { title: 'Neutral Flow', color: tokens.textMuted };
 }
 
 function actionQueryForWindow(windowName: string): string {
@@ -132,20 +92,56 @@ function actionQueryForWindow(windowName: string): string {
   return 'NEUTRAL';
 }
 
-function polarToCartesian(centerX: number, centerY: number, radius: number, angleInDegrees: number) {
-  const angleInRadians = ((angleInDegrees - 90) * Math.PI) / 180.0;
-  return {
-    x: centerX + radius * Math.cos(angleInRadians),
-    y: centerY + radius * Math.sin(angleInRadians),
-  };
+/** Short name people read first, e.g. "Peak Productivity". */
+export const windowTitle = (name: string) => getWindowMeta(name).title.split(' (')[0]!;
+
+/** The Panchang name, e.g. "Abhijit Muhurtham"; null for a steady stretch. */
+function traditionalName(name: string): string | null {
+  const type = toSolarWindowType(name);
+  return (type && CANONICAL_WINDOW_LABEL[type]) ?? null;
 }
 
-function describeArc(x: number, y: number, radius: number, startAngle: number, endAngle: number) {
-  const start = polarToCartesian(x, y, radius, endAngle);
-  const end = polarToCartesian(x, y, radius, startAngle);
-  const largeArcFlag = endAngle - startAngle <= 180 ? '0' : '1';
-  return ['M', start.x, start.y, 'A', radius, radius, 0, largeArcFlag, 0, end.x, end.y].join(' ');
+const windowKey = (w: TimelineWindowItem) => `${w.name}-${w.startMinute ?? 0}`;
+
+function formatMinStr(m?: number): string {
+  if (m === undefined || isNaN(m)) return '--:--';
+  const total = ((Math.floor(m) % 1440) + 1440) % 1440;
+  const hour = Math.floor(total / 60);
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${String(total % 60).padStart(2, '0')} ${hour >= 12 ? 'PM' : 'AM'}`;
 }
+
+const timeRangeOf = (w: TimelineWindowItem) =>
+  w.startTime && w.endTime ? `${w.startTime} – ${w.endTime}` : `${formatMinStr(w.startMinute)} – ${formatMinStr(w.endMinute)}`;
+
+type WindowStatus = 'now' | 'passed' | 'upcoming';
+
+/** Strict time-range boundary check: only the window holding this minute is current. */
+function windowStatus(w: TimelineWindowItem, minute: number): WindowStatus {
+  const start = w.startMinute ?? 0;
+  const end = w.endMinute ?? 1440;
+  const active = start <= end ? minute >= start && minute < end : minute >= start || minute < end;
+  if (active) return 'now';
+  return end <= minute ? 'passed' : 'upcoming';
+}
+
+const STATUS_TEXT: Record<WindowStatus, string> = { now: 'Now', passed: 'Passed', upcoming: 'Upcoming' };
+
+/** The day's windows as dial segments (also used by Explore's preview of the dial). */
+export function toDialSegments(windows: readonly TimelineWindowItem[], minute: number): DialSegment[] {
+  return windows.map((w) => {
+    const name = traditionalName(w.name);
+    return {
+      key: windowKey(w),
+      type: name ? toSolarWindowType(w.name) : null,
+      startMinute: w.startMinute ?? 0,
+      endMinute: w.endMinute ?? 1440,
+      label: `${name ?? windowTitle(w.name)}, ${timeRangeOf(w)}, ${STATUS_TEXT[windowStatus(w, minute)].toLowerCase()}`,
+    };
+  });
+}
+
+/** Activities shown before "Show more". */
+const FIRST_ACTIVITIES = 3;
 
 export function TimelineView({
   currentWindow,
@@ -158,16 +154,16 @@ export function TimelineView({
   onCheckActivity,
   onPlanActivity,
   onAskAuraClick,
+  onBack,
+  onOpenPanchang,
 }: TimelineViewProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
   const now = new Date();
   const todayStr = now.toDateString();
   const activeMinute = currentMinuteOfDay ?? (now.getHours() * 60 + now.getMinutes());
-  const nowAngle = (activeMinute / 1440) * 360;
-  const nowHandPos = polarToCartesian(100, 100, 72, nowAngle);
 
   // Interactive selection and logging state
   const [selectedWindowItem, setSelectedWindowItem] = useState<TimelineWindowItem | null>(null);
+  const [showAllActivities, setShowAllActivities] = useState(false);
   const [loggingTitle, setLoggingTitle] = useState<string | null>(null);
   const [logError, setLogError] = useState('');
   const [optimisticLogged, setOptimisticLogged] = useState<string[]>([]);
@@ -204,8 +200,6 @@ export function TimelineView({
   const openOperationTitles = React.useMemo(() => new Set(Object.values(operations ?? {}).filter(isOpen).map((op) => op.activityTitle.trim().toLowerCase())), [operations]);
 
   const selectedWindowName = selectedWindowItem?.name || null;
-  const activeWindowName = selectedWindowName || currentWindow?.name || 'NEUTRAL';
-  const activeMeta = getWindowMeta(activeWindowName);
   const currentRecommendedCards: ActionCard[] = React.useMemo(() => {
     const cards = getActionCards(actionQueryForWindow(currentWindow?.name || 'NEUTRAL'));
     return Array.isArray(cards) ? cards.slice(0, 3) : [];
@@ -282,74 +276,34 @@ export function TimelineView({
     return new Set([...fromProps, ...optimisticLogged]);
   }, [loggedActivitiesToday, optimisticLogged]);
 
-  const full24HourArcs = React.useMemo(() => {
-    const segments: Array<{
-      startMinute: number;
-      endMinute: number;
-      color: string;
-      gradient: string[];
-      name: string;
-      typeKey: string;
-      windowObj?: TimelineWindowItem;
-    }> = [];
+  // A solar no-event day has no windows at all; the all-day filler row is not a computed "Neutral Flow".
+  const timingUnavailable = /UNAVAILABLE/i.test(currentWindow?.name ?? '');
 
-    let cursor = 0;
-    sortedWindows.forEach((w) => {
-      const s = w.startMinute ?? 0;
-      const e = w.endMinute ?? 0;
-
-      if (s > cursor) {
-        segments.push({
-          startMinute: cursor,
-          endMinute: s,
-          color: '#1e293b',
-          gradient: ['#334155', '#0f172a'],
-          name: 'Neutral',
-          typeKey: 'NEUTRAL',
-        });
-      }
-
-      const meta = getWindowMeta(w.name);
-      segments.push({
-        startMinute: s,
-        endMinute: e,
-        color: w.color || meta.color,
-        gradient: meta.gradient,
-        name: w.name,
-        typeKey: w.name,
-        windowObj: w,
-      });
-      cursor = Math.max(cursor, e);
-    });
-
-    if (cursor < 1440) {
-      segments.push({
-        startMinute: cursor,
-        endMinute: 1440,
-        color: '#1e293b',
-        gradient: ['#334155', '#0f172a'],
-        name: 'Neutral',
-        typeKey: 'NEUTRAL',
-      });
-    }
-
-    return segments;
-  }, [sortedWindows]);
-
-  const handleSelectWindow = (e: React.MouseEvent, winName: string, windowObj?: TimelineWindowItem) => {
-    e.stopPropagation();
-    if (selectedWindowName === winName) {
-      setSelectedWindowItem(null);
-    } else {
-      const match = windowObj || sortedWindows.find((w) => w.name === winName) || { name: winName };
-      setSelectedWindowItem(match);
-    }
-    setLogError('');
+  // AURA-HOME-FIX-02 (D3) -- every overlap, via the shared describeCautionOverlaps helper. A favourable
+  // window lists the cautions it overlaps; a caution window lists the favourable windows it overlaps;
+  // each with partial/full coverage. Canonical names (windows.ts labels), as on every other surface.
+  const overlapTextFor = (win: TimelineWindowItem): string => {
+    const rowType = toSolarWindowType(win.name);
+    if (rowType === null || rowType === 'NEUTRAL') return '';
+    const overlaps = describeCautionOverlaps(
+      win.startMinute ?? 0,
+      win.endMinute ?? 1440,
+      sortedWindows
+        .filter((other) => other !== win)
+        .map((other) => {
+          const type = toSolarWindowType(other.name) ?? 'NEUTRAL';
+          return { type, label: CANONICAL_WINDOW_LABEL[type] ?? windowTitle(other.name), start: other.startMinute ?? 0, end: other.endMinute ?? 0 };
+        }),
+      isInauspiciousCommencementWindow(rowType) ? (type) => type === 'ABHIJIT' || type === 'BRAHMA' : undefined
+    );
+    return formatCautionOverlapList(overlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapLength })));
   };
 
-  const handleResetSelect = (e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    setSelectedWindowItem(null);
+  const dialSegments = toDialSegments(sortedWindows, activeMinute);
+
+  const selectWindow = (win: TimelineWindowItem | null) => {
+    setSelectedWindowItem(win && selectedWindowItem && windowKey(win) === windowKey(selectedWindowItem) ? null : win);
+    setShowAllActivities(false);
     setLogError('');
   };
 
@@ -374,125 +328,86 @@ export function TimelineView({
     });
   };
 
-  // ---------------------------------------------------------------------------
-  // DETAIL RECOMMENDATION SCREEN
-  // ---------------------------------------------------------------------------
-  if (selectedWindowItem) {
-    const meta = getWindowMeta(selectedWindowItem.name);
-    const formatMinStr = (m?: number) => {
-      if (m === undefined || isNaN(m)) return '--:--';
-      const hrs = Math.floor(m / 60) % 24;
-      const mins = m % 60;
-      return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
-    };
+  // The window the panel under the dial describes: the one picked, else the one running now.
+  const currentItem = sortedWindows.find((w) => windowStatus(w, activeMinute) === 'now' && toSolarWindowType(w.name) === toSolarWindowType(currentWindow?.name ?? ''))
+    ?? sortedWindows.find((w) => windowStatus(w, activeMinute) === 'now')
+    ?? null;
+  const shownItem = selectedWindowItem ?? currentItem;
+  const shownName = selectedWindowItem?.name ?? currentWindow?.name ?? currentItem?.name ?? 'NEUTRAL';
+  const shownMeta = getWindowMeta(shownName);
+  const shownTraditional = traditionalName(shownName);
+  const shownStatus = shownItem ? windowStatus(shownItem, activeMinute) : null;
+  const shownOverlap = shownItem ? overlapTextFor(shownItem) : '';
+  const currentWindowLogs = shownItem ? getWindowLogs(shownItem.name, shownItem.startMinute, shownItem.endMinute) : [];
+  // Nothing picked: the short "good for now" set. A picked window: its own activity list.
+  const shownCards = selectedWindowItem ? recommendedCards : currentRecommendedCards;
+  const visibleCards = showAllActivities ? shownCards : shownCards.slice(0, FIRST_ACTIVITIES);
 
-    const timeRangeStr = selectedWindowItem.startTime && selectedWindowItem.endTime
-      ? `${selectedWindowItem.startTime} – ${selectedWindowItem.endTime}`
-      : `${formatMinStr(selectedWindowItem.startMinute)} – ${formatMinStr(selectedWindowItem.endMinute)}`;
+  return (
+    <div data-todays-rhythm style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg, paddingBottom: spacing.xxl, color: tokens.textPrimary, fontFamily: 'var(--as-font-body)' }}>
+      {onBack && <BackLink label="Explore" onClick={onBack} />}
+      <PageHeader title="Today’s Rhythm" subtitle="Tap a period on the dial to see what suits it." />
 
-    const currentWindowLogs = getWindowLogs(selectedWindowItem.name, selectedWindowItem.startMinute, selectedWindowItem.endMinute);
+      {timingUnavailable ? (
+        <SurfaceCard role="status">
+          <p style={typography.bodyStrong}>{getWindowMeta('UNAVAILABLE').title}</p>
+          <p style={{ ...typography.body, marginTop: spacing.xs }}>Sunrise and sunset aren’t available for your location today, so these periods can’t be worked out.</p>
+        </SurfaceCard>
+      ) : (
+        <>
+          <section aria-label="Panchang dial">
+            <Dial
+              segments={dialSegments}
+              nowMinute={activeMinute}
+              selectedKey={selectedWindowItem ? windowKey(selectedWindowItem) : null}
+              onSelect={(key) => selectWindow(sortedWindows.find((w) => windowKey(w) === key) ?? null)}
+            >
+              {/* Sized to the ring (the panel below repeats it at the reader's own text size). */}
+              <span style={{ ...typography.caption, fontSize: `min(${rem(12)}, 3.6vw)` }}>{selectedWindowItem && shownStatus ? STATUS_TEXT[shownStatus] : 'Now'}</span>
+              <span style={{ ...typography.sectionTitle, fontFamily: 'var(--as-title-font, inherit)', fontWeight: 700, fontSize: `min(${rem(18)}, 5.2vw)`, marginTop: 4 }}>{windowTitle(shownName)}</span>
+              <span style={{ ...typography.meta, fontSize: `min(${rem(12)}, 3.6vw)`, marginTop: 4 }}>
+                {selectedWindowItem ? timeRangeOf(selectedWindowItem) : `${currentWindow?.timeRemaining || '--'} remaining`}
+              </span>
+            </Dial>
+            <p style={{ ...typography.caption, textAlign: 'center', marginTop: spacing.sm }}>Outer ring: supportive times · Inner ring: times for care</p>
+          </section>
 
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, color: '#f8fafc', fontFamily: 'sans-serif' }}>
-        {/* Back Navigation Bar */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <button
-            type="button"
-            onClick={() => handleResetSelect()}
-            style={{
-              background: 'rgba(255, 255, 255, 0.08)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              color: '#fff',
-              borderRadius: '50%',
-              width: 38,
-              height: 38,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              fontSize: 16,
-              flexShrink: 0,
-            }}
-          >
-            ←
-          </button>
-          <div>
-            <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0, fontFamily: 'sans-serif', lineHeight: 1.2 }}>
-              {meta.title.split(' (')[0]}
-            </h1>
-            <p style={{ fontSize: 11, color: '#94a3b8', margin: '3px 0 0', fontFamily: 'monospace' }}>
-              {timeRangeStr}
-            </p>
-          </div>
-        </div>
-
-        {/* Selected Window Banner Card */}
-        <div
-          style={{
-            background: 'rgba(15, 23, 42, 0.9)',
-            border: `1px solid ${meta.color}44`,
-            borderRadius: 16,
-            padding: 16,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 16,
-            boxShadow: `0 0 20px ${meta.color}15`,
-          }}
-        >
-          <div
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: '50%',
-              background: `${meta.color}22`,
-              border: `1px solid ${meta.color}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 20,
-              flexShrink: 0,
-            }}
-          >
-            {meta.icon}
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', fontFamily: 'sans-serif' }}>
-              {meta.title}
-            </div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2, fontFamily: 'sans-serif' }}>
-              {meta.title.startsWith('Neutral')
-                ? 'Flexible window · good for everyday activities, habits, and steady progress.'
-                : 'Activities that fit the qualities of this Panchang window.'}
+          {/* Selected Window Panel -- the current period, or the one picked on the dial or in the list. */}
+          <SurfaceCard>
+            <div aria-live="polite" data-rhythm-panel>
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md }}>
+                <div style={{ minWidth: 0 }}>
+                  <h2 style={{ ...typography.sectionTitle, display: 'flex', alignItems: 'center', gap: spacing.sm }}>
+                    <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 5, background: shownMeta.color, flexShrink: 0 }} />
+                    {windowTitle(shownName)}
+                  </h2>
+                  <p style={{ ...typography.meta, marginTop: 4 }}>
+                    {[shownTraditional, shownItem ? timeRangeOf(shownItem) : null].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+                {shownStatus && <StatusBadge label={STATUS_TEXT[shownStatus]} tone={shownStatus === 'now' ? 'positive' : 'neutral'} />}
+              </div>
+              {shownOverlap && <p data-rhythm-overlap style={{ ...typography.meta, color: tokens.caution, marginTop: spacing.sm }}>Overlaps {shownOverlap}</p>}
+              <p style={{ ...typography.body, marginTop: spacing.sm }}>
+                {shownMeta.title.startsWith('Neutral')
+                  ? 'Flexible window · good for everyday activities, habits, and steady progress.'
+                  : 'Activities that fit the qualities of this Panchang window.'}
+              </p>
             </div>
 
             {/* Render Logged Badges inside Banner if Any exist */}
             {currentWindowLogs.length > 0 && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: spacing.sm }}>
                 {currentWindowLogs.map((log) =>
-                  // Pending Activity Visual Consistency V1 -- this pill
-                  // previously rendered every entry with the same confirmed
-                  // ✓/green styling regardless of log.syncStatus.
+                  // Pending Activity Visual Consistency V1 -- a not-yet-confirmed
+                  // entry never shares the confirmed ✓ styling.
                   log.syncStatus === 'pending' ? (
                     <div key={log.id} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                       <StatusBadge label="Not confirmed" tone="caution" />
-                      <span style={{ color: '#f8fafc', fontSize: 10, fontWeight: 600 }}>{log.activityTitle}</span>
+                      <span style={typography.meta}>{log.activityTitle}</span>
                     </div>
                   ) : (
-                    <div
-                      key={log.id}
-                      style={{
-                        background: 'rgba(74, 222, 128, 0.12)',
-                        border: '1px solid rgba(74, 222, 128, 0.3)',
-                        color: '#4ade80',
-                        fontSize: 10,
-                        padding: '2px 8px',
-                        borderRadius: 8,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 4,
-                        fontWeight: 600,
-                      }}
-                    >
+                    <div key={log.id} style={{ ...typography.meta, background: tokens.positiveSoft, color: tokens.positive, padding: '2px 8px', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
                       <span>✓</span>
                       <span>{log.activityTitle}</span>
                     </div>
@@ -500,465 +415,156 @@ export function TimelineView({
                 )}
               </div>
             )}
-          </div>
-        </div>
 
-        {/* Activity Discovery Cards List */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 12, fontFamily: 'var(--as-font-mono)', textTransform: 'uppercase', color: '#aab7d2', letterSpacing: '0.04em', fontWeight: 900 }}>
-              Good choices for this window
-            </span>
-          </div>
-          {unverifiedTitle && (
-            <div role="status" data-operation-state="unresolved" style={{ color: '#facc15', fontSize: 12, lineHeight: 1.35, background: 'rgba(250, 204, 21, 0.08)', border: '1px solid rgba(250, 204, 21, 0.22)', borderRadius: 10, padding: '9px 10px' }}>
-              {UNVERIFIED_ACTIVITY_MESSAGE} ({unverifiedTitle}){' '}
-              {onCheckActivity && (
-                <button type="button" onClick={() => { const crid = timelineOps[unverifiedTitle.trim().toLowerCase()]; void onCheckActivity(crid).catch(() => undefined); }} style={{ background: 'none', border: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: 12 }}>
-                  Check again
-                </button>
-              )}
-            </div>
-          )}
-          {logError && (
-            <div style={{ color: '#fb7185', fontSize: 12, lineHeight: 1.35, background: 'rgba(251, 113, 133, 0.08)', border: '1px solid rgba(251, 113, 133, 0.22)', borderRadius: 10, padding: '9px 10px' }}>
-              {logError}
-            </div>
-          )}
-
-          {recommendedCards.map((card, idx) => {
-            const cardTitleNorm = card.title.trim().toLowerCase();
-            const isAlreadyLogged = allLoggedNormalized.has(cardTitleNorm);
-            // Good Right Now / Log Activity Failure State Correctness V1 --
-            // still counted as "logged" for isAlreadyLogged (no duplicate
-            // submission), but must render distinguishably from a
-            // confirmed log.
-            const isPendingThis = pendingLogged.includes(cardTitleNorm) || openOperationTitles.has(cardTitleNorm);
-            const isLoggingThis = loggingTitle === card.title;
-            const fitLabel = card.fit === 'BEST' ? 'Best fit' : card.fit === 'GOOD' ? 'Good fit' : card.fit === 'CAUTION' ? 'Use lightly' : 'Usable';
-            const fitColor = card.fit === 'CAUTION' ? '#facc15' : card.fit === 'USABLE' ? '#7dd3fc' : '#4ade80';
-
-            return (
-              <div
-                key={card.id || idx}
-                style={{
-                  background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(13, 28, 62, 0.82))',
-                  border: isAlreadyLogged
-                    ? '1px solid rgba(74, 222, 128, 0.25)'
-                    : '1px solid rgba(96, 165, 250, 0.18)',
-                  borderRadius: 16,
-                  padding: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                  boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.03)',
-                  transition: 'all 0.2s ease',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-                  <span style={{ fontSize: 22 }}>{card.icon || '🎯'}</span>
-                  <div style={{ flex: 1 }}>
-                    <span style={{ fontSize: 10, fontWeight: 900, color: fitColor, fontFamily: 'var(--as-font-mono)', letterSpacing: '0.05em', display: 'inline-block', marginBottom: 5, textTransform: 'uppercase' }}>
-                      {fitLabel}
-                    </span>
-                    <h3 style={{ fontSize: 16, fontWeight: 900, color: '#fff', margin: 0, fontFamily: 'sans-serif', lineHeight: 1.18 }}>
-                      {card.title}
-                    </h3>
-                    <p style={{ fontSize: 13, color: '#aab7d2', margin: '6px 0 0', lineHeight: 1.4, fontFamily: 'sans-serif' }}>
-                      {card.description}
-                    </p>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 7 }}>
-                  {onPlanActivity && !isAlreadyLogged && (
-                    <button
-                      type="button"
-                      onClick={() => onPlanActivity(card.title, card.activityId)}
-                      style={{ background: 'rgba(56, 189, 248, 0.1)', color: '#7dd3fc', border: '1px solid rgba(56, 189, 248, 0.42)', borderRadius: 10, padding: '8px 14px', fontSize: 12, fontWeight: 850, cursor: 'pointer', fontFamily: 'sans-serif' }}
-                    >
-                      Plan
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleQuickLog(card.title)}
-                    disabled={isAlreadyLogged || !!loggingTitle}
-                    style={{
-                      background: isAlreadyLogged
-                        ? 'rgba(74, 222, 128, 0.12)'
-                        : isLoggingThis
-                        ? '#4ade80'
-                        : 'rgba(255, 255, 255, 0.08)',
-                      color: isAlreadyLogged ? '#4ade80' : isLoggingThis ? '#020617' : '#fff',
-                      border: isAlreadyLogged
-                        ? '1px solid rgba(74, 222, 128, 0.3)'
-                        : '1px solid rgba(255, 255, 255, 0.12)',
-                      borderRadius: 10,
-                      padding: '8px 14px',
-                      fontSize: 12,
-                      fontWeight: 850,
-                      cursor: isAlreadyLogged ? 'default' : 'pointer',
-                      transition: 'all 0.15s ease',
-                      fontFamily: 'sans-serif',
-                    }}
-                  >
-                    {isAlreadyLogged ? (isPendingThis ? '⏳ Pending' : '✓ Logged') : isLoggingThis ? 'Logging...' : 'Log'}
+            {/* Activity Discovery Cards List */}
+            {unverifiedTitle && (
+              <div role="status" data-operation-state="unresolved" style={{ ...typography.meta, color: tokens.caution, background: tokens.cautionSoft, borderRadius: 10, padding: '9px 10px', marginTop: spacing.md }}>
+                {UNVERIFIED_ACTIVITY_MESSAGE} ({unverifiedTitle}){' '}
+                {onCheckActivity && (
+                  <button type="button" onClick={() => { const crid = timelineOps[unverifiedTitle.trim().toLowerCase()]; void onCheckActivity(crid).catch(() => undefined); }} style={{ background: 'none', border: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: '12px 0', fontSize: 'inherit' }}>
+                    Check again
                   </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Footer Ask Aura Trigger */}
-        {onAskAuraClick && (
-          <div
-            style={{
-              background: 'rgba(30, 41, 59, 0.6)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: 14,
-              padding: 12,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginTop: 8,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 600, color: '#fff', fontFamily: 'sans-serif' }}>Not sure what to do?</div>
-              <div style={{ fontSize: 10, color: '#94a3b8', fontFamily: 'sans-serif' }}>Get a personalized suggestion</div>
-            </div>
-            <button
-              type="button"
-              onClick={onAskAuraClick}
-              style={{
-                background: '#4ade80',
-                color: '#020617',
-                border: 'none',
-                borderRadius: 8,
-                padding: '6px 12px',
-                fontSize: 11,
-                fontWeight: 700,
-                cursor: 'pointer',
-                fontFamily: 'sans-serif',
-              }}
-            >
-              Ask Aura
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // MAIN ARC DIAL VIEW
-  // ---------------------------------------------------------------------------
-  return (
-    <div
-      ref={containerRef}
-      style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingBottom: 24, color: '#f8fafc', fontFamily: 'sans-serif' }}
-    >
-      <style>{`
-        @keyframes dialPulse {
-          0% { transform: scale(1); opacity: 0.8; }
-          50% { transform: scale(1.4); opacity: 0.25; }
-          100% { transform: scale(1); opacity: 0.8; }
-        }
-        .dial-arc-path {
-          transition: stroke-width 0.2s cubic-bezier(0.4, 0, 0.2, 1), filter 0.2s ease, opacity 0.2s ease;
-          cursor: pointer;
-        }
-        .dial-arc-path:hover {
-          stroke-width: 17px !important;
-          filter: drop-shadow(0 0 8px rgba(255,255,255,0.45));
-        }
-      `}</style>
-
-      {/* Top Header */}
-      <div>
-        <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, fontFamily: 'sans-serif' }}>
-          Today's Timeline
-        </h1>
-        <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 4, fontFamily: 'sans-serif' }}>
-          All times shown in your local time
-        </p>
-      </div>
-
-      {/* Center 24-Hour Interactive Dial */}
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          position: 'relative',
-          padding: '10px 0',
-        }}
-      >
-        <div style={{ position: 'relative', width: 260, height: 260 }}>
-          <svg width="260" height="260" viewBox="0 0 200 200">
-            <defs>
-              {full24HourArcs.map((seg, i) => (
-                <linearGradient id={`arc-grad-${i}`} key={i} x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor={seg.gradient[0]} />
-                  <stop offset="100%" stopColor={seg.gradient[1]} />
-                </linearGradient>
-              ))}
-
-              <filter id="knob-glow" x="-50%" y="-50%" width="200%" height="200%">
-                <feGaussianBlur stdDeviation="2.5" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-            </defs>
-
-            {/* Base Inner Ring Track */}
-            <circle cx="100" cy="100" r="72" stroke="#0f172a" strokeWidth="16" fill="none" />
-
-            {/* Continuous 24-Hour Interactive Arc Segments */}
-            {full24HourArcs.map((seg, idx) => {
-              let startDeg = (seg.startMinute / 1440) * 360;
-              let endDeg = (seg.endMinute / 1440) * 360;
-              if (endDeg <= startDeg) endDeg += 360;
-              if (endDeg - startDeg > 1) {
-                startDeg += 0.4;
-                endDeg -= 0.4;
-              }
-
-              return (
-                <path
-                  key={idx}
-                  className="dial-arc-path"
-                  d={describeArc(100, 100, 72, startDeg, endDeg)}
-                  fill="none"
-                  stroke={`url(#arc-grad-${idx})`}
-                  strokeWidth="14"
-                  strokeLinecap="round"
-                  onClick={(e) => handleSelectWindow(e, seg.typeKey, seg.windowObj)}
-                />
-              );
-            })}
-
-            {/* Hour Scale Markers */}
-            <text x="100" y="16" fill="#64748b" fontSize="8" textAnchor="middle" fontFamily="monospace">00</text>
-            <text x="156" y="38" fill="#64748b" fontSize="8" textAnchor="middle" fontFamily="monospace">03</text>
-            <text x="186" y="103" fill="#64748b" fontSize="8" textAnchor="middle" fontFamily="monospace">06</text>
-            <text x="156" y="168" fill="#64748b" fontSize="8" textAnchor="middle" fontFamily="monospace">09</text>
-            <text x="100" y="192" fill="#64748b" fontSize="8" textAnchor="middle" fontFamily="monospace">12</text>
-            <text x="44" y="168" fill="#64748b" fontSize="8" textAnchor="middle" fontFamily="monospace">15</text>
-            <text x="14" y="103" fill="#64748b" fontSize="8" textAnchor="middle" fontFamily="monospace">18</text>
-            <text x="44" y="38" fill="#64748b" fontSize="8" textAnchor="middle" fontFamily="monospace">21</text>
-
-            {/* Active Time Floating Glow Knob */}
-            <circle
-              cx={nowHandPos.x}
-              cy={nowHandPos.y}
-              r="12"
-              fill={getWindowMeta(currentWindow?.name || 'NEUTRAL').color}
-              opacity="0.35"
-              style={{ transformOrigin: `${nowHandPos.x}px ${nowHandPos.y}px`, animation: 'dialPulse 2s infinite ease-in-out' }}
-            />
-            <circle
-              cx={nowHandPos.x}
-              cy={nowHandPos.y}
-              r="7.5"
-              fill="#ffffff"
-              stroke="#020617"
-              strokeWidth="2"
-              filter="url(#knob-glow)"
-            />
-          </svg>
-
-          {/* Inner Center Display */}
-          <div
-            style={{
-              position: 'absolute',
-              top: '50%',
-              left: '50%',
-              transform: 'translate(-50%, -50%)',
-              textAlign: 'center',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 140,
-            }}
-          >
-            <span style={{ fontSize: 9, fontFamily: 'monospace', textTransform: 'uppercase', color: '#4ade80', letterSpacing: '0.08em', fontWeight: 800 }}>
-              NOW
-            </span>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-              <span style={{ fontSize: 16 }}>{activeMeta.icon}</span>
-              <span style={{ fontSize: 15, fontWeight: 700, color: '#ffffff', lineHeight: 1.2, fontFamily: 'sans-serif' }}>
-                {activeMeta.title.split(' (')[0]}
-              </span>
-            </div>
-
-            <span style={{ fontSize: 11, color: '#cbd5e1', marginTop: 8, fontFamily: 'sans-serif' }}>
-              {currentWindow?.timeRemaining || '--'} remaining
-            </span>
-
-            <span style={{ fontSize: 9, color: '#94a3b8', marginTop: 5, lineHeight: 1.25, fontFamily: 'sans-serif' }}>
-              {currentRecommendedCards.length > 0 ? `Good for ${currentRecommendedCards[0].title.toLowerCase()}` : 'Choose a task that fits your current energy.'}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {nextOpportunity && (
-        <div style={{ background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.28)', borderRadius: 14, padding: 13 }}>
-          <div style={{ fontSize: 10, color: '#7dd3fc', fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase' }}>⭐ Next Best Opportunity</div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginTop: 6, alignItems: 'baseline' }}>
-            <span style={{ color: '#f8fafc', fontWeight: 750, fontSize: 13 }}>{getWindowMeta(nextOpportunity.name).title.split(' (')[0]}</span>
-            <span style={{ color: '#b6c2d1', fontSize: 11, fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{nextOpportunity.startTime} - {nextOpportunity.endTime}</span>
-          </div>
-          <div style={{ color: '#dbe7f4', fontSize: 11, marginTop: 5 }}>Best suited for high-focus or high-impact work.</div>
-        </div>
-      )}
-
-      {/* Schedule Items List */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
-        {sortedWindows.map((win, idx) => {
-          const meta = getWindowMeta(win.name);
-          
-          // Strict time-range boundary check to ensure only the CURRENT card glows
-          const sMin = win.startMinute ?? 0;
-          const eMin = win.endMinute ?? 1440;
-          const isActive = sMin <= eMin
-            ? activeMinute >= sMin && activeMinute < eMin
-            : activeMinute >= sMin || activeMinute < eMin;
-          const isCompleted = !isActive && eMin <= activeMinute;
-          const isUpcoming = !isActive && sMin > activeMinute;
-
-          const formatMinStr = (m?: number) => {
-            if (m === undefined || isNaN(m)) return '--:--';
-            const hrs = Math.floor(m / 60) % 24;
-            const mins = m % 60;
-            return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
-          };
-
-          const timeRange = win.startTime && win.endTime
-            ? `${win.startTime} – ${win.endTime}`
-            : `${formatMinStr(win.startMinute)} – ${formatMinStr(win.endMinute)}`;
-
-          const windowLogs = getWindowLogs(win.name, win.startMinute, win.endMinute);
-          // Pending Activity Visual Consistency V1 -- windowLogs previously
-          // labeled every entry "logged" regardless of syncStatus, including
-          // a not-yet-server-confirmed offline-queued one.
-          const windowPendingCount = windowLogs.filter((log) => log.syncStatus === 'pending').length;
-          const windowConfirmedCount = windowLogs.length - windowPendingCount;
-          // AURA-HOME-FIX-02 (D3) -- every overlap, via the shared
-          // describeCautionOverlaps helper (previously only the FIRST
-          // ABHIJIT<->GULIKA pair, so Rahu Kalam/Yamaganda overlaps were
-          // never shown here while Daily Guidance named them). A favourable
-          // row lists the cautions it overlaps; a caution row lists the
-          // favourable windows it overlaps; each with partial/full coverage.
-          const rowType = toSolarWindowType(win.name);
-          const rowIsCaution = rowType !== null && isInauspiciousCommencementWindow(rowType);
-          const rowOverlaps = rowType === null || rowType === 'NEUTRAL'
-            ? []
-            : describeCautionOverlaps(
-                sMin,
-                eMin,
-                sortedWindows
-                  .filter((other) => other !== win)
-                  .map((other) => {
-                    const type = toSolarWindowType(other.name) ?? 'NEUTRAL';
-                    // Canonical window names (windows.ts labels), the same names
-                    // Daily Guidance, Find a Time and Ask Aura use for overlaps.
-                    return { type, label: CANONICAL_WINDOW_LABEL[type] ?? getWindowMeta(other.name).title.split(' (')[0], start: other.startMinute ?? 0, end: other.endMinute ?? 0 };
-                  }),
-                rowIsCaution ? (type) => type === 'ABHIJIT' || type === 'BRAHMA' : undefined
-              );
-          const rowOverlapText = formatCautionOverlapList(rowOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapLength })));
-
-          return (
-            <div
-              key={idx}
-              onClick={(e) => handleSelectWindow(e, win.name, win)}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-                padding: '12px 16px',
-                borderRadius: 14,
-                cursor: 'pointer',
-                background: isActive ? 'rgba(139, 92, 246, 0.22)' : 'rgba(15, 23, 42, 0.6)',
-                border: isActive ? '1px solid rgba(139, 92, 246, 0.5)' : isUpcoming ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(255, 255, 255, 0.04)',
-                boxShadow: isActive ? '0 0 16px rgba(139, 92, 246, 0.25)' : 'none',
-                opacity: isCompleted ? 0.58 : 1,
-                transition: 'all 0.2s ease',
-              }}
-            >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div
-                    style={{
-                      width: 10,
-                      height: 10,
-                      borderRadius: '50%',
-                      background: meta.color,
-                      boxShadow: `0 0 8px ${meta.color}`,
-                    }}
-                  />
-                  <span style={{ fontSize: 13, fontWeight: isActive ? 700 : 500, color: isActive ? '#ffffff' : '#e2e8f0', fontFamily: 'sans-serif' }}>
-                    {meta.title}
-                  </span>
-                </div>
-
-                  <span style={{ fontSize: 12, fontFamily: 'monospace', color: isActive ? '#c084fc' : '#94a3b8', whiteSpace: 'nowrap' }}>
-                  {timeRange}
-                  </span>
-                </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 22, minHeight: 16 }}>
-                <span style={{ fontSize: 10, color: isActive ? '#86efac' : isCompleted ? '#64748b' : '#94a3b8', fontWeight: 700 }}>
-                  {isActive ? '● NOW' : isCompleted ? 'Passed' : 'Upcoming'}
-                </span>
-                {windowLogs.length > 0 && (
-                  <span style={{ fontSize: 10, color: isCompleted ? '#64748b' : '#86efac' }}>
-                    {windowPendingCount > 0
-                      ? `${windowConfirmedCount} logged · ${windowPendingCount} not confirmed`
-                      : `${windowLogs.length} logged`}
-                  </span>
                 )}
               </div>
+            )}
+            {logError && (
+              <div role="alert" style={{ ...typography.meta, color: tokens.danger, background: tokens.dangerSoft, borderRadius: 10, padding: '9px 10px', marginTop: spacing.md }}>
+                {logError}
+              </div>
+            )}
 
-              {rowOverlapText && (
-                <div data-timeline-overlap style={{ paddingLeft: 22, color: '#c4b5fd', fontSize: 10, fontWeight: 700 }}>
-                  Overlaps {rowOverlapText}
-                </div>
-              )}
+            {visibleCards.length > 0 && (
+              <div style={{ marginTop: spacing.lg }}>
+                <h3 style={typography.sectionEyebrow}>{selectedWindowItem ? 'Good choices for this window' : 'Good for now'}</h3>
+                <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                  {visibleCards.map((card, idx) => {
+                    const cardTitleNorm = card.title.trim().toLowerCase();
+                    const isAlreadyLogged = allLoggedNormalized.has(cardTitleNorm);
+                    // Still counted as "logged" (no duplicate submission), but a pending
+                    // log must read differently from a confirmed one.
+                    const isPendingThis = pendingLogged.includes(cardTitleNorm) || openOperationTitles.has(cardTitleNorm);
+                    const fitLabel = card.fit === 'BEST' ? 'Best fit' : card.fit === 'GOOD' ? 'Good fit' : card.fit === 'CAUTION' ? 'Use lightly' : card.fit ? 'Usable' : null;
+                    return (
+                      <li key={card.id || idx} style={{ padding: `${spacing.md}px 0`, borderTop: idx === 0 ? 'none' : `1px solid ${tokens.borderSubtle}` }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap' }}>
+                          <div style={{ minWidth: 0, flex: '1 1 160px' }}>
+                            <div style={typography.bodyStrong}>{card.title}</div>
+                            {selectedWindowItem && (
+                              <p style={{ ...typography.meta, marginTop: 2 }}>
+                                {fitLabel && <span style={{ color: card.fit === 'CAUTION' ? tokens.caution : tokens.positive, fontWeight: 600 }}>{fitLabel}</span>}
+                                {/* The card copy speaks about "right now", so it is shown only while the window is running. */}
+                                {shownStatus === 'now' && `${fitLabel ? ' · ' : ''}${card.description}`}
+                              </p>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: spacing.sm, marginLeft: 'auto' }}>
+                            {onPlanActivity && !isAlreadyLogged && (
+                              <PrimaryButton ariaLabel={`Plan ${card.title}`} onClick={() => onPlanActivity(card.title, card.activityId)} style={{ padding: '0 16px' }}>Plan</PrimaryButton>
+                            )}
+                            <SecondaryButton ariaLabel={isAlreadyLogged ? undefined : `Log ${card.title}`} onClick={() => handleQuickLog(card.title)} disabled={isAlreadyLogged || !!loggingTitle} style={{ minHeight: 44, padding: '0 16px' }}>
+                              {isAlreadyLogged ? (isPendingThis ? '⏳ Pending' : '✓ Logged') : loggingTitle === card.title ? 'Logging...' : 'Log'}
+                            </SecondaryButton>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {shownCards.length > FIRST_ACTIVITIES && (
+                  <TextButton onClick={() => setShowAllActivities((v) => !v)}>{showAllActivities ? 'Show fewer' : `Show ${shownCards.length - FIRST_ACTIVITIES} more`}</TextButton>
+                )}
+              </div>
+            )}
 
-              {isActive && currentRecommendedCards.length > 0 && (
-                <div style={{ paddingLeft: 22, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <span style={{ fontSize: 10, color: '#b6c2d1', fontWeight: 700 }}>Good for now</span>
-                  {currentRecommendedCards.map((card) => (
-                    <div key={card.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <span style={{ color: '#dbe7f4', fontSize: 10 }}>{card.icon} {card.title}</span>
-                      <span style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-                        {onPlanActivity && (
-                          <button type="button" onClick={(e) => { e.stopPropagation(); onPlanActivity(card.title, card.activityId); }} style={{ background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.28)', color: '#7dd3fc', borderRadius: 7, fontSize: 9, padding: '3px 6px' }}>
-                            Plan
-                          </button>
-                        )}
-                        <button type="button" onClick={(e) => { e.stopPropagation(); handleQuickLog(card.title); }} disabled={allLoggedNormalized.has(card.title.toLowerCase()) || !!loggingTitle} style={{ background: 'rgba(74, 222, 128, 0.12)', border: '1px solid rgba(74, 222, 128, 0.28)', color: '#86efac', borderRadius: 7, fontSize: 9, padding: '3px 6px' }}>
-                          {allLoggedNormalized.has(card.title.toLowerCase()) ? (pendingLogged.includes(card.title.toLowerCase()) || openOperationTitles.has(card.title.toLowerCase()) ? 'Pending' : 'Logged') : 'Log'}
-                        </button>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm }}>
+              {onAskAuraClick && <TextButton onClick={onAskAuraClick}>Not sure? Ask Aura</TextButton>}
+              {selectedWindowItem && <TextButton onClick={() => selectWindow(null)}>Back to now</TextButton>}
             </div>
-          );
-        })}
-      </div>
+          </SurfaceCard>
+
+          {nextOpportunity && !selectedWindowItem && (
+            <button type="button" data-next-opportunity onClick={() => selectWindow(nextOpportunity)} style={rowButtonStyle}>
+              <span style={{ minWidth: 0, flex: 1 }}>
+                <span style={{ ...typography.meta, display: 'block' }}>Next best opportunity</span>
+                <span style={{ ...typography.bodyStrong, display: 'block', marginTop: 2 }}>{windowTitle(nextOpportunity.name)} · {timeRangeOf(nextOpportunity)}</span>
+                <span style={{ ...typography.meta, display: 'block', marginTop: 2 }}>Best suited for high-focus or high-impact work.</span>
+              </span>
+              <Icon name="chevronRight" size={18} />
+            </button>
+          )}
+
+          {/* The dial's accessible alternative: the same periods, in time order, as text. */}
+          <details data-rhythm-list>
+            <summary style={{ ...rowButtonStyle, listStyle: 'none' }}>
+              <span style={{ flex: 1 }}>
+                <span style={{ ...typography.bodyStrong, display: 'block' }}>View the day as a list</span>
+                <span style={{ ...typography.meta, display: 'block', marginTop: 2 }}>Every period with its times</span>
+              </span>
+              <span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={18} /></span>
+            </summary>
+            <ol style={{ listStyle: 'none', margin: `${spacing.sm}px 0 0`, padding: 0 }}>
+              {sortedWindows.map((win) => {
+                const status = windowStatus(win, activeMinute);
+                const windowLogs = getWindowLogs(win.name, win.startMinute, win.endMinute);
+                // Pending Activity Visual Consistency V1 -- a not-yet-confirmed entry is never counted as "logged".
+                const windowPendingCount = windowLogs.filter((log) => log.syncStatus === 'pending').length;
+                const windowConfirmedCount = windowLogs.length - windowPendingCount;
+                const rowOverlapText = overlapTextFor(win);
+                const name = traditionalName(win.name);
+                const selected = Boolean(selectedWindowItem && windowKey(selectedWindowItem) === windowKey(win));
+                return (
+                  <li key={windowKey(win)} style={{ borderTop: `1px solid ${tokens.borderSubtle}` }}>
+                    <button type="button" aria-pressed={selected} onClick={() => selectWindow(win)} style={{ display: 'flex', width: '100%', gap: spacing.md, alignItems: 'flex-start', textAlign: 'left', minHeight: 52, padding: `${spacing.md}px ${spacing.xs}px`, border: 'none', background: selected ? tokens.surfaceSelected : 'transparent', color: tokens.textPrimary, cursor: 'pointer' }}>
+                      <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 5, marginTop: 5, background: getWindowMeta(win.name).color, flexShrink: 0 }} />
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        <span style={{ ...typography.bodyStrong, display: 'block' }}>{windowTitle(win.name)}{name && <span style={{ fontWeight: 400, color: tokens.textMuted }}> · {name}</span>}</span>
+                        <span style={{ ...typography.meta, display: 'block', marginTop: 2 }}>{timeRangeOf(win)}</span>
+                        {rowOverlapText && <span data-timeline-overlap style={{ ...typography.meta, display: 'block', color: tokens.caution, marginTop: 2 }}>Overlaps {rowOverlapText}</span>}
+                        {windowLogs.length > 0 && (
+                          <span style={{ ...typography.meta, display: 'block', color: tokens.positive, marginTop: 2 }}>
+                            {windowPendingCount > 0
+                              ? `${windowConfirmedCount} logged · ${windowPendingCount} not confirmed`
+                              : `${windowLogs.length} logged`}
+                          </span>
+                        )}
+                      </span>
+                      <span style={{ ...typography.meta, color: status === 'now' ? tokens.positive : tokens.textMuted, fontWeight: status === 'now' ? 600 : 400, flexShrink: 0 }}>{STATUS_TEXT[status]}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </details>
+        </>
+      )}
+
+      {onOpenPanchang && (
+        <button type="button" onClick={onOpenPanchang} style={rowButtonStyle}>
+          <span style={{ minWidth: 0, flex: 1 }}>
+            <span style={{ ...typography.bodyStrong, display: 'block' }}>Today’s full Panchang</span>
+            <span style={{ ...typography.meta, display: 'block', marginTop: 2 }}>Tithi, Nakshatra, Yoga, Karana, Sun and Moon</span>
+          </span>
+          <Icon name="chevronRight" size={18} />
+        </button>
+      )}
     </div>
   );
 }
+
+const rowButtonStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: spacing.md,
+  width: '100%',
+  boxSizing: 'border-box',
+  minHeight: 56,
+  padding: `${spacing.md}px ${spacing.lg}px`,
+  borderRadius: 16,
+  border: `1px solid ${tokens.cardBorder}`,
+  background: tokens.cardBg,
+  boxShadow: tokens.cardShadow,
+  color: tokens.textPrimary,
+  textAlign: 'left',
+  cursor: 'pointer',
+  fontSize: rem(14),
+};

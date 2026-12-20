@@ -48,7 +48,7 @@ check('2. the generic prompt/voice/chip onPlanClick calls remain title-only (no 
 // ============================================================
 
 check('3. Timeline\'s onPlanActivity prop accepts an optional activityId', /onPlanActivity\?:\s*\(activityTitle:\s*string,\s*activityId\?:\s*string\)\s*=>\s*void;/.test(timelineSource));
-check('3. both onPlanActivity call sites pass card.activityId through', (timelineSource.match(/onPlanActivity\(card\.title, card\.activityId\)/g) || []).length === 2);
+check('3. the one activity list (AURA-UX-02: "good for now" and a picked window share it) passes card.activityId through', (timelineSource.match(/onPlanActivity\(/g) || []).length === 1 && /onPlanActivity\(card\.title, card\.activityId\)/.test(timelineSource));
 
 // ============================================================
 // 4. AskAuraView.tsx: onOpenPlan's type widened; the OPEN_PLAN action

@@ -18,7 +18,7 @@ import { CITY_OPTIONS, CityOption, formatCoordinateDirectional, isValidCustomLoc
 import { personHasChartDetails, RELATIONSHIP_ICON, RELATIONSHIP_LABEL, SavedPersonRow } from './PeopleView';
 import { trackEvent } from '../lib/trackEvent';
 import * as theme from './theme';
-import { SegmentedControl } from './ui';
+import { BackLink, PageHeader, SegmentedControl } from './ui';
 
 /** Event Location Search V1: the user's persistent everyday Timing
  * Location -- passed down as a full location object (not just a timezone
@@ -97,10 +97,10 @@ const RATING_TEXT: Record<MuhurthamDateCandidate['rating'], string> = {
 };
 
 const RATING_COLOR: Record<MuhurthamDateCandidate['rating'], string> = {
-  EXCELLENT: theme.colors.positive,
-  STRONG: theme.colors.positive,
-  FAVORABLE: theme.colors.info,
-  ACCEPTABLE: theme.colors.textMuted,
+  EXCELLENT: theme.themedColors.positive,
+  STRONG: theme.themedColors.positive,
+  FAVORABLE: theme.themedColors.info,
+  ACCEPTABLE: theme.themedColors.textMuted,
 };
 
 const SHARED_RATING_TEXT: Record<SharedMuhurthamRating, string> = {
@@ -111,10 +111,10 @@ const SHARED_RATING_TEXT: Record<SharedMuhurthamRating, string> = {
 };
 
 const SHARED_RATING_COLOR: Record<SharedMuhurthamRating, string> = {
-  EXCELLENT_SHARED_FIT: theme.colors.positive,
-  STRONG_SHARED_FIT: theme.colors.positive,
-  GOOD_SHARED_FIT: theme.colors.info,
-  MIXED_SHARED_FIT: theme.colors.caution,
+  EXCELLENT_SHARED_FIT: theme.themedColors.positive,
+  STRONG_SHARED_FIT: theme.themedColors.positive,
+  GOOD_SHARED_FIT: theme.themedColors.info,
+  MIXED_SHARED_FIT: theme.themedColors.caution,
 };
 
 const DEFAULT_DISPLAY_COUNT = 5;
@@ -524,17 +524,9 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <button type="button" onClick={onBack} aria-label="Back to Explore" style={backButtonStyle}>
-          <span style={{ fontSize: 16, lineHeight: 1 }}>←</span>
-          Explore
-        </button>
-        <div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, lineHeight: 1.2 }}>Muhurtham Finder</h1>
-          <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Favorable dates and windows for an occasion, from your existing Muhurta rules.</p>
-        </div>
-      </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'var(--as-font-body)', color: 'var(--as-text-strong)' }}>
+      <BackLink label="Explore" onClick={onBack} />
+      <PageHeader title="Muhurtham Finder" subtitle="Favorable dates and times for an occasion." />
 
       <ExploreModeToggle active="muhurtham" onSelectCalendar={onOpenPanchangCalendar} />
 
@@ -555,11 +547,11 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
         <section style={cardStyle}>
           <div style={sectionKickerStyle}>For us</div>
           {loadingPeople && savedPeople === null ? (
-            <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 10 }}>Loading your people…</p>
+            <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 10 }}>Loading your people…</p>
           ) : savedPeople && savedPeople.length === 0 ? (
             <>
               <div style={{ fontSize: 14, fontWeight: 800, marginTop: 10 }}>Plan together</div>
-              <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6, lineHeight: 1.5 }}>
+              <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
                 Add someone to find timings that work well for both of you.
               </p>
               <button type="button" onClick={onOpenPeople} style={{ ...secondaryButtonStyle, marginTop: 12, textAlign: 'center' }}>
@@ -600,7 +592,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
         {rangePreset === 'CUSTOM' && (
           <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}>
             <input type="date" value={customStart} min={todayDateStr} onChange={(e) => setCustomStart(e.target.value)} style={dateInputStyle} />
-            <span style={{ color: '#64748b', fontSize: 12 }}>to</span>
+            <span style={{ color: 'var(--as-text-subtle)', fontSize: 12 }}>to</span>
             <input type="date" value={customEnd} min={customStart || todayDateStr} onChange={(e) => setCustomEnd(e.target.value)} style={dateInputStyle} />
           </div>
         )}
@@ -622,7 +614,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
         <div style={{ ...sectionKickerStyle, marginTop: 16 }}>Event location</div>
         {!showEventLocationPicker ? (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 10 }}>
-            <span style={{ fontSize: 13, color: '#dbe7f4' }}>
+            <span style={{ fontSize: 13, color: 'var(--as-text-secondary)' }}>
               {eventLocation ? (
                 eventLocation.cityName
               ) : (
@@ -647,7 +639,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
             onCancel={() => setShowEventLocationPicker(false)}
           />
         )}
-        <p style={{ fontSize: 11, color: '#64748b', marginTop: 6, lineHeight: 1.5 }}>
+        <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
           Used to calculate Panchang and Muhurtham timings for this event.
         </p>
 
@@ -669,7 +661,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
           {visibleDates.length === 0 ? (
             <section style={cardStyle}>
               <div style={{ fontSize: 14, fontWeight: 800 }}>No strongly favorable dates were found in this range.</div>
-              <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6, lineHeight: 1.5 }}>
+              <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
                 {activity?.title ?? 'This activity'} didn&apos;t have a clearly favorable window between {formatDateLabel(result.dateRange.start, displayTimezone)} and {formatDateLabel(result.dateRange.end, displayTimezone)}.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
@@ -729,7 +721,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       {scope === 'PERSONAL' && personalOutcome?.status === 'PERSONAL_PROFILE_INCOMPLETE' && (
         <section style={cardStyle}>
           <div style={{ fontSize: 14, fontWeight: 800 }}>Personalize your Muhurtham</div>
-          <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6, lineHeight: 1.5 }}>
+          <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
             Add your birth details to see timings matched to you.
           </p>
           <button type="button" onClick={onOpenBirthProfile} style={{ ...secondaryButtonStyle, marginTop: 12, textAlign: 'center' }}>
@@ -745,7 +737,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
           {personalVisible.length === 0 ? (
             <section style={cardStyle}>
               <div style={{ fontSize: 14, fontWeight: 800 }}>No strongly favorable dates were found in this range.</div>
-              <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6, lineHeight: 1.5 }}>
+              <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
                 {activity?.title ?? 'This activity'} didn&apos;t have a clearly favorable window for you between {formatDateLabel(personalOk.dateRange.start, displayTimezone)} and {formatDateLabel(personalOk.dateRange.end, displayTimezone)}.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
@@ -806,7 +798,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       {scope === 'SHARED' && sharedOutcome?.status === 'USER_PROFILE_INCOMPLETE' && (
         <section style={cardStyle}>
           <div style={{ fontSize: 14, fontWeight: 800 }}>Complete your own profile first</div>
-          <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6, lineHeight: 1.5 }}>
+          <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
             Add your birth details so Aura can find timings that work well for both of you.
           </p>
           <button type="button" onClick={onOpenBirthProfile} style={{ ...secondaryButtonStyle, marginTop: 12, textAlign: 'center' }}>
@@ -818,7 +810,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       {scope === 'SHARED' && sharedOutcome?.status === 'SAVED_PERSON_PROFILE_INCOMPLETE' && (
         <section style={cardStyle}>
           <div style={{ fontSize: 14, fontWeight: 800 }}>{selectedPerson ? `${selectedPerson.name}'s profile is incomplete` : "This person's profile is incomplete"}</div>
-          <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6, lineHeight: 1.5 }}>
+          <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
             Add their birth details to find timings that work well for both of you.
           </p>
           <button type="button" onClick={onOpenPeople} style={{ ...secondaryButtonStyle, marginTop: 12, textAlign: 'center' }}>
@@ -834,7 +826,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
           {sharedVisible.length === 0 ? (
             <section style={cardStyle}>
               <div style={{ fontSize: 14, fontWeight: 800 }}>No strongly favorable dates were found in this range.</div>
-              <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6, lineHeight: 1.5 }}>
+              <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
                 {activity?.title ?? 'This activity'} didn&apos;t have a clearly favorable window for both of you between {formatDateLabel(sharedOk.dateRange.start, displayTimezone)} and {formatDateLabel(sharedOk.dateRange.end, displayTimezone)}.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
@@ -936,7 +928,7 @@ function MuhurthamDateCard({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
         <div>
           <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date, timezone)}</div>
-          <div style={{ fontSize: 12, color: '#dbe7f4', marginTop: 3 }}>
+          <div style={{ fontSize: 12, color: 'var(--as-text-secondary)', marginTop: 3 }}>
             {formatClockTime(date.bestWindow.start, timezone)} – {formatClockTime(date.bestWindow.end, timezone)}
           </div>
         </div>
@@ -944,7 +936,7 @@ function MuhurthamDateCard({
       </div>
 
       {topReasons.length > 0 && (
-        <ul style={{ margin: '10px 0 0', paddingLeft: 18, fontSize: 12, color: '#94a3b8', lineHeight: 1.6 }}>
+        <ul style={{ margin: '10px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-subtle)', lineHeight: 1.6 }}>
           {topReasons.map((reason, i) => (
             <li key={i}>{formatMuhurtaReason(reason)}</li>
           ))}
@@ -955,14 +947,14 @@ function MuhurthamDateCard({
         <button type="button" onClick={onToggleExpand} style={linkButtonStyle}>
           {expanded ? 'Hide details' : 'View details'} {expanded ? '▲' : '▼'}
         </button>
-        <button type="button" onClick={() => onUseThisTime(date.bestWindow)} disabled={bestSaving || bestSaved || saveDisabled} style={{ ...linkButtonStyle, color: bestSaved ? '#4ade80' : '#38bdf8' }}>
+        <button type="button" onClick={() => onUseThisTime(date.bestWindow)} disabled={bestSaving || bestSaved || saveDisabled} style={{ ...linkButtonStyle, color: bestSaved ? 'var(--as-positive)' : 'var(--as-info)' }}>
           {bestSaved ? 'Added to Plan ✓' : bestSaving ? 'Saving…' : 'Use this time →'}
         </button>
         <ShareMomentButton window={date.bestWindow} onShareMoment={onShareMoment} sharingWindowKey={sharingWindowKey} shareFeedback={shareFeedback} windowKeyValue={bestKey} disabled={shareDisabled} />
       </div>
 
       {expanded && (
-        <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--as-border-subtle)', display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <div style={sectionKickerStyle}>Panchang</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
@@ -976,8 +968,8 @@ function MuhurthamDateCard({
 
           {date.reasons.length > 0 && (
             <div>
-              <div style={{ ...sectionKickerStyle, color: '#4ade80' }}>Why Aura selected it</div>
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#dbe7f4', lineHeight: 1.6 }}>
+              <div style={{ ...sectionKickerStyle, color: 'var(--as-positive)' }}>Why Aura selected it</div>
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.6 }}>
                 {date.reasons.map((reason, i) => (
                   <li key={i}>{formatMuhurtaReason(reason)}</li>
                 ))}
@@ -987,8 +979,8 @@ function MuhurthamDateCard({
 
           {date.cautions.length > 0 && (
             <div>
-              <div style={{ ...sectionKickerStyle, color: '#facc15' }}>Considerations</div>
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#dbe7f4', lineHeight: 1.6 }}>
+              <div style={{ ...sectionKickerStyle, color: 'var(--as-caution)' }}>Considerations</div>
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.6 }}>
                 {date.cautions.map((reason, i) => (
                   <li key={i}>{formatMuhurtaReason(reason)}</li>
                 ))}
@@ -1006,8 +998,8 @@ function MuhurthamDateCard({
                   const saving = savingWindowKey === key;
                   return (
                     <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: 12, color: '#dbe7f4' }}>{formatClockTime(window.start, timezone)} – {formatClockTime(window.end, timezone)}</span>
-                      <button type="button" onClick={() => onUseThisTime(window)} disabled={saving || saved || saveDisabled} style={{ ...linkButtonStyle, fontSize: 12, color: saved ? '#4ade80' : '#38bdf8' }}>
+                      <span style={{ fontSize: 12, color: 'var(--as-text-secondary)' }}>{formatClockTime(window.start, timezone)} – {formatClockTime(window.end, timezone)}</span>
+                      <button type="button" onClick={() => onUseThisTime(window)} disabled={saving || saved || saveDisabled} style={{ ...linkButtonStyle, fontSize: 12, color: saved ? 'var(--as-positive)' : 'var(--as-info)' }}>
                         {saved ? 'Added ✓' : saving ? 'Saving…' : 'Use this time →'}
                       </button>
                     </div>
@@ -1079,11 +1071,11 @@ function MuhurthamPersonalDateCard({
 
   return (
     <section style={cardStyle}>
-      {isBestForYou && <div style={{ ...sectionKickerStyle, color: '#a78bfa', marginBottom: 8 }}>✨ Best for you</div>}
+      {isBestForYou && <div style={{ ...sectionKickerStyle, color: 'var(--as-traditional)', marginBottom: 8 }}>✨ Best for you</div>}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
         <div>
           <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date, timezone)}</div>
-          <div style={{ fontSize: 12, color: '#dbe7f4', marginTop: 3 }}>
+          <div style={{ fontSize: 12, color: 'var(--as-text-secondary)', marginTop: 3 }}>
             {formatClockTime(date.bestWindow.start, timezone)} – {formatClockTime(date.bestWindow.end, timezone)}
           </div>
         </div>
@@ -1092,17 +1084,17 @@ function MuhurthamPersonalDateCard({
 
       <div style={{ display: 'flex', gap: 16, marginTop: 12, fontSize: 12 }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-          <span style={{ color: '#94a3b8' }}>General Muhurta</span>
+          <span style={{ color: 'var(--as-text-subtle)' }}>General Muhurta</span>
           <span style={{ fontWeight: 800, color: RATING_COLOR[generalRating] }}>{RATING_TEXT[generalRating]}</span>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-          <span style={{ color: '#94a3b8' }}>For you</span>
+          <span style={{ color: 'var(--as-text-subtle)' }}>For you</span>
           <span style={{ fontWeight: 800, color: RATING_COLOR[date.rating] }}>{RATING_TEXT[date.rating]}</span>
         </div>
       </div>
 
       {topReasons.length > 0 && (
-        <ul style={{ margin: '10px 0 0', paddingLeft: 18, fontSize: 12, color: '#94a3b8', lineHeight: 1.6 }}>
+        <ul style={{ margin: '10px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-subtle)', lineHeight: 1.6 }}>
           {topReasons.map((reason, i) => (
             <li key={i}>{reason.factor === 'PERSONAL' ? '✨ ' : ''}{formatMuhurtaReason(reason)}</li>
           ))}
@@ -1113,14 +1105,14 @@ function MuhurthamPersonalDateCard({
         <button type="button" onClick={onToggleExpand} style={linkButtonStyle}>
           {expanded ? 'Hide details' : 'Why this time?'} {expanded ? '▲' : '▼'}
         </button>
-        <button type="button" onClick={() => onUseThisTime(date.bestWindow)} disabled={bestSaving || bestSaved || saveDisabled} style={{ ...linkButtonStyle, color: bestSaved ? '#4ade80' : '#38bdf8' }}>
+        <button type="button" onClick={() => onUseThisTime(date.bestWindow)} disabled={bestSaving || bestSaved || saveDisabled} style={{ ...linkButtonStyle, color: bestSaved ? 'var(--as-positive)' : 'var(--as-info)' }}>
           {bestSaved ? 'Added to Plan ✓' : bestSaving ? 'Saving…' : 'Use this time →'}
         </button>
         <ShareMomentButton window={date.bestWindow} onShareMoment={onShareMoment} sharingWindowKey={sharingWindowKey} shareFeedback={shareFeedback} windowKeyValue={bestKey} disabled={shareDisabled} />
       </div>
 
       {expanded && (
-        <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--as-border-subtle)', display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <div style={sectionKickerStyle}>Panchang</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
@@ -1134,8 +1126,8 @@ function MuhurthamPersonalDateCard({
 
           {taraBala && (
             <div>
-              <div style={{ ...sectionKickerStyle, color: '#a78bfa' }}>Personalized for your birth Nakshatra</div>
-              <p style={{ margin: '8px 0 0', fontSize: 12, color: '#dbe7f4', lineHeight: 1.6 }}>
+              <div style={{ ...sectionKickerStyle, color: 'var(--as-traditional)' }}>Personalized for your birth Nakshatra</div>
+              <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.6 }}>
                 ✨ {taraBala.tara} Tara — {taraBala.status === 'SUPPORT' ? 'personally supportive' : taraBala.status === 'CAUTION' ? 'a personal caution' : 'personally neutral'}
               </p>
             </div>
@@ -1143,8 +1135,8 @@ function MuhurthamPersonalDateCard({
 
           {date.reasons.length > 0 && (
             <div>
-              <div style={{ ...sectionKickerStyle, color: '#4ade80' }}>Why this suits you</div>
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#dbe7f4', lineHeight: 1.6 }}>
+              <div style={{ ...sectionKickerStyle, color: 'var(--as-positive)' }}>Why this suits you</div>
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.6 }}>
                 {date.reasons.map((reason, i) => (
                   <li key={i}>{reason.factor === 'PERSONAL' ? '✨ ' : '✓ '}{formatMuhurtaReason(reason)}</li>
                 ))}
@@ -1154,8 +1146,8 @@ function MuhurthamPersonalDateCard({
 
           {date.cautions.length > 0 && (
             <div>
-              <div style={{ ...sectionKickerStyle, color: '#facc15' }}>Considerations</div>
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#dbe7f4', lineHeight: 1.6 }}>
+              <div style={{ ...sectionKickerStyle, color: 'var(--as-caution)' }}>Considerations</div>
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.6 }}>
                 {date.cautions.map((reason, i) => (
                   <li key={i}>{reason.factor === 'PERSONAL' ? '✨ ' : ''}{formatMuhurtaReason(reason)}</li>
                 ))}
@@ -1173,8 +1165,8 @@ function MuhurthamPersonalDateCard({
                   const saving = savingWindowKey === key;
                   return (
                     <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: 12, color: '#dbe7f4' }}>{formatClockTime(window.start, timezone)} – {formatClockTime(window.end, timezone)}</span>
-                      <button type="button" onClick={() => onUseThisTime(window)} disabled={saving || saved || saveDisabled} style={{ ...linkButtonStyle, fontSize: 12, color: saved ? '#4ade80' : '#38bdf8' }}>
+                      <span style={{ fontSize: 12, color: 'var(--as-text-secondary)' }}>{formatClockTime(window.start, timezone)} – {formatClockTime(window.end, timezone)}</span>
+                      <button type="button" onClick={() => onUseThisTime(window)} disabled={saving || saved || saveDisabled} style={{ ...linkButtonStyle, fontSize: 12, color: saved ? 'var(--as-positive)' : 'var(--as-info)' }}>
                         {saved ? 'Added ✓' : saving ? 'Saving…' : 'Use this time →'}
                       </button>
                     </div>
@@ -1248,11 +1240,11 @@ function MuhurthamSharedDateCard({
 
   return (
     <section style={cardStyle}>
-      {isBestForBoth && <div style={{ ...sectionKickerStyle, color: '#fb7185', marginBottom: 8 }}>❤️ Best for both</div>}
+      {isBestForBoth && <div style={{ ...sectionKickerStyle, color: 'var(--as-relationship)', marginBottom: 8 }}>❤️ Best for both</div>}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
         <div>
           <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date, timezone)}</div>
-          <div style={{ fontSize: 12, color: '#dbe7f4', marginTop: 3 }}>
+          <div style={{ fontSize: 12, color: 'var(--as-text-secondary)', marginTop: 3 }}>
             {formatClockTime(date.bestWindow.start, timezone)} – {formatClockTime(date.bestWindow.end, timezone)}
           </div>
         </div>
@@ -1261,22 +1253,22 @@ function MuhurthamSharedDateCard({
 
       <div style={{ display: 'flex', gap: 14, marginTop: 12, fontSize: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-          <span style={{ color: '#94a3b8' }}>General Muhurta</span>
+          <span style={{ color: 'var(--as-text-subtle)' }}>General Muhurta</span>
           <span style={{ fontWeight: 800, color: RATING_COLOR[generalRating] }}>{RATING_TEXT[generalRating]}</span>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-          <span style={{ color: '#94a3b8' }}>You</span>
+          <span style={{ color: 'var(--as-text-subtle)' }}>You</span>
           <span style={{ fontWeight: 800, color: RATING_COLOR[userRating] }}>{RATING_TEXT[userRating]}</span>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-          <span style={{ color: '#94a3b8' }}>{date.person.name}</span>
+          <span style={{ color: 'var(--as-text-subtle)' }}>{date.person.name}</span>
           <span style={{ fontWeight: 800, color: RATING_COLOR[personRating] }}>{RATING_TEXT[personRating]}</span>
         </div>
       </div>
 
       <div style={{ marginTop: 10 }}>
-        <div style={{ ...sectionKickerStyle, fontSize: 10 }}>Why this works for both</div>
-        <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12, color: '#94a3b8', lineHeight: 1.6 }}>
+        <div style={{ ...sectionKickerStyle, fontSize: 12 }}>Why this works for both</div>
+        <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-subtle)', lineHeight: 1.6 }}>
           <li>{RATING_TEXT[generalRating]} general Muhurta</li>
           <li>✨ {participantStatusLine(userTaraStatus, 'you')}</li>
           <li>❤️ {participantStatusLine(personTaraStatus, date.person.name)}</li>
@@ -1287,14 +1279,14 @@ function MuhurthamSharedDateCard({
         <button type="button" onClick={onToggleExpand} style={linkButtonStyle}>
           {expanded ? 'Hide details' : 'Why this time?'} {expanded ? '▲' : '▼'}
         </button>
-        <button type="button" onClick={() => onUseThisTime(date.bestWindow)} disabled={bestSaving || bestSaved || saveDisabled} style={{ ...linkButtonStyle, color: bestSaved ? '#4ade80' : '#38bdf8' }}>
+        <button type="button" onClick={() => onUseThisTime(date.bestWindow)} disabled={bestSaving || bestSaved || saveDisabled} style={{ ...linkButtonStyle, color: bestSaved ? 'var(--as-positive)' : 'var(--as-info)' }}>
           {bestSaved ? 'Added to Plan ✓' : bestSaving ? 'Saving…' : 'Use this time →'}
         </button>
         <ShareMomentButton window={date.bestWindow} onShareMoment={onShareMoment} sharingWindowKey={sharingWindowKey} shareFeedback={shareFeedback} windowKeyValue={bestKey} disabled={shareDisabled} />
       </div>
 
       {expanded && (
-        <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--as-border-subtle)', display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <div style={sectionKickerStyle}>Panchang</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
@@ -1308,8 +1300,8 @@ function MuhurthamSharedDateCard({
 
           {date.reasons.length > 0 && (
             <div>
-              <div style={{ ...sectionKickerStyle, color: '#4ade80' }}>General Muhurta</div>
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#dbe7f4', lineHeight: 1.6 }}>
+              <div style={{ ...sectionKickerStyle, color: 'var(--as-positive)' }}>General Muhurta</div>
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.6 }}>
                 {date.reasons.map((reason, i) => (
                   <li key={i}>{formatMuhurtaReason(reason)}</li>
                 ))}
@@ -1319,8 +1311,8 @@ function MuhurthamSharedDateCard({
 
           {date.user.reasons.length > 0 && (
             <div>
-              <div style={{ ...sectionKickerStyle, color: '#a78bfa' }}>For you</div>
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#dbe7f4', lineHeight: 1.6 }}>
+              <div style={{ ...sectionKickerStyle, color: 'var(--as-traditional)' }}>For you</div>
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.6 }}>
                 {date.user.reasons.map((reason, i) => (
                   <li key={i}>{reason.polarity === 'SUPPORT' ? '✓ ' : '⚠ '}{formatMuhurtaReason(reason)}</li>
                 ))}
@@ -1330,8 +1322,8 @@ function MuhurthamSharedDateCard({
 
           {date.person.reasons.length > 0 && (
             <div>
-              <div style={{ ...sectionKickerStyle, color: '#fb7185' }}>For {date.person.name}</div>
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#dbe7f4', lineHeight: 1.6 }}>
+              <div style={{ ...sectionKickerStyle, color: 'var(--as-relationship)' }}>For {date.person.name}</div>
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.6 }}>
                 {date.person.reasons.map((reason, i) => (
                   <li key={i}>{reason.polarity === 'SUPPORT' ? '✓ ' : '⚠ '}{formatMuhurtaReason(reason)}</li>
                 ))}
@@ -1341,8 +1333,8 @@ function MuhurthamSharedDateCard({
 
           {date.cautions.length > 0 && (
             <div>
-              <div style={{ ...sectionKickerStyle, color: '#facc15' }}>Considerations</div>
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#dbe7f4', lineHeight: 1.6 }}>
+              <div style={{ ...sectionKickerStyle, color: 'var(--as-caution)' }}>Considerations</div>
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.6 }}>
                 {date.cautions.map((reason, i) => (
                   <li key={i}>{formatMuhurtaReason(reason)}</li>
                 ))}
@@ -1360,8 +1352,8 @@ function MuhurthamSharedDateCard({
                   const saving = savingWindowKey === key;
                   return (
                     <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: 12, color: '#dbe7f4' }}>{formatClockTime(window.start, timezone)} – {formatClockTime(window.end, timezone)}</span>
-                      <button type="button" onClick={() => onUseThisTime(window)} disabled={saving || saved || saveDisabled} style={{ ...linkButtonStyle, fontSize: 12, color: saved ? '#4ade80' : '#38bdf8' }}>
+                      <span style={{ fontSize: 12, color: 'var(--as-text-secondary)' }}>{formatClockTime(window.start, timezone)} – {formatClockTime(window.end, timezone)}</span>
+                      <button type="button" onClick={() => onUseThisTime(window)} disabled={saving || saved || saveDisabled} style={{ ...linkButtonStyle, fontSize: 12, color: saved ? 'var(--as-positive)' : 'var(--as-info)' }}>
                         {saved ? 'Added ✓' : saving ? 'Saving…' : 'Use this time →'}
                       </button>
                     </div>
@@ -1403,7 +1395,7 @@ function ShareMomentButton({
   const sharing = sharingWindowKey === windowKeyValue;
   const feedback = shareFeedback?.key === windowKeyValue ? shareFeedback.text : null;
   return (
-    <button type="button" onClick={() => onShareMoment(shareWindow)} disabled={sharing || disabled} style={{ ...linkButtonStyle, color: feedback ? '#4ade80' : '#38bdf8' }}>
+    <button type="button" onClick={() => onShareMoment(shareWindow)} disabled={sharing || disabled} style={{ ...linkButtonStyle, color: feedback ? 'var(--as-positive)' : 'var(--as-info)' }}>
       {feedback ?? (sharing ? 'Sharing…' : 'Share this moment')}
     </button>
   );
@@ -1412,7 +1404,7 @@ function ShareMomentButton({
 function PanchangaMiniCell({ label, value }: { label: string; value: string }) {
   return (
     <div style={panchangaCellStyle}>
-      <div style={{ fontSize: 9, color: '#94a3b8', fontFamily: 'var(--as-font-mono)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{label}</div>
+      <div style={{ fontSize: 12, color: 'var(--as-text-subtle)', fontFamily: 'var(--as-font-mono)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{label}</div>
       <div style={{ fontSize: 12, fontWeight: 800, marginTop: 2 }}>{value}</div>
     </div>
   );
@@ -1426,7 +1418,7 @@ function PanchangaMiniCell({ label, value }: { label: string; value: string }) {
 function EventLocationResultBanner({ location }: { location: CityOption }) {
   return (
     <div style={{ ...cardStyle, padding: '10px 14px' }}>
-      <div style={{ fontSize: 12, fontWeight: 800, color: '#dbe7f4' }}>
+      <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--as-text-secondary)' }}>
         📍 Event location: {location.cityName} ({formatCoordinateDirectional(location.latitude, 'lat')}, {formatCoordinateDirectional(location.longitude, 'lng')})
       </div>
     </div>
@@ -1443,7 +1435,7 @@ function EventLocationResultBanner({ location }: { location: CityOption }) {
 function TraditionalCoverageBanner({ coverage }: { coverage: MuhurthamSearchResult['activity']['traditionalCoverage'] }) {
   return (
     <div style={{ ...cardStyle, padding: '10px 14px' }}>
-      <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>{traditionalCoverageExplanation(coverage)}</div>
+      <div style={{ fontSize: 12, color: 'var(--as-text-subtle)', lineHeight: 1.5 }}>{traditionalCoverageExplanation(coverage)}</div>
     </div>
   );
 }
@@ -1507,14 +1499,14 @@ function EventLocationPicker({
     return (
       <form onSubmit={handleCustomSubmit} style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
         <input type="text" placeholder="City name" value={custom.cityName} onChange={(e) => setCustom((c) => ({ ...c, cityName: e.target.value }))} style={dateInputStyle} />
-        {touched && !cityNameValid && <span style={{ fontSize: 11, color: '#f87171' }}>City name is required.</span>}
+        {touched && !cityNameValid && <span style={{ fontSize: 12, color: 'var(--as-danger)' }}>City name is required.</span>}
         <div style={{ display: 'flex', gap: 8 }}>
           <input type="text" placeholder="Latitude (e.g. 9.9312 N)" value={custom.latitude} onChange={(e) => setCustom((c) => ({ ...c, latitude: e.target.value }))} style={{ ...dateInputStyle, flex: 1 }} />
           <input type="text" placeholder="Longitude (e.g. 76.2673 E)" value={custom.longitude} onChange={(e) => setCustom((c) => ({ ...c, longitude: e.target.value }))} style={{ ...dateInputStyle, flex: 1 }} />
         </div>
-        {touched && (parsedLatitude === null || parsedLongitude === null) && <span style={{ fontSize: 11, color: '#f87171' }}>Enter valid coordinates (e.g. 9.9312 or 9.9312 N).</span>}
+        {touched && (parsedLatitude === null || parsedLongitude === null) && <span style={{ fontSize: 12, color: 'var(--as-danger)' }}>Enter valid coordinates (e.g. 9.9312 or 9.9312 N).</span>}
         {touched && parsedLatitude !== null && parsedLongitude !== null && !isValidCustomLocation({ latitude: parsedLatitude, longitude: parsedLongitude, timezone: 'UTC' }) && (
-          <span style={{ fontSize: 11, color: '#f87171' }}>Latitude must be between -66.5 and 66.5, longitude between -180 and 180.</span>
+          <span style={{ fontSize: 12, color: 'var(--as-danger)' }}>Latitude must be between -66.5 and 66.5, longitude between -180 and 180.</span>
         )}
         <div style={{ position: 'relative' }}>
           <input
@@ -1527,13 +1519,13 @@ function EventLocationPicker({
             style={dateInputStyle}
           />
           {timezoneMenuOpen && timezoneSuggestions.length > 0 && (
-            <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 10, background: '#0f172a', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8, marginTop: 4 }}>
+            <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 10, background: 'var(--as-surface-raised)', border: '1px solid var(--as-border-default)', borderRadius: 8, marginTop: 4 }}>
               {timezoneSuggestions.map((tz) => (
                 <button
                   key={tz.id}
                   type="button"
                   onClick={() => setCustom((c) => ({ ...c, timezone: tz.id }))}
-                  style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', background: 'none', border: 'none', color: '#f8fafc', fontSize: 12, cursor: 'pointer' }}
+                  style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', background: 'none', border: 'none', color: 'var(--as-text-strong)', fontSize: 12, cursor: 'pointer' }}
                 >
                   {tz.id} — {tz.label}
                 </button>
@@ -1541,9 +1533,9 @@ function EventLocationPicker({
             </div>
           )}
         </div>
-        {touched && !timezoneValid && <span style={{ fontSize: 11, color: '#f87171' }}>Enter a valid timezone name (e.g. &quot;America/Chicago&quot;).</span>}
+        {touched && !timezoneValid && <span style={{ fontSize: 12, color: 'var(--as-danger)' }}>Enter a valid timezone name (e.g. &quot;America/Chicago&quot;).</span>}
         <div style={{ display: 'flex', gap: 12 }}>
-          <button type="submit" style={{ ...linkButtonStyle, color: '#4ade80' }}>Use this location</button>
+          <button type="submit" style={{ ...linkButtonStyle, color: 'var(--as-positive)' }}>Use this location</button>
           <button type="button" onClick={() => setMode('select')} style={linkButtonStyle}>Back</button>
         </div>
       </form>
@@ -1583,9 +1575,9 @@ function PillButton({ label, active, onClick }: { label: string; active: boolean
       aria-pressed={active}
       style={{
         ...pillButtonStyle,
-        background: active ? '#4ade80' : 'rgba(255, 255, 255, 0.06)',
-        color: active ? '#020617' : '#f8fafc',
-        border: active ? 'none' : '1px solid rgba(255, 255, 255, 0.1)',
+        background: active ? 'var(--as-accent)' : 'var(--as-control-bg)',
+        color: active ? 'var(--as-on-accent)' : 'var(--as-text-strong)',
+        border: active ? '1px solid var(--as-accent)' : '1px solid var(--as-border-default)',
       }}
     >
       {label}
@@ -1594,7 +1586,6 @@ function PillButton({ label, active, onClick }: { label: string; active: boolean
 }
 
 const cardStyle: React.CSSProperties = theme.panelStyle;
-const backButtonStyle: React.CSSProperties = theme.backButtonStyle;
 const sectionKickerStyle: React.CSSProperties = theme.sectionKickerStyle;
 
 const selectStyle: React.CSSProperties = {
@@ -1602,25 +1593,25 @@ const selectStyle: React.CSSProperties = {
   marginTop: 10,
   minHeight: 44,
   borderRadius: 10,
-  border: '1px solid rgba(255, 255, 255, 0.12)',
-  background: 'rgba(2, 6, 23, 0.5)',
-  color: '#f8fafc',
+  border: '1px solid var(--as-border-default)',
+  background: 'var(--as-control-bg)',
+  color: 'var(--as-text-strong)',
   fontSize: 14,
   padding: '0 10px',
 };
 
 const dateInputStyle: React.CSSProperties = {
-  minHeight: 38,
+  minHeight: 44,
   borderRadius: 8,
-  border: '1px solid rgba(255, 255, 255, 0.12)',
-  background: 'rgba(2, 6, 23, 0.5)',
-  color: '#f8fafc',
+  border: '1px solid var(--as-border-default)',
+  background: 'var(--as-control-bg)',
+  color: 'var(--as-text-strong)',
   fontSize: 12,
   padding: '0 8px',
 };
 
 const pillButtonStyle: React.CSSProperties = {
-  minHeight: 34,
+  minHeight: 44,
   borderRadius: 999,
   fontSize: 12,
   fontWeight: 750,
@@ -1633,8 +1624,8 @@ const primaryButtonStyle: React.CSSProperties = {
   minHeight: 46,
   borderRadius: 14,
   border: 'none',
-  background: '#4ade80',
-  color: '#020617',
+  background: 'var(--as-accent)',
+  color: 'var(--as-on-accent)',
   fontSize: 14,
   fontWeight: 900,
   cursor: 'pointer',
@@ -1650,7 +1641,7 @@ const ratingBadgeStyle: React.CSSProperties = {
   border: '1px solid',
   borderRadius: 999,
   padding: '3px 10px',
-  fontSize: 11,
+  fontSize: 12,
   fontWeight: 850,
   flexShrink: 0,
 };
