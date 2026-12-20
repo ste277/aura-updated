@@ -90,7 +90,7 @@ async function expand(root: HTMLElement, title: string) {
   await click(byIncl(root, 'article button', title)[0]);
   await settle();
 }
-const logBtn = (root: HTMLElement) => byText(root, 'button', 'Log activity').find((b) => b.closest('article')?.textContent?.includes('Evening walk')) as HTMLElement;
+const logBtn = (root: HTMLElement) => byText(root, 'button', 'Done').find((b) => b.closest('article')?.textContent?.includes('Evening walk')) as HTMLElement;
 
 async function main() {
   // ---- P1 ----
@@ -131,7 +131,7 @@ async function main() {
     const { h, root } = await open();
     routes['DELETE /api/plans/p-up'] = () => ({ status: 502, body: '<html/>', raw: true });
     await expand(root, 'Evening walk');
-    await click(byText(root, 'button', 'Cancel')[0]);
+    await click(byText(root, 'button', 'Cancel plan')[0]);
     await settle();
     const mark = calls.length;
     await click(byText(root, 'button', 'Confirm cancel')[0]);
@@ -144,8 +144,7 @@ async function main() {
   {
     const { h, root } = await open(() => ({ status: 200, body: [UPCOMING, LOGGED] }));
     routes['DELETE /api/plans/p-done?intent=remove'] = () => ({ status: 204, body: null });
-    await click(byIncl(root, 'button', 'View all')[0] ?? byIncl(root, 'button', 'Show')[0]);
-    await settle();
+    check('P4r ... history is one disclosure away (AURA-UX-02)', !!root.querySelector('details[data-plans-completed] article'));
     const card = byIncl(root, 'article button', 'Done reading')[0];
     if (card) { await click(card); await settle(); }
     const removeBtn = byText(root, 'button', 'Remove')[0];

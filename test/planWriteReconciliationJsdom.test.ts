@@ -349,7 +349,7 @@ async function lifecycle() {
     handlers.set('POST /api/plans/:id/log', () => { listed = []; return new Response(logBody('l1', fields), { status: 200, headers: { 'content-type': 'application/json' } }); });
     const mark = calls.length;
     if (write) {
-      await click(btn(root, 'Log activity')!);
+      await click([...root.querySelectorAll('[data-missed-plan] button')].find((b) => (b.textContent ?? '').trim() === 'Done')!);
       await settle(40);
     }
     const whileOnPlan = homeDataReads(mark);

@@ -92,7 +92,7 @@ async function main() {
   await settle();
 
   const text0 = root.textContent ?? '';
-  check('hand-off pre-fills: activity Catch Up, "Who\'s this with?" shown, custom dates D1..D3', /Catch Up/.test(text0) && /Who.s this with\?/.test(text0) && dateInputs(root).includes(D1) && dateInputs(root).includes(D3), { dates: dateInputs(root) });
+  check('hand-off pre-fills: activity Catch Up, "Who\'s this with?" shown, custom dates D1..D3', (root.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement).value === 'Catch Up' && /Who.s this with\?/.test(text0) && dateInputs(root).includes(D1) && dateInputs(root).includes(D3), { dates: dateInputs(root) });
   check('hand-off pre-fills only: no search and no plan yet', searches.length === 0 && posts().length === 0);
   check('the note says Aura uses YOUR availability and to check with Ravi (never assumes theirs)', /Planning with Ravi\. Aura suggests times from your own calendar, rhythm and Panchang\. Check that it works for Ravi too\./.test(text0), text0.slice(0, 200));
   check('quick-add is offered as "+ Add someone" while My People is on', byText(root, 'button', '+ Add someone').length === 1 && byText(root, 'button', '+ Choose someone').length === 0);

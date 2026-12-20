@@ -86,7 +86,11 @@ const OLD_MISLEADING = 'Aura could not find a time for this request';
   const results = () => byTextIncludes(root, 'button', 'Use this time');
   const text = () => (root.textContent ?? '').replace(/\s+/g, ' ');
   // Pick a non-default time preference to prove the inputs survive a retry.
-  await click(byTextIncludes(root, 'button', 'Evening')[0]);
+  await act(async () => {
+    const time = root.querySelector('select[aria-label="Preferred time"]') as HTMLSelectElement;
+    time.value = 'EVENING';
+    time.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   await settle();
 
   // 1. success with recommendations
@@ -195,9 +199,15 @@ const OLD_MISLEADING = 'Aura could not find a time for this request';
 
   // ===================== AURA-UX-P0 time-of-day wiring =====================
   {
-    const pressedTile = (r: HTMLElement) => (Array.from(r.querySelectorAll('button[aria-pressed="true"]')) as HTMLElement[]).map((b) => (b.textContent ?? '').replace(/[^A-Za-z]/g, ''))[0];
-    const tile = (r: HTMLElement, label: string) => (Array.from(r.querySelectorAll('button[aria-pressed]')) as HTMLElement[]).find((b) => (b.textContent ?? '').replace(/[^A-Za-z]/g, '') === label)!;
-    const chip = (r: HTMLElement, label: string) => byTextIncludes(r, 'button', label).find((b) => !b.hasAttribute('aria-pressed'))!;
+    // AURA-UX-02: preferred time is a compact select (the five options are unchanged), not five tiles.
+    const timeSelect = (r: HTMLElement) => r.querySelector('select[aria-label="Preferred time"]') as HTMLSelectElement;
+    const shownTime = (r: HTMLElement) => timeSelect(r).selectedOptions[0]?.textContent;
+    const chooseTime = async (r: HTMLElement, label: string) => {
+      const sel = timeSelect(r);
+      const option = Array.from(sel.options).find((o) => o.textContent === label)!;
+      await act(async () => { sel.value = option.value; sel.dispatchEvent(new Event('change', { bubbles: true })); });
+    };
+    const chip = (r: HTMLElement, label: string) => byTextIncludes(r, 'button', label)[0]!;
     const horizonSelect = (r: HTMLElement) => (Array.from(r.querySelectorAll('select')) as HTMLSelectElement[]).find((sel) => Array.from(sel.options).some((o) => o.textContent === 'Tomorrow'))!;
     const chooseHorizon = async (r: HTMLElement, label: string) => {
       const sel = horizonSelect(r);
@@ -216,20 +226,20 @@ const OLD_MISLEADING = 'Aura could not find a time for this request';
 
     const w = await mount(React.createElement(PlanWithAuraView, { onTimingSearch, timezone: TZ }));
     await settle();
-    check('W1. default tile is Anytime (not Afternoon), exposed via aria-pressed', pressedTile(w.container) === 'Anytime' && w.container.querySelectorAll('button[aria-pressed]').length === 5);
+    check('W1. the default is Anytime (not Afternoon), on a labelled control that keeps all five options', shownTime(w.container) === 'Anytime' && Array.from(timeSelect(w.container).options).map((o) => o.textContent).join() === 'Anytime,Morning,Afternoon,Evening,Night');
     await click(chip(w.container, 'Dinner Date')); await settle();
-    check('W2. a catalog activity with its own window shows it (Dinner Date -> Evening)', pressedTile(w.container) === 'Evening');
+    check('W2. a catalog activity with its own window shows it (Dinner Date -> Evening)', shownTime(w.container) === 'Evening');
     const reqDinner = await findAndCapture(w.container);
     check('W3. the request carries the shown window', reqDinner?.timePreference === 'EVENING');
     await w.unmount();
 
     const w2 = await mount(React.createElement(PlanWithAuraView, { onTimingSearch, timezone: TZ }));
     await settle();
-    await click(tile(w2.container, 'Night')); await settle();
+    await chooseTime(w2.container, 'Night'); await settle();
     await click(chip(w2.container, 'Dinner Date')); await settle();
-    check('W4. an explicit tile pick survives a later activity chip (even one with its own window)', pressedTile(w2.container) === 'Night');
+    check('W4. an explicit tile pick survives a later activity chip (even one with its own window)', shownTime(w2.container) === 'Night');
     await chooseHorizon(w2.container, 'Tomorrow');
-    check('W5. an explicit tile pick survives a date-range change', pressedTile(w2.container) === 'Night');
+    check('W5. an explicit tile pick survives a date-range change', shownTime(w2.container) === 'Night');
     const reqNight = await findAndCapture(w2.container);
     check('W6. the request carries the explicit pick and the chosen range unchanged', reqNight?.timePreference === 'NIGHT' && reqNight?.horizon === 'TOMORROW');
     await w2.unmount();
@@ -239,7 +249,7 @@ const OLD_MISLEADING = 'Aura could not find a time for this request';
     await chooseHorizon(w3.container, 'Tomorrow');
     await typeInto(w3.container.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement, 'Coffee / Tea');
     await settle();
-    check('W7. a future search with no activity window stays Anytime (no arbitrary restriction)', pressedTile(w3.container) === 'Anytime');
+    check('W7. a future search with no activity window stays Anytime (no arbitrary restriction)', shownTime(w3.container) === 'Anytime');
     const reqCoffee = await findAndCapture(w3.container);
     check('W8. the request sends ANY for Anytime, range unchanged', reqCoffee?.timePreference === 'ANY' && reqCoffee?.horizon === 'TOMORROW');
     await w3.unmount();
@@ -251,7 +261,7 @@ const OLD_MISLEADING = 'Aura could not find a time for this request';
 
     const m1 = await fresh();
     await click(chip(m1.container, 'Movie Night')); await settle();
-    check('W9. Movie Night chip defaults to Evening from the catalog (not Night from the title)', pressedTile(m1.container) === 'Evening');
+    check('W9. Movie Night chip defaults to Evening from the catalog (not Night from the title)', shownTime(m1.container) === 'Evening');
     const rMovie = await findAndCapture(m1.container);
     check('W10. Movie Night request sends EVENING with the requested range', rMovie?.timePreference === 'EVENING' && rMovie?.horizon === 'TODAY');
     await m1.unmount();
@@ -261,32 +271,32 @@ const OLD_MISLEADING = 'Aura could not find a time for this request';
       await chooseHorizon(m.container, 'Tomorrow');
       await typeActivity(m.container, title);
       const req = await findAndCapture(m.container);
-      check(`${label}. ${title} defaults to Evening from the catalog and sends EVENING, range unchanged`, pressedTile(m.container) === 'Evening' && req?.timePreference === 'EVENING' && req?.horizon === 'TOMORROW');
+      check(`${label}. ${title} defaults to Evening from the catalog and sends EVENING, range unchanged`, shownTime(m.container) === 'Evening' && req?.timePreference === 'EVENING' && req?.horizon === 'TOMORROW');
       await m.unmount();
     }
 
     const m2 = await fresh();
-    await click(tile(m2.container, 'Night')); await settle();
+    await chooseTime(m2.container, 'Night'); await settle();
     await click(chip(m2.container, 'Movie Night')); await settle();
     const rNight = await findAndCapture(m2.container);
-    check('W13. explicit Night survives Movie Night and is sent as NIGHT', pressedTile(m2.container) === 'Night' && rNight?.timePreference === 'NIGHT');
+    check('W13. explicit Night survives Movie Night and is sent as NIGHT', shownTime(m2.container) === 'Night' && rNight?.timePreference === 'NIGHT');
     await m2.unmount();
 
     const m3 = await fresh();
     await click(chip(m3.container, 'Movie Night')); await settle();
     check('W14. no window note while the catalog window itself is shown', note(m3.container) === '');
-    await click(tile(m3.container, 'Anytime')); await settle();
-    check('W15. explicit Anytime on Movie Night says the engine still searches the evening', pressedTile(m3.container) === 'Anytime' && /Anytime still searches the evening/.test(note(m3.container)));
+    await chooseTime(m3.container, 'Anytime'); await settle();
+    check('W15. explicit Anytime on Movie Night says the engine still searches the evening', shownTime(m3.container) === 'Anytime' && /Anytime still searches the evening/.test(note(m3.container)));
     const rAny = await findAndCapture(m3.container);
     check('W16. explicit Anytime is sent as ANY (engine applies the catalog evening)', rAny?.timePreference === 'ANY');
     await m3.unmount();
 
     const m4 = await fresh();
     await typeActivity(m4.container, 'Family Dinner');
-    check('W17. Family Dinner still defaults to Evening', pressedTile(m4.container) === 'Evening');
-    await click(tile(m4.container, 'Anytime')); await settle();
+    check('W17. Family Dinner still defaults to Evening', shownTime(m4.container) === 'Evening');
+    await chooseTime(m4.container, 'Anytime'); await settle();
     await typeActivity(m4.container, 'Coffee / Tea');
-    check('W18. Anytime with an activity that has no catalog window shows no note', pressedTile(m4.container) === 'Anytime' && note(m4.container) === '');
+    check('W18. Anytime with an activity that has no catalog window shows no note', shownTime(m4.container) === 'Anytime' && note(m4.container) === '');
     await m4.unmount();
   }
 

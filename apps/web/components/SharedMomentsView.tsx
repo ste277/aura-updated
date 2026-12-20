@@ -131,17 +131,17 @@ interface StatusPill {
  * plain colored text. */
 function getStatusPill(moment: SharedMomentRow): StatusPill {
   if (moment.status === 'REVOKED') {
-    return { icon: '⏸', text: 'Revoked', color: '#94a3b8', bg: 'rgba(148, 163, 184, 0.08)', border: 'rgba(148, 163, 184, 0.2)', positive: false };
+    return { icon: '⏸', text: 'Revoked', color: 'var(--as-text-subtle)', bg: 'var(--as-neutral-soft)', border: 'var(--as-border-default)', positive: false };
   }
   if (moment.responseState === 'ACCEPTED') {
-    return { icon: '❤️', text: "They're in", color: '#4ade80', bg: 'rgba(74, 222, 128, 0.1)', border: 'rgba(74, 222, 128, 0.28)', positive: true };
+    return { icon: '❤️', text: "They're in", color: 'var(--as-positive)', bg: 'var(--as-positive-soft)', border: 'var(--as-border-default)', positive: true };
   }
   if (moment.responseState === 'ANOTHER_TIME') {
     return moment.hasSuccessor
-      ? { icon: '✓', text: 'Alternative suggested', color: '#4ade80', bg: 'rgba(74, 222, 128, 0.1)', border: 'rgba(74, 222, 128, 0.28)', positive: true }
-      : { icon: '↻', text: 'Another time requested', color: '#facc15', bg: 'rgba(250, 204, 21, 0.08)', border: 'rgba(250, 204, 21, 0.22)', positive: false };
+      ? { icon: '✓', text: 'Alternative suggested', color: 'var(--as-positive)', bg: 'var(--as-positive-soft)', border: 'var(--as-border-default)', positive: true }
+      : { icon: '↻', text: 'Another time requested', color: 'var(--as-caution)', bg: 'var(--as-caution-soft)', border: 'var(--as-border-default)', positive: false };
   }
-  return { icon: '🕐', text: 'Waiting for response', color: '#93a5c4', bg: 'rgba(148, 163, 184, 0.08)', border: 'rgba(148, 163, 184, 0.2)', positive: false };
+  return { icon: '🕐', text: 'Waiting for response', color: 'var(--as-text-subtle)', bg: 'var(--as-neutral-soft)', border: 'var(--as-border-default)', positive: false };
 }
 
 export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }: SharedMomentsViewProps) {
@@ -234,7 +234,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'var(--as-font-body, sans-serif)', color: 'var(--as-text-strong)' }}>
       {/* Plain <style> (not styled-jsx's `<style jsx>`) so this type-checks
        * under the plain-Node ts-node harness the view-logic tests use, not
        * just Next's own build -- rendered once here, not once per
@@ -245,7 +245,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
           transition: border-color 180ms ease, filter 180ms ease;
         }
         .aura-moment-card:hover {
-          border-color: rgba(96, 165, 250, 0.34);
+          border-color: var(--as-border-default);
           filter: brightness(1.06);
         }
         .aura-moment-action {
@@ -257,19 +257,19 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
         }
         .aura-moment-actions .aura-moment-action:not(:last-child) {
           padding-right: 11px;
-          border-right: 1px solid rgba(148, 163, 184, 0.18);
+          border-right: 1px solid var(--as-border-default);
         }
         .aura-moment-chevron {
           transition: color 180ms ease;
         }
         .aura-moment-chevron:hover {
-          color: #cbd5e1;
+          color: var(--as-text-secondary);
         }
       `}</style>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
         {!embedded && onBack && (
           <button type="button" onClick={onBack} aria-label="Back" style={backButtonStyle}>
-            <span style={{ fontSize: 16, lineHeight: 1 }}>←</span>
+            <span style={{ fontSize: theme.rem(16), lineHeight: 1 }}>←</span>
             Back
           </button>
         )}
@@ -277,19 +277,21 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
           {/* Section 20: "Shared Moments" -> "Your Moments" -- the concept is
            * now universal (Plan and Muhurtham both create AuraMoments), not
            * specific to sharing with a partner. */}
-          <h1 style={{ fontSize: embedded ? 22 : 26, fontWeight: 800, margin: 0, lineHeight: 1.2, color: '#f8fafc' }}>Your Moments</h1>
-          <p style={{ fontSize: 13, color: '#94a3b8', marginTop: 5 }}>Plans you&apos;ve shared or been invited to.</p>
+          {embedded
+            ? <h2 style={{ ...theme.typography.sectionTitle }}>Your Moments</h2>
+            : <h1 style={{ fontSize: theme.rem(26), fontWeight: 800, margin: 0, lineHeight: 1.2, color: 'var(--as-text-strong)' }}>Your Moments</h1>}
+          <p style={{ fontSize: theme.rem(13), color: 'var(--as-text-subtle)', marginTop: 5 }}>Plans you&apos;ve shared or been invited to.</p>
         </div>
       </div>
 
       {error && <div style={errorBoxStyle}>{error}</div>}
 
       {moments === null ? (
-        <p style={{ fontSize: 13, color: '#94a3b8' }}>Loading…</p>
+        <p style={{ fontSize: theme.rem(13), color: 'var(--as-text-subtle)' }}>Loading…</p>
       ) : moments.length === 0 ? (
         <section style={cardStyle}>
-          <div style={{ fontSize: 14, fontWeight: 800 }}>No Moments yet</div>
-          <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6, lineHeight: 1.5 }}>
+          <div style={{ fontSize: theme.rem(14), fontWeight: 800 }}>No Moments yet</div>
+          <p style={{ fontSize: theme.rem(12), color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
             Tap &quot;Make this a Moment&quot; on a result in Plan, or &quot;Share this moment&quot; in Explore &rarr; Muhurtham, to create one.
           </p>
         </section>
@@ -300,7 +302,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
           return (
             <>
               {activeMoments.length === 0 && revokedMoments.length > 0 && (
-                <p style={{ fontSize: 13, color: '#94a3b8' }}>No active Moments -- see revoked below.</p>
+                <p style={{ fontSize: theme.rem(13), color: 'var(--as-text-subtle)' }}>No active Moments -- see revoked below.</p>
               )}
               {activeMoments.map((moment) => (
                 <MomentCard
@@ -358,7 +360,7 @@ export function SharedMomentsView({ onBack, onSeen, focusMomentToken, embedded }
       )}
 
       {moments && moments.length > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 4, color: '#64748b', fontSize: 11.5 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 4, color: 'var(--as-text-subtle)', fontSize: theme.rem(11.5) }}>
           <span aria-hidden="true">🛡</span>
           <span>Shared links are private and only accessible to people you share them with.</span>
         </div>
@@ -480,20 +482,20 @@ function MomentCard({
   };
 
   return (
-    <section className="aura-moment-card" style={{ ...cardStyle, padding: 20, borderLeftWidth: pill.positive ? 3 : 1, borderLeftColor: pill.positive ? '#4ade80' : undefined }}>
+    <section className="aura-moment-card" style={{ ...cardStyle, padding: 20, borderLeftWidth: pill.positive ? 3 : 1, borderLeftColor: pill.positive ? 'var(--as-positive)' : undefined }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, flex: '1 1 220px', minWidth: 0 }}>
           <div style={momentIconCircleStyle}>{moment.activityIcon ?? '✨'}</div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 16, fontWeight: 800, color: '#f8fafc' }}>{moment.activityTitle}</div>
-            <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 4 }}>
+            <div style={{ fontSize: theme.rem(16), fontWeight: 800, color: 'var(--as-text-strong)' }}>{moment.activityTitle}</div>
+            <div style={{ fontSize: theme.rem(12.5), color: 'var(--as-text-subtle)', marginTop: 4 }}>
               {formatMomentDateLabel(moment.startAt, moment.timezone)}
               {moment.sharedPersonDisplayName ? ` · with ${moment.sharedPersonDisplayName}` : ''}
             </div>
 
             {moment.responseState === 'ANOTHER_TIME' && moment.responsePreference && (
-              <div style={{ marginTop: 8, fontSize: 12, color: '#dbe7f4' }}>
-                <span style={{ color: '#94a3b8' }}>Preference: </span>
+              <div style={{ marginTop: 8, fontSize: theme.rem(12), color: 'var(--as-text-secondary)' }}>
+                <span style={{ color: 'var(--as-text-subtle)' }}>Preference: </span>
                 <span style={{ fontWeight: 800 }}>{PREFERENCE_TEXT[moment.responsePreference]}</span>
               </div>
             )}
@@ -514,7 +516,7 @@ function MomentCard({
               {moment.status === 'ACTIVE' && (
                 confirmingRevoke ? (
                   <>
-                    <button type="button" onClick={onConfirmRevoke} disabled={revoking} className="aura-moment-action" style={{ ...momentActionStyle, color: '#fb6b6b' }}>
+                    <button type="button" onClick={onConfirmRevoke} disabled={revoking} className="aura-moment-action" style={{ ...momentActionStyle, color: 'var(--as-danger)' }}>
                       {revoking ? 'Revoking…' : 'Confirm revoke'}
                     </button>
                     <button type="button" onClick={onCancelRevoke} className="aura-moment-action" style={momentActionStyle}>
@@ -522,7 +524,7 @@ function MomentCard({
                     </button>
                   </>
                 ) : (
-                  <button type="button" onClick={onRequestRevoke} className="aura-moment-action" style={{ ...momentActionStyle, color: '#fb6b6b' }}>
+                  <button type="button" onClick={onRequestRevoke} className="aura-moment-action" style={{ ...momentActionStyle, color: 'var(--as-danger)' }}>
                     <span aria-hidden="true">🗑</span> Revoke
                   </button>
                 )
@@ -530,7 +532,7 @@ function MomentCard({
               {moment.status === 'REVOKED' && onRequestDelete && (
                 confirmingDelete ? (
                   <>
-                    <button type="button" onClick={onConfirmDelete} disabled={deleting} className="aura-moment-action" style={{ ...momentActionStyle, color: '#fb6b6b' }}>
+                    <button type="button" onClick={onConfirmDelete} disabled={deleting} className="aura-moment-action" style={{ ...momentActionStyle, color: 'var(--as-danger)' }}>
                       {deleting ? 'Removing…' : 'Confirm remove'}
                     </button>
                     <button type="button" onClick={onCancelDelete} className="aura-moment-action" style={momentActionStyle}>
@@ -538,7 +540,7 @@ function MomentCard({
                     </button>
                   </>
                 ) : (
-                  <button type="button" onClick={onRequestDelete} className="aura-moment-action" style={{ ...momentActionStyle, color: '#fb6b6b' }}>
+                  <button type="button" onClick={onRequestDelete} className="aura-moment-action" style={{ ...momentActionStyle, color: 'var(--as-danger)' }}>
                     <span aria-hidden="true">🗑</span> Remove
                   </button>
                 )
@@ -548,14 +550,14 @@ function MomentCard({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, color: pill.color, background: pill.bg, border: `1px solid ${pill.border}`, borderRadius: 999, padding: '5px 11px', whiteSpace: 'nowrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: theme.rem(12), fontWeight: 800, color: pill.color, background: pill.bg, border: `1px solid ${pill.border}`, borderRadius: 999, padding: '5px 11px', whiteSpace: 'nowrap' }}>
             <span aria-hidden="true">{pill.icon}</span>
             {pill.text}
           </span>
           {/* Reuses the exact same View handler -- a visual "this can be
              opened" affordance, not a second interaction model. The card
              itself stays non-clickable so it never fights View/Copy/Revoke. */}
-          <button type="button" onClick={onView} className="aura-moment-chevron" aria-label={`Open ${moment.activityTitle}`} style={{ border: 'none', background: 'transparent', color: '#94a3b8', fontSize: 22, lineHeight: 1, cursor: 'pointer', padding: 0 }}>
+          <button type="button" onClick={onView} className="aura-moment-chevron" aria-label={`Open ${moment.activityTitle}`} style={{ border: 'none', background: 'transparent', color: 'var(--as-text-subtle)', fontSize: theme.rem(22), lineHeight: 1, cursor: 'pointer', padding: 0 }}>
             ›
           </button>
         </div>
@@ -570,16 +572,16 @@ function MomentCard({
       {alternativesError && <div style={{ ...errorBoxStyle, marginTop: 10 }}>{alternativesError}</div>}
 
       {alternatives && alternatives.status === 'NOT_APPLICABLE' && (
-        <p style={{ marginTop: 10, fontSize: 12, color: '#94a3b8' }}>Finding another time isn&apos;t available for this kind of moment yet -- try suggesting a new time directly.</p>
+        <p style={{ marginTop: 10, fontSize: theme.rem(12), color: 'var(--as-text-subtle)' }}>Finding another time isn&apos;t available for this kind of moment yet -- try suggesting a new time directly.</p>
       )}
       {alternatives && alternatives.status === 'USER_PROFILE_INCOMPLETE' && (
-        <p style={{ marginTop: 10, fontSize: 12, color: '#94a3b8' }}>Complete your own birth profile to find alternatives.</p>
+        <p style={{ marginTop: 10, fontSize: theme.rem(12), color: 'var(--as-text-subtle)' }}>Complete your own birth profile to find alternatives.</p>
       )}
       {alternatives && alternatives.status === 'SAVED_PERSON_PROFILE_INCOMPLETE' && (
-        <p style={{ marginTop: 10, fontSize: 12, color: '#94a3b8' }}>This person&apos;s profile is incomplete.</p>
+        <p style={{ marginTop: 10, fontSize: theme.rem(12), color: 'var(--as-text-subtle)' }}>This person&apos;s profile is incomplete.</p>
       )}
       {alternatives && alternatives.status === 'OK' && alternatives.candidates.length === 0 && (
-        <p style={{ marginTop: 10, fontSize: 12, color: '#94a3b8' }}>No favorable alternatives found nearby -- try again later.</p>
+        <p style={{ marginTop: 10, fontSize: theme.rem(12), color: 'var(--as-text-subtle)' }}>No favorable alternatives found nearby -- try again later.</p>
       )}
       {alternatives && alternatives.status === 'OK' && alternatives.candidates.length > 0 && (
         <div style={{ marginTop: 12 }}>
@@ -591,13 +593,13 @@ function MomentCard({
               <div key={`${candidate.startAt}-${index}`} style={{ ...panchangaCellStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                 <div>
                   {index === 0 && (
-                    <div style={{ fontSize: 10, fontWeight: 800, color: '#fb7185', marginBottom: 2 }}>
+                    <div style={{ fontSize: theme.rem(10), fontWeight: 800, color: 'var(--as-relationship)', marginBottom: 2 }}>
                       {moment.planningMode === 'EVERYDAY' ? '❤️ BETTER ALTERNATIVE' : '❤️ BEST ALTERNATIVE'}
                     </div>
                   )}
-                  <div style={{ fontSize: 13, fontWeight: 800 }}>{formatMomentDateLabel(candidate.startAt, moment.timezone)}</div>
-                  <div style={{ fontSize: 12, color: '#38bdf8', marginTop: 2 }}>{formatMomentTimeRange(candidate.startAt, candidate.endAt, moment.timezone)}</div>
-                  <div style={{ fontSize: 11, color: '#4ade80', marginTop: 2, fontWeight: 800 }}>{RATING_TEXT[candidate.ratingLabel] ?? candidate.ratingLabel}</div>
+                  <div style={{ fontSize: theme.rem(13), fontWeight: 800 }}>{formatMomentDateLabel(candidate.startAt, moment.timezone)}</div>
+                  <div style={{ fontSize: theme.rem(12), color: 'var(--as-info)', marginTop: 2 }}>{formatMomentTimeRange(candidate.startAt, candidate.endAt, moment.timezone)}</div>
+                  <div style={{ fontSize: theme.rem(11), color: 'var(--as-positive)', marginTop: 2, fontWeight: 800 }}>{RATING_TEXT[candidate.ratingLabel] ?? candidate.ratingLabel}</div>
                 </div>
                 <button type="button" onClick={() => handleSuggest(index)} disabled={suggestingIndex !== null} style={linkButtonStyle}>
                   {suggestingIndex === index ? 'Suggesting…' : 'Suggest this'}
@@ -609,7 +611,7 @@ function MomentCard({
       )}
 
       {suggested && (
-        <div style={{ marginTop: 12, fontSize: 12, color: '#4ade80', fontWeight: 700 }}>
+        <div style={{ marginTop: 12, fontSize: theme.rem(12), color: 'var(--as-positive)', fontWeight: 700 }}>
           ✓ New moment created -- share it from the top of this list.
         </div>
       )}
@@ -627,19 +629,19 @@ const momentIconCircleStyle: React.CSSProperties = {
   height: 48,
   flexShrink: 0,
   borderRadius: 24,
-  background: 'rgba(96, 165, 250, 0.12)',
-  border: '1px solid rgba(96, 165, 250, 0.22)',
+  background: 'var(--as-neutral-soft)',
+  border: '1px solid var(--as-border-default)',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  fontSize: 21,
+  fontSize: theme.rem(21),
 };
 
 const momentActionStyle: React.CSSProperties = {
   border: 'none',
   background: 'transparent',
-  color: '#dbe7f4',
-  fontSize: 12.5,
+  color: 'var(--as-text-secondary)',
+  fontSize: theme.rem(12.5),
   fontWeight: 750,
   cursor: 'pointer',
   padding: 0,

@@ -63,7 +63,7 @@ function planTabSections(savedPlans: MiniPlan[], now: Date, showAllPlans: boolea
 async function main() {
   const src = read('../apps/web/components/PlanWithAuraView.tsx');
   const stripped = strip(src);
-  const cardBlock = stripped.slice(stripped.indexOf('function MissedActivityCard'), stripped.indexOf('function PlanGlyph'));
+  const cardBlock = stripped.slice(stripped.indexOf('function MissedActivityCard'), stripped.indexOf('export function TimingResultCard'));
   // The JSX call site (<MissedActivityCard onLog={...} ... />), distinct
   // from cardBlock (the component's own definition, whose props are just
   // generically named onLog/onReschedule/onSkip) -- action-wiring checks
@@ -119,7 +119,7 @@ async function main() {
   // ============================================================
   // 7/8/9/10. Section visibility matrix
   // ============================================================
-  check('7. Upcoming three-item limit is preserved and unconditional (no longer ever appended with missed plans)', /upcomingOrCurrentPlans\.slice\(0, 3\)/.test(stripped) && !/\.\.\.missedPlans\]/.test(stripped));
+  check('7. Upcoming has an unconditional first-rows limit (AURA-UX-02: six, in its own My plans view) and is never appended with missed plans', /upcomingOrCurrentPlans\.slice\(0, FIRST_UPCOMING\)/.test(stripped) && /const FIRST_UPCOMING = 6;/.test(stripped) && !/\.\.\.missedPlans\]/.test(stripped));
   const upcomingOnly = planTabSections([future], NOW, false, false);
   check('8. Upcoming-only state: missed section does not render', upcomingOnly.missedPlans.length === 0 && !upcomingOnly.missedSectionRenders);
   const missedOnly = planTabSections(missed1, NOW, false, false);
@@ -150,8 +150,8 @@ async function main() {
   // 14/15/16/17/18. Visual treatment -- structural, on the card itself
   // ============================================================
   check('14. MissedActivityCard never renders a completion checkmark', !/✓/.test(cardBlock));
-  check('15. The Missed label is rendered via its own dedicated badge (missedBadgeStyle), distinct from the match-quality badge, and is the card\'s only lifecycle/quality indicator', /<span style={missedBadgeStyle}>Missed<\/span>/.test(cardBlock) && !/planMatchBadgeStyle|plan\.match/.test(cardBlock));
-  check('16. The original scheduled date/time is shown verbatim via the existing plan.when/plan.time fields (no new field, no re-derivation)', /\{plan\.when\} · \{plan\.time\}/.test(cardBlock));
+  check('15. "Missed" is said once, by the section heading the cards sit under (AURA-UX-02); a card carries no lifecycle or match-quality badge of its own', /<SectionHeader\s+label="Missed"/.test(stripped) && !/StatusBadge|plan\.match/.test(cardBlock));
+  check('16. The original scheduled date/time is shown verbatim via the day its caller computed in the plan\'s own zone (lib/planDayGroups.ts) and the existing plan.time field', /\[day, plan\.time, plan\.eventLocationName\]/.test(cardBlock) && /day=\{planDayOf\(plan, timezone \|\| 'UTC', new Date\(\)\)\}/.test(missedCallSite));
   check('17/18. MissedActivityCard performs no date/timezone computation of its own (no new Date(, no toLocaleDateString/toLocaleTimeString, no timezone prop) -- it only reads the already-formatted, already-timezone-correct fields mapPlanRow computed once', !/new Date\(|toLocaleDateString|toLocaleTimeString|Intl\.DateTimeFormat/.test(cardBlock) && !/timezone:/.test(cardBlock.slice(0, cardBlock.indexOf('{'))));
   check('Avoided-language check: no "Failed", "didn\'t complete", "Overdue", or "Streak" language anywhere in the card', !/Failed|didn.t complete|Overdue|Streak/i.test(cardBlock));
   check('Neutral language: the generic "Aura saved this..." reassurance caption is never rendered on a missed card', !/Aura saved this/.test(cardBlock));
