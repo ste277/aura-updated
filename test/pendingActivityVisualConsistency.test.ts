@@ -64,51 +64,12 @@ check(
 );
 
 // ============================================================
-// 4/5/6. Timeline -- the window-detail "Logged Badges" pill list
-// distinguishes pending, with real text plus a distinct primitive
-// (StatusBadge), not color alone.
+// 4-8. Timeline -- AURA-UX-02 Explore: Today's Rhythm is knowledge only
+// (Product decision 2026-12-20). It renders and submits no activity, so
+// no pending entry can appear there as confirmed.
 // ============================================================
 
-const badgesBlockStart = timelineSource.indexOf('{/* Render Logged Badges inside Banner if Any exist */}');
-check('Timeline\'s "Logged Badges" block was located', badgesBlockStart !== -1);
-const badgesBlockEnd = timelineSource.indexOf('{/* Activity Discovery Cards List */}', badgesBlockStart);
-const badgesBlock = timelineSource.slice(badgesBlockStart, badgesBlockEnd);
-
-check('the pill list checks log.syncStatus === \'pending\' per entry', /log\.syncStatus === 'pending'/.test(badgesBlock));
-check('a pending entry renders StatusBadge label="Not confirmed" tone="caution" (R18 online-first: was "Pending sync")', /<StatusBadge label="Not confirmed" tone="caution" \/>/.test(badgesBlock));
-check('a confirmed entry still renders the plain ✓ pill unchanged', /<span>✓<\/span>/.test(badgesBlock) && /<span>\{log\.activityTitle\}<\/span>/.test(badgesBlock));
-
-// ============================================================
-// 7. Timeline -- the per-window "{N} logged" count distinguishes
-// confirmed from pending instead of labeling everything "logged".
-// ============================================================
-
-const windowLogsDeclIndex = timelineSource.indexOf('const windowLogs = getWindowLogs(win.name, win.startMinute, win.endMinute);');
-check('windowLogs declaration was located', windowLogsDeclIndex !== -1);
-const countBlockEnd = timelineSource.indexOf('{overlapMinutes > 0 &&', windowLogsDeclIndex);
-const countBlock = timelineSource.slice(windowLogsDeclIndex, countBlockEnd);
-
-check(
-  'a per-window pending count is derived from windowLogs via log.syncStatus',
-  /windowPendingCount = windowLogs\.filter\(\(log\) => log\.syncStatus === 'pending'\)\.length/.test(countBlock)
-);
-check(
-  'the rendered count shows "{confirmed} logged · {pending} not confirmed" when pending exists',
-  /\$\{windowConfirmedCount\} logged · \$\{windowPendingCount\} not confirmed/.test(countBlock)
-);
-check(
-  'the rendered count falls back to the simple "{N} logged" form when nothing is pending',
-  /\$\{windowLogs\.length\} logged`/.test(countBlock)
-);
-
-// ============================================================
-// 8. Timeline's own transient quick-log action state (pendingLogged/
-// optimisticLogged) is explicitly preserved, not merged with the
-// canonical logEntries.syncStatus model.
-// ============================================================
-
-check('Timeline still declares its own local pendingLogged state (untouched, per-instructions)', /const \[pendingLogged, setPendingLogged\] = useState<string\[\]>\(\[\]\);/.test(timelineSource));
-check('Timeline still declares its own local optimisticLogged state (untouched, per-instructions)', /const \[optimisticLogged, setOptimisticLogged\] = useState<string\[\]>\(\[\]\);/.test(timelineSource));
+check("4-8. Today's Rhythm renders no logged activity and offers no logging", !/logEntries|syncStatus|onLogActivity|optimisticLogged|pendingLogged|Logged/.test(timelineSource));
 
 // ============================================================
 // 9/10. Insights -- the local LoggedEntryItem redeclaration is gone;

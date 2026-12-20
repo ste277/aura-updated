@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { colors, spacing, radius, typography } from './theme';
+import { themedColors as colors, spacing, radius, typography } from './theme';
 import { PrimaryButton } from './ui';
 
 /**

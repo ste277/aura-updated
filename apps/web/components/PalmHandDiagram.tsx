@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import type { PalmistryEntry, PalmistryEntryId } from '../../../packages/palmistry/src/content';
-import { colors } from './theme';
+import { themedColors as colors } from './theme';
 
 /**
  * AURA-PALM-01-I1 -- an ORIGINAL, schematic inline-SVG right palm drawn for
@@ -66,9 +66,9 @@ export function PalmHandDiagram({ lines, selectedId, onSelect }: PalmHandDiagram
       style={{ width: '100%', maxWidth: 340, height: 'auto', display: 'block', margin: '0 auto', touchAction: 'manipulation' }}
     >
       <title>Schematic right palm with four traditional lines</title>
-      <path d={HAND_OUTLINE} fill="rgba(167, 139, 250, 0.06)" stroke={colors.textMuted} strokeWidth={2} strokeLinejoin="round" />
+      <path d={HAND_OUTLINE} fill="var(--as-traditional-soft, rgba(167, 139, 250, 0.06))" stroke={colors.textMuted} strokeWidth={2} strokeLinejoin="round" />
       {DECORATIVE_CREASES.map((d) => (
-        <path key={d} d={d} stroke="rgba(148, 163, 184, 0.28)" strokeWidth={1.5} strokeLinecap="round" fill="none" aria-hidden="true" />
+        <path key={d} d={d} stroke="var(--as-border-default, rgba(148, 163, 184, 0.28))" strokeWidth={1.5} strokeLinecap="round" fill="none" aria-hidden="true" />
       ))}
       {drawable.map((entry, index) => {
         const geometry = PALM_LINE_PATHS[entry.diagramRegionId]!;
@@ -115,7 +115,7 @@ export function PalmHandDiagram({ lines, selectedId, onSelect }: PalmHandDiagram
                 <circle cx={geometry.end[0]} cy={geometry.end[1]} r={6} fill="none" stroke={colors.traditional} strokeWidth={3} />
               </>
             )}
-            <circle cx={geometry.label[0]} cy={geometry.label[1]} r={11} fill={selected ? colors.traditional : 'rgba(15, 23, 42, 0.9)'} stroke={colors.traditional} strokeWidth={1.5} />
+            <circle cx={geometry.label[0]} cy={geometry.label[1]} r={11} fill={selected ? colors.traditional : 'var(--as-surface-raised, rgba(15, 23, 42, 0.9))'} stroke={colors.traditional} strokeWidth={1.5} />
             <text
               x={geometry.label[0]}
               y={geometry.label[1] + 4}

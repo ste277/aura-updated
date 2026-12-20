@@ -174,9 +174,9 @@ export function SouthIndianChart({
                   cursor: 'pointer',
                   transition: 'all 0.15s ease',
                   background: isSelected
-                    ? 'rgba(74, 222, 128, 0.12)'
+                    ? 'var(--as-surface-selected)'
                     : isMoonSign
-                    ? 'rgba(74, 222, 128, 0.06)'
+                    ? 'var(--as-accent-dim)'
                     : 'transparent',
                 }}
               >
@@ -206,7 +206,7 @@ export function SouthIndianChart({
                         }}
                       >
                         <span>{p.graha}</span>
-                        <span style={{ fontSize: 9, opacity: 0.75, fontWeight: 400 }}>
+                        <span style={{ fontSize: 10, fontWeight: 400 }}>
                           {Math.floor(p.degreeInRashi)}°
                         </span>
                       </div>

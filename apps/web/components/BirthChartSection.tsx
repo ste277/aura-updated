@@ -235,7 +235,7 @@ export function BirthChartSection() {
   return (
     <div style={{ marginTop: 28 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
-        <span style={{ fontFamily: 'var(--as-font-mono)', fontSize: 11, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--as-text-muted)' }}>
+        <span style={{ fontFamily: 'var(--as-font-mono)', fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--as-text-muted)' }}>
           Birth Chart & Transits
         </span>
         {hasProfile && (
@@ -244,14 +244,14 @@ export function BirthChartSection() {
             <button
               type="button"
               onClick={async () => { const r = await downloadBound('/api/calendar/feed', 'auraschedule.ics'); const m = downloadResultMessage(r); if (m) window.alert(m); }}
-              style={{ fontSize: 11, color: 'var(--as-abhijit, #4ade80)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+              style={{ fontSize: 12, color: 'var(--as-abhijit, #4ade80)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
             >
               📅 Export iCal
             </button>
             <button
               type="button"
               onClick={handleToggleForm}
-              style={{ fontSize: 11, color: 'var(--as-gulika)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+              style={{ fontSize: 12, color: 'var(--as-gulika)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
             >
               {showForm ? 'Cancel' : 'Edit'}
             </button>
@@ -287,7 +287,7 @@ export function BirthChartSection() {
             marginBottom: 12,
           }}
         >
-          <div style={{ fontSize: 10, fontFamily: 'monospace', color: '#94a3b8', textTransform: 'uppercase' }}>
+          <div style={{ fontSize: 12, fontFamily: 'inherit', color: 'var(--as-text-subtle)', textTransform: 'uppercase' }}>
             Enter Birth Details
           </div>
           <input required type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} style={formInputStyle} />
@@ -313,7 +313,7 @@ export function BirthChartSection() {
           >
             {saving ? 'Saving...' : 'Save Birth Profile'}
           </button>
-          {error && <div style={{ color: 'var(--as-rahu)', fontSize: 11 }}>{error}</div>}
+          {error && <div style={{ color: 'var(--as-rahu)', fontSize: 12 }}>{error}</div>}
         </form>
       )}
 
@@ -323,15 +323,15 @@ export function BirthChartSection() {
           {(chartData.birthDate || birthDate) && (
             <div
               style={{
-                background: 'rgba(30, 41, 59, 0.4)',
+                background: 'var(--as-cell-bg)',
                 border: '1px solid var(--as-border)',
                 borderRadius: 8,
                 padding: '8px 12px',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                fontSize: 11,
-                fontFamily: 'monospace',
+                fontSize: 12,
+                fontFamily: 'inherit',
                 color: 'var(--as-text-muted)',
               }}
             >
@@ -400,7 +400,7 @@ export function BirthChartSection() {
                   <button
                     type="button"
                     onClick={() => setSelectedRashiIndex(null)}
-                    style={{ fontSize: 11, color: 'var(--as-gulika)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+                    style={{ fontSize: 12, color: 'var(--as-gulika)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
                   >
                     Show All Transits
                   </button>
@@ -411,7 +411,7 @@ export function BirthChartSection() {
               {transitSummary && selectedRashiIndex === null && (
                 <div
                   style={{
-                    background: 'rgba(30, 41, 59, 0.5)',
+                    background: 'var(--as-cell-bg)',
                     border: '1px solid var(--as-border)',
                     borderRadius: 10,
                     padding: 12,
@@ -421,17 +421,17 @@ export function BirthChartSection() {
                     gap: 10,
                   }}
                 >
-                  <div style={{ fontSize: 10, fontFamily: 'monospace', textTransform: 'uppercase', color: '#94a3b8', letterSpacing: '0.05em', fontWeight: 600 }}>
+                  <div style={{ fontSize: 12, fontFamily: 'inherit', textTransform: 'uppercase', color: 'var(--as-text-subtle)', letterSpacing: '0.05em', fontWeight: 600 }}>
                     Dynamic Gochara Summary
                   </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                     {/* Green Light Box */}
-                    <div style={{ background: 'rgba(74, 222, 128, 0.08)', border: '1px solid rgba(74, 222, 128, 0.2)', borderRadius: 8, padding: 10 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--as-abhijit, #4ade80)', marginBottom: 6 }}>
+                    <div style={{ background: 'var(--as-positive-soft)', border: '1px solid var(--as-positive-border)', borderRadius: 8, padding: 10 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--as-abhijit, #4ade80)', marginBottom: 6 }}>
                         🟢 Capitalize On
                       </div>
-                      <ul style={{ margin: 0, paddingLeft: 14, fontSize: 11, color: '#e2e8f0', lineHeight: 1.4 }}>
+                      <ul style={{ margin: 0, paddingLeft: 14, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.4 }}>
                         {transitSummary.capitalizeOn.map((item, idx) => (
                           <li key={idx} style={{ marginBottom: 4 }}>{item}</li>
                         ))}
@@ -439,11 +439,11 @@ export function BirthChartSection() {
                     </div>
 
                     {/* Guardrails Box */}
-                    <div style={{ background: 'rgba(251, 107, 107, 0.08)', border: '1px solid rgba(251, 107, 107, 0.2)', borderRadius: 8, padding: 10 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--as-rahu, #fb6b6b)', marginBottom: 6 }}>
+                    <div style={{ background: 'var(--as-danger-soft)', border: '1px solid var(--as-danger-border)', borderRadius: 8, padding: 10 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--as-rahu, #fb6b6b)', marginBottom: 6 }}>
                         ⚠️ Guardrails
                       </div>
-                      <ul style={{ margin: 0, paddingLeft: 14, fontSize: 11, color: '#e2e8f0', lineHeight: 1.4 }}>
+                      <ul style={{ margin: 0, paddingLeft: 14, fontSize: 12, color: 'var(--as-text-secondary)', lineHeight: 1.4 }}>
                         {transitSummary.guardrails.map((item, idx) => (
                           <li key={idx} style={{ marginBottom: 4 }}>{item}</li>
                         ))}
@@ -479,20 +479,20 @@ export function BirthChartSection() {
                         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--as-text)' }}>{t.graha}</span>
                         <span
                           style={{
-                            fontSize: 10,
+                            fontSize: 12,
                             fontWeight: 600,
                             letterSpacing: '0.03em',
                             textTransform: 'uppercase',
                             padding: '2px 8px',
                             borderRadius: 12,
-                            background: t.isBenefic ? 'rgba(74, 222, 128, 0.15)' : 'rgba(251, 107, 107, 0.15)',
+                            background: t.isBenefic ? 'var(--as-positive-soft)' : 'var(--as-danger-soft)',
                             color: t.isBenefic ? 'var(--as-abhijit, #4ade80)' : 'var(--as-rahu, #fb6b6b)',
                           }}
                         >
                           House {t.houseFromMoon} · {t.isBenefic ? 'Auspicious' : 'Friction'}
                         </span>
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--as-text-muted)', lineHeight: 1.4 }}>{t.insight}</div>
+                      <div style={{ fontSize: 12, color: 'var(--as-text-muted)', lineHeight: 1.4 }}>{t.insight}</div>
                     </div>
                   ))}
                 </div>

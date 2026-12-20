@@ -61,7 +61,7 @@ export function StyleGuidanceBlocks({ guidance, compact = false }: { guidance: S
 }
 
 const blockStyle: React.CSSProperties = {
-  border: `1px solid ${theme.colors.borderSubtle}`,
+  border: `1px solid ${theme.themedColors.borderSubtle}`,
   borderRadius: 10,
   padding: '8px 10px',
   minWidth: 0,

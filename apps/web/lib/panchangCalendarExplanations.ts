@@ -73,3 +73,14 @@ export const PANCHANG_EXPLANATIONS: Readonly<Record<PanchangExplanationKey, stri
     'The Moon’s house at noon, counted from your natal Moon. Aura uses the Parashari Gochar convention, which treats houses 1, 3, 6, 7, 10 and 11 as favorable for the Moon.',
   JANMA_NAKSHATRA: 'The Nakshatra the Moon was in at your birth, from your Birth Profile.',
 };
+
+/** AURA-UX-02 Explore -- one line on what each period traditionally suits. Same content rule: a
+ * restatement of the entries above, muhurtaReasonFormat.ts and the engine's commencement caution
+ * (isInauspiciousCommencementWindow), nothing new. */
+export const PERIOD_SUITABILITY: Readonly<Record<'BRAHMA' | 'ABHIJIT' | 'RAHU_KALAM' | 'YAMA' | 'GULIKA', string>> = {
+  BRAHMA: 'Quiet mental work',
+  ABHIJIT: 'Broadly favorable',
+  RAHU_KALAM: 'Care with significant beginnings',
+  YAMA: 'Care with significant beginnings',
+  GULIKA: 'Steady follow-through; care with significant beginnings',
+};

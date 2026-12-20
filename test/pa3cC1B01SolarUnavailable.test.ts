@@ -146,7 +146,7 @@ check('F3: existing FRICTION (RAHU_KALAM) weight is unchanged at 0.0', insightsW
 {
   const timelineSrc = fs.readFileSync('apps/web/components/Timeline.tsx', 'utf8');
   check('F5: getWindowMeta has an explicit UNAVAILABLE branch before falling through to Neutral Flow', /clean\.includes\('UNAVAILABLE'\)[\s\S]{0,150}Solar Timing Unavailable/.test(timelineSrc));
-  check('F6: actionQueryForWindow has an explicit UNAVAILABLE branch returning \'UNAVAILABLE\', not \'NEUTRAL\'', /if \(clean\.includes\('UNAVAILABLE'\)\) return 'UNAVAILABLE';/.test(timelineSrc));
+check('F6: Today\'s Rhythm suggests no activities (AURA-UX-02 Explore), and an unavailable day draws no dial instead of a Neutral one', !/getActionCards|ACTION_CARDS/.test(timelineSrc) && /timingUnavailable \|\| sortedWindows\.length === 0 \? \(/.test(timelineSrc));
 }
 
 // ============================================================

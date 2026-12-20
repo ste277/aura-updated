@@ -214,7 +214,7 @@ const engineHits = ENGINE_DIRS.flatMap((d) => walk(path.join(ROOT, 'packages', d
 check('J2. no engine package (panchang, muhurta, recommendation, window-ranking, ...) references palmistry', engineHits.length === 0);
 
 const webLibHits = walk(path.join(ROOT, 'apps/web/lib')).filter((f) => /palmistry/i.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(ROOT, f).replace(/\\/g, '/'));
-check('J3. only lib/productEvents.ts (analytics enum) references palmistry in apps/web/lib', JSON.stringify(webLibHits) === JSON.stringify(['apps/web/lib/productEvents.ts']));
+check('J3. only lib/productEvents.ts (analytics enum) and lib/uxThemeScope.ts (tab ids on the calm theme) reference palmistry in apps/web/lib', JSON.stringify(webLibHits) === JSON.stringify(['apps/web/lib/productEvents.ts', 'apps/web/lib/uxThemeScope.ts']));
 
 const componentHits = walk(path.join(ROOT, 'apps/web/components'))
   .filter((f) => /PalmistryView|PalmHandDiagram|packages\/palmistry/.test(fs.readFileSync(f, 'utf8')))

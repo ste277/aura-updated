@@ -127,6 +127,13 @@ export const tokens = {
   brandSlate: 'var(--as-brand-slate)',
 };
 
+/** AURA-UX-02 Explore -- the same keys as `colors`, theme-following, each with its legacy literal as the
+ * fallback, so a component also used where app/tokens.css is not loaded (test harnesses) looks unchanged there.
+ * A screen moves to the calm theme by importing this in place of `colors`. */
+export const themedColors = Object.fromEntries(
+  Object.entries(COLOR_TOKEN_VARS).map(([key, name]) => [key, `var(${name}, ${colors[key as keyof typeof colors]})`])
+) as Record<keyof typeof colors, string>;
+
 /** AURA-UX-02-I1 -- `color` at `alpha` (0-255). A 6-digit hex literal keeps
  * the exact `#rrggbbaa` string the legacy screens always produced; a token
  * (var()) is mixed with color-mix() so it still follows the theme scope. */

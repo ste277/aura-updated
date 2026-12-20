@@ -123,7 +123,7 @@ function Overview({ model }: { model: ReadingModel }) {
     <section aria-labelledby="num-reading-overview" style={sectionStyle}>
       <h2 id="num-reading-overview" style={typography.sectionTitle}>Your numbers at a glance</h2>
       {model.availability === 'NONE' && (
-        <p data-testid="num-reading-pending" style={{ ...typography.body, color: theme.colors.textSecondary }}>
+        <p data-testid="num-reading-pending" style={{ ...typography.body, color: theme.themedColors.textSecondary }}>
           {COPY.pendingAll}
         </p>
       )}
@@ -161,7 +161,7 @@ function MeaningCard({ entryPosition }: { entryPosition: ReadingPosition }) {
         <h3 style={{ ...typography.cardTitle, margin: 0, overflowWrap: 'anywhere' }}>
           {p.label} <span style={{ fontSize: '1.5em', fontWeight: 900 }}>{p.value}</span>
         </h3>
-        {e?.planetLabel && <p data-planet-label style={{ ...typography.meta, color: theme.colors.traditional }}>{e.planetLabel}</p>}
+        {e?.planetLabel && <p data-planet-label style={{ ...typography.meta, color: theme.themedColors.traditional }}>{e.planetLabel}</p>}
         {e ? <EntryBody entry={e} /> : <Unavailable describable={p.describable} />}
       </div>
     </SurfaceCard>
@@ -176,7 +176,7 @@ function SharedMeaningCard({ position }: { position: ReadingPosition }) {
         <h3 style={{ ...typography.cardTitle, margin: 0 }}>
           {position.label} <span style={{ fontSize: '1.5em', fontWeight: 900 }}>{position.value}</span>
         </h3>
-        {position.entry?.planetLabel && <p data-planet-label style={{ ...typography.meta, color: theme.colors.traditional }}>{position.entry.planetLabel}</p>}
+        {position.entry?.planetLabel && <p data-planet-label style={{ ...typography.meta, color: theme.themedColors.traditional }}>{position.entry.planetLabel}</p>}
         {position.entry && <p style={typography.body}>{position.entry.summary}</p>}
         <p style={typography.meta}>{COPY.sharedWithBirth(position.value)}</p>
       </div>
@@ -264,11 +264,11 @@ export const NOT_DESCRIBED_TEXT = COPY.zeroTotal;
 
 function Unavailable({ describable = true }: { describable?: boolean }) {
   return describable ? (
-    <p data-unavailable style={{ ...typography.meta, color: theme.colors.textSecondary }}>
+    <p data-unavailable style={{ ...typography.meta, color: theme.themedColors.textSecondary }}>
       {UNAVAILABLE_TEXT}
     </p>
   ) : (
-    <p data-not-described style={{ ...typography.meta, color: theme.colors.textSecondary }}>
+    <p data-not-described style={{ ...typography.meta, color: theme.themedColors.textSecondary }}>
       {NOT_DESCRIBED_TEXT}
     </p>
   );
@@ -349,16 +349,16 @@ function SourcesAndLimits({ model }: { model: ReadingModel }) {
 const sectionStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: spacing.md, minWidth: 0 };
 const cardInnerStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, scrollMarginTop: 16 };
 const listStyle: React.CSSProperties = { margin: '4px 0 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 };
-const summaryStyle: React.CSSProperties = { ...typography.meta, cursor: 'pointer', color: theme.colors.info, minHeight: 44, display: 'flex', alignItems: 'center' };
-const thStyle: React.CSSProperties = { ...typography.caption, textAlign: 'left', padding: '6px 4px', borderBottom: `1px solid ${theme.colors.borderSubtle}` };
-const tdStyle: React.CSSProperties = { ...typography.body, textAlign: 'left', padding: '8px 4px', borderBottom: `1px solid ${theme.colors.borderSubtle}`, verticalAlign: 'top', overflowWrap: 'anywhere' };
+const summaryStyle: React.CSSProperties = { ...typography.meta, cursor: 'pointer', color: theme.themedColors.info, minHeight: 44, display: 'flex', alignItems: 'center' };
+const thStyle: React.CSSProperties = { ...typography.caption, textAlign: 'left', padding: '6px 4px', borderBottom: `1px solid ${theme.themedColors.borderSubtle}` };
+const tdStyle: React.CSSProperties = { ...typography.body, textAlign: 'left', padding: '8px 4px', borderBottom: `1px solid ${theme.themedColors.borderSubtle}`, verticalAlign: 'top', overflowWrap: 'anywhere' };
 const overviewChipStyle: React.CSSProperties = {
   display: 'block',
   minHeight: 44,
   padding: '8px 10px',
   borderRadius: 12,
-  border: `1px solid ${theme.colors.borderDefault}`,
-  color: theme.colors.textPrimary,
+  border: `1px solid ${theme.themedColors.borderDefault}`,
+  color: theme.themedColors.textPrimary,
   textDecoration: 'none',
   boxSizing: 'border-box',
 };
@@ -367,9 +367,9 @@ function chipStyle(selected: boolean): React.CSSProperties {
     minHeight: 44,
     padding: '0 14px',
     borderRadius: 22,
-    border: `1px solid ${selected ? theme.colors.accentBorder : theme.colors.borderDefault}`,
-    background: selected ? theme.colors.accentDim : 'transparent',
-    color: theme.colors.textPrimary,
+    border: `1px solid ${selected ? theme.themedColors.accentBorder : theme.themedColors.borderDefault}`,
+    background: selected ? theme.themedColors.accentDim : 'transparent',
+    color: theme.themedColors.textPrimary,
     fontSize: 14,
     fontWeight: 700,
     cursor: 'pointer',

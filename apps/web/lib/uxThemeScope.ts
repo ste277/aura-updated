@@ -7,8 +7,16 @@
  *    review modal read tokens only).
  *  - I3: You > My Reflections.
  *  - Insights (one page, replacing the four-tab dashboard).
+ *  - Explore: its landing screen, Today's Rhythm ('timeline') and every
+ *    screen opened from it, including Birth Chart.
  */
-export const CALM_THEME_TABS: ReadonlySet<string> = new Set(['home', 'rhythm', 'reflections', 'insights']);
+export const CALM_THEME_TABS: ReadonlySet<string> = new Set([
+  'home',
+  'rhythm',
+  'reflections',
+  'insights',
+  'explore', 'timeline', 'panchang', 'muhurtham', 'planner', 'palmistry', 'numerology', 'chart',
+]);
 
 export function calmThemeForTab(tab: string): boolean {
   return CALM_THEME_TABS.has(tab);
