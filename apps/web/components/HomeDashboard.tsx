@@ -40,7 +40,11 @@ import type { DailyIntentionGroupId } from '../lib/dailyIntentions';
 import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
 import { eveningStartMinute, homeDaypart, type HomeWorkHours, homeSectionOrder, type HomeSection } from '../lib/homeLayout';
-import { Icon, type IconName } from './Icon';
+import { Icon } from './Icon';
+import { ReflectionEditor, useJournalDraft, type ReportUnseenFailure } from './ReflectionEditor';
+import { hasContent, reflectionDayName, type ReflectionChange, type ReflectionSaveResult } from '../lib/reflectionClient';
+import { MOOD_LABEL } from '../lib/reflectionRules';
+import type { ReflectionDay } from '../lib/useReflectionDay';
 import { getDatePartsInTimezone } from '../lib/timezone';
 import { hasWorkPriority, isWorkActivity, mayVolunteerWorkAt } from '../lib/volunteeredWork';
 import { LoadingBlock, Skeleton } from './Skeleton';
@@ -144,10 +148,9 @@ interface HomeDashboardProps {
     activeNow: boolean;
     activeCautionWindows: Array<{ name: string; windowType: string }>;
   };
-  todayReflection?: {
-    outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW';
-    followedGuidance: boolean;
-  } | null;
+  /** AURA-UX-02-I3 -- today's private check-in (page.tsx reads and saves it). */
+  reflection?: { day: ReflectionDay | null; onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>; onReload: () => void; keep?: React.MutableRefObject<boolean>; onUnseenFailure?: ReportUnseenFailure };
+  onOpenReflections?: () => void;
   userChart?: UserChartContext;
   personalContext?: PersonalMuhurtaContext;
   onLogActivity?: (
@@ -164,7 +167,6 @@ interface HomeDashboardProps {
   /** R15: the ID-keyed operation projection (page.tsx) and "Check again". */
   operations?: ActivityOperations;
   onCheckActivity?: CheckActivity;
-  onSubmitReflection?: (outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW', followedGuidance: boolean) => Promise<void>;
   onNextShiftClick?: () => void;
   /** Cross-tab handoff (DR4-D follow-up) -- Ask Aura's "See all activities"
    * (TODAY_GUIDANCE) and Plan with Aura's "View my day" both navigate to
@@ -586,12 +588,12 @@ export function HomeDashboard({
   dailyBriefing,
   dailyBriefingStatus,
   liveCommencementCaution,
-  todayReflection,
+  reflection,
+  onOpenReflections,
   personalContext,
   onLogActivity,
   operations,
   onCheckActivity,
-  onSubmitReflection,
   onNextShiftClick,
   focusTimelineKey,
   onPlanClick,
@@ -656,12 +658,43 @@ export function HomeDashboard({
       onAskAuraSubmit?.(text);
     });
   };
-  const [reflectionSaved, setReflectionSaved] = useSessionState(Boolean(todayReflection));
-  const [isEditingReflection, setIsEditingReflection] = useSessionState(false);
-  const [isSavingReflection, setIsSavingReflection] = useSessionState(false);
-  const [reflectionError, setReflectionError] = useSessionState('');
-  const [selectedReflection, setSelectedReflection] = useSessionState<'LOW' | 'MODERATE' | 'PEAK_FLOW' | null>(todayReflection?.outputLevel ?? null);
-  const [showReflectionWhy, setShowReflectionWhy] = useSessionState(false);
+  // AURA-UX-02-I3 -- the journal text being written is kept here, above the sections Home lays out again.
+  const journal = useJournalDraft(reflection?.keep);
+  const settling = journal.draft === null && journal.notice !== null;
+  const setJournalNotice = journal.setNotice;
+  // "Saved" has been read after a while on screen, or once the user leaves the app having had time to see it. Then
+  // Home and the card follow the time of day again.
+  useEffect(() => {
+    if (!settling) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let shownAt: number | null = null; // null: not on screen, e.g. saved while the app was in the background
+    const read = () => {
+      const focusInside = Boolean(document.activeElement?.closest('[data-home-reflection]'));
+      setJournalNotice(null);
+      if (focusInside) setTimeout(() => focusIfLost('[data-home-reflection] [data-reflection-question], [data-home-reflection] summary'), 0);
+    };
+    const follow = () => {
+      clearTimeout(timer);
+      if (document.visibilityState === 'visible') {
+        shownAt = performance.now();
+        timer = setTimeout(read, SAVED_NOTICE_MS);
+      } else {
+        if (shownAt !== null && performance.now() - shownAt >= SAVED_GLANCE_MS) read();
+        shownAt = null;
+      }
+    };
+    follow();
+    document.addEventListener('visibilitychange', follow);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', follow);
+    };
+  }, [settling, setJournalNotice]);
+  const todayKey = getDatePartsInTimezone(effectiveTimezone, new Date()).dateStr;
+  // A new day: the card follows, once nothing is being written for the day before.
+  const reflectionStale = Boolean(reflection?.day && reflection.day.date !== todayKey && journal.draft === null && journal.notice === null);
+  const reloadReflection = reflection?.onReload;
+  useEffect(() => { if (reflectionStale) reloadReflection?.(); }, [reflectionStale, reloadReflection]);
   // Home UI V2 -- one expanded timeline item at a time (Why Aura), keyed by
   // HomeTimelineItem.id, generalizing the same single-expansion pattern
   // BestForYouSection.tsx already established for the section it replaces.
@@ -723,13 +756,6 @@ export function HomeDashboard({
       timelineRegion?.focus({ preventScroll: true });
     });
   }, [focusTimelineKey]);
-
-  useEffect(() => {
-    setReflectionSaved(Boolean(todayReflection));
-    setSelectedReflection(todayReflection?.outputLevel ?? null);
-    setIsEditingReflection(false);
-    setReflectionError('');
-  }, [todayReflection?.outputLevel]);
 
   // PANCH-OVERLAP-01-I1 -- `activeWindowName`/`activeType` come from the
   // client's own getActiveWindow() call (page.tsx), which is DELIBERATELY
@@ -848,6 +874,7 @@ export function HomeDashboard({
   // the activity never changes under an open duration picker or a save.
   const generalBusyRef = useRef(false);
   const dayFirstRef = useRef(true);
+  const reflectionEveningRef = useRef(false);
   const [generalInUse, setGeneralInUse] = useSessionState(false);
   // null: folded behind a personal suggestion, open without one; a tap decides from then on.
   const [generalOpen, setGeneralOpen] = useSessionState<boolean | null>(null);
@@ -1953,25 +1980,6 @@ export function HomeDashboard({
   const reminderShownInYourDay = Boolean(startingSoonReminder?.scheduledItemType === 'PLANNED_ACTIVITY' && ((myDayLoading && !myDayAgenda) || planNow?.id === `plan:${startingSoonReminder.scheduledItemId}`));
   const nextThing = deriveNextMeaningfulThing({ topMomentUpdate, startingSoonReminder: reminderShownInYourDay ? null : startingSoonReminder, agenda: agendaWithoutResolvedNext(agendaForHome, executionFacts) });
 
-  const handleReflection = async (outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW') => {
-    if (!onSubmitReflection || isSavingReflection) return;
-    setIsSavingReflection(true);
-    setReflectionError('');
-    try {
-      await onSubmitReflection(outputLevel, loggedActivitiesToday.length > 0);
-      setSelectedReflection(outputLevel);
-      setReflectionSaved(true);
-      setIsEditingReflection(false);
-      triggerHaptic('success');
-      // The answer buttons are gone: focus moves to the result instead of being lost.
-      setTimeout(() => focusIfLost('[data-home-reflection-result]'), 0);
-    } catch (err) {
-      setReflectionError(err instanceof Error ? err.message : 'Could not save check-in. Try again.');
-    } finally {
-      setIsSavingReflection(false);
-    }
-  };
-
   const handleToggleExpand = (id: string) => setExpandedTimelineId((current) => (current === id ? null : id));
 
   // A HomeTimelineItem's own id is reused verbatim from DailyAgendaItem.id
@@ -2864,71 +2872,36 @@ export function HomeDashboard({
     </>
   );
   // AURA-UX-02-I2 (B) -- before the evening, Daily Reflection is one compact, accessible row that
-  // expands in place (native <details>: keyboard and screen-reader operable); in the evening it is
-  // open and second on Home. The check-in itself is unchanged (Stage 3 redesigns it).
-  const reflectionCard = (
-        <SurfaceCard>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: spacing.sm, alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ ...typography.bodyStrong }}>How did today feel?</div>
-            <div
-              style={whyAskWrapStyle}
-              onMouseEnter={() => setShowReflectionWhy(true)}
-              onMouseLeave={() => setShowReflectionWhy(false)}
-              onFocus={() => setShowReflectionWhy(true)}
-              onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget)) setShowReflectionWhy(false);
-              }}
-            >
-              <button type="button" aria-expanded={showReflectionWhy} onClick={() => setShowReflectionWhy((value) => !value)} style={whyAskButtonStyle}>
-                Why we ask ⓘ
-              </button>
-              {showReflectionWhy && (
-                <div style={whyAskPanelStyle}>
-                  Aura compares how your day felt with when you logged activities, so Insights can learn which windows actually help you.
-                </div>
-              )}
-            </div>
-          </div>
-          {reflectionSaved && !isEditingReflection ? (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, marginTop: spacing.lg }}>
-              <div data-home-reflection-result tabIndex={-1} style={{ display: 'flex', alignItems: 'center', gap: 8, color: tokens.textSecondary, fontSize: rem(13.5), fontWeight: 600 }}>
-                <span aria-hidden="true" style={{ fontSize: rem(12) }}>{selectedReflection === 'PEAK_FLOW' ? '🟢' : selectedReflection === 'LOW' ? '🔵' : '🟡'}</span>
-                Today feels {selectedReflection ? formatReflectionLabel(selectedReflection) : 'logged'}
-              </div>
-              <TextButton onClick={() => setIsEditingReflection(true)} color={tokens.textMuted}>
-                Change →
-              </TextButton>
-            </div>
-          ) : (
-            <>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: spacing.sm, marginTop: spacing.lg }}>
-                <ReflectionButton label="Low" icon="moodLow" disabled={isSavingReflection} onClick={() => handleReflection('LOW')} />
-                <ReflectionButton label="Balanced" icon="moodBalanced" disabled={isSavingReflection} onClick={() => handleReflection('MODERATE')} />
-                <ReflectionButton label="Strong" icon="moodStrong" disabled={isSavingReflection} onClick={() => handleReflection('PEAK_FLOW')} />
-              </div>
-              {isSavingReflection && <div role="status" style={{ color: tokens.textFaint, fontSize: rem(12), marginTop: spacing.sm }}>Saving check-in...</div>}
-              {reflectionError && <div role="alert" style={{ color: tokens.danger, fontSize: rem(12), marginTop: spacing.sm }}>{reflectionError}</div>}
-            </>
+  // expands in place (native <details>: keyboard and screen-reader operable); in the evening it is open.
+  // AURA-UX-02-I3 -- while someone is writing, or reading that it was saved, neither its form, its place on Home
+  // nor its day changes under them.
+  const writing = journal.draft !== null || journal.notice !== null;
+  if (!writing) reflectionEveningRef.current = daypart === 'evening';
+  const reflectionInEvening = reflectionEveningRef.current;
+  const reflectionDay = reflection?.day ?? null;
+  const reflectionIsToday = !reflectionDay || reflectionDay.date === todayKey;
+  const reflectionContent = (
+        <>
+          {reflectionDay && (
+            <ReflectionEditor
+              key={reflectionDay.date}
+              day={reflectionDay}
+              question={!reflectionIsToday ? `How did ${reflectionDayName(reflectionDay.date, todayKey)} feel?` : reflectionInEvening ? 'How did today feel?' : 'How does today feel so far?'}
+              dayName={reflectionIsToday ? 'today' : reflectionDayName(reflectionDay.date, todayKey)}
+              journal={journal}
+              onSave={reflection!.onSave}
+              onRetryLoad={reflection!.onReload}
+              onUnseenFailure={reflection!.onUnseenFailure}
+            />
           )}
 
+          {!reflectionIsToday && settling && <PrimaryButton onClick={() => setJournalNotice(null)} style={{ marginTop: spacing.md }}>Reflect on today</PrimaryButton>}
           {myDayReflection && (
             <p style={{ margin: `${spacing.lg}px 0 0`, color: tokens.textSecondary, fontSize: rem(13.5), lineHeight: 1.4 }}>{myDayReflection.summary}</p>
           )}
-
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: spacing.md, marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${tokens.borderSubtle}` }}>
-            <div style={{ color: tokens.positive, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <AuraInsightIcon />
-            </div>
-            <div style={{ minWidth: 0 }}>
-              {/* AURA-INS-01 (PV-F04) -- Home no longer shows the check-in
-                * comparison (an observational association, easily read as a
-                * causal claim). It lives in Insights with its sample sizes,
-                * method and thresholds; Home only points there. */}
-              <div style={{ color: tokens.textSecondary, fontSize: rem(13.5), lineHeight: 1.4 }}>
-                Your check-ins help you notice patterns in how your days feel over time.
-              </div>
-              <TextButton onClick={onInsightsClick} style={{ minHeight: 44, fontSize: rem(13) }}>View insights →</TextButton>
-            </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: spacing.lg }}>
+            {onOpenReflections && <TextButton onClick={onOpenReflections} style={{ minHeight: 44, fontSize: rem(14) }}>My Reflections →</TextButton>}
+            <TextButton onClick={onInsightsClick} style={{ minHeight: 44, fontSize: rem(14) }}>Insights →</TextButton>
           </div>
 
           {/* Preserves the exact existing NIGHT-only gating (myDayOrchestrator.ts
@@ -2949,20 +2922,24 @@ export function HomeDashboard({
               </div>
             </div>
           )}
-        </SurfaceCard>
+        </>
   );
-  const reflectionSection = daypart === 'evening' ? (
+  const reflectedToday = reflectionIsToday && hasContent(reflectionDay?.record ?? null) ? reflectionDay!.record : null;
+  const reflectionRowState = journal.unsaved ? 'Not saved yet'
+    : reflectionDay?.status === 'error' ? "Couldn't open"
+    : reflectedToday ? (reflectedToday.mood ? `Feeling ${MOOD_LABEL[reflectedToday.mood].toLowerCase()}` : 'Noted today') : 'Whenever you like';
+  const reflectionSection = reflectionInEvening ? (
     <div data-home-reflection style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
       <SectionHeader label="Daily Reflection" />
-      {reflectionCard}
+      <SurfaceCard>{reflectionContent}</SurfaceCard>
     </div>
   ) : (
     <details data-home-reflection data-home-reflection-compact style={REFLECTION_ROW_STYLE}>
       <summary style={REFLECTION_SUMMARY_STYLE}>
         <h2 style={{ ...typography.bodyStrong }}>Daily Reflection</h2>
-        <span style={{ ...typography.caption, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6 }}>{reflectionSaved ? 'Checked in today' : 'Check in this evening'} <DisclosureChevron /></span>
+        <span style={{ ...typography.caption, color: tokens.textSecondary, display: 'inline-flex', alignItems: 'center', gap: 6 }}>{reflectionRowState} <DisclosureChevron /></span>
       </summary>
-      <div style={{ marginTop: spacing.md }}>{reflectionCard}</div>
+      <div style={{ padding: `${spacing.sm}px 0 ${spacing.md}px` }}>{reflectionContent}</div>
     </details>
   );
 
@@ -2970,7 +2947,7 @@ export function HomeDashboard({
   const sections = dayPending ? { ...allSections, ask: null, people: null, briefing: null, reflection: null } : allSections;
   // Your Day comes before quick entry once there is a day to show. The order is kept while quick entry is in use,
   // so it never moves under someone typing.
-  const askInUse = askAuraIdeasOpen || homeAskAuraInput.trim().length > 0;
+  const askInUse = askAuraIdeasOpen || homeAskAuraInput.trim().length > 0 || writing;
   if (!askInUse) dayFirstRef.current = !myDayAgenda || (daypart === 'evening' ? hasCommitments : homeTimeline.some((item) => item.kind === 'PLAN' || item.kind === 'MOMENT'));
   const dayFirst = dayFirstRef.current;
 
@@ -3004,7 +2981,7 @@ export function HomeDashboard({
         }
       />
 
-      {homeSectionOrder(daypart, dayFirst).map((section) => <React.Fragment key={section}>{sections[section]}</React.Fragment>)}
+      {homeSectionOrder(writing ? (reflectionInEvening ? 'evening' : 'morning') : daypart, dayFirst).map((section) => <React.Fragment key={section}>{sections[section]}</React.Fragment>)}
     </div>
   );
 }
@@ -3024,17 +3001,6 @@ function BellIcon() {
     <svg width="27" height="27" viewBox="0 2 32 32" aria-hidden="true">
       <path d="M12 26a4 4 0 0 0 8 0" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
       <path d="M8.5 23h15c-1.7-2.2-2.3-4.8-2.3-8.2A5.2 5.2 0 0 0 16 9.5a5.2 5.2 0 0 0-5.2 5.3c0 3.4-.6 6-2.3 8.2Z" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function AuraInsightIcon() {
-  return (
-    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
-      <path d="M16 25V9" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-      <path d="M16 14c-5 0-8-2.5-8-7 5 0 8 2.5 8 7Z" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
-      <path d="M16 20c5 0 8-2.5 8-7-5 0-8 2.5-8 7Z" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
-      <path d="M10 25h12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
     </svg>
   );
 }
@@ -3390,21 +3356,6 @@ function DurationPicker({ options, onSelect, onCancel }: { options: number[]; on
   );
 }
 
-function ReflectionButton({ label, icon, disabled, onClick }: { label: string; icon: IconName; disabled?: boolean; onClick: () => void }) {
-  return (
-    <button type="button" disabled={disabled} onClick={onClick} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '8px 2px', minWidth: 0, minHeight: 64, borderRadius: 10, border: `1px solid ${tokens.borderDefault}`, background: tokens.cellBg, color: tokens.textPrimary, fontSize: 'min(0.8125rem, 4vw)', fontWeight: 600, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
-      <span aria-hidden="true" style={{ display: 'inline-flex', color: label === 'Strong' ? tokens.positive : label === 'Balanced' ? tokens.caution : tokens.info }}><Icon name={icon} size={24} /></span>
-      {label}
-    </button>
-  );
-}
-
-function formatReflectionLabel(outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW') {
-  if (outputLevel === 'LOW') return 'Low';
-  if (outputLevel === 'PEAK_FLOW') return 'Strong';
-  return 'Balanced';
-}
-
 const inputShellStyle: React.CSSProperties = {
   minHeight: 56,
   border: `1px solid ${tokens.panelBorder}`,
@@ -3447,41 +3398,6 @@ const voiceButtonStyle: React.CSSProperties = {
   placeItems: 'center',
   padding: 0,
   cursor: 'pointer',
-};
-
-const whyAskWrapStyle: React.CSSProperties = {
-  position: 'relative',
-  display: 'inline-flex',
-  justifyContent: 'flex-end',
-  zIndex: 2,
-};
-
-const whyAskButtonStyle: React.CSSProperties = {
-  border: 'none',
-  background: 'transparent',
-  color: tokens.textFaint,
-  fontSize: rem(13),
-  fontWeight: 600,
-  padding: 0,
-  minHeight: 44,
-  margin: '-10px 0',
-  cursor: 'pointer',
-};
-
-const whyAskPanelStyle: React.CSSProperties = {
-  position: 'absolute',
-  right: 0,
-  top: 'calc(100% + 8px)',
-  width: 'min(300px, calc(100vw - 48px))',
-  border: `1px solid ${tokens.panelBorder}`,
-  borderRadius: 10,
-  background: tokens.surfaceRaised,
-  boxShadow: '0 18px 34px rgba(0, 0, 0, 0.22)',
-  color: tokens.textSecondary,
-  fontSize: rem(12),
-  lineHeight: 1.45,
-  padding: 11,
-  textAlign: 'left',
 };
 
 const CARD_TITLE_ROW_STYLE: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: spacing.sm, color: tokens.textPrimary, fontSize: rem(15), fontWeight: 600, lineHeight: 1.3 };
@@ -3590,6 +3506,9 @@ const RIGHT_NOW_MORE_SUMMARY_STYLE: React.CSSProperties = {
   listStyle: 'none',
 };
 
+/** How long "Your words are saved" stays, and how long is enough to have seen it. */
+const SAVED_NOTICE_MS = 30_000;
+const SAVED_GLANCE_MS = 3_000;
 const REFLECTION_ROW_STYLE: React.CSSProperties = {
   background: tokens.cardBg,
   border: `1px solid ${tokens.cardBorder}`,

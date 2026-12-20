@@ -858,7 +858,7 @@ export function ModalShell({
           margin: 'min(6vh, 32px) 0',
           maxHeight: 'calc(100vh - 32px)',
           overflowY: 'auto',
-          background: tokens.surfaceSubtle,
+          background: 'var(--as-modal-bg, var(--as-surface-subtle))',
           border: `1px solid ${tokens.borderDefault}`,
           borderRadius: radius.lg,
           padding: spacing.xxl,

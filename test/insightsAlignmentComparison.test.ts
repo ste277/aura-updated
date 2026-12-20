@@ -141,9 +141,7 @@ check('The response field is still named alignmentDeltaPoints (percentage-point 
 const insightsViewSource = fs.readFileSync('apps/web/components/InsightsView.tsx', 'utf8');
 check('InsightsView.tsx no longer references the removed peakFlowLiftPercent field as a live identifier (only, if at all, in an explanatory doc comment)', !PEAK_FLOW_LIFT_LIVE_USAGE.test(insightsViewSource));
 check('InsightsView.tsx no longer clamps the displayed delta with Math.max(0, ...)', !/Math\.max\(0,\s*assistantInsight/.test(insightsViewSource));
-check('InsightsView.tsx renders the comparison from the alignment object (summary + sample sizes)', /assistantInsight\.alignment\?\.summaryText/.test(insightsViewSource) && /alignment\.sampleText/.test(insightsViewSource));
-check('InsightsView.tsx has an explicit branch for the insufficient-data case, never a bare number render that would show NaN/blank', /assistantInsight\.alignment\?\.status === 'INSUFFICIENT'/.test(insightsViewSource));
-check('InsightsView.tsx interface types alignmentDeltaPoints as number | null (matches the route\'s actual possible-null return)', /alignmentDeltaPoints:\s*number \| null/.test(insightsViewSource));
+check('(AURA-UX-02-I3) InsightsView.tsx no longer shows the energy comparison at all', !/alignmentDeltaPoints|insightText|assistantInsight\.alignment/.test(insightsViewSource));
 
 console.log(allPassed ? '\nALL INSIGHTS ALIGNMENT COMPARISON CHECKS PASSED' : '\nSOME INSIGHTS ALIGNMENT COMPARISON CHECKS FAILED');
 process.exit(allPassed ? 0 : 1);

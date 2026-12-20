@@ -383,6 +383,10 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I3UnsavedChangesJsdom.test.ts
+      - name: Run AURA-UX-02-I3 reflection screens test (mood, energy, private words, conflicts, evening and midnight, history)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I3ReflectionScreensJsdom.test.ts
       - name: Run reflection date test (the owner's local day; in CI since AURA-UX-02-I3)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/reflectionTimezone.test.ts
       - name: Run Home rhythm structure test (suggestion gate, markers, briefing expiry; in CI since AURA-UX-02-I2)

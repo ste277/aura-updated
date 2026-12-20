@@ -38,15 +38,17 @@ const SECTION_OF_TAB: Record<string, NavSection> = {
   you: 'you',
   chart: 'you',
   activity: 'you',
+  reflections: 'you',
   insights: 'you',
   rhythm: 'you',
 };
 
 /** The dock section a tab belongs to. People (from Home, Plan or You) and
  * Insights (from You, or Home's shortcut) keep the section they were opened from. */
-export function navSectionForTab(tab: string, peopleReturnTo: 'home' | 'plan' | 'you' = 'you', insightsReturnTo: 'home' | 'you' = 'you'): NavSection | null {
+export function navSectionForTab(tab: string, peopleReturnTo: 'home' | 'plan' | 'you' = 'you', insightsReturnTo: 'home' | 'you' = 'you', reflectionsReturnTo: 'home' | 'you' = 'you'): NavSection | null {
   if (tab === 'people') return peopleReturnTo;
   if (tab === 'insights') return insightsReturnTo;
+  if (tab === 'reflections') return reflectionsReturnTo;
   return SECTION_OF_TAB[tab] ?? null;
 }
 

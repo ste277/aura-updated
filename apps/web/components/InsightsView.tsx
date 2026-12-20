@@ -1,6 +1,5 @@
 'use client';
 
-import type { AlignmentComparison } from '../lib/insightsAlignment';
 import React, { useState, useMemo } from 'react';
 import { computeAverageTimedSessionMinutes } from '../lib/activityDuration';
 import { toInsightsObservation, todayDateKey, lastNCalendarDateKeys, isInCalendarMonth } from '../lib/insightsTimezone';
@@ -140,21 +139,6 @@ interface InsightsViewProps {
   timezone: string;
   logEntries?: LoggedEntryItem[];
   assistantInsight?: {
-    reflectionCount: number;
-    alignedDays: number;
-    unalignedDays: number;
-    /** Insights Correctness + Historical Integrity V1 -- a signed
-     * percentage-POINT delta on the 0-1 outcome scale (never a relative
-     * percent), or `null` when there isn't yet a valid two-sided
-     * comparison (one of the two groups has zero check-ins). Renamed from
-     * the old peakFlowLiftPercent, which conflated a relative-percent
-     * formula with an absolute-percent formula depending on the
-     * denominator, and could not represent a negative result at all. */
-    alignmentDeltaPoints: number | null;
-    insightText: string;
-    /** AURA-INS-01 -- the thresholded, neutrally-worded comparison (see
-     * lib/insightsAlignment.ts). Optional so an older response still renders. */
-    alignment?: AlignmentComparison;
     /** Canonical Aura Fit Insights V1 -- a SEPARATE, activity-aware metric
      * from every other value on this object and from this component's own
      * window-only C1 calculations (analytics.alignmentScore/
@@ -711,36 +695,6 @@ export function InsightsView({ onBack, backLabel = 'You', userId, onOpenBirthPro
 
           {goalReportingStatus === 'loaded' && goalReporting && <GoalPlanningReportingSection reporting={goalReporting} />}
 
-          {assistantInsight && (
-            <SurfaceCard accentColor={colors.positive}>
-              {/* AURA-INS-01 (PV-F04) -- an observational comparison of the
-                * user's own check-ins, shown only past the display thresholds
-                * (30 days, 10 per group), with sample sizes, method and a
-                * non-causal caveat. No large headline number. */}
-              <div style={typography.sectionEyebrow}>Your check-in patterns</div>
-              <div style={{ ...typography.bodyStrong, color: colors.textPrimary, lineHeight: 1.45, marginTop: spacing.sm }}>
-                {assistantInsight.alignment?.summaryText ?? assistantInsight.insightText}
-              </div>
-              {assistantInsight.alignment?.status === 'AVAILABLE' && assistantInsight.alignment.sampleText && (
-                <div style={{ ...typography.meta, marginTop: spacing.xs }}>{assistantInsight.alignment.sampleText}</div>
-              )}
-              {assistantInsight.alignment?.status === 'INSUFFICIENT' && (
-                <div style={{ ...typography.meta, marginTop: spacing.xs }}>
-                  {assistantInsight.alignment.qualifyingDays} of {assistantInsight.alignment.minTotalDays} check-in days so far ({assistantInsight.alignment.followedDays} following favorable windows, {assistantInsight.alignment.otherDays} other). At least {assistantInsight.alignment.minDaysPerGroup} of each are needed.
-                </div>
-              )}
-              {assistantInsight.alignment && (
-                <>
-                  <div style={{ ...typography.meta, marginTop: spacing.sm }}>{assistantInsight.alignment.caveatText}</div>
-                  <details style={{ marginTop: spacing.sm }}>
-                    <summary style={{ ...typography.meta, color: colors.info, cursor: 'pointer', minHeight: 44, display: 'flex', alignItems: 'center' }}>How it&rsquo;s calculated</summary>
-                    <div style={{ ...typography.meta, lineHeight: 1.5 }}>{assistantInsight.alignment.methodText}</div>
-                  </details>
-                </>
-              )}
-            </SurfaceCard>
-          )}
-
           {/* This Month -- brief section 50: a lighter 2x2 inline treatment
            * instead of four separately-bordered boxes.
            *
@@ -834,10 +788,6 @@ export function InsightsView({ onBack, backLabel = 'You', userId, onOpenBirthPro
                   Based on {assistantInsight.auraFit.eligibleCount} of {assistantInsight.auraFit.totalCount} logged activities this month
                 </div>
               )}
-
-              <div style={{ fontSize: 11, color: colors.textFaint, lineHeight: 1.4, marginTop: spacing.xs }}>
-                Aura Fit reflects the specific activity; your check-in patterns above reflect the broader timing window.
-              </div>
             </SurfaceCard>
           )}
 

@@ -285,12 +285,14 @@ async function main() {
   });
 
   // ---------- R / W. Reflection row and the evening boundary ----------
-  await at('13:00', {}, (h) => {
+  const reflecting = (record: unknown) => ({ reflection: { day: { date: DAY, status: 'loaded', record }, onSave: async (change: Record<string, unknown>) => ({ kind: 'saved', record: change }), onReload() {} } });
+  const checkIn = { date: DAY, mood: null, outputLevel: null, followedGuidance: false, notes: null, notesRevision: 0, updatedAt: '' };
+  await at('13:00', reflecting(null), (h) => {
     const d = q(h, 'details[data-home-reflection-compact]') as HTMLDetailsElement | null;
-    check('R1 before the evening the reflection is one closed row that keeps the check-in inside', !!d && !d.open && /Check in this evening/.test(txt(d.querySelector('summary'))) && /How did today feel\?/.test(txt(d)));
+    check('R1 before the evening the reflection is one closed row that keeps the check-in inside', !!d && !d.open && /Whenever you like/.test(txt(d.querySelector('summary'))) && /How does today feel so far\?/.test(txt(d)));
   });
-  await at('13:00', { todayReflection: { outputLevel: 'MODERATE', followedGuidance: true } }, (h) => {
-    check('R2 after a check-in the row says so', /Checked in today/.test(txt(q(h, 'details[data-home-reflection-compact] summary'))));
+  await at('13:00', reflecting({ ...checkIn, outputLevel: 'MODERATE' }), (h) => {
+    check('R2 after an energy-only check-in (the kind made before moods) the row says so', /Noted today/.test(txt(q(h, 'details[data-home-reflection-compact] summary'))));
   });
   await at('18:00', { workHours: null, myDayAgenda: agenda('18:00', []) }, (h) => {
     check('W4 an open evening is called an evening', /Your evening is open/.test(txt(h.container)) && !/Your day is open/.test(txt(h.container)));
@@ -469,12 +471,12 @@ async function main() {
     (global as any).fetch = realFetch;
     clock.restore();
   }
-  await at('19:30', { ...off, onSubmitReflection: async () => undefined, myDayAgenda: agenda('19:30', []) }, async (h) => {
-    const answer = byText(h, /^Balanced$/)!;
+  await at('19:30', { ...off, ...reflecting(null), myDayAgenda: agenda('19:30', []) }, async (h) => {
+    const answer = byText(h, /^Okay$/)!;
     await React.act(async () => { answer.focus(); });
     await click(answer);
     await pause();
-    check('N12 after answering the reflection focus is on the result, not lost', document.activeElement === q(h, '[data-home-reflection-result]') && /Today feels Balanced/.test(txt(document.activeElement)), txt(document.activeElement).slice(0, 80));
+    check('N12 after answering the reflection focus stays on the answer, and it says it is saved', document.activeElement === answer && answer.isConnected && /Saved/.test(txt(q(h, '[data-reflection-status]'))), txt(document.activeElement).slice(0, 80));
   });
   {
     const start = ist('13:10').toISOString();
@@ -908,7 +910,7 @@ async function main() {
   await at('18:00', { workHours: hours }, (h) => {
     check('W1 18:00 on a workday ending 19:00 is still the afternoon (greeting, lead and reflection agree)', /Good Afternoon, Meera/.test(txt(q(h, 'h1'))) && !q(h, '[data-home-plan-tomorrow]') && !!q(h, 'details[data-home-reflection-compact]'));
   });
-  await at('18:00', { workHours: null }, (h) => {
+  await at('18:00', { workHours: null, ...reflecting(null) }, (h) => {
     check('W2 with no work hours 18:00 is the evening (greeting, Plan tomorrow and an open reflection agree)', /Good Evening, Meera/.test(txt(q(h, 'h1'))) && !!q(h, '[data-home-plan-tomorrow]') && !q(h, 'details[data-home-reflection-compact]') && /How did today feel\?/.test(txt(q(h, '[data-home-reflection]'))));
     check('W3 the evening keeps today\'s planning reachable', buttons(h).some((b) => /^Plan my evening/.test(txt(b))));
   });

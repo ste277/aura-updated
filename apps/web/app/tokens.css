@@ -41,6 +41,8 @@
   --as-neutral-soft: rgba(148, 163, 184, 0.12);
   --as-panel-bg: linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(13, 28, 62, 0.82));
   --as-panel-border: rgba(96, 165, 250, 0.18);
+  /* A dialog's own surface. Legacy = the exact previous surface-subtle fill over the scrim. */
+  --as-modal-bg: rgba(255, 255, 255, 0.03);
   --as-scrim: rgba(2, 6, 23, 0.82);
   --as-text: #f5f1e6;
   /* Legacy primary/muted text kept byte-identical: the shared primitives
@@ -190,6 +192,7 @@
   --as-neutral-soft: rgba(48, 61, 72, 0.06);
   --as-panel-bg: #ffffff;
   --as-panel-border: rgba(48, 61, 72, 0.12);
+  --as-modal-bg: #ffffff;
   --as-scrim: rgba(48, 61, 72, 0.45);
   --as-text: #303d48;
   --as-text-strong: #303d48;
