@@ -66,7 +66,10 @@ export function MuhurthamTradition({ activityId, title }: { activityId: string; 
           </summary>
           <Factors heading="Avoided" rows={avoided} />
           {lessFavored.length > 0 && <Factors heading="Less favored (lowers a date’s rating)" rows={lessFavored} />}
-          <p style={{ ...typography.meta, marginTop: spacing.sm, lineHeight: 1.5 }}>For every occasion, difficult Yogas and Vishti Karana also lower a date’s rating.</p>
+          {/* Where the occasion's own Yoga and Karana lists are exclusions, they already cover these. */}
+          {pack.coverage.yogaAuthoritative !== 'IMPLEMENTED' && (
+            <p style={{ ...typography.meta, marginTop: spacing.sm, lineHeight: 1.5 }}>Difficult Yogas and Vishti Karana also lower a date’s rating.</p>
+          )}
           {periods.map((key) => (
             <p key={key} style={{ ...typography.meta, marginTop: spacing.md, lineHeight: 1.5 }}>
               <strong style={{ color: tokens.textPrimary }}>{PERIOD_NAME[key]}. </strong>

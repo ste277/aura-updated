@@ -255,7 +255,11 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
   const [selectedPersonId, setSelectedPersonId] = useSessionState<string>('');
 
   // Dates found for one occasion never stay under another (they would also be shared under its name).
+  // A search still running when the occasion or person changes is out of date: its answer is ignored.
+  const searchSeq = useRef(0);
   const clearResults = () => {
+    searchSeq.current += 1;
+    setSearching(false);
     setResult(null);
     setPersonalOutcome(null);
     setSharedOutcome(null);
@@ -301,6 +305,9 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
   const selectedPerson = savedPeople?.find((p) => p.id === selectedPersonId) ?? null;
 
   const runSearch = async (range: { start: string; end: string }, preference: TimingTimePreference, searchScope: MuhurthamSearchScope) => {
+    searchSeq.current += 1;
+    const seq = searchSeq.current;
+    const outOfDate = () => seq !== searchSeq.current;
     setSearching(true);
     setError('');
     setShowAllDates(false);
@@ -332,6 +339,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
         }),
       });
       const data = await res.json();
+      if (outOfDate()) return;
       if (!res.ok) throw new Error(data?.error || 'Unable to search for favorable dates.');
       if (searchScope === 'SHARED') {
         setSharedOutcome(data as MuhurthamSharedSearchOutcome);
@@ -349,6 +357,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       setResultEventLocation(requestEventLocation);
       setActiveRange(range);
     } catch (err) {
+      if (outOfDate()) return;
       setResult(null);
       setPersonalOutcome(null);
       setSharedOutcome(null);
@@ -356,7 +365,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       setActiveRange(null);
       setError(err instanceof Error ? err.message : 'Unable to search for favorable dates.');
     } finally {
-      setSearching(false);
+      if (!outOfDate()) setSearching(false);
     }
   };
 
@@ -391,12 +400,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
 
   const handleScopeChange = (nextScope: MuhurthamSearchScope) => {
     setScope(nextScope);
-    setResult(null);
-    setPersonalOutcome(null);
-    setSharedOutcome(null);
-    setResultEventLocation(null);
-    setActiveRange(null);
-    setError('');
+    clearResults();
     sessionOp.track('MUHURTHAM_SCOPE_SELECTED', { metadata: { scope: nextScope } });
   };
 
@@ -536,7 +540,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
               </button>
             </>
           ) : savedPeople && savedPeople.length > 0 ? (
-            <select value={selectedPersonId} onChange={(e) => setSelectedPersonId(e.target.value)} style={{ ...selectStyle, marginTop: 10 }}>
+            <select value={selectedPersonId} onChange={(e) => { setSelectedPersonId(e.target.value); clearResults(); }} style={{ ...selectStyle, marginTop: 10 }}>
               {savedPeople.map((person) => (
                 <option key={person.id} value={person.id}>
                   {RELATIONSHIP_ICON[person.relationshipType]} {person.name} · {RELATIONSHIP_LABEL[person.relationshipType]}

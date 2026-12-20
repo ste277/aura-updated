@@ -185,10 +185,26 @@ const NOW = 9 * 60 + 45; // a steady stretch between Yama Gandam and Gulika Kala
   check('M5 dates come with their reasons', Boolean(why), text(mr).slice(-300));
   if (why) { await click(why); check('M6 details: Panchang, reasons and the full day', /Why Aura selected it/.test(text(mr)) && Boolean(button(mr, /View full Panchang/))); }
   check('M7 nothing here saves to Plan; it says where planning is done', !Array.from(mr.querySelectorAll('button')).some((b) => /use this time|added to plan|find a time|\bplan\b/i.test(text(b))) && !requests.some((r) => /\/api\/plans/.test(r.url)) && (!why || /ask Aura to check it or choose your own time in Plan/.test(text(mr))));
-  check('M8 marriage: its listed factors are exclusions, so nothing is called merely less favored', !/Less favored/.test(text(tradition())));
+  check('M8 marriage: its listed factors are exclusions, so nothing is called merely less favored', !/Less favored|lower a date/.test(text(tradition())));
   const occasion = mr.querySelector('#muhurtham-occasion') as HTMLSelectElement;
   await act(async () => { occasion.value = 'start-journey'; occasion.dispatchEvent(new window.Event('change', { bubbles: true })); });
   check('M9 changing the occasion clears the dates found for the previous one', !button(mr, /^Why this date$/) && tradition()?.getAttribute('data-muhurtham-tradition') === 'start-journey');
+  // A Marriage search still running when the occasion changes: its late answer must not land under the new one.
+  const choose = async (id: string) => act(async () => { occasion.value = id; occasion.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  await choose('marriage');
+  let release = () => {};
+  const answer = (global as any).fetch;
+  (global as any).fetch = (url: string, init: any) => (url === '/api/muhurtham-search' ? new Promise((r) => { release = () => r(answer(url, init)); }) : answer(url, init));
+  await click(button(mr, /^Show auspicious dates$/)!);
+  check('M9b the search is running', Boolean(button(mr, /^Searching…$/)));
+  await choose('start-journey');
+  release();
+  for (let i = 0; i < 8; i++) await flush();
+  check('M9c a late answer for the previous occasion is ignored, and a new search can start', !button(mr, /^Why this date$/) && !button(mr, /^Share this moment$/) && button(mr, /^Show auspicious dates$/)?.disabled === false);
+  (global as any).fetch = answer;
+  await click(button(mr, /^Show auspicious dates$/)!);
+  for (let i = 0; i < 8; i++) await flush();
+  check('M9d the new occasion is searched for itself', requests[requests.length - 1].body.activityId === 'start-journey' && Boolean(button(mr, /^Why this date$/)));
   check('M10 a general occasion: the engine only lowers the rating for its Tithi and Nakshatra list, and the card says so', /Less favored \(lowers a date’s rating\)\s*Tithi\s*Amavasya/.test(text(tradition())) && /Avoided\s*Time of day\s*Rahu Kalam, Yama Gandam, Gulika Kalam\s*Less favored/.test(text(tradition())), text(tradition()));
   await mu.unmount();
 
