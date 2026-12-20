@@ -179,10 +179,11 @@ export function partitionSharedDatesByStrength(dates: MuhurthamSharedDateCandida
   };
 }
 
-export function formatDateLabel(dateStr: string, timezone: string): string {
+/** A calendar date named as itself (formatted in UTC: the user's zone would name the next day at UTC+12 and beyond). */
+export function formatDateLabel(dateStr: string): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const approxNoonUTC = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-  return approxNoonUTC.toLocaleDateString('en-US', { timeZone: timezone, weekday: 'short', month: 'short', day: 'numeric' });
+  return approxNoonUTC.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 function formatClockTime(iso: string, timezone: string): string {
@@ -253,15 +254,8 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
   const [loadingPeople, setLoadingPeople] = useSessionState(false);
   const [selectedPersonId, setSelectedPersonId] = useSessionState<string>('');
 
-  // Explore's Quick Explore shortcuts -- same pattern as
-  // PanchangCalendarView's own initialSelectedDate/Key effect. Only ever
-  // accepts a genuinely supported id (defensive; Explore only ever sends
-  // one of these), and clears any stale search results from a previous
-  // occasion so the owner doesn't see an old result set for a new pick.
-  useEffect(() => {
-    if (!initialActivityId) return;
-    if (!isSupportedMuhurthamActivity(initialActivityId)) return;
-    setActivityId(initialActivityId);
+  // Dates found for one occasion never stay under another (they would also be shared under its name).
+  const clearResults = () => {
     setResult(null);
     setPersonalOutcome(null);
     setSharedOutcome(null);
@@ -271,6 +265,18 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
     setShowAcceptable(false);
     setExpandedDate(null);
     setError('');
+  };
+
+  // Explore's Quick Explore shortcuts -- same pattern as
+  // PanchangCalendarView's own initialSelectedDate/Key effect. Only ever
+  // accepts a genuinely supported id (defensive; Explore only ever sends
+  // one of these), and clears any stale search results from a previous
+  // occasion so the owner doesn't see an old result set for a new pick.
+  useEffect(() => {
+    if (!initialActivityId) return;
+    if (!isSupportedMuhurthamActivity(initialActivityId)) return;
+    setActivityId(initialActivityId);
+    clearResults();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialActivityIdKey]);
 
@@ -486,7 +492,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
 
       <section style={cardStyle}>
         <label htmlFor="muhurtham-occasion" style={sectionKickerStyle}>Occasion</label>
-        <select id="muhurtham-occasion" value={activityId} onChange={(e) => setActivityId(e.target.value as SupportedMuhurthamActivityId)} style={selectStyle}>
+        <select id="muhurtham-occasion" value={activityId} onChange={(e) => { setActivityId(e.target.value as SupportedMuhurthamActivityId); clearResults(); }} style={selectStyle}>
           {SUPPORTED_MUHURTHAM_ACTIVITY_IDS.map((id) => {
             const catalogEntry = FULL_ACTIVITY_CATALOG.find((a) => a.id === id);
             return (
@@ -631,7 +637,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
             <section style={cardStyle}>
               <div style={{ fontSize: 14, fontWeight: 800 }}>No strongly favorable dates were found in this range.</div>
               <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
-                {activity?.title ?? 'This activity'} didn&apos;t have a clearly favorable window between {formatDateLabel(result.dateRange.start, displayTimezone)} and {formatDateLabel(result.dateRange.end, displayTimezone)}.
+                {activity?.title ?? 'This activity'} didn&apos;t have a clearly favorable window between {formatDateLabel(result.dateRange.start)} and {formatDateLabel(result.dateRange.end)}.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
                 {canExpandRange && (
@@ -702,7 +708,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
             <section style={cardStyle}>
               <div style={{ fontSize: 14, fontWeight: 800 }}>No strongly favorable dates were found in this range.</div>
               <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
-                {activity?.title ?? 'This activity'} didn&apos;t have a clearly favorable window for you between {formatDateLabel(personalOk.dateRange.start, displayTimezone)} and {formatDateLabel(personalOk.dateRange.end, displayTimezone)}.
+                {activity?.title ?? 'This activity'} didn&apos;t have a clearly favorable window for you between {formatDateLabel(personalOk.dateRange.start)} and {formatDateLabel(personalOk.dateRange.end)}.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
                 {canExpandRange && (
@@ -786,7 +792,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
             <section style={cardStyle}>
               <div style={{ fontSize: 14, fontWeight: 800 }}>No strongly favorable dates were found in this range.</div>
               <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
-                {activity?.title ?? 'This activity'} didn&apos;t have a clearly favorable window for both of you between {formatDateLabel(sharedOk.dateRange.start, displayTimezone)} and {formatDateLabel(sharedOk.dateRange.end, displayTimezone)}.
+                {activity?.title ?? 'This activity'} didn&apos;t have a clearly favorable window for both of you between {formatDateLabel(sharedOk.dateRange.start)} and {formatDateLabel(sharedOk.dateRange.end)}.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
                 {canExpandRange && (
@@ -877,7 +883,7 @@ function MuhurthamDateCard({
     <section style={cardStyle}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
         <div>
-          <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date, timezone)}</div>
+          <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date)}</div>
           <div style={{ fontSize: 12, color: 'var(--as-text-secondary)', marginTop: 3 }}>
             {formatClockTime(date.bestWindow.start, timezone)} – {formatClockTime(date.bestWindow.end, timezone)}
           </div>
@@ -1006,7 +1012,7 @@ function MuhurthamPersonalDateCard({
       {isBestForYou && <div style={{ ...sectionKickerStyle, color: 'var(--as-traditional)', marginBottom: 8 }}>Best for you</div>}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
         <div>
-          <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date, timezone)}</div>
+          <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date)}</div>
           <div style={{ fontSize: 12, color: 'var(--as-text-secondary)', marginTop: 3 }}>
             {formatClockTime(date.bestWindow.start, timezone)} – {formatClockTime(date.bestWindow.end, timezone)}
           </div>
@@ -1157,7 +1163,7 @@ function MuhurthamSharedDateCard({
       {isBestForBoth && <div style={{ ...sectionKickerStyle, color: 'var(--as-relationship)', marginBottom: 8 }}>Best for both</div>}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
         <div>
-          <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date, timezone)}</div>
+          <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date)}</div>
           <div style={{ fontSize: 12, color: 'var(--as-text-secondary)', marginTop: 3 }}>
             {formatClockTime(date.bestWindow.start, timezone)} – {formatClockTime(date.bestWindow.end, timezone)}
           </div>

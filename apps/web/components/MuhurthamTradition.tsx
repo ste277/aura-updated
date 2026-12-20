@@ -37,14 +37,21 @@ export function MuhurthamTradition({ activityId, title }: { activityId: string; 
     { label: 'Yoga', names: pack.yoga.favorable },
     { label: 'Karana', names: pack.karana.favorable },
   ].filter((row) => row.names.length > 0);
-  const avoided = [
-    { label: 'Tithi', names: pack.tithi.avoid.map(tithiName) },
-    { label: 'Nakshatra', names: pack.nakshatra.avoid },
-    { label: 'Yoga', names: pack.yoga.avoid },
-    { label: 'Karana', names: pack.karana.avoid },
-    { label: 'Time of day', names: [CANONICAL_WINDOW_LABEL.RAHU_KALAM!, CANONICAL_WINDOW_LABEL.YAMA!] },
-    { label: 'Combustion', names: (pack.combustionRules ?? []).map((graha) => GRAHA_NAME[graha] ?? graha) },
+  // The finder excludes a factor only where the pack's own data is authoritative for the occasion
+  // (isAuthoritativeAvoid*); otherwise the same list only lowers a date's rating. The three caution
+  // periods are always excluded (isInauspiciousCommencementWindow).
+  const factors = [
+    { label: 'Tithi', names: pack.tithi.avoid.map(tithiName), excludes: pack.coverage.tithi === 'IMPLEMENTED' },
+    { label: 'Nakshatra', names: pack.nakshatra.avoid, excludes: pack.coverage.nakshatra === 'IMPLEMENTED' },
+    { label: 'Yoga', names: pack.yoga.avoid, excludes: pack.coverage.yogaAuthoritative === 'IMPLEMENTED' },
+    { label: 'Karana', names: pack.karana.avoid, excludes: pack.coverage.karanaAuthoritative === 'IMPLEMENTED' },
   ].filter((row) => row.names.length > 0);
+  const avoided = [
+    { label: 'Time of day', names: [CANONICAL_WINDOW_LABEL.RAHU_KALAM!, CANONICAL_WINDOW_LABEL.YAMA!, CANONICAL_WINDOW_LABEL.GULIKA!] },
+    ...factors.filter((row) => row.excludes),
+    ...(pack.combustionRules?.length ? [{ label: 'Combustion', names: pack.combustionRules.map((graha) => GRAHA_NAME[graha] ?? graha) }] : []),
+  ];
+  const lessFavored = factors.filter((row) => !row.excludes);
 
   return (
     <SurfaceCard>
@@ -54,10 +61,12 @@ export function MuhurthamTradition({ activityId, title }: { activityId: string; 
         <Factors heading="Favored" rows={favored} />
         <details style={{ marginTop: spacing.md, borderTop: `1px solid ${tokens.borderSubtle}` }}>
           <summary style={{ display: 'flex', alignItems: 'center', gap: spacing.md, minHeight: 48, cursor: 'pointer', listStyle: 'none' }}>
-            <span style={{ ...typography.bodyStrong, flex: 1 }}>Avoided, and why</span>
+            <span style={{ ...typography.bodyStrong, flex: 1 }}>What is avoided, and why</span>
             <span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={18} /></span>
           </summary>
-          <Factors rows={avoided} />
+          <Factors heading="Avoided" rows={avoided} />
+          {lessFavored.length > 0 && <Factors heading="Less favored (lowers a date’s rating)" rows={lessFavored} />}
+          <p style={{ ...typography.meta, marginTop: spacing.sm, lineHeight: 1.5 }}>For every occasion, difficult Yogas and Vishti Karana also lower a date’s rating.</p>
           {periods.map((key) => (
             <p key={key} style={{ ...typography.meta, marginTop: spacing.md, lineHeight: 1.5 }}>
               <strong style={{ color: tokens.textPrimary }}>{PERIOD_NAME[key]}. </strong>
@@ -66,6 +75,7 @@ export function MuhurthamTradition({ activityId, title }: { activityId: string; 
           ))}
           <p style={{ ...typography.meta, marginTop: spacing.md, lineHeight: 1.5 }}>{PANCHANG_EXPLANATIONS.RAHU_KALAM}</p>
           <p style={{ ...typography.meta, marginTop: spacing.sm, lineHeight: 1.5 }}>{PANCHANG_EXPLANATIONS.YAMA}</p>
+          <p style={{ ...typography.meta, marginTop: spacing.sm, lineHeight: 1.5 }}>{CANONICAL_WINDOW_LABEL.GULIKA}. {PANCHANG_EXPLANATIONS.GULIKA}</p>
         </details>
       </section>
     </SurfaceCard>

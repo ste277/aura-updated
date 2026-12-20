@@ -39,7 +39,6 @@ interface PanchangCalendarViewProps {
 
 export interface PanchangRhythmHandoff {
   date: string;
-  isToday: boolean;
   cityName: string | null;
   timezone: string;
   windows: PanchangWindowSpan[];
@@ -101,19 +100,14 @@ function formatClockTime(iso: string, timezone: string): string {
   return new Date(iso).toLocaleTimeString('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' });
 }
 
-function formatFullDateLabel(dateStr: string, timezone: string): string {
-  // Interpret dateStr as a local calendar date (not UTC midnight) by reading
-  // it back through a noon instant in the target timezone -- consistent
-  // with the day/month APIs' own local-date handling.
+/** Names a calendar date ("2026-12-24") as itself. Formatted in UTC on purpose: reading noon UTC back in
+ * the user's zone named the next day at UTC+12 and beyond (Auckland, Kiritimati). */
+function calendarDateLabel(dateStr: string, options: Intl.DateTimeFormatOptions): string {
   const [y, m, d] = dateStr.split('-').map(Number);
-  const approxNoonUTC = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-  return approxNoonUTC.toLocaleDateString('en-US', { timeZone: timezone, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).toLocaleDateString('en-US', { timeZone: 'UTC', ...options });
 }
-
-function formatShortDateLabel(dateStr: string, timezone: string): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).toLocaleDateString('en-US', { timeZone: timezone, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
-}
+export const formatFullDateLabel = (dateStr: string) => calendarDateLabel(dateStr, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+export const formatShortDateLabel = (dateStr: string) => calendarDateLabel(dateStr, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 
 /** Calendar-date arithmetic on "YYYY-MM-DD" (no timezone involved). */
 export function shiftDateStr(dateStr: string, days: number): string {
@@ -278,7 +272,7 @@ export function PanchangCalendarView({ timezone, onBack, onExploreRhythm, onOpen
 
   const selectedSummary = summaryByDate.get(selectedDate);
   const dayNavigation = (
-    <DayNavigation label={sidePanel ? formatFullDateLabel(selectedDate, timezone) : null} onPrev={() => selectDate(shiftDateStr(selectedDate, -1))} onNext={() => selectDate(shiftDateStr(selectedDate, 1))} />
+    <DayNavigation label={sidePanel ? formatFullDateLabel(selectedDate) : null} onPrev={() => selectDate(shiftDateStr(selectedDate, -1))} onNext={() => selectDate(shiftDateStr(selectedDate, 1))} />
   );
   const dayBody = dayLoading ? (
     <DetailSkeleton />
@@ -290,7 +284,7 @@ export function PanchangCalendarView({ timezone, onBack, onExploreRhythm, onOpen
   const rhythmAction = onExploreRhythm && dayDetail && !dayLoading && !dayError ? (
     <PrimaryButton
       style={{ width: '100%' }}
-      onClick={() => onExploreRhythm({ date: dayDetail.date, isToday: dayDetail.date === todayParts.dateStr, cityName: dayDetail.calendar?.location.cityName ?? null, timezone: dayDetail.location.timezone, windows: dayDetail.windows })}
+      onClick={() => onExploreRhythm({ date: dayDetail.date, cityName: dayDetail.calendar?.location.cityName ?? null, timezone: dayDetail.location.timezone, windows: dayDetail.windows })}
     >
       Explore this day’s rhythm
     </PrimaryButton>
@@ -377,7 +371,7 @@ export function PanchangCalendarView({ timezone, onBack, onExploreRhythm, onOpen
         ) : (
           <button type="button" data-panchang-selected onClick={() => setDayOpen(true)} style={{ ...cardStyle, ...summaryStyle, width: '100%', textAlign: 'left', color: tokens.textPrimary }}>
             <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ ...typography.bodyStrong, display: 'block' }}>{formatShortDateLabel(selectedDate, timezone)}</span>
+              <span style={{ ...typography.bodyStrong, display: 'block' }}>{formatShortDateLabel(selectedDate)}</span>
               <span style={{ ...typography.meta, display: 'block', marginTop: 2 }}>{selectedSummary ? `${selectedSummary.tithi.name} · ${selectedSummary.nakshatra.name}` : 'Explore the day'}</span>
             </span>
             <Icon name="chevronRight" size={18} />
@@ -386,7 +380,7 @@ export function PanchangCalendarView({ timezone, onBack, onExploreRhythm, onOpen
       </div>
 
       {!sidePanel && (
-        <BottomSheet isOpen={dayOpen} onClose={() => setDayOpen(false)} title={formatFullDateLabel(selectedDate, timezone)} footer={rhythmAction}>
+        <BottomSheet isOpen={dayOpen} onClose={() => setDayOpen(false)} title={formatFullDateLabel(selectedDate)} footer={rhythmAction}>
           <div data-panchang-day="sheet" style={{ fontFamily: 'var(--as-font-body)' }}>
             {dayNavigation}
             {dayBody}

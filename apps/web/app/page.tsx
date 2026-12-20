@@ -2244,7 +2244,8 @@ function HomeApp() {
 
   // AURA-UX-02 Explore -- the day the dial shows: null = today, live. Opened from Panchang Calendar it
   // carries that date and its already-loaded windows, and goes back to the same date.
-  const [rhythmDay, setRhythmDay] = useSessionState<{ date: string; isToday: boolean; cityName: string | null; timezone: string; windows: ReturnType<typeof timelineFromPanchangDay> } | null>(null);
+  const [rhythmDay, setRhythmDay] = useSessionState<{ date: string; cityName: string | null; timezone: string; windows: ReturnType<typeof timelineFromPanchangDay> } | null>(null);
+  const datedRhythm = rhythmDay && rhythmDay.date !== todayDateStr ? rhythmDay : undefined;
   const openTodaysRhythm = useCallback(() => {
     setRhythmDay(null);
     setActiveTab('timeline');
@@ -2574,8 +2575,8 @@ function HomeApp() {
           <TimelineView
             currentWindow={currentWindowInfo}
             currentMinuteOfDay={currentMinuteOfDay}
-            windows={rhythmDay && !rhythmDay.isToday ? rhythmDay.windows : mappedTimelineWindows}
-            day={rhythmDay && !rhythmDay.isToday ? rhythmDay : undefined}
+            windows={datedRhythm?.windows ?? mappedTimelineWindows}
+            day={datedRhythm}
             backLabel={rhythmDay ? 'Panchang Calendar' : 'Explore'}
             onBack={() => (rhythmDay ? handleViewFullPanchang(rhythmDay.date) : setActiveTab('explore'))}
             onOpenPanchang={() => handleViewFullPanchang(rhythmDay?.date ?? todayDateStr)}

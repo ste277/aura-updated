@@ -98,13 +98,21 @@ function windowStatus(w: TimelineWindowItem, minute: number): WindowStatus {
 const STATUS_TEXT: Record<WindowStatus, string> = { now: 'Now', passed: 'Passed', upcoming: 'Upcoming' };
 
 /** The day's windows as dial segments (also used by Explore's preview of the dial). */
-export function toDialSegments(windows: readonly TimelineWindowItem[], minute: number | null): DialSegment[] {
+export function toDialSegments(
+  windows: readonly TimelineWindowItem[],
+  minute: number | null,
+  statusOf: (w: TimelineWindowItem) => WindowStatus | null = (w) => (minute === null ? null : windowStatus(w, minute))
+): DialSegment[] {
+  const statusText = (w: TimelineWindowItem) => {
+    const status = statusOf(w);
+    return status ? `, ${STATUS_TEXT[status].toLowerCase()}` : '';
+  };
   return windows.map((w) => ({
     key: windowKey(w),
     type: namedPeriod(w.name),
     startMinute: w.startMinute ?? 0,
     endMinute: w.endMinute ?? 1440,
-    label: `${traditionalName(w.name) ?? windowTitle(w.name)}, ${timeRangeOf(w)}${minute === null ? '' : `, ${STATUS_TEXT[windowStatus(w, minute)].toLowerCase()}`}`,
+    label: `${traditionalName(w.name) ?? windowTitle(w.name)}, ${timeRangeOf(w)}${statusText(w)}`,
   }));
 }
 
@@ -178,7 +186,7 @@ export function TimelineView({ currentWindow, windows = [], currentMinuteOfDay, 
       {onBack && <BackLink label={backLabel} onClick={onBack} />}
       <PageHeader
         title={day ? 'The Day’s Rhythm' : 'Today’s Rhythm'}
-        subtitle={day ? [dayLabel, day.cityName].filter(Boolean).join(' · ') : 'Tap a period on the dial to learn about it.'}
+        subtitle={day ? [dayLabel, day.cityName ?? day.timezone].join(' · ') : 'Tap a period on the dial to learn about it.'}
       />
 
       {timingUnavailable || sortedWindows.length === 0 ? (
@@ -189,7 +197,7 @@ export function TimelineView({ currentWindow, windows = [], currentMinuteOfDay, 
       ) : (
         <>
           <section aria-label="Panchang dial">
-            <Dial segments={toDialSegments(sortedWindows, day ? null : activeMinute)} nowMinute={day ? null : activeMinute} selectedKey={picked ? selectedKey : null} onSelect={pick}>
+            <Dial ariaLabel={`Panchang dial: supportive times and times for care, ${dayLabel ?? 'today'}`} segments={toDialSegments(sortedWindows, day ? null : activeMinute, statusOf)} nowMinute={day ? null : activeMinute} selectedKey={picked ? selectedKey : null} onSelect={pick}>
               {/* Sized to the ring (the panel below repeats it at the reader's own text size). */}
               {shown ? (
                 <>
@@ -212,14 +220,14 @@ export function TimelineView({ currentWindow, windows = [], currentMinuteOfDay, 
           {/* The period picked on the dial or in the list, else the one running now. */}
           <SurfaceCard>
             <div aria-live="polite" data-rhythm-panel>
-              {shown ? (<>
               <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md }}>
                 <div style={{ minWidth: 0 }}>
+                  {/* One heading for both states, so focus moved here survives the pick that fills it. */}
                   <h2 ref={panelHeadingRef} tabIndex={-1} style={{ ...typography.sectionTitle, display: 'flex', alignItems: 'center', gap: spacing.sm, outline: 'none' }}>
-                    <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 5, background: getWindowMeta(shown.name).color, flexShrink: 0 }} />
-                    {windowTitle(shown.name)}
+                    {shown && <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 5, background: getWindowMeta(shown.name).color, flexShrink: 0 }} />}
+                    {shown ? windowTitle(shown.name) : 'Choose a period'}
                   </h2>
-                  <p style={{ ...typography.meta, marginTop: 4 }}>{[traditionalName(shown.name), timeRangeOf(shown)].filter(Boolean).join(' · ')}</p>
+                  <p style={{ ...typography.meta, marginTop: 4 }}>{shown ? [traditionalName(shown.name), timeRangeOf(shown)].filter(Boolean).join(' · ') : 'Use the dial or the list to see its times and what it traditionally means.'}</p>
                 </div>
                 {shownStatus && <StatusBadge label={STATUS_TEXT[shownStatus]} tone={shownStatus === 'now' ? 'positive' : 'neutral'} />}
               </div>
@@ -230,7 +238,7 @@ export function TimelineView({ currentWindow, windows = [], currentMinuteOfDay, 
                 </p>
               )}
 
-              {shownType ? (
+              {shown && (shownType ? (
                 <>
                   <h3 style={{ ...typography.sectionEyebrow, marginTop: spacing.lg }}>Traditional suitability</h3>
                   <p style={{ ...typography.bodyStrong, marginTop: 4 }}>{PERIOD_SUITABILITY[shownType]}</p>
@@ -239,10 +247,7 @@ export function TimelineView({ currentWindow, windows = [], currentMinuteOfDay, 
                 </>
               ) : (
                 <p style={{ ...typography.body, marginTop: spacing.md }}>This stretch carries no special Panchang signal. It is flexible: good for everyday activities, habits, and steady progress.</p>
-              )}
-              </>) : (
-                <h2 ref={panelHeadingRef} tabIndex={-1} style={{ ...typography.body, fontWeight: 400, outline: 'none' }}>Choose a period on the dial, or from the list, to see its times and what it traditionally means.</h2>
-              )}
+              ))}
             </div>
             {picked && <TextButton onClick={() => showInPanel(null)} style={{ minHeight: 44, marginTop: spacing.sm }}>{day ? 'Clear' : 'Back to now'}</TextButton>}
           </SurfaceCard>

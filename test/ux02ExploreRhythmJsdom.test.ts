@@ -14,7 +14,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { React, mount, click, pressKey, flush } from './jsdomReactHarness';
+import { React, mount, click, pressKey, flush, act } from './jsdomReactHarness';
 import { computeSolarEphemeris } from '../packages/astronomy/src/ephemeris';
 import { computePanchangWindows, getActiveWindow } from '../packages/panchang/src/windows';
 import { PANCHANG_EXPLANATIONS, PERIOD_SUITABILITY } from '../apps/web/lib/panchangCalendarExplanations';
@@ -120,6 +120,8 @@ const NOW = 9 * 60 + 45; // a steady stretch between Yama Gandam and Gulika Kala
     const m = await mount(React.createElement(TimelineView, { ...props, currentMinuteOfDay: minute, currentWindow: computeCurrentWindowStatus(active, engine as any, minute) }));
     const p = text(m.container.querySelector('[data-rhythm-panel]'));
     const nows = Array.from(m.container.querySelectorAll('[data-rhythm-list] li')).filter((r) => /Now$/.test(text(r))).length;
+    const rahuLabel = m.container.querySelector('[data-dial-window="RAHU_KALAM"]')!.getAttribute('aria-label')!;
+    check(`T1b minute ${minute}: the dial says the same as the panel`, /, now$/.test(rahuLabel) === (active === 'RAHU_KALAM'), rahuLabel);
     check(`T1 minute ${minute} (${active}): name, times and status agree`, (active === 'RAHU_KALAM' ? p.includes(`Rahu Kalam · ${rahu.startTime} – ${rahu.endTime}`) : !p.includes('Rahu Kalam')) && /Now/.test(p) && nows === 1, p);
     await m.unmount();
   }
@@ -146,9 +148,14 @@ const NOW = 9 * 60 + 45; // a steady stretch between Yama Gandam and Gulika Kala
   const dd = await mount(React.createElement(TimelineView, { ...props, windows: dated, day: { date: '2026-12-09', cityName: 'Chennai', timezone: TZ }, backLabel: 'Panchang Calendar' }));
   const dr: HTMLElement = dd.container;
   check('D2 the date and place are stated, and the way back is the calendar', /The Day’s Rhythm/.test(text(dr)) && /Wed, Dec 9, 2026 · Chennai/.test(text(dr)) && Boolean(dr.querySelector('[aria-label="Back to Panchang Calendar"]')));
+  check('D2b the dial is announced as that day, not today', /Wed, Dec 9, 2026/.test(dr.querySelector('[data-panchang-dial] svg')!.getAttribute('aria-label')!) && !/today/i.test(dr.querySelector('[data-panchang-dial] svg')!.getAttribute('aria-label')!));
   check('D3 another date claims no current time', !dr.querySelector('[data-dial-now]') && !/\b(Now|Passed|Upcoming|remaining)\b/.test(text(dr)) && !/now|passed|upcoming/.test(dr.querySelector('[data-dial-window]')!.getAttribute('aria-label')!));
   await click(dr.querySelector('[data-dial-window="RAHU_KALAM"]') as unknown as HTMLElement);
   check('D4 its periods explain themselves the same way', /Rahu Kalam/.test(text(dr.querySelector('[data-rhythm-panel]'))) && text(dr.querySelector('[data-rhythm-panel]')).includes(PERIOD_SUITABILITY.RAHU_KALAM) && /Overlaps Abhijit/.test(text(dr.querySelector('[data-rhythm-panel]'))));
+  await click(button(dr, /^Clear$/)!);
+  check('D5 Clear keeps focus on the panel', document.activeElement === dr.querySelector('[data-rhythm-panel] h2'));
+  await click(dr.querySelectorAll('[data-rhythm-list] li button')[1] as HTMLElement);
+  check('D6 the first pick from the list moves focus to the panel', document.activeElement === dr.querySelector('[data-rhythm-panel] h2') && !/Choose a period/.test(text(document.activeElement)));
   await dd.unmount();
 
   // Muhurtham: discovery and tradition, no saving.
@@ -168,7 +175,7 @@ const NOW = 9 * 60 + 45; // a steady stretch between Yama Gandam and Gulika Kala
   const mu = await mount(React.createElement(MuhurthamFinderView, { timingLocation: { cityName: 'Chennai', latitude: 13.0827, longitude: 80.2707, timezone: TZ }, onBack() {}, onOpenPanchangCalendar() {}, onViewFullPanchang() {}, onOpenBirthProfile() {}, onOpenPeople() {}, initialActivityId: 'marriage', initialActivityIdKey: 1 }));
   const mr: HTMLElement = mu.container;
   const tradition = () => mr.querySelector('[data-muhurtham-tradition]');
-  check('M1 the occasion opens with what tradition considers, from the engine’s own rules', tradition()?.getAttribute('data-muhurtham-tradition') === 'marriage' && ['Rohini', 'Uttara Phalguni', 'Vishti', 'Chaturthi', 'Kharmas', 'Chaturmas', 'Adhika Masa', 'Jupiter (Guru)', 'Venus (Shukra)', 'Rahu Kalam', 'Yama Gandam'].every((v) => text(tradition()).includes(v)), text(tradition()));
+  check('M1 the occasion opens with what tradition considers, from the engine’s own rules', tradition()?.getAttribute('data-muhurtham-tradition') === 'marriage' && ['Rohini', 'Uttara Phalguni', 'Vishti', 'Chaturthi', 'Kharmas', 'Chaturmas', 'Adhika Masa', 'Jupiter (Guru)', 'Venus (Shukra)', 'Rahu Kalam', 'Yama Gandam', 'Gulika Kalam'].every((v) => text(tradition()).includes(v)), text(tradition()));
   check('M2 it carries the coverage statement, not a claim of completeness', /occasion-specific traditional Muhurtham rules\. Additional traditional factors may not be included/.test(text(tradition())) && tithiName(/^Amavasya$/) === 'Amavasya');
   check('M3 the filters are folded under Refine', mr.querySelector('[data-muhurtham-refine]') !== null && !(mr.querySelector('[data-muhurtham-refine]') as HTMLDetailsElement).open);
   await click(button(mr, /^Show auspicious dates$/)!);
@@ -178,6 +185,11 @@ const NOW = 9 * 60 + 45; // a steady stretch between Yama Gandam and Gulika Kala
   check('M5 dates come with their reasons', Boolean(why), text(mr).slice(-300));
   if (why) { await click(why); check('M6 details: Panchang, reasons and the full day', /Why Aura selected it/.test(text(mr)) && Boolean(button(mr, /View full Panchang/))); }
   check('M7 nothing here saves to Plan; it says where planning is done', !Array.from(mr.querySelectorAll('button')).some((b) => /use this time|added to plan|find a time|\bplan\b/i.test(text(b))) && !requests.some((r) => /\/api\/plans/.test(r.url)) && (!why || /ask Aura to check it or choose your own time in Plan/.test(text(mr))));
+  check('M8 marriage: its listed factors are exclusions, so nothing is called merely less favored', !/Less favored/.test(text(tradition())));
+  const occasion = mr.querySelector('#muhurtham-occasion') as HTMLSelectElement;
+  await act(async () => { occasion.value = 'start-journey'; occasion.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  check('M9 changing the occasion clears the dates found for the previous one', !button(mr, /^Why this date$/) && tradition()?.getAttribute('data-muhurtham-tradition') === 'start-journey');
+  check('M10 a general occasion: the engine only lowers the rating for its Tithi and Nakshatra list, and the card says so', /Less favored \(lowers a date’s rating\)\s*Tithi\s*Amavasya/.test(text(tradition())) && /Avoided\s*Time of day\s*Rahu Kalam, Yama Gandam, Gulika Kalam\s*Less favored/.test(text(tradition())), text(tradition()));
   await mu.unmount();
 
   const went: string[] = [];

@@ -67,7 +67,7 @@ export function Dial({
   nowMinute,
   selectedKey = null,
   onSelect,
-  ariaLabel = 'Panchang dial: today’s supportive and caution periods',
+  ariaLabel,
   children,
 }: {
   segments: DialSegment[];
@@ -75,6 +75,7 @@ export function Dial({
   nowMinute: number | null;
   selectedKey?: string | null;
   onSelect?: (key: string) => void;
+  /** Names the dial for assistive tech, including which day it shows. */
   ariaLabel?: string;
   /** Centre content (never interactive: taps go to the rings). */
   children?: React.ReactNode;

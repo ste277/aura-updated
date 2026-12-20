@@ -17,7 +17,7 @@ import { getMonthOfPanchangSummaries, getPanchangForDate } from '../packages/pan
 import { getDatePartsInTimezone } from '../packages/panchang/src/localDate';
 
 const { buildPanchangCalendarDay } = require('../apps/web/lib/panchangCalendarDay');
-const { PanchangCalendarView, formatUntil, shiftDateStr, formatDayLength } = require('../apps/web/components/PanchangCalendarView');
+const { PanchangCalendarView, formatUntil, shiftDateStr, formatDayLength, formatFullDateLabel, formatShortDateLabel } = require('../apps/web/components/PanchangCalendarView');
 const { PlanWithAuraView } = require('../apps/web/components/PlanWithAuraView');
 import { verifyClientSessionForTests } from './clientSessionTestSupport';
 // I2-R9: the component under test runs inside a verified client session (Home's shell does this in the app).
@@ -80,6 +80,13 @@ const lastMonthUrl = () => [...urls].reverse().find((x) => x.startsWith('/api/pa
   check('U3. formatUntil overnight names the following date (PX-0 decision 5)', formatUntil('2026-11-29T21:42:00.000Z', '2026-11-29', TZ) === 'until 3:12 AM · Mon, Nov 30');
   check('U4. formatUntil uses the location timezone, not the process timezone', formatUntil('2026-11-29T21:42:00.000Z', '2026-11-29', 'America/New_York') === 'until 4:42 PM');
   check('U5. formatDayLength', formatDayLength(688) === '11 h 28 min' && formatDayLength(60) === '1 h 00 min');
+
+  check('U6. a date is named as itself', formatFullDateLabel('2026-12-20') === 'Sunday, December 20, 2026' && formatShortDateLabel('2026-12-20') === 'Sun, Dec 20, 2026');
+  // Auckland is a day ahead of noon UTC: the sheet must still name the date that was tapped.
+  const akl = await mount(React.createElement(PanchangCalendarView, { timezone: 'Pacific/Auckland', onBack: () => {}, initialSelectedDate: '2026-12-21', initialSelectedDateKey: 1 }));
+  await settle();
+  check('U7. Auckland: the sheet names the selected date, not the next one', /Monday, December 21, 2026/.test(text(document.querySelector('[role="dialog"] h2'))) && /Mon, Dec 21, 2026/.test(text(document.querySelector('[data-panchang-selected]'))));
+  await akl.unmount();
 
   // ============ S. mounted screen, future date, with birth profile ============
   let birthProfileOpened = 0;
@@ -198,7 +205,7 @@ const lastMonthUrl = () => [...urls].reverse().find((x) => x.startsWith('/api/pa
   check('M3. picking a date opens that day', /Friday, March 14/.test(text(sheet())) && lastDayUrl() === '/api/panchang?date=2025-03-14');
   check('M4. Purnima is stated as Full Moon, and the month marks it in words too', /Full Moon/.test(text(card(root, 'header'))) && /full moon/.test(cell('2025-03-14').getAttribute('aria-label')!));
   await click(buttonByText(root, 'Explore this day’s rhythm')!);
-  check('M5. Explore this day’s rhythm hands over that date, place and its own windows', rhythmCalls.length === 1 && rhythmCalls[0].date === '2025-03-14' && rhythmCalls[0].isToday === false && rhythmCalls[0].cityName === 'Chennai' && rhythmCalls[0].timezone === TZ && rhythmCalls[0].windows.length === 5);
+  check('M5. Explore this day’s rhythm hands over that date, place and its own windows', rhythmCalls.length === 1 && rhythmCalls[0].date === '2025-03-14' && rhythmCalls[0].cityName === 'Chennai' && rhythmCalls[0].timezone === TZ && rhythmCalls[0].windows.length === 5);
   await click(sheet()!.querySelector('button[aria-label="Close"]') as HTMLElement);
   check('M6. focus returns to the date that opened the sheet', document.activeElement === cell('2025-03-14'));
   await click(buttonByLabel(root, 'Go to today')!);
