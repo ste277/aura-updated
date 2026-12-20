@@ -56,6 +56,8 @@ export function WisdomView({ account, today, startWithEvening = false, backLabel
   const [library, setLibrary] = useSessionState<Loaded>({ status: 'loading' });
   const [openId, setOpenId] = useSessionState<string | null>(null);
   const [evening, setEvening] = useSessionState(startWithEvening);
+  // The evening's passage stays the same while it is open, also past midnight.
+  const [date] = useSessionState(today);
   const root = useRef<HTMLDivElement>(null);
   const turn = useRef(0);
 
@@ -85,8 +87,12 @@ export function WisdomView({ account, today, startWithEvening = false, backLabel
     }, 0);
   }, []);
 
+  // Opened from a row further down another screen, or after "Try again": begin at this screen's title.
+  const ready = library.status === 'loaded';
+  useEffect(() => { if (ready) arrive(); }, [ready, arrive]);
+
   const passages = library.status === 'loaded' && choice ? library.passages.filter((p) => p.tradition === choice.tradition) : [];
-  const tonight = library.status === 'loaded' && choice && evening ? eveningPassage(library.passages, choice.tradition, today) : null;
+  const tonight = library.status === 'loaded' && choice && evening ? eveningPassage(library.passages, choice.tradition, date) : null;
   const open = tonight ?? passages.find((p) => p.id === openId) ?? null;
   const openPassage = (id: string) => { setEvening(false); setOpenId(id); arrive(); };
 
@@ -98,7 +104,7 @@ export function WisdomView({ account, today, startWithEvening = false, backLabel
         {library.status === 'loading' ? <SurfaceCard><LoadingBlock label="Opening the passages" lines={5} /></SurfaceCard> : (
           <div role="alert">
             <p style={{ ...typography.body, color: tokens.textSecondary }}>Couldn&apos;t open the passages.</p>
-            <TextButton style={LINK} onClick={() => { void load(); arrive(); }}>Try again</TextButton>
+            <TextButton style={LINK} onClick={() => void load()}>Try again</TextButton>
           </div>
         )}
       </div>
@@ -190,15 +196,18 @@ function Passage({ passage }: { passage: ReadingPassage }) {
       <section aria-labelledby={`meaning-${passage.id}`}>
         <h2 id={`meaning-${passage.id}`} style={HEADING}>In plain words</h2>
         <p style={PROSE}>{passage.meaning}</p>
-        <h2 style={{ ...HEADING, marginTop: spacing.xl }}>Background</h2>
+      </section>
+      <section aria-labelledby={`background-${passage.id}`}>
+        <h2 id={`background-${passage.id}`} style={HEADING}>Background</h2>
         <p style={PROSE}>{passage.context}</p>
-        <p data-aura-words style={{ ...typography.caption, marginTop: spacing.md }}>Both written by Aura. They are not part of the text.</p>
+        <p data-aura-words style={{ ...typography.caption, marginTop: spacing.md }}>Written by Aura, like the meaning above. Neither is part of the text.</p>
       </section>
       {second && (
         <Disclosure label="Another translation"><Quotation translation={second} /></Disclosure>
       )}
       <Disclosure label="Source">
-        {[translation, ...(second ? [second] : [])].map((t) => <p key={t.translator} style={{ ...typography.body, color: tokens.textSecondary, overflowWrap: 'anywhere' }}>{t.source.edition}, {t.source.page}. Public domain.</p>)}
+        {[translation, ...(second ? [second] : [])].map((t) => <p key={t.translator} style={{ ...typography.body, color: tokens.textSecondary, overflowWrap: 'anywhere' }}>{t.source.edition}, {t.source.page}.</p>)}
+        <p style={typography.caption}>Believed to be in the public domain. Not yet legally checked.</p>
       </Disclosure>
     </article>
   );

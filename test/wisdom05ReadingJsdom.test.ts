@@ -12,7 +12,7 @@ const { ExploreView } = require('../apps/web/components/ExploreView');
 const { eveningPassage, readWisdomChoice, saveWisdomChoice, clearWisdomChoice } = require('../apps/web/lib/wisdomChoice');
 verifyClientSessionForTests();
 const kept = new Map<string, string>();
-const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
+const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); }, key: (i: number) => [...kept.keys()][i] ?? null, get length() { return kept.size; } };
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
 
 let passed = 0;
@@ -52,10 +52,10 @@ const open = async (over: Record<string, unknown> = {}) => { const h = await mou
   await onTitle();
   check('7. a passage: title, reference, the translator\'s words and their name', text('h1') === p.title && text('article').includes(p.reference) && text('blockquote') === p.translation.text.replace(' / ', '') && /Translated by G\. U\. Pope \(1886\)/.test(text('figure')));
   const order = (text('article').indexOf(p.translation.text.split(' / ')[0]) < text('article').indexOf('In plain words')) && (text('article').indexOf('In plain words') < text('article').indexOf('Background'));
-  check('8. then the meaning and the background, marked as Aura\'s and not part of the text', order && text('article').includes(p.meaning) && text('article').includes(p.context) && /Both written by Aura\. They are not part of the text\./.test(text('[data-aura-words]')));
+  check('8. then the meaning and the background, marked as Aura\'s and not part of the text', order && text('article').includes(p.meaning) && text('article').includes(p.context) && /Written by Aura, like the meaning above\. Neither is part of the text\./.test(text('[data-aura-words]')));
   check('9. Aura\'s words never stand inside the quotation', [...document.querySelectorAll('[data-quotation]')].every((q) => !q.textContent!.includes(p.meaning.slice(0, 30))));
   const details = [...document.querySelectorAll('details')] as HTMLDetailsElement[];
-  check('10. the second translation and the source are there, closed', details.map((d) => d.querySelector('summary')!.textContent).join() === 'Another translation,Source' && details.every((d) => !d.open) && details[0].textContent!.includes(p.second!.text) && /W\. H\. Allen, 1886, p\. 16\. Public domain\./.test(details[1].textContent!));
+  check('10. the second translation and the source are there, closed', details.map((d) => d.querySelector('summary')!.textContent).join() === 'Another translation,Source' && details.every((d) => !d.open) && details[0].textContent!.includes(p.second!.text) && /W\. H\. Allen, 1886, p\. 16\./.test(details[1].textContent!) && /Not yet legally checked/.test(details[1].textContent!));
   check('11. it is marked as a draft, and asks nothing of the reader', /Draft for review/.test(text('[data-draft]')) && !document.querySelector('input, textarea, form') && !/\?/.test(text('article')) && !button(/done|complete|save|reflect/i));
   const next = library.filter((x) => x.tradition === 'kural')[kural.indexOf(p) + 1];
   await click(button('Next →'));
@@ -113,7 +113,24 @@ const open = async (over: Record<string, unknown> = {}) => { const h = await mou
   check('28. or straight back to Home', backs === 1);
   await h.unmount();
 
+  // Past midnight the open passage stays; the next evening has its own.
+  h = await open({ startWithEvening: true, backLabel: 'Home' });
+  const before = text('h1');
+  await h.rerender(React.createElement(WisdomView, props({ startWithEvening: true, backLabel: 'Home', today: '2026-12-22' })));
+  check('28b. a passage being read does not change at midnight', text('h1') === before && eveningPassage(library, 'gita', '2026-12-22')!.title !== before, text('h1'));
+  await h.unmount();
+  // Opened from somewhere down another page: the keyboard and the view begin at the title.
+  h = await open();
+  await onTitle();
+  check('28c. opening the screen starts at its title, also with a choice already made', document.activeElement?.tagName === 'H1' && document.querySelectorAll('[data-passage]').length > 5);
+  await h.unmount();
+
+  saveWisdomChoice('second', { tradition: 'kural', evening: true });
+  kept.set('something_else', 'stays');
   clearWisdomChoice('reader');
+  check('28d. signing out removes that account\'s choice only', readWisdomChoice('reader') === null && readWisdomChoice('second') !== null);
+  clearWisdomChoice(null);
+  check('28e. a session that ended by itself leaves nobody\'s choice, and nothing else is touched', ![...kept.keys()].some((k) => k.startsWith('aura_wisdom_choice_')) && kept.get('something_else') === 'stays');
   check('29. signing out leaves nothing of it on the device', readWisdomChoice('reader') === null && ![...kept.keys()].some((k) => k.endsWith('_reader')));
   localStorage.setItem('aura_wisdom_choice_odd', '{"tradition":"other"}');
   check('30. an unknown stored value counts as no choice', readWisdomChoice('odd') === null);
@@ -124,7 +141,18 @@ const open = async (over: Record<string, unknown> = {}) => { const h = await mou
   answer = () => Response.json({ passages: library });
   await click(button('Try again'));
   await settle(() => document.querySelector('[data-tradition]'));
-  check('32. trying again opens it, and focus is not lost', Boolean(document.querySelector('[data-tradition]')) && document.activeElement !== document.body);
+  await onTitle();
+  check('32. trying again opens it, at its title', Boolean(document.querySelector('[data-tradition]')) && document.activeElement?.tagName === 'H1');
+  await h.unmount();
+  saveWisdomChoice('reader', { tradition: 'kural', evening: false });
+  answer = () => Response.json({}, { status: 500 });
+  h = await open();
+  answer = () => Response.json({ passages: library });
+  button('Try again').focus();
+  await click(button('Try again'));
+  await settle(() => document.querySelector('[data-passage]'));
+  await onTitle();
+  check('32b. also for someone who has chosen before', document.querySelectorAll('[data-passage]').length > 5 && document.activeElement?.tagName === 'H1');
   await h.unmount();
 
   const explore = (over: Record<string, unknown>) => mount(React.createElement(ExploreView, { timezone: 'Asia/Kolkata', onOpenPanchang: () => undefined, onOpenMuhurtham: () => undefined, onOpenMuhurthamWithActivity: () => undefined, ...over }));

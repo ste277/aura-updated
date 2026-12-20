@@ -508,7 +508,8 @@ function HomeApp() {
   const numerologyAvailable = isNumerologyAvailable();
   // AURA-WISDOM-05: development only; every production build swaps the module for an empty stand-in.
   const wisdomAvailable = isWisdomAvailable();
-  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'reflections', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []).concat(wisdomAvailable ? (['wisdom'] as AppTab[]) : []);
+  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'reflections', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
+  if (wisdomAvailable) VALID_TABS.push('wisdom');
   // Recipient Conversion V1 (brief section 16/33) -- an already-signed-in
   // visitor who lands on /find (e.g. via "Find your own moment" on a Moment
   // they received) is redirected to `/?tab=plan` rather than the guest
@@ -717,6 +718,8 @@ function HomeApp() {
       if (boot.kind === 'signed_out') {
         if (!authFenceRef.current.completeVerification(verification, 'signed_out')) return;
         accountIdRef.current = null;
+        // Also when the session expired or was ended elsewhere: nobody is signed in, so nobody's choice stays.
+        clearWisdomChoice(null);
         setUser(null);
         setPlannedActivities([]);
         return;
@@ -1990,10 +1993,9 @@ function HomeApp() {
       return;
     }
     // AURA-B5: signed out, unconfirmed or another account -- this account's alerts are cleared (never blocks sign-out).
-    if (result.outcome === 'signed-out' || result.outcome === 'signed-out-unconfirmed' || result.outcome === 'account-changed') {
-      clearWindowNotifications();
-      clearWisdomChoice(leaving); // AURA-WISDOM-05: a chosen tradition does not stay behind on the device
-    }
+    if (result.outcome === 'signed-out' || result.outcome === 'signed-out-unconfirmed' || result.outcome === 'account-changed') clearWindowNotifications();
+    // AURA-WISDOM-05: nor does a chosen tradition stay behind on the device.
+    if (result.outcome === 'signed-out' || result.outcome === 'signed-out-unconfirmed' || result.outcome === 'account-changed') clearWisdomChoice(leaving);
     // R4: every other outcome states whether sign-out completed (lib/signOut.ts signOutOutcomeMessage).
     if (note) window.alert(note);
   }, [loadUserDataAndLogs]);

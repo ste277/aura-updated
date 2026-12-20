@@ -35,7 +35,8 @@ const nextConfig = {
     // contains it; this also keeps the file tracer from copying its source
     // into server/standalone output.
     outputFileTracingExcludes: {
-      '*': ['./lib/mcpLocalOAuth.ts'],
+      // AURA-WISDOM-05: webpack swaps this module for its stand-in, but the tracer follows the original import.
+      '*': ['./lib/mcpLocalOAuth.ts', './lib/wisdomReading.ts'],
     },
   },
   // AURA-MCP-02-I2a: public OAuth paths -> the Pages API mount

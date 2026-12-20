@@ -43,7 +43,9 @@ check('A4. the added quotations are pinned to what was read from the page images
 check('A5. every translation names its translator, public-domain edition, page and scan', library.every((p) => [p.translation, ...(p.second ? [p.second] : [])].every((t) => /\(1(882|886|916)\)$/.test(t.translator) && /1882|1886|1916/.test(t.source.edition) && /^pp?\. \d/.test(t.source.page) && t.source.scan.length > 5)));
 check('A6. restricted and study-only texts are not here', library.every((p) => !RESTRICTED_PASSAGES.some((r) => r.reference === p.reference)) && !library.some((p) => ['G08', 'G14', 'K05', 'K15'].includes(p.id)));
 const SEVERE = ['not-for-abuse', 'not-for-grief', 'not-for-trauma', 'not-for-illness', 'not-for-low-self-worth', 'not-for-medical', 'scholar-framing-required'];
-check('A7. nothing restricted for an unknown situation is ever offered unasked', library.filter((p) => p.evening).every((p) => !(RESEARCH_RECORDS.find((r) => r.id === p.id)?.restrictions ?? []).some((f) => SEVERE.includes(f))));
+check('A7. nothing restricted for an unknown situation is ever offered unasked, whoever added it', library.filter((p) => p.evening).every((p) => !p.restrictions.some((f) => SEVERE.includes(f))) && library.filter((p) => !added.includes(p)).every((p) => p.restrictions.join() === RESEARCH_RECORDS.find((r) => r.id === p.id)!.restrictions.join()));
+check('A7b. the added passages carry their own restrictions: forgiveness and "the loveless" are never offered unasked', by('R-G16').restrictions.includes('not-for-abuse') && by('R-K20').restrictions.includes('not-for-grief') && !by('R-G16').evening && !by('R-K20').evening);
+check('A7c. exactly these are offered in the evening (a change is a product decision)', library.filter((p) => p.evening).map((p) => p.id).sort().join() === 'G03,G04,G07,G11,K01,K08,K09,R-G15,R-K17,R-K18,R-K19', library.filter((p) => p.evening).map((p) => p.id).sort().join());
 check('A8. nor is anger, harsh words or duty', ['K02', 'K06', 'G05', 'G06', 'K10'].every((id) => !by(id).evening));
 const ours = library.map((p) => ({ id: p.id, text: `${p.title} ${p.meaning} ${p.context}` }));
 const PRESCRIBES = /\b(you|your|yours|try to|you should|must|remember to|take a moment|ask yourself|write down|schedule|practi[sc]e this|set aside|let go of|this week|today)\b/i;
@@ -91,6 +93,15 @@ check('C8. every Vercel build, the Docker image and CI scan the result', scan > 
 const walk = (dir: string): string[] => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => (e.name === 'node_modules' || e.name.startsWith('.next') ? [] : e.isDirectory() ? walk(`${dir}/${e.name}`) : /\.(ts|tsx|js)$/.test(e.name) ? [`${dir}/${e.name}`] : []));
 const app = [...walk('apps/web/app'), ...walk('apps/web/components'), ...walk('apps/web/lib')];
 const importers = (re: RegExp) => app.filter((f) => re.test(code(f))).sort().join();
+const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'wisdom05-'));
+const scanner = require('../packages/wisdom-engine/scripts/check-wisdom-bundle.js');
+const put = (rel: string, body: string) => { fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true }); fs.writeFileSync(path.join(tmp, rel), body); };
+const leaks = (rel: string, body: string) => { put(rel, body); const n = scanner.scan(tmp).hits.length; fs.rmSync(path.join(tmp, rel)); return n > 0; };
+put('.next/static/app.js', 'x');
+check('C10. the scan reads every file: a passage in a copied source, a source map or an odd file is found', scanner.scan(tmp).hits.length === 0 && ['.next/standalone/x/a.ts', '.next/server/app/page.js.map', '.next/static/media/x.woff2', '.next/standalone/noextension'].every((f) => leaks(f, by('R-K18').translation.text)));
+check('C11. so are the source files themselves, and the screen without its passages', leaks('.next/standalone/lib/wisdomReading.ts', 'x') && leaks('.next/standalone/packages/wisdom-engine/src/types.ts', 'x') && leaks('.next/static/chunks/page.js', 'Neither is part of the text.') && scanner.APP_SENTINELS.every((s: string) => read('apps/web/components/WisdomView.tsx').includes(s)));
+fs.rmSync(tmp, { recursive: true, force: true });
+check('C12. the file tracer does not copy the module that webpack swapped', /'\.\/lib\/wisdomReading\.ts'/.test(read('apps/web/next.config.js')));
 check('C9. only the page opens the screen, and only the route reads the passages', importers(/from '[^']*\/WisdomView'/) === 'apps/web/app/page.tsx' && importers(/^import (?!type)[^;]*from '[^']*\/wisdomReading'/m) === 'apps/web/app/api/wisdom/passages/route.ts');
 
 // ---------------------------------------------------------------- D. privacy
@@ -99,7 +110,7 @@ check('D1. it reads no mood, journal, reflection, plan or chart', wisdom.every((
 check('D2. nothing is tracked, logged or sent: one request, without a word about the reader', wisdom.every((f) => !/\.track\(|console\.|sendBeacon|product-events/.test(code(f))) && (code('apps/web/components/WisdomView.tsx').match(/fetchImpl\(/g) ?? []).length === 1 && /fetchImpl\('\/api\/wisdom\/passages'\)/.test(code('apps/web/components/WisdomView.tsx')) && !/'wisdom'\) sessionOp\.track/.test(read('apps/web/app/page.tsx')));
 check('D3. the route takes nothing but the session', !/searchParams|\.json\(\)|req\.(headers|nextUrl|body)/.test(code('apps/web/app/api/wisdom/passages/route.ts')));
 check('D4. Ask Aura, reflections and insights never import it', app.filter((f) => /ask|reflection|insight|briefing|guidance/i.test(path.basename(f)) || /api\/(ask|daily|insights)/.test(f)).every((f) => !/wisdom(Choice|Reading)|WisdomView|wisdom-engine/.test(code(f))));
-check('D5. the chosen tradition leaves the device at sign-out and with the account', /clearWisdomChoice\(leaving\)/.test(read('apps/web/app/page.tsx')) && require('../apps/web/lib/accountDeletionLocalCleanup').ACCOUNT_LOCAL_STORAGE_PREFIXES.includes(require('../apps/web/lib/wisdomChoice').WISDOM_CHOICE_PREFIX));
+check('D5. the chosen tradition leaves the device at sign-out and with the account', /'account-changed'\) clearWisdomChoice\(leaving\);/.test(read('apps/web/app/page.tsx')) && /boot\.kind === 'signed_out'\) \{[\s\S]{0,400}clearWisdomChoice\(null\);/.test(read('apps/web/app/page.tsx')) && require('../apps/web/lib/accountDeletionLocalCleanup').ACCOUNT_LOCAL_STORAGE_PREFIXES.includes(require('../apps/web/lib/wisdomChoice').WISDOM_CHOICE_PREFIX));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

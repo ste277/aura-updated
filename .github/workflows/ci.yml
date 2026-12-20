@@ -1857,6 +1857,7 @@ jobs:
         run: |
           node scripts/check-palm-e1-bundle.js
           node scripts/check-palmistry-bundle.js
+          node ../../packages/wisdom-engine/scripts/check-wisdom-bundle.js .
       # The authorization server compiled into /api/mcp must start (model-name guard), keep every oidc-provider
       # model class name, and accept a session-bound token issued by the node_modules copy (as /oauth issues
       # them) through one shared in-memory store. Synthetic keys/users/clients, loopback only.

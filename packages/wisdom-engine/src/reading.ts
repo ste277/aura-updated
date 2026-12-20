@@ -36,6 +36,8 @@ export interface ReadingPassage {
   meaning: string;
   /** Aura's words: where it stands in the text, and how it has been understood. */
   context: string;
+  /** Situations this passage could hurt someone in: carried over from the research record, or set when it was added. */
+  restrictions: readonly RestrictionFlag[];
   /** May be offered unasked, on Home in the evening. Everything else is found only by browsing. */
   evening: boolean;
 }
@@ -57,32 +59,32 @@ interface Note { theme: ReadingTheme; title: string; meaning: string; context: s
  */
 const FROM_RESEARCH: Readonly<Record<string, Note>> = {
   G03: { theme: 'Action and purpose', title: 'The work, not the reward', evening: true,
-    meaning: 'What we do is ours; what comes of it never fully is. The verse separates the two. It is not indifference to results, because it warns against giving up on action just as plainly. It describes doing a thing for its own sake.',
-    context: 'Krishna says this to Arjuna, a warrior who has lost the will to act. It is among the most quoted verses of the Gita and a starting point for karma yoga, the path of action. Readers have long discussed how far letting go of the reward should reach.' },
+    meaning: 'What we do is ours; what comes of it never fully is. The verse separates the two. It is not indifference, because it warns just as plainly against giving up on action. It describes acting without making the reward the motive.',
+    context: 'Krishna says this to Arjuna, a warrior who has lost the will to act. It is among the most quoted verses of the Gita and a starting point for karma yoga, the path of action. Readers have long discussed how far letting go of the reward should reach. It is not about pay or fairness at work.' },
   G06: { theme: 'Action and purpose', title: 'Better to act',
     meaning: 'Living already means acting: even keeping the body alive takes work. So the question, for the Gita, is not whether to act but how.',
     context: 'Arjuna has asked why he should act at all if understanding is higher than action. "Prescribed action" meant the duties of his own time and place. Later readers have understood it more widely, as whatever is truly ours to do.' },
   G07: { theme: 'Action and purpose', title: 'What others learn from us', evening: true,
-    meaning: 'People learn more from what is done in front of them than from what they are told. Whoever is looked up to is teaching all the time, whether they mean to or not.',
+    meaning: 'People follow what they see a respected person do. Whoever is looked up to sets an example, whether they mean to or not.',
     context: 'Part of a longer thought about acting for the good of the world, not only for oneself. The translators of the time write "man"; the thought is not limited to men.' },
   G04: { theme: 'Patience and steadiness', title: 'The same in success and failure', evening: true,
     meaning: 'Here yoga is given a simple meaning: evenness. Success and failure both come, and the verse pictures someone who can work wholeheartedly without being ruled by either.',
     context: 'It follows directly on the verse about action and its fruit. Telang translates "yoga" as "devotion"; many later translators keep the Sanskrit word.' },
   G11: { theme: 'Patience and steadiness', title: 'A mind like the wind', evening: true,
-    meaning: 'Arjuna says what many have felt: the mind will not stay still. The answer begins by agreeing with him. It is hard. What helps is returning to it again and again, and holding things a little more loosely.',
-    context: 'From the chapter on meditation. It is one of the few places where the pupil objects and the teacher grants the point before going on.' },
+    meaning: 'Arjuna says what many have felt: the mind will not stay still. The answer begins by agreeing with him, and then names two things: constant practice, and indifference to worldly objects.',
+    context: 'From the chapter on meditation. The first sentence is Arjuna\'s and the rest is Krishna\'s reply: the pupil objects, and the teacher grants the point before going on.' },
   G02: { theme: 'Patience and steadiness', title: 'What comes and goes',
     meaning: 'Heat and cold, pleasure and pain: the verse puts them side by side as things that arrive and leave. It points to their passing. It does not say that they are small.',
-    context: 'An early step in the teaching, which goes on to ask what, if anything, does not pass. "Bear them" speaks of the changing senses; it is not a reason to accept being harmed by someone.' },
+    context: 'An early step in the teaching, which goes on to speak of what does not pass. "Bear them" speaks of the changing senses; it is not a reason to accept being harmed by someone.' },
   G05: { theme: 'Learning and judgement', title: 'How anger grows',
-    meaning: 'The verse follows a chain, link by link: dwelling on something, wanting it, anger when it is refused, and then clear judgement lost. Its interest is in how quietly the chain begins.',
+    meaning: 'The verse follows a chain, link by link: dwelling on something, attachment to it, desire, then anger, and in the end the loss of clear judgement. Its interest is in how quietly the chain begins.',
     context: 'It comes in the portrait of a person of steady wisdom, as the opposite picture. It describes how desire can turn into anger; it does not judge anger at injustice.' },
   G01: { theme: 'Learning and judgement', title: 'Not knowing',
-    meaning: 'The whole conversation of the Gita begins here, with someone admitting that he is confused and asking to be taught. Not knowing is where the learning starts.',
+    meaning: 'Someone admits that he is confused and asks to be taught. Krishna\'s teaching follows from this moment: it begins with not knowing.',
     context: 'Arjuna stands between two armies with family on both sides. Asking as a disciple was the custom of his world. The words belong to his moment and do not ask a reader to submit to anyone.' },
   G13: { theme: 'Speech', title: 'True, kind and useful',
-    meaning: 'Good speech is given several marks at once: it does not wound, it is true, it is pleasant to hear, and it helps. Any one of them is easy alone; the verse is about keeping them together.',
-    context: 'From a passage that describes discipline of the body, of speech and of the mind. For the Gita, the way we talk is a practice like any other. It does not mean that a hard truth should go unsaid.' },
+    meaning: 'Good speech is given several marks at once: it causes no sorrow, it is true, it is agreeable, and it does good. Study of the Vedas, which means reciting them, stands beside it in the same verse.',
+    context: 'From a passage that describes discipline of the body, of speech and of the mind. For the Gita, the way we talk is a practice like any other. It leaves open what to do when a truth is hard to hear.' },
   G12: { theme: 'Kindness and compassion', title: 'A friend to every being',
     meaning: 'A portrait begins here: someone without hatred, friendly and compassionate, not full of themselves, steady and forgiving.',
     context: 'In the Gita these are the qualities of a devotee who is dear to Krishna, so the setting is devotional. The quoted lines are part of a longer sentence. It is a portrait to look at, not a measure to be held against anyone.' },
@@ -98,9 +100,9 @@ const FROM_RESEARCH: Readonly<Record<string, Note>> = {
   K11: { theme: 'Learning and judgement', title: 'Trusting someone with it',
     meaning: 'Two steps, in this order: consider well who is suited to a task, and then truly leave it with them.',
     context: "From the chapter on choosing and employing people. Pope's verse speaks of a king and his servant, because this part of the Kural is about public office." },
-  K12: { theme: 'Action and purpose', title: 'As the water rises', evening: true,
+  K12: { theme: 'Action and purpose', title: 'As the water rises',
     meaning: 'A water flower stands as high as the water does. People, the couplet says, rise to the height of their own spirit.',
-    context: 'From the chapter on energy. Pope sees a lotus; Aiyar reads a watered plant. It praises an inner quality, and it does not say that those who have little lacked spirit.' },
+    context: 'From the chapter on energy. Pope sees a lotus; Aiyar reads a watered plant, and ties spirit to fortune. Many things besides spirit decide what a person has.' },
   K14: { theme: 'Action and purpose', title: 'Saying and doing',
     meaning: 'Saying is easy for everyone; doing it the way it was said is rare. The couplet states it without scolding, as something true of all of us.',
     context: 'From the chapter on firmness in action. The Kural often sets two short statements side by side and leaves the reader to look from one to the other.' },
@@ -115,41 +117,41 @@ const FROM_RESEARCH: Readonly<Record<string, Note>> = {
     context: 'It opens the chapter on forbearance. The Tamil speaks of people who show contempt. Nothing in it asks anyone to stay where they are being harmed.' },
   K04: { theme: 'Patience and steadiness', title: 'Forgiving and forgetting',
     meaning: 'To forgive is good. To be able to forget as well, the couplet says, is better still.',
-    context: 'From the same chapter on forbearance. The couplet praises forgiving. It does not call it a duty, and it says nothing against justice or keeping a distance.' },
+    context: 'From the same chapter on forbearance. Aiyar\'s version puts it as a command. The couplet does not speak of justice, or of keeping a distance from someone who does harm.' },
   K06: { theme: 'Patience and steadiness', title: 'What anger takes',
     meaning: "Anger takes the smile from the face and the joy from the heart of the one who is angry. The couplet's question is whether any enemy could do more.",
     context: 'From a chapter on not being ruled by anger. It looks at what anger costs the person who feels it. It does not ask whether the anger was deserved.' },
 };
 
 /** Added for reading, 2026-12-21: gratitude, patience and compassion. Each was read from the page image. */
-const ADDED: readonly ReadingPassage[] = [
-  { id: 'R-G15', tradition: 'gita', reference: 'Bhagavad Gita 6.24–25', theme: 'Patience and steadiness', title: 'By slow steps', evening: true,
+const ADDED: readonly (Omit<ReadingPassage, 'evening'> & { evening?: true })[] = [
+  { id: 'R-G15', tradition: 'gita', reference: 'Bhagavad Gita 6.24–25', theme: 'Patience and steadiness', title: 'By slow steps', restrictions: [], evening: true,
     translation: telang('Abandoning, without exception, all desires, which are produced from fancies, and restraining the whole group of the senses on all sides by the mind only, one should by slow steps become quiescent, with a firm resolve coupled with courage; and fixing his mind upon the self, should think of nothing.', 'p. 70'),
-    meaning: 'The heart of this long sentence is three words: by slow steps. Quiet is not seized all at once. The verse sets courage beside patience, as if going slowly needed some.',
-    context: 'Instructions for meditation, as they were given in their own time. "The self" here is the deepest self of Indian philosophy, not the everyday personality.' },
-  { id: 'R-G16', tradition: 'gita', reference: 'Bhagavad Gita 16.1–3', theme: 'Kindness and compassion', title: 'A list of good qualities', evening: true,
+    meaning: 'Three words in this long sentence are easy to miss: by slow steps. The quiet it describes asks for giving up every desire, and even so it is reached gradually, with resolve and courage beside patience.',
+    context: 'Instructions for meditation, as they were given in their own time. "The self" is the atman the Gita speaks of, which its schools understand in different ways.' },
+  { id: 'R-G16', tradition: 'gita', reference: 'Bhagavad Gita 16.1–3', theme: 'Kindness and compassion', title: 'A list of good qualities', restrictions: ['not-for-abuse'],
     translation: telang('Freedom from fear, purity of heart, perseverance in (pursuit of) knowledge and abstraction of mind, gifts, self-restraint, and sacrifice, study of the Vedas, penance, straightforwardness, harmlessness, truth, freedom from anger, renunciation, tranquillity, freedom from the habit of backbiting, compassion for (all) beings, freedom from avarice, gentleness, modesty, absence of vain activity, noblemindedness, forgiveness, courage, purity, freedom from a desire to injure others, absence of vanity, (these), O descendant of Bharata! are his who is born to godlike endowments.', 'p. 114'),
-    meaning: 'A list to read slowly. Courage stands next to gentleness, and truth next to harmlessness: the qualities are meant to be held together, each keeping the others in balance.',
-    context: 'It opens a chapter that contrasts two tendencies in people. "Born to" is the idiom of the text, and a few verses later Arjuna is told not to worry about which side he is on. Translators name some of the qualities differently.' },
-  { id: 'R-K17', tradition: 'kural', reference: 'Thirukkural 102', theme: 'Gratitude', title: 'Help at the right moment', evening: true,
+    meaning: 'A long list of qualities. Courage stands beside forgiveness, and truth beside harmlessness.',
+    context: 'It opens a chapter that sets godlike qualities against their opposites, and divides beings by them more sharply than many modern readers would. A few verses later Arjuna is told that he has the qualities listed here. Forgiveness is one among many, and nothing in the list asks anyone to accept harm.' },
+  { id: 'R-K17', tradition: 'kural', reference: 'Thirukkural 102', theme: 'Gratitude', title: 'Help at the right moment', restrictions: [], evening: true,
     translation: pope('A timely benefit,—though thing of little worth / The gift itself,—in excellence transcends the earth.', 'p. 16'),
     second: aiyar('A kindness done in the hour of need may look small: but it outweigheth the whole world.', 'p. 25'),
     meaning: 'What makes a kindness large is not its size but when it came. A small thing given at the moment it was needed can outweigh everything else.',
     context: 'From the chapter on gratitude, whose Tamil title means knowing the good that has been done to one.' },
-  { id: 'R-K18', tradition: 'kural', reference: 'Thirukkural 104', theme: 'Gratitude', title: 'A millet seed, a palm tree', evening: true,
+  { id: 'R-K18', tradition: 'kural', reference: 'Thirukkural 104', theme: 'Gratitude', title: 'A millet seed, a palm tree', restrictions: [], evening: true,
     translation: pope("Each benefit to those of actions' fruit who rightly deem, / Though small as millet-seed, as palm-tree vast will seem.", 'p. 16'),
     second: aiyar('The benefit received may be small even like a millet seed: but in the eyes of the just its measure is that of a palmyra tree.', 'p. 25'),
     meaning: 'The same kindness is tiny or enormous depending on who is looking. Someone who understands what it is worth sees the palm tree in the seed.',
     context: 'Also from the chapter on gratitude. Millet is one of the smallest grains, and the palmyra one of the tallest trees, of the Tamil country.' },
-  { id: 'R-K19', tradition: 'kural', reference: 'Thirukkural 241', theme: 'Kindness and compassion', title: 'The other kind of wealth', evening: true,
+  { id: 'R-K19', tradition: 'kural', reference: 'Thirukkural 241', theme: 'Kindness and compassion', title: 'The other kind of wealth', restrictions: [], evening: true,
     translation: pope("Wealth 'mid wealth is wealth of 'kindliness'; / Wealth of goods the vilest too possess.", 'p. 34'),
     second: aiyar('The chiefest wealth is a heart that is rich in mercy: for material wealth is found even in the hands of vile men.', 'p. 53'),
     meaning: 'Possessions can belong to anyone, good or bad. Compassion cannot, so the couplet counts it as the greater wealth.',
     context: 'It opens the chapter on compassion. The Tamil word, arul, is wider than any one English word; Pope writes "kindliness" and Aiyar "mercy".' },
-  { id: 'R-K20', tradition: 'kural', reference: 'Thirukkural 72', theme: 'Kindness and compassion', title: 'To the very bone', evening: true,
+  { id: 'R-K20', tradition: 'kural', reference: 'Thirukkural 72', theme: 'Kindness and compassion', title: 'To the very bone', restrictions: ['not-for-abuse', 'not-for-grief'],
     translation: pope("The loveless to themselves belong alone; / The loving men are others' to the very bone.", 'p. 12'),
     second: aiyar("Those that love not live only for themselves: as to those that love, their very bones are for others' occasions.", 'p. 19'),
-    meaning: 'Love is described as a kind of belonging. Without it a person has only themselves; with it, they are there for others through and through.',
+    meaning: 'The couplet sets two pictures side by side: keeping to oneself, and love that gives itself to others.',
     context: 'From the chapter on love, in the part of the Kural about life at home. It is an image of generosity, in the strong language of a two-line poem, and not a demand to give oneself up.' },
 ];
 
@@ -160,6 +162,9 @@ const named = (t: ReadingTranslation): ReadingTranslation => ({ ...t, translator
 /** The same exclusion the engine uses when it cannot know the reader's situation (engine.ts). */
 const NEVER_UNASKED: readonly RestrictionFlag[] = ['not-for-abuse', 'not-for-grief', 'not-for-trauma', 'not-for-illness', 'not-for-low-self-worth', 'not-for-medical', 'scholar-framing-required'];
 
+/** A passage can only be offered as far as its own restrictions allow, whoever added it. */
+const offered = (evening: true | undefined, restrictions: readonly RestrictionFlag[]) => evening === true && !restrictions.some((flag) => NEVER_UNASKED.includes(flag));
+
 function build(): ReadingPassage[] {
   const fromResearch = Object.entries(FROM_RESEARCH).map(([id, note]): ReadingPassage => {
     const record = RESEARCH_RECORDS.find((r) => r.id === id);
@@ -168,12 +173,11 @@ function build(): ReadingPassage[] {
       id, tradition: record.tradition, reference: record.reference, theme: note.theme, title: note.title,
       translation: named(record.translation),
       ...(record.alternativeTranslation ? { second: named(record.alternativeTranslation) } : {}),
-      meaning: note.meaning, context: note.context,
-      // A note can only offer what the record's own restrictions allow.
-      evening: note.evening === true && !record.restrictions.some((flag) => NEVER_UNASKED.includes(flag)),
+      meaning: note.meaning, context: note.context, restrictions: record.restrictions,
+      evening: offered(note.evening, record.restrictions),
     };
   });
-  const all = [...ADDED, ...fromResearch];
+  const all = [...ADDED.map((p): ReadingPassage => ({ ...p, evening: offered(p.evening, p.restrictions) })), ...fromResearch];
   return THEME_ORDER.flatMap((theme) => all.filter((p) => p.theme === theme));
 }
 

@@ -609,7 +609,7 @@ async function companion() {
   check('W2. without a mood it is not asked', seen.length === 0);
   await h.unmount();
   const fs = require('fs');
-  check('W3. nothing in the app uses it yet', ['app/page.tsx', 'components/HomeDashboard.tsx', 'components/MyReflectionsView.tsx'].every((f) => !/renderCompanion/.test(fs.readFileSync(`apps/web/${f}`, 'utf8'))));
+  check('W3. nothing in the app uses it yet', ['app/page.tsx', 'components/HomeDashboard.tsx', 'components/MyReflectionsView.tsx'].every((f) => !/renderCompanion/.test(fs.readFileSync(`apps/web/${f}`, 'utf8'))) && !/[wW]isdom/.test(fs.readFileSync('apps/web/components/MyReflectionsView.tsx', 'utf8') + fs.readFileSync('apps/web/components/ReflectionEditor.tsx', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')));
 }
 
 (async () => {
