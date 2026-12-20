@@ -25,7 +25,8 @@ RUN cd apps/web && npx prisma generate \
     DATABASE_URL=postgresql://build:build@localhost:5432/build \
     AUTH_SECRET=build-time-placeholder-never-used-at-runtime \
     npm run build \
- && node scripts/check-palm-e1-bundle.js
+ && node scripts/check-palm-e1-bundle.js \
+ && node ../../packages/wisdom-engine/scripts/check-wisdom-bundle.js .
 # AURA-PALM-03-E1-R2 -- the line above fails this stage (and so the image build)
 # if the development-only personalised interpretation engine or its unreviewed
 # catalogue reached .next/static, .next/server, .next/standalone (incl. its

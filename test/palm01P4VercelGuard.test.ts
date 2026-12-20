@@ -64,6 +64,9 @@ function runVercelBuild(opts: { nextMode: NextMode; vercelEnv?: string; approval
     // AURA-PALM-03-E1-R2: vercel-build.sh also runs the E1 exclusion guard after `next build`.
     fs.copyFileSync(path.join(ROOT, 'apps/web/scripts/check-palm-e1-bundle.js'), path.join(web, 'scripts/check-palm-e1-bundle.js'));
     fs.copyFileSync(path.join(ROOT, 'apps/web/palmistry-build-exclusion.js'), path.join(web, 'palmistry-build-exclusion.js'));
+    // AURA-WISDOM-05: vercel-build.sh also runs the wisdom exclusion guard after `next build`.
+    fs.mkdirSync(path.join(tmp, 'packages/wisdom-engine/scripts'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'packages/wisdom-engine/scripts/check-wisdom-bundle.js'), path.join(tmp, 'packages/wisdom-engine/scripts/check-wisdom-bundle.js'));
     // AURA-MCP-02-I1.5-D: vercel-build.sh runs the DB identity guard before migrating.
     fs.copyFileSync(path.join(ROOT, 'apps/web/scripts/check-db-identity.js'), path.join(web, 'scripts/check-db-identity.js'));
     if (opts.approval !== null) {

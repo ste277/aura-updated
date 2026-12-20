@@ -71,6 +71,8 @@ import { MuhurthamFinderView } from '../components/MuhurthamFinderView';
 import { PeopleView } from '../components/PeopleView';
 import { ExploreView } from '../components/ExploreView';
 import { PalmistryView, isPalmistryAvailable, PALMISTRY_EXPLORE_CARD } from '../components/PalmistryView';
+import { EveningReading, isWisdomAvailable, WISDOM_EXPLORE_CARD, WisdomView } from '../components/WisdomView';
+import { clearWisdomChoice } from '../lib/wisdomChoice';
 import { NumerologyView, isNumerologyAvailable, NUMEROLOGY_EXPLORE_CARD } from '../components/NumerologyView';
 import { UpdatesView } from '../components/UpdatesView';
 import { ForwardPlannerView } from '../components/ForwardPlannerView';
@@ -147,7 +149,7 @@ interface PlannedActivityState {
 
 const FALLBACK_TZ = 'Asia/Kolkata';
 /** The back link of a screen opened from more than one place. */
-const RETURN_LABEL = { you: 'You', home: 'Home', insights: 'Insights' } as const;
+const RETURN_LABEL = { you: 'You', home: 'Home', insights: 'Insights', explore: 'Explore' } as const;
 
 type LogSource = 'AURA_PLANNED' | 'AURA_DO_NOW' | 'MANUAL' | 'OVERRIDE_CAUTION';
 type ActivitySignificance = 'LOW' | 'MEDIUM' | 'HIGH';
@@ -494,7 +496,7 @@ function HomeApp() {
   const [activityReturnTo, setActivityReturnTo] = useSessionState<'you' | 'insights'>('you');
   const [rhythmReturnTo, setRhythmReturnTo] = useSessionState<'you' | 'insights'>('you');
 
-  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'rhythm' | 'reflections' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
+  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'rhythm' | 'reflections' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology' | 'wisdom';
   // AURA-PALM-01-I1 launch gate: in a production build the Palmistry tab is
   // only reachable once its content has qualified human approval (see
   // isPalmistryAvailable in components/PalmistryView.tsx). AURA-PALM-01-P1:
@@ -504,7 +506,9 @@ function HomeApp() {
   // AURA-NUM-03-I1: same launch-gate shape -- the numerology tab is refused in
   // a production build until packages/numerology/src/review-status.json is APPROVED.
   const numerologyAvailable = isNumerologyAvailable();
-  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'reflections', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
+  // AURA-WISDOM-05: development only; every production build swaps the module for an empty stand-in.
+  const wisdomAvailable = isWisdomAvailable();
+  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'reflections', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []).concat(wisdomAvailable ? (['wisdom'] as AppTab[]) : []);
   // Recipient Conversion V1 (brief section 16/33) -- an already-signed-in
   // visitor who lands on /find (e.g. via "Find your own moment" on a Moment
   // they received) is redirected to `/?tab=plan` rather than the guest
@@ -577,7 +581,9 @@ function HomeApp() {
   const [chartReturnTo, setChartReturnTo] = useSessionState<'you' | 'explore'>('you');
   // A screen opened from Insights belongs to the section Insights was opened from.
   const openedFrom: Partial<Record<AppTab, string>> = { activity: activityReturnTo, rhythm: rhythmReturnTo, reflections: reflectionsReturnTo };
-  const dockTab = openedFrom[activeTab] === 'insights' ? 'insights' : activeTab === 'chart' ? chartReturnTo : activeTab;
+  // Wisdom opened from Home's evening line goes back there; from Explore, to Explore.
+  const [wisdomReturnTo, setWisdomReturnTo] = useSessionState<'explore' | 'home'>('explore');
+  const dockTab = openedFrom[activeTab] === 'insights' ? 'insights' : activeTab === 'chart' ? chartReturnTo : activeTab === 'wisdom' ? wisdomReturnTo : activeTab;
   useEffect(() => {
     if (activeTab !== 'chart') setChartReturnTo('you');
   }, [activeTab, setChartReturnTo]);
@@ -1960,6 +1966,7 @@ function HomeApp() {
   // failure: a failed or unconfirmed attempt keeps the user signed in (or unverified), shows why, and re-checks.
   const handleLogout = useCallback(async () => {
     if (authFenceRef.current.signingOut) return;
+    const leaving = accountIdRef.current;
     setSignOutError(null);
     setSigningOut(true);
     let result: SignOutResult;
@@ -1983,7 +1990,10 @@ function HomeApp() {
       return;
     }
     // AURA-B5: signed out, unconfirmed or another account -- this account's alerts are cleared (never blocks sign-out).
-    if (result.outcome === 'signed-out' || result.outcome === 'signed-out-unconfirmed' || result.outcome === 'account-changed') clearWindowNotifications();
+    if (result.outcome === 'signed-out' || result.outcome === 'signed-out-unconfirmed' || result.outcome === 'account-changed') {
+      clearWindowNotifications();
+      clearWisdomChoice(leaving); // AURA-WISDOM-05: a chosen tradition does not stay behind on the device
+    }
     // R4: every other outcome states whether sign-out completed (lib/signOut.ts signOutOutcomeMessage).
     if (note) window.alert(note);
   }, [loadUserDataAndLogs]);
@@ -2487,6 +2497,7 @@ function HomeApp() {
             personalContext={personalContext}
             reflection={{ day: todayReflection.day, onSave: todayReflection.save, onReload: loadTodayReflection, keep: todayReflection.keep, onUnseenFailure: reportReflectionFailure }}
             onOpenReflections={() => requestLeave(() => { setReflectionsReturnTo('home'); setActiveTab('reflections'); })}
+            eveningLine={wisdomAvailable ? <EveningReading account={user.id} onOpen={() => requestLeave(() => { setWisdomReturnTo('home'); setActiveTab('wisdom'); })} /> : undefined}
             onLogActivity={handleLogActivity}
             operations={operations}
             onCheckActivity={handleCheckActivity}
@@ -2741,11 +2752,22 @@ function HomeApp() {
             onOpenMuhurthamWithActivity={handleOpenMuhurthamWithActivity}
             onOpenPalmistry={palmistryAvailable ? () => setActiveTab('palmistry') : undefined}
             palmistryCard={PALMISTRY_EXPLORE_CARD}
+            onOpenWisdom={wisdomAvailable ? () => { setWisdomReturnTo('explore'); setActiveTab('wisdom'); } : undefined}
+            wisdomCard={WISDOM_EXPLORE_CARD}
             onOpenNumerology={numerologyAvailable ? () => setActiveTab('numerology') : undefined}
             numerologyCard={NUMEROLOGY_EXPLORE_CARD}
           />
         )}
 
+        {activeTab === 'wisdom' && wisdomAvailable && (
+          <WisdomView
+            account={user.id}
+            today={getDatePartsInTimezone(user.timezone, new Date()).dateStr}
+            startWithEvening={wisdomReturnTo === 'home'}
+            backLabel={RETURN_LABEL[wisdomReturnTo]}
+            onBack={() => setActiveTab(wisdomReturnTo)}
+          />
+        )}
         {activeTab === 'palmistry' && palmistryAvailable && <PalmistryView onBack={() => setActiveTab('explore')} />}
 
         {activeTab === 'numerology' && numerologyAvailable && <NumerologyView timezone={user.timezone} userId={user.id} onBack={() => setActiveTab('explore')} />}

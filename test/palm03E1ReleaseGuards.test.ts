@@ -49,6 +49,9 @@ function runVercel(mode: Mode, vercelEnv = 'preview') {
     fs.mkdirSync(path.join(tmp, 'bin'), { recursive: true });
     for (const f of ['vercel-build.sh', 'check-palm-e1-bundle.js', 'check-palmistry-bundle.js', 'check-db-identity.js']) fs.copyFileSync(path.join(ROOT, 'apps/web/scripts', f), path.join(web, 'scripts', f));
     fs.copyFileSync(path.join(ROOT, 'apps/web/palmistry-build-exclusion.js'), path.join(web, 'palmistry-build-exclusion.js'));
+    // AURA-WISDOM-05: vercel-build.sh also runs the wisdom exclusion guard after `next build`.
+    fs.mkdirSync(path.join(tmp, 'packages/wisdom-engine/scripts'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'packages/wisdom-engine/scripts/check-wisdom-bundle.js'), path.join(tmp, 'packages/wisdom-engine/scripts/check-wisdom-bundle.js'));
     fs.copyFileSync(path.join(ROOT, 'packages/palmistry/src/review-status.json'), path.join(tmp, 'packages/palmistry/src/review-status.json'));
     fs.mkdirSync(path.join(web, 'public'), { recursive: true });
     fs.writeFileSync(path.join(web, 'public/manifest.json'), '{"name":"Aura"}');

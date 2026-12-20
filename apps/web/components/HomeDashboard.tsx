@@ -152,6 +152,8 @@ interface HomeDashboardProps {
   /** AURA-UX-02-I3 -- today's private check-in (page.tsx reads and saves it). */
   reflection?: { day: ReflectionDay | null; onSave: (change: ReflectionChange) => Promise<ReflectionSaveResult>; onReload: () => void; keep?: React.MutableRefObject<boolean>; onUnseenFailure?: ReportUnseenFailure };
   onOpenReflections?: () => void;
+  /** One quiet line after the evening reflection, for someone who asked for it. Home decides only when, never what. */
+  eveningLine?: React.ReactNode;
   userChart?: UserChartContext;
   personalContext?: PersonalMuhurtaContext;
   onLogActivity?: (
@@ -591,6 +593,7 @@ export function HomeDashboard({
   liveCommencementCaution,
   reflection,
   onOpenReflections,
+  eveningLine,
   personalContext,
   onLogActivity,
   operations,
@@ -2933,6 +2936,7 @@ export function HomeDashboard({
     <div data-home-reflection style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
       <SectionHeader label="Daily Reflection" />
       <SurfaceCard>{reflectionContent}</SurfaceCard>
+      {!writing && eveningLine}
     </div>
   ) : (
     <details data-home-reflection data-home-reflection-compact style={REFLECTION_ROW_STYLE}>

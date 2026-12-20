@@ -29,6 +29,13 @@ jobs:
         run: npx ts-node test/num05I1SepharialKabala.test.ts
       - name: Run WISDOM-04 shared wisdom engine test (development only)
         run: npx ts-node test/wisdom04Engine.test.ts
+      # AURA-WISDOM-05 -- the development-only reading: quotations, restrictions, the gate, the build exclusion, privacy.
+      - name: Run WISDOM-05 reading library and exclusion test (development only)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/wisdom05Reading.test.ts
+      - name: Run WISDOM-05 reading screen test (development only)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/wisdom05ReadingJsdom.test.ts
       - name: Run PA-3B solar windows timezone fix test
         run: npx ts-node test/pa3bSolarWindowsTimezoneFix.test.ts
       - name: Run PA-3C-C1A typed solar errors test

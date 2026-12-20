@@ -16,6 +16,10 @@ const SENTINELS = [
   'wisdom-research-r1@2026-12-08', // research library version
   'PRELIMINARY_PD_NOT_LEGALLY_CLEARED', // research licence status
   'wisdom-publication-register@empty', // publication register version
+  'wisdom-reading-r1@2026-12-21', // reading library version (AURA-WISDOM-05)
+  'The heart of this long sentence is three words', // Aura explanation, reading library
+  'as palm-tree vast will seem', // Pope 1886, Kural 104 (reading library)
+  'one should by slow steps become quiescent', // Telang 1882, BG 6.25 (reading library)
   'who have thrown myself on your (indulgence)', // Telang 1882, BG 2.7 (research quotation)
   'Unless to men who work you ill you good repay', // Pope 1886, Kural 987 (research quotation)
   'nothing better for a Kshatriya than a righteous battle', // restricted BG 2.31 (study-only)

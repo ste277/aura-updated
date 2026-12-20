@@ -35,6 +35,7 @@ const SECTION_OF_TAB: Record<string, NavSection> = {
   planner: 'explore',
   palmistry: 'explore',
   numerology: 'explore',
+  wisdom: 'explore',
   you: 'you',
   chart: 'you',
   activity: 'you',

@@ -273,7 +273,10 @@ for (const [label, text] of t2Cases) {
   };
   walk(path.join(root, 'apps'));
   for (const pkg of fs.readdirSync(path.join(root, 'packages'))) if (pkg !== 'wisdom-engine') walk(path.join(root, 'packages', pkg));
-  check(`isolation: no app or other package imports wisdom-engine (${offenders.join(', ') || 'none'})`, offenders.length === 0);
+  // AURA-WISDOM-05: one server module may, for the development-only reading; it is swapped out of every production build.
+  const ALLOWED = ['apps/web/lib/wisdomReading.ts'];
+  check(`isolation: nothing but the development-only reading module imports wisdom-engine (${offenders.join(', ') || 'none'})`, JSON.stringify(offenders) === JSON.stringify(ALLOWED));
+  check('isolation: that module uses the reading library only, never the guidance path', /import \{ readingLibrary, type ReadingPassage \} from/.test(fs.readFileSync(path.join(root, ALLOWED[0]), 'utf8')) && !/selectWisdom|assessSafety/.test(fs.readFileSync(path.join(root, ALLOWED[0]), 'utf8')));
 }
 
 
