@@ -378,6 +378,8 @@ jobs:
       - name: Run AURA-UX-02-I3 reflection privacy guard
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I3ReflectionPrivacy.test.ts
       - name: Run AURA-UX-02-I3 unsaved text test (real Home page, Android back, sign-out, account switch)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I3UnsavedChangesJsdom.test.ts
       - name: Run reflection date test (the owner's local day; in CI since AURA-UX-02-I3)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/reflectionTimezone.test.ts
