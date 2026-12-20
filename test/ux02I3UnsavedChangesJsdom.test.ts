@@ -35,7 +35,7 @@ for (const path of ['/api/plans', '/api/moments', '/api/aura-moments', '/api/peo
 dev.extra['/api/habits'] = () => [];
 (global as any).fetch = dev.fetch;
 (window as any).fetch = dev.fetch;
-(global as any).requestAnimationFrame = (f: any) => setTimeout(f, 0);
+(window as any).requestAnimationFrame = (global as any).requestAnimationFrame = (f: any) => setTimeout(f, 16);
 (global as any).cancelAnimationFrame = (id: any) => clearTimeout(id);
 (global as any).HTMLElement = (window as any).HTMLElement;
 let browserQuestions = 0;
@@ -73,8 +73,11 @@ async function leaving() {
   await press(dock('home'));
 
   let release = holdUnsavedChanges();
+  (document.activeElement as HTMLElement).blur();
   await press(dock('home'));
   check('L2. the section already open asks nothing', current() === 'home' && !dialog());
+  // The section's own focus move (next frame) is done before the next tap.
+  for (let i = 0; i < 100 && document.activeElement?.tagName !== 'H1'; i++) await new Promise((r) => setTimeout(r, 5));
   await press(dock('plan'));
   check('L3. unsaved text: the question is shown and the section stays', current() === 'home' && /Leave without saving\?/.test(dialog()?.textContent ?? ''), dialog()?.textContent);
   const label = dialog() && document.getElementById(dialog()!.getAttribute('aria-labelledby') ?? '');
@@ -89,6 +92,25 @@ async function leaving() {
   await press(button('Leave without saving'));
   check('L7. Leave without saving opens the chosen section', current() === 'plan' && !dialog());
   release();
+
+  // Home's Ask box: declining leaves everything as it was, and nothing is sent later
+  await press(dock('home'));
+  release = holdUnsavedChanges();
+  const asks = () => dev.count('POST', '/api/ask-aura');
+  const box = document.querySelector('[data-home-ask] input, input[aria-label*="Ask"], input[placeholder*="Ask"]') as HTMLInputElement;
+  await typeInto(box, 'find time for a walk');
+  await act(async () => { box.form ? box.form.requestSubmit() : box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  await settle(6);
+  // A browser moves focus on the next frame; the dialog must keep it.
+  await new Promise((r) => setTimeout(r, 40));
+  check('L15. the question keeps focus when the action would move it', Boolean(dialog()?.contains(document.activeElement)), document.activeElement?.textContent);
+  await press(button('Keep writing'));
+  check('L16. Keep writing: Home stays and the Ask box keeps its text', current() === 'home' && box.value === 'find time for a walk', box.value);
+  release();
+  await press(dock('ask'));
+  await settle(10);
+  check('L17. the declined question is not sent when Ask Aura is opened later', asks() === 0, asks());
+  await press(dock('home'));
 
   // a sub-screen, not the dock
   await press(dock('you'));
@@ -121,7 +143,9 @@ async function closingThePage() {
   const before = browserQuestions;
   let ran = 0;
   requestLeave(() => { ran++; requestLeave(() => { ran++; }); });
-  check("L13. without the dialog the browser's question is asked, once for the whole way out; the page then leaves unasked", browserQuestions === before + 1 && ran === 2 && !unload());
+  check('L14. leaving only a section does not switch off the browser question', unload());
+  requestLeave(() => undefined, { toAnotherPage: true });
+  check("L13. without the dialog the browser's question is asked, once for the whole way out; the page then leaves unasked", browserQuestions === before + 2 && ran === 2 && !unload());
   held();
 }
 
@@ -176,6 +200,16 @@ async function memory() {
   await typeInto(editor(), SECRET);
   check('M1. the editor holds the page while its text is unsaved', editor().value === SECRET && hasUnsavedChanges());
   check('M2. the draft is nowhere on the device: no storage, cookie or address', !(await stored()).includes(SECRET));
+  // the app's own links to other pages
+  const operation = createSessionOperation();
+  const link = async () => { await act(async () => { operation.navigate('#goals'); }); await settle(4); };
+  await link();
+  check("M2b. the app's link to another page asks first", Boolean(dialog()) && window.location.hash === '');
+  await press(button('Keep writing'));
+  check('M2c. Keep writing does not follow it', window.location.hash === '' && editor().value === SECRET);
+  await link();
+  await press(button('Leave without saving'));
+  check('M2d. Leave without saving does', window.location.hash === '#goals');
   let left = 0;
   await act(async () => { requestLeave(() => { left++; }); });
   check('M3. the question never shows the text', Boolean(dialog()) && !dialog()!.textContent!.includes(SECRET));

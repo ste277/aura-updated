@@ -43,7 +43,10 @@ const request = (token: string | undefined, body?: unknown, query = '') => ({
   json: async () => { if (body === undefined) throw new Error('no body'); return JSON.parse(JSON.stringify(body)); },
 });
 const read = async (res: Response): Promise<Answer> => ({ status: res.status, body: await res.json(), headers: res.headers });
-const save = async (token: string | undefined, body: unknown) => read(await route.POST(request(token, body)));
+/** The owner's today, as the screen would state it with journal text (J8 covers leaving it out). */
+let todayOfTests = getDatePartsInTimezone(TZ, new Date()).dateStr;
+const post = async (token: string | undefined, body: unknown) => read(await route.POST(request(token, body)));
+const save = (token: string | undefined, body: any) => post(token, 'notes' in body && !('date' in body) ? { ...body, date: todayOfTests } : body);
 const load = async (token: string | undefined, query = '') => read(await route.GET(request(token, undefined, query)));
 const notApplied = (a: Answer) => a.headers.get('X-Aura-Write-Outcome') === 'not-applied';
 
@@ -79,6 +82,10 @@ async function migration() {
     const again = (await c.query(previousSave, ['9', 'u', '2026-01-04', 'LOW', true, null])).rows[0];
     const changed = (await c.query(previousSave, ['9', 'u', '2026-01-01', 'PEAK_FLOW', true, null])).rows[0];
     check("M3. the previous version's own save still works after the migration (new day and existing day)", again?.outputLevel === 'LOW' && changed?.id === '1' && changed.outputLevel === 'PEAK_FLOW', { again, changed });
+    const energyOnly = (await c.query(previousSave, ['9', 'u', '2026-01-02', 'PEAK_FLOW', false, null])).rows[0];
+    check("M5. after a rollback, the previous version's energy answer no longer empties the journal text", energyOnly.outputLevel === 'PEAK_FLOW' && energyOnly.notes === 'an old note', energyOnly);
+    const removed = (await c.query(`UPDATE "DailyReflection" SET notes = NULL, "notesRevision" = "notesRevision" + 1 WHERE id = '2' RETURNING notes`)).rows[0];
+    check('M6. a deliberate clearing, which raises the revision, still clears', removed.notes === null);
     const refused = await c.query(`UPDATE "DailyReflection" SET "mood" = 'SAD' WHERE id = '1'`).then(() => null, (e) => e.code);
     const accepted = await c.query(`INSERT INTO "DailyReflection" (id, "userId", "reflectionDate", "mood") VALUES ('5', 'u', '2026-01-05', 'HEAVY') RETURNING "outputLevel"`);
     check('M4. the database refuses an unknown mood and accepts a mood without energy', refused === '23514' && accepted.rows[0].outputLevel === null, refused);
@@ -94,7 +101,7 @@ async function main() {
 
   const a = await makeUser('a');
   const b = await makeUser('b');
-  const today = getDatePartsInTimezone(TZ, new Date()).dateStr;
+  const today = todayOfTests = getDatePartsInTimezone(TZ, new Date()).dateStr;
   const day = (n: number) => addDaysToDateStr(today, n);
 
   // ---------------------------------------------------------------- S partial saves
@@ -144,6 +151,14 @@ async function main() {
   const westSave = await save(west.token, { date: eastToday, mood: 'OKAY' });
   check("D6. 'future' is judged by the owner's own local day", eastSave.status === 200 && westSave.status === 400 && westSave.body.code === 'FUTURE_DATE', { eastToday, westSave });
 
+  const traveller = await makeUser('traveller', 'Pacific/Kiritimati');
+  await save(traveller.token, { date: eastToday, notes: 'Written before the flight', notesRevision: 0 });
+  await q('UPDATE "User" SET timezone = $2 WHERE id = $1', [traveller.id, 'Pacific/Niue']);
+  const opened = await load(traveller.token, `?date=${eastToday}`);
+  const edited = await save(traveller.token, { date: eastToday, notes: 'Edited after it', notesRevision: 1 });
+  const started = await save(traveller.token, { date: addDaysToDateStr(eastToday, 1), mood: 'GOOD' });
+  check('D7. after travelling west, the day already written can still be read and edited; a later one cannot be started', opened.body?.notes === 'Written before the flight' && edited.status === 200 && started.body.code === 'FUTURE_DATE', { opened, edited, started });
+
   // ---------------------------------------------------------------- J journal
   const c = await makeUser('c');
   const full = '🙂'.repeat(2000);
@@ -163,6 +178,17 @@ async function main() {
   const moodDuring = await save(c.token, { mood: 'OKAY' });
   const after = await save(c.token, { notes: 'Edited', notesRevision: first.body.notesRevision });
   check('J7. a mood saved meanwhile does not count as a journal change', moodDuring.body.notesRevision === first.body.notesRevision && after.status === 200 && after.body.mood === 'OKAY');
+
+  const undated = await post(c.token, { notes: 'Written late', notesRevision: 2 });
+  check('J8. journal text must name its day: saved after midnight, it never lands on the new day', undated.status === 400 && undated.body.code === 'DATE_REQUIRED' && notApplied(undated), undated);
+  const wrongDay = await save(c.token, { date: day(-1), notes: 'From another day', notesRevision: 5 });
+  check('J9. text edited from a version of a day that has no record is refused', wrongDay.status === 409 && wrongDay.body.current === null && (await load(c.token, `?date=${day(-1)}`)).body === null, wrongDay);
+  const half = await save(c.token, { notes: 'cut \ud83d', notesRevision: after.body.notesRevision });
+  check('J10. half an emoji is refused, not silently changed', half.status === 400 && half.body.code === 'INVALID_NOTES', half);
+  const clearNothing = [await save(c.token, { date: day(-2), mood: null }), await save(c.token, { date: day(-2), notes: null, notesRevision: 0 })];
+  check('J11. clearing a day without a record leaves no empty record', clearNothing.every((r) => r.status === 200 && r.body === null) && (await q('SELECT 1 FROM "DailyReflection" WHERE "userId" = $1 AND "reflectionDate" = $2::date', [c.id, day(-2)])).length === 0, clearNothing);
+  await save(c.token, { date: day(-3), mood: 'LOW' });
+  await save(c.token, { date: day(-3), mood: null }); // an emptied day: P4 expects it not to be exported
 
   // ---------------------------------------------------------------- R simultaneous saves
   let allFields = 0;
@@ -228,7 +254,7 @@ async function main() {
   check('P6. a failed save is answered 500 without claiming nothing was saved', failedSave.status === 500 && !notApplied(failedSave) && failedLoad.status === 500);
   check('P7. neither the log nor the answer repeats the journal text', logged.length === 2 && logged.every((l) => l.includes('23514')) && !/Secret/.test(logged.join() + JSON.stringify([failedSave.body, failedLoad.body])), logged);
 
-  await q('DELETE FROM "User" WHERE id = ANY($1)', [[a.id, b.id, e.id, east.id, west.id]]);
+  await q('DELETE FROM "User" WHERE id = ANY($1)', [[a.id, b.id, e.id, east.id, west.id, traveller.id]]);
 }
 
 main()

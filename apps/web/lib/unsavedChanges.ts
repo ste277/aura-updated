@@ -46,17 +46,22 @@ export function setLeavePrompter(next: LeavePrompter): () => void {
   };
 }
 
-/** Runs `proceed` now, or after the user agrees to lose the unsaved text. Declining does nothing at all. */
-export function requestLeave(proceed: () => void): void {
+/**
+ * Runs `proceed` now, or after the user agrees to lose the unsaved text. Declining does nothing at all, so everything
+ * the action does belongs inside `proceed`. `toAnotherPage`: `proceed` leaves this page.
+ */
+export function requestLeave(proceed: () => void, { toAnotherPage = false } = {}): void {
   if (leaving || !hasUnsavedChanges()) {
     proceed();
     return;
   }
   const accept = () => {
     leaving = true;
-    // Already answered: the browser must not ask a second time if this leads to another page.
-    unloadAccepted = true;
-    setTimeout(() => { unloadAccepted = false; }, 2000);
+    if (toAnotherPage) {
+      // Already answered: the browser must not ask a second time. If the page is still here after that, it asks again.
+      unloadAccepted = true;
+      setTimeout(() => { unloadAccepted = false; }, 2000);
+    }
     try {
       proceed();
     } finally {

@@ -516,6 +516,7 @@ function HomeApp() {
     setActiveTabState(next);
   }, []);
   // AURA-UX-02-I3: leaving a view with unsaved text is asked about first. Staying on the same view loses nothing.
+  // A handler that does more than open a tab runs whole inside requestLeave, so declining does nothing at all.
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
   const setActiveTab = useCallback<React.Dispatch<React.SetStateAction<AppTab>>>((next) => {
@@ -1289,13 +1290,15 @@ function HomeApp() {
   // response state. The invitation page itself is untouched and remains
   // reachable via the separate, explicit handleViewMomentInvitation below.
   const handleViewMomentUpdate = useCallback((momentToken: string) => {
-    setActiveTab('plan');
-    // E2E Journey Coverage V1.1 stabilization -- this previously called
-    // loadAuraUpdates() unchained, racing the seen POST instead of waiting
-    // for it (handleOpenReminder below already gets this right). Matching
-    // that convention: never blocks the navigation on the POST, but the
-    // refetch now always happens after it settles.
-    authFetch(`/api/aura-moments/${momentToken}/seen`, { method: 'POST' }).catch(() => {}).finally(() => loadAuraUpdates());
+    requestLeave(() => {
+      setActiveTab('plan');
+      // E2E Journey Coverage V1.1 stabilization -- this previously called
+      // loadAuraUpdates() unchained, racing the seen POST instead of waiting
+      // for it (handleOpenReminder below already gets this right). Matching
+      // that convention: never blocks the navigation on the POST, but the
+      // refetch now always happens after it settles.
+      authFetch(`/api/aura-moments/${momentToken}/seen`, { method: 'POST' }).catch(() => {}).finally(() => loadAuraUpdates());
+    });
   }, [loadAuraUpdates]);
 
   // Moment View Navigation Fix -- the SEPARATE, explicit "View invitation"
@@ -1312,9 +1315,11 @@ function HomeApp() {
   }, []);
 
   const handleFindAnotherTimeForMoment = useCallback((momentToken: string) => {
-    setMomentsFocusToken(momentToken);
-    setMomentsFocusKey(Date.now());
-    setActiveTab('plan');
+    requestLeave(() => {
+      setMomentsFocusToken(momentToken);
+      setMomentsFocusKey(Date.now());
+      setActiveTab('plan');
+    });
   }, []);
 
   // Aura Reminders V1 (brief section 22) -- every reminder needs an
@@ -1333,30 +1338,35 @@ function HomeApp() {
   // same convention as handleViewMomentUpdate's own /seen call just below:
   // never blocks the navigation/open action on it.
   const handleOpenReminder = useCallback((reminder: AuraReminder) => {
-    if (reminder.target.type === 'MOMENT') {
-      sessionOp.openWindow(`${window.location.origin}/moment/${reminder.target.momentToken}`, '_blank', 'noopener,noreferrer');
-    } else {
-      setActiveTab('plan');
-    }
-    authFetch('/api/reminders/seen', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        scheduledItemType: reminder.scheduledItemType,
-        scheduledItemId: reminder.scheduledItemId,
-        reminderAt: reminder.reminderAt,
-      }),
-    }).catch(() => {}).finally(() => loadAuraUpdates());
-    sessionOp.track('REMINDER_OPENED', {
-      metadata: {
-        scheduledItemType: reminder.scheduledItemType,
-        leadTimeMinutes: Math.max(0, Math.round((new Date(reminder.startAt).getTime() - new Date(reminder.reminderAt).getTime()) / 60000)),
-        // Web Push V1 (brief section 31) -- distinguishes this in-app open
-        // from the service worker's own REMINDER_OPENED call (source:
-        // 'PUSH', sw.js) for the same canonical event.
-        source: 'IN_APP',
-      },
-    });
+    const open = () => {
+      if (reminder.target.type === 'MOMENT') {
+        sessionOp.openWindow(`${window.location.origin}/moment/${reminder.target.momentToken}`, '_blank', 'noopener,noreferrer');
+      } else {
+        setActiveTab('plan');
+      }
+      authFetch('/api/reminders/seen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scheduledItemType: reminder.scheduledItemType,
+          scheduledItemId: reminder.scheduledItemId,
+          reminderAt: reminder.reminderAt,
+        }),
+      }).catch(() => {}).finally(() => loadAuraUpdates());
+      sessionOp.track('REMINDER_OPENED', {
+        metadata: {
+          scheduledItemType: reminder.scheduledItemType,
+          leadTimeMinutes: Math.max(0, Math.round((new Date(reminder.startAt).getTime() - new Date(reminder.reminderAt).getTime()) / 60000)),
+          // Web Push V1 (brief section 31) -- distinguishes this in-app open
+          // from the service worker's own REMINDER_OPENED call (source:
+          // 'PUSH', sw.js) for the same canonical event.
+          source: 'IN_APP',
+        },
+      });
+    };
+    // A Moment opens in its own window: nothing is left.
+    if (reminder.target.type === 'MOMENT') open();
+    else requestLeave(open);
   }, [loadAuraUpdates]);
 
   // My Day V1 (brief section 36) -- same routing convention
@@ -1366,13 +1376,18 @@ function HomeApp() {
   // no per-row deep link into Plan/Timeline yet -- a reasonable V1 scope
   // limit, not a new navigation system).
   const handleOpenAgendaItem = useCallback((item: DailyAgendaItem) => {
-    sessionOp.track('MY_DAY_ITEM_OPENED', { metadata: { itemType: item.type, dayPhase: myDay?.story.phase ?? 'MORNING' } });
-    if (item.target.type === 'MOMENT') {
-      sessionOp.openWindow(`${window.location.origin}/moment/${item.target.id}`, '_blank', 'noopener,noreferrer');
-    } else {
-      setActiveTab('plan');
-      showSectionFromTop();
-    }
+    const open = () => {
+      sessionOp.track('MY_DAY_ITEM_OPENED', { metadata: { itemType: item.type, dayPhase: myDay?.story.phase ?? 'MORNING' } });
+      if (item.target.type === 'MOMENT') {
+        sessionOp.openWindow(`${window.location.origin}/moment/${item.target.id}`, '_blank', 'noopener,noreferrer');
+      } else {
+        setActiveTab('plan');
+        showSectionFromTop();
+      }
+    };
+    // A Moment opens in its own window: nothing is left.
+    if (item.target.type === 'MOMENT') open();
+    else requestLeave(open);
   }, [myDay]);
 
   // The focus token is only meant for ONE visit to Your Moments -- clear it
@@ -1432,8 +1447,10 @@ function HomeApp() {
   }, []);
 
   const handleOpenMomentsFromYou = useCallback(() => {
-    setMomentsFocusKey(Date.now());
-    setActiveTab('plan');
+    requestLeave(() => {
+      setMomentsFocusKey(Date.now());
+      setActiveTab('plan');
+    });
   }, []);
 
   // Offline Log Sync Listener
@@ -2090,8 +2107,10 @@ function HomeApp() {
   // window.location.href reload) keeps this a normal in-SPA navigation,
   // same as every other setActiveTab call in this file.
   const handleConfirmLocationFromBanner = useCallback(() => {
-    setYouInitialPanel('location');
-    setActiveTab('you');
+    requestLeave(() => {
+      setYouInitialPanel('location');
+      setActiveTab('you');
+    });
   }, []);
 
   // Onboarding V1 PR 2 -- the journey's own TRUE exit points, exactly three:
@@ -2228,21 +2247,25 @@ function HomeApp() {
   // the catalog activity, the person and (optionally) the dates; the user
   // still searches and explicitly saves a time there.
   const handlePlanWithPerson = useCallback((handoff: PersonPlanHandoff) => {
-    const activity = FULL_ACTIVITY_CATALOG.find((a) => a.id === handoff.activityId);
-    if (!activity) return;
-    const withDates = Boolean(handoff.startDate && handoff.endDate);
-    setPlanPrefill({ activity: activity.title, activityId: activity.id, key: Date.now(), horizon: withDates ? 'CUSTOM' : undefined, personId: handoff.personId, startDate: handoff.startDate, endDate: handoff.endDate });
-    setActiveTab('plan');
-    showSectionFromTop();
+    requestLeave(() => {
+      const activity = FULL_ACTIVITY_CATALOG.find((a) => a.id === handoff.activityId);
+      if (!activity) return;
+      const withDates = Boolean(handoff.startDate && handoff.endDate);
+      setPlanPrefill({ activity: activity.title, activityId: activity.id, key: Date.now(), horizon: withDates ? 'CUSTOM' : undefined, personId: handoff.personId, startDate: handoff.startDate, endDate: handoff.endDate });
+      setActiveTab('plan');
+      showSectionFromTop();
+    });
   }, []);
 
   const handleOpenPlan = useCallback((activity?: string, activityId?: string) => {
-    const cleanActivity = activity?.trim();
-    if (cleanActivity) {
-      setPlanPrefill({ activity: cleanActivity, activityId, key: Date.now() });
-    }
-    setActiveTab('plan');
-    showSectionFromTop();
+    requestLeave(() => {
+      const cleanActivity = activity?.trim();
+      if (cleanActivity) {
+        setPlanPrefill({ activity: cleanActivity, activityId, key: Date.now() });
+      }
+      setActiveTab('plan');
+      showSectionFromTop();
+    });
   }, []);
 
   // HOME-INTENT-1 -- Home's new input only ever calls this with
@@ -2251,10 +2274,12 @@ function HomeApp() {
   // classification of its own -- it only stamps a one-shot handoff key
   // and navigates, mirroring handleOpenPlan's own navigation-only role.
   const handleHomeAskAuraSubmit = useCallback((text: string) => {
-    askAuraHandoffKeyRef.current += 1;
-    setPendingAskAuraHandoff(createAskAuraHandoff(text, () => askAuraHandoffKeyRef.current));
-    setActiveTab('ask');
-    showSectionFromTop();
+    requestLeave(() => {
+      askAuraHandoffKeyRef.current += 1;
+      setPendingAskAuraHandoff(createAskAuraHandoff(text, () => askAuraHandoffKeyRef.current));
+      setActiveTab('ask');
+      showSectionFromTop();
+    });
   }, []);
 
   const handleAskAuraHandoffConsumed = useCallback(() => {
@@ -2268,11 +2293,13 @@ function HomeApp() {
   // preset to TOMORROW and, when a suggestion carried one, an activity
   // preselected -- the actual search/creation happens in Plan itself.
   const handlePlanTomorrow = useCallback((activityTitle?: string) => {
-    const resolvedActivityId = activityTitle ? findActivityIntent(activityTitle)?.id : undefined;
-    sessionOp.track('TOMORROW_PLAN_STARTED', resolvedActivityId ? { metadata: { activityId: resolvedActivityId } } : undefined);
-    setPlanPrefill({ activity: activityTitle?.trim() ?? '', key: Date.now(), horizon: 'TOMORROW' });
-    setActiveTab('plan');
-    showSectionFromTop();
+    requestLeave(() => {
+      const resolvedActivityId = activityTitle ? findActivityIntent(activityTitle)?.id : undefined;
+      sessionOp.track('TOMORROW_PLAN_STARTED', resolvedActivityId ? { metadata: { activityId: resolvedActivityId } } : undefined);
+      setPlanPrefill({ activity: activityTitle?.trim() ?? '', key: Date.now(), horizon: 'TOMORROW' });
+      setActiveTab('plan');
+      showSectionFromTop();
+    });
   }, []);
 
   // AURA-PANCHANG-EXPLORE-01 PX-1 -- Panchang Selected Day -> Find a Time.
@@ -2280,15 +2307,19 @@ function HomeApp() {
   // date), with the Good-for activity when one was tapped. Location is the
   // profile location in both screens, so nothing else needs carrying over.
   const handleFindTimeFromPanchang = useCallback((handoff: PanchangFindTimeHandoff) => {
-    const activity = handoff.activityId ? FULL_ACTIVITY_CATALOG.find((a) => a.id === handoff.activityId) : undefined;
-    setPlanPrefill({ activity: activity?.title ?? '', activityId: activity?.id, key: Date.now(), horizon: 'CUSTOM', startDate: handoff.date, endDate: handoff.date });
-    setActiveTab('plan');
-    showSectionFromTop();
+    requestLeave(() => {
+      const activity = handoff.activityId ? FULL_ACTIVITY_CATALOG.find((a) => a.id === handoff.activityId) : undefined;
+      setPlanPrefill({ activity: activity?.title ?? '', activityId: activity?.id, key: Date.now(), horizon: 'CUSTOM', startDate: handoff.date, endDate: handoff.date });
+      setActiveTab('plan');
+      showSectionFromTop();
+    });
   }, []);
 
   const handleViewFullPanchang = useCallback((dateStr: string) => {
-    setPanchangDateJump({ date: dateStr, key: Date.now() });
-    setActiveTab('panchang');
+    requestLeave(() => {
+      setPanchangDateJump({ date: dateStr, key: Date.now() });
+      setActiveTab('panchang');
+    });
   }, []);
 
   // Bug fix: a plain "open Panchang" entry point (Explore's card, Muhurtham
@@ -2301,16 +2332,20 @@ function HomeApp() {
   // today. Clearing the jump here (only handleViewFullPanchang above should
   // ever set a real one) fixes every plain entry point at once.
   const handleOpenPanchang = useCallback(() => {
-    setPanchangDateJump(null);
-    setActiveTab('panchang');
+    requestLeave(() => {
+      setPanchangDateJump(null);
+      setActiveTab('panchang');
+    });
   }, []);
 
   // Explore's Quick Explore shortcuts -- identical pattern to
   // handleViewFullPanchang above, just for Muhurtham Finder's activity
   // instead of Panchang's date.
   const handleOpenMuhurthamWithActivity = useCallback((activityId: string) => {
-    setMuhurthamActivityJump({ activityId, key: Date.now() });
-    setActiveTab('muhurtham');
+    requestLeave(() => {
+      setMuhurthamActivityJump({ activityId, key: Date.now() });
+      setActiveTab('muhurtham');
+    });
   }, []);
 
   const handleSubmitReflection = useCallback(async (
@@ -2559,7 +2594,7 @@ function HomeApp() {
         {activeTab === 'home' && (
           <HomeDashboard
             onPlanWithPerson={handlePlanWithPerson}
-            onOpenMyPeople={() => { setPeopleReturnTo('home'); setActiveTab('people'); }}
+            onOpenMyPeople={() => requestLeave(() => { setPeopleReturnTo('home'); setActiveTab('people'); })}
             userId={user?.id}
             userName={userNameDisplay}
             energyScore={energyInsight.score}
@@ -2583,7 +2618,7 @@ function HomeApp() {
             onPlanClick={handleOpenPlan}
             onAskAuraSubmit={handleHomeAskAuraSubmit}
             onPlanDay={() => { sessionOp.navigate('/plan-day'); }}
-            onInsightsClick={() => { setInsightsReturnTo('home'); setActiveTab('insights'); }}
+            onInsightsClick={() => requestLeave(() => { setInsightsReturnTo('home'); setActiveTab('insights'); })}
             onNotificationsClick={handleOpenUpdates}
             unreadUpdatesCount={auraUpdates?.unreadCount}
             onPanchangClick={() => setActiveTab('explore')}
@@ -2653,11 +2688,11 @@ function HomeApp() {
             cityName={user.cityName}
             onPlanLogged={handlePlanLogged}
             onViewTimeline={() => setActiveTab('timeline')}
-            onViewHomeDay={() => { setHomeTimelineFocusKey(Date.now()); setActiveTab('home'); }}
+            onViewHomeDay={() => requestLeave(() => { setHomeTimelineFocusKey(Date.now()); setActiveTab('home'); })}
             onOpenPlan={handleOpenPlan}
             onOpenPanchang={handleOpenPanchang}
             onOpenMuhurthamWithActivity={handleOpenMuhurthamWithActivity}
-            onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
+            onOpenPeople={() => requestLeave(() => { setPeopleReturnTo('you'); setActiveTab('people'); })}
             pendingHandoffRequest={pendingAskAuraHandoff}
             onHandoffConsumed={handleAskAuraHandoffConsumed}
             timezone={user.timezone}
@@ -2671,7 +2706,7 @@ function HomeApp() {
         {activeTab === 'plan' && (
           <PlanWithAuraView
             onTimingSearch={handleTimingSearch}
-            onViewDay={() => { setHomeTimelineFocusKey(Date.now()); setActiveTab('home'); }}
+            onViewDay={() => requestLeave(() => { setHomeTimelineFocusKey(Date.now()); setActiveTab('home'); })}
             onPlanLogged={handlePlanLogged}
             timezone={user.timezone}
             initialActivity={planPrefill?.activity}
@@ -2681,7 +2716,7 @@ function HomeApp() {
             initialPersonId={planPrefill?.personId}
             initialCustomStartDate={planPrefill?.startDate}
             initialCustomEndDate={planPrefill?.endDate}
-            onOpenPeople={() => { setPeopleReturnTo('plan'); setActiveTab('people'); }}
+            onOpenPeople={() => requestLeave(() => { setPeopleReturnTo('plan'); setActiveTab('people'); })}
             focusMomentsKey={momentsFocusKey}
             focusMomentToken={momentsFocusToken}
             onMomentSeen={loadAuraUpdates}
@@ -2716,16 +2751,18 @@ function HomeApp() {
             goalReporting={goalReporting}
             goalReportingStatus={goalReportingStatus}
             onOpenPlanReview={(target) => {
-              // Insights V1 PR7 (finding F-4) -- carry the clicked
-              // suggestion's own plan identity (if any) into the Plan tab
-              // instead of always landing on the generic composer.
-              // planFocusKey increments every click so the destination
-              // effect re-fires even when the SAME plan is requested twice
-              // in a row (same pattern momentsFocusKey already uses).
-              setPlanFocusId(target?.planId ?? null);
-              setPlanFocusFilter(target?.planFilter ?? null);
-              setPlanFocusKey((key) => key + 1);
-              setActiveTab('plan');
+              requestLeave(() => {
+                // Insights V1 PR7 (finding F-4) -- carry the clicked
+                // suggestion's own plan identity (if any) into the Plan tab
+                // instead of always landing on the generic composer.
+                // planFocusKey increments every click so the destination
+                // effect re-fires even when the SAME plan is requested twice
+                // in a row (same pattern momentsFocusKey already uses).
+                setPlanFocusId(target?.planId ?? null);
+                setPlanFocusFilter(target?.planFilter ?? null);
+                setPlanFocusKey((key) => key + 1);
+                setActiveTab('plan');
+              });
             }}
           />
         )}
@@ -2768,9 +2805,9 @@ function HomeApp() {
             onOpenHome={() => setActiveTab('home')}
             onOpenChart={() => setActiveTab('chart')}
             onOpenActivityLog={() => setActiveTab('activity')}
-            onOpenInsights={() => { setInsightsReturnTo('you'); setActiveTab('insights'); }}
+            onOpenInsights={() => requestLeave(() => { setInsightsReturnTo('you'); setActiveTab('insights'); })}
             onOpenMyRhythm={() => setActiveTab('rhythm')}
-            onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
+            onOpenPeople={() => requestLeave(() => { setPeopleReturnTo('you'); setActiveTab('people'); })}
             onOpenSharedMoments={handleOpenMomentsFromYou}
             onSignOut={() => requestLeave(() => { void handleLogout(); })}
             signingOut={signingOut}
@@ -2853,7 +2890,7 @@ function HomeApp() {
             onViewFullPanchang={handleViewFullPanchang}
             onPlanLogged={handlePlanLogged}
             onOpenBirthProfile={() => setActiveTab('chart')}
-            onOpenPeople={() => { setPeopleReturnTo('you'); setActiveTab('people'); }}
+            onOpenPeople={() => requestLeave(() => { setPeopleReturnTo('you'); setActiveTab('people'); })}
             initialActivityId={muhurthamActivityJump?.activityId}
             initialActivityIdKey={muhurthamActivityJump?.key}
           />

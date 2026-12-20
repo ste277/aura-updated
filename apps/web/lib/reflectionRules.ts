@@ -37,7 +37,7 @@ export interface ReflectionPatch {
   notes?: { text: string | null; expectedRevision: number };
 }
 
-export type ReflectionRuleCode = 'INVALID_DATE' | 'FUTURE_DATE' | 'INVALID_MOOD' | 'INVALID_ENERGY' | 'INVALID_FOLLOWED_GUIDANCE' | 'INVALID_NOTES' | 'NOTES_TOO_LONG' | 'NOTES_REVISION_REQUIRED' | 'NOTHING_TO_SAVE';
+export type ReflectionRuleCode = 'INVALID_DATE' | 'FUTURE_DATE' | 'INVALID_MOOD' | 'INVALID_ENERGY' | 'INVALID_FOLLOWED_GUIDANCE' | 'INVALID_NOTES' | 'NOTES_TOO_LONG' | 'NOTES_REVISION_REQUIRED' | 'DATE_REQUIRED' | 'NOTHING_TO_SAVE';
 export type Checked<T> = { ok: true; value: T } | { ok: false; code: ReflectionRuleCode; error: string };
 const refuse = (code: ReflectionRuleCode, error: string): { ok: false; code: ReflectionRuleCode; error: string } => ({ ok: false, code, error });
 
@@ -53,14 +53,17 @@ export function normalizeJournal(text: string): string | null {
 
 /**
  * The calendar day ("YYYY-MM-DD") a request is about. Omitted: the user's own today. A supplied day must be a real
- * one and not after the user's today; it never falls back to today, which would write to the wrong day.
+ * one; it never falls back to today, which would write to the wrong day.
  */
 export function checkReflectionDate(raw: unknown, timezone: string, now: Date = new Date()): Checked<string> {
-  const today = getDatePartsInTimezone(timezone, now).dateStr;
-  if (raw === undefined) return { ok: true, value: today };
+  if (raw === undefined) return { ok: true, value: getDatePartsInTimezone(timezone, now).dateStr };
   if (typeof raw !== 'string' || !isCalendarDate(raw) || raw < EARLIEST_REFLECTION_DATE) return refuse('INVALID_DATE', 'That date is not valid.');
-  if (raw > today) return refuse('FUTURE_DATE', "You can't add a reflection for a future day.");
   return { ok: true, value: raw };
+}
+
+/** After the user's own today. Such a day cannot be started; one already recorded (then they travelled west) stays theirs. */
+export function isFutureReflectionDate(date: string, timezone: string, now: Date = new Date()): boolean {
+  return date > getDatePartsInTimezone(timezone, now).dateStr;
 }
 
 function isCalendarDate(raw: string): boolean {
@@ -91,8 +94,10 @@ export function checkReflectionPatch(body: Record<string, unknown>): Checked<Ref
 
   if (body.notes !== undefined) {
     if (body.notes !== null && typeof body.notes !== 'string') return refuse('INVALID_NOTES', 'The journal entry must be text.');
-    // Postgres text cannot hold NUL.
-    if (typeof body.notes === 'string' && body.notes.includes('\u0000')) return refuse('INVALID_NOTES', 'The journal entry contains a character that cannot be saved.');
+    // The text must name its day: an entry opened before midnight and saved after it belongs to the day it was opened for.
+    if (body.date === undefined) return refuse('DATE_REQUIRED', 'A journal entry must say which day it is for.');
+    // NUL cannot be stored, and half an emoji would be stored as a different character.
+    if (typeof body.notes === 'string' && /\u0000|\p{Surrogate}/u.test(body.notes)) return refuse('INVALID_NOTES', 'The journal entry contains a character that cannot be saved.');
     const text = body.notes === null ? null : normalizeJournal(body.notes as string);
     if (text !== null && journalLength(text) > JOURNAL_MAX_CHARACTERS) return refuse('NOTES_TOO_LONG', `A journal entry can have up to ${JOURNAL_MAX_CHARACTERS.toLocaleString('en-US')} characters.`);
     const expectedRevision = body.notesRevision;

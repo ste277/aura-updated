@@ -25,6 +25,7 @@ import { PageHeader, SectionHeader, SurfaceCard, StatusBadge, IconButton, Second
 import type { DailyAgenda, DailyAgendaItem } from '../lib/dailyAgenda';
 import type { DailyStory } from '../lib/dailyStory';
 import type { DailyReflection } from '../lib/dailyReflection';
+import { requestLeave } from '../lib/unsavedChanges';
 import type { TomorrowPreview } from '../lib/tomorrowPreview';
 import { deriveNextMeaningfulThing } from '../lib/nextMeaningfulThing';
 import type { PendingActivityPresentationItem } from '../lib/myDayPendingOverlay';
@@ -649,8 +650,11 @@ export function HomeDashboard({
   const handleHomeAskAuraSubmit = () => {
     const { shouldSubmit, text } = resolveHomeAskAuraSubmission(homeAskAuraInput);
     if (!shouldSubmit) return;
-    setHomeAskAuraInput('');
-    onAskAuraSubmit?.(text);
+    // Submitting leaves Home: if the user stays to keep unsaved text, the question stays in the box too.
+    requestLeave(() => {
+      setHomeAskAuraInput('');
+      onAskAuraSubmit?.(text);
+    });
   };
   const [reflectionSaved, setReflectionSaved] = useSessionState(Boolean(todayReflection));
   const [isEditingReflection, setIsEditingReflection] = useSessionState(false);

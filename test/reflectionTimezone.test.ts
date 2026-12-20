@@ -11,7 +11,7 @@
  */
 import * as fs from 'fs';
 import { getDatePartsInTimezone } from '../apps/web/lib/timezone';
-import { checkReflectionDate } from '../apps/web/lib/reflectionRules';
+import { checkReflectionDate, isFutureReflectionDate } from '../apps/web/lib/reflectionRules';
 
 let allPassed = true;
 function check(label: string, condition: boolean) {
@@ -70,7 +70,8 @@ const refusedAs = (raw: string) => {
 };
 check('Invalid body.date ("not-a-date") is refused, never saved as today', refusedAs('not-a-date') === 'INVALID_DATE');
 check('A wrongly-shaped date ("2026/09/05", not YYYY-MM-DD) is refused, never mis-parsed', refusedAs('2026/09/05') === 'INVALID_DATE');
-check("A day after the owner's local today is refused; that today itself is not", refusedAs('2026-09-06') === 'FUTURE_DATE' && refusedAs('2026-09-05') === null);
+const noonUtc = new Date('2026-09-05T12:00:00.000Z');
+check("A day after the owner's local today is a future day; that today itself is not", isFutureReflectionDate('2026-09-06', 'Asia/Kolkata', noonUtc) && !isFutureReflectionDate('2026-09-05', 'Asia/Kolkata', noonUtc));
 
 // ============================================================
 // F/G/H. Reflection <-> HabitLog join -- exact replica of

@@ -71,7 +71,7 @@ export function createSessionOperation(store: SessionStore = sessionStore, trans
     run: (effect) => (isCurrent() ? (effect(), true) : false),
     deliver: (effect) => (isLive() ? (effect(), true) : false),
     // Unsaved text is asked about first; the session is checked again when the answer comes.
-    navigate: (url) => (isCurrent() ? (requestLeave(() => { if (isCurrent()) window.location.href = url; }), true) : false),
+    navigate: (url) => (isCurrent() ? (requestLeave(() => { if (isCurrent()) window.location.href = url; }, { toAnotherPage: true }), true) : false),
     openWindow: (url, target, features) => (isCurrent() ? (window.open(url, target, features), true) : false),
     track: (...args) => (isCurrent() ? (trackEvent(...args), true) : false),
   };

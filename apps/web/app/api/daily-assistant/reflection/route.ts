@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDailyReflection, saveDailyReflection } from '../../../../lib/db';
 import { SESSION_UNAVAILABLE, sessionUnavailableResponse, getSessionWithUserFromRequest } from '../../../../lib/session';
 import { parseJsonObject } from '../../../../lib/request';
-import { checkReflectionDate, checkReflectionPatch } from '../../../../lib/reflectionRules';
+import { checkReflectionDate, checkReflectionPatch, isFutureReflectionDate } from '../../../../lib/reflectionRules';
 import { markNotApplied } from '../../../../lib/writeOutcomeContract';
 
 /**
@@ -37,7 +37,8 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * Saves the supplied fields of one day and leaves every omitted one as it is. A journal text edited from an older
+ * Saves the supplied fields of one day and leaves every omitted one as it is (`null` answered: the day has no record,
+ * because only clearing was asked for). A journal text edited from an older
  * version is refused (409 NOTES_CHANGED, with the stored record) and nothing is saved then.
  */
 export async function POST(req: NextRequest) {
@@ -54,10 +55,12 @@ export async function POST(req: NextRequest) {
   if (!patch.ok) return markNotApplied(answer({ error: patch.error, code: patch.code }, 400));
 
   try {
-    const saved = await saveDailyReflection(session.userId, date.value, patch.value);
-    if (saved) return answer(saved);
-    const current = await getDailyReflection(session.userId, date.value);
-    return markNotApplied(answer({ error: 'This journal entry was changed somewhere else. Nothing was replaced.', code: 'NOTES_CHANGED', current }, 409));
+    if (isFutureReflectionDate(date.value, session.user.timezone) && !(await getDailyReflection(session.userId, date.value))) {
+      return markNotApplied(answer({ error: "You can't add a reflection for a future day.", code: 'FUTURE_DATE' }, 400));
+    }
+    const result = await saveDailyReflection(session.userId, date.value, patch.value);
+    if (result.saved) return answer(result.record);
+    return markNotApplied(answer({ error: 'This journal entry was changed somewhere else. Nothing was replaced.', code: 'NOTES_CHANGED', current: result.current }, 409));
   } catch (err) {
     logFailure('save', err);
     return answer({ error: 'Could not save this reflection.' }, 500);

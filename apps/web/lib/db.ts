@@ -3099,18 +3099,23 @@ export async function listAllHabitLogsForExport(userId: string): Promise<HabitLo
 /** The API's view of one day. The date is read as text, so no server timezone can shift it. */
 const REFLECTION_RECORD_COLUMNS = `"reflectionDate"::text AS "date", "mood", "outputLevel", "followedGuidance", notes, "notesRevision", "updatedAt"`;
 
+export type ReflectionSave = { saved: true; record: ReflectionRecord | null } | { saved: false; current: ReflectionRecord | null };
+
 /**
  * AURA-UX-02-I3 -- saves only the fields in `patch`, in one statement, so two saves of different fields at the same
  * moment both survive and an omitted field (the journal above all) is never overwritten.
  *
- * Answers null, with nothing saved, when the journal text was edited from an older version. Repeating a save whose
- * answer was lost is not a conflict: the text is already the stored one.
+ * `saved: false` (nothing was saved): the journal text was edited from another version than the stored one, or from a
+ * version of a day that has no record. Repeating a save whose answer was lost is not a conflict: the text is already
+ * the stored one. Clearing a day without a record leaves it without one.
  */
-export async function saveDailyReflection(userId: string, date: string, patch: ReflectionPatch): Promise<ReflectionRecord | null> {
+export async function saveDailyReflection(userId: string, date: string, patch: ReflectionPatch): Promise<ReflectionSave> {
   const result = await pool.query(
     `INSERT INTO "DailyReflection" AS stored
        (id, "userId", "reflectionDate", "mood", "outputLevel", "followedGuidance", notes, "notesRevision")
-     VALUES ($1, $2, $3::date, $4, $5, COALESCE($6::boolean, false), $7::text, CASE WHEN $7::text IS NULL THEN 0 ELSE 1 END)
+     SELECT $1::text, $2::text, $3::date, $4::text, $5::text, COALESCE($6::boolean, false), $7::text, CASE WHEN $7::text IS NULL THEN 0 ELSE 1 END
+      WHERE (COALESCE($4::text, $5::text, $7::text) IS NOT NULL AND $11::int = 0)
+         OR EXISTS (SELECT 1 FROM "DailyReflection" WHERE "userId" = $2::text AND "reflectionDate" = $3::date)
      ON CONFLICT ("userId", "reflectionDate") DO UPDATE SET
        "mood" = CASE WHEN $8::boolean THEN EXCLUDED."mood" ELSE stored."mood" END,
        "outputLevel" = CASE WHEN $9::boolean THEN EXCLUDED."outputLevel" ELSE stored."outputLevel" END,
@@ -3134,7 +3139,10 @@ export async function saveDailyReflection(userId: string, date: string, patch: R
       patch.notes?.expectedRevision ?? 0,
     ]
   );
-  return result.rows[0] ?? null;
+  if (result.rows[0]) return { saved: true, record: result.rows[0] };
+  const current = await getDailyReflection(userId, date);
+  const nothingToClear = current === null && !patch.notes?.expectedRevision;
+  return nothingToClear ? { saved: true, record: null } : { saved: false, current };
 }
 
 export async function getDailyReflection(userId: string, date: string): Promise<ReflectionRecord | null> {
@@ -3161,7 +3169,8 @@ export async function listEnergyCheckInsForInsights(userId: string, limit: numbe
 
 export async function listAllDailyReflectionsForExport(userId: string): Promise<DailyReflection[]> {
   const result = await pool.query(
-    `SELECT * FROM "DailyReflection" WHERE "userId" = $1 ORDER BY "reflectionDate" DESC`,
+    // A day whose every answer was cleared is kept only for its journal version: nothing to export.
+    `SELECT * FROM "DailyReflection" WHERE "userId" = $1 AND COALESCE("mood", "outputLevel", notes) IS NOT NULL ORDER BY "reflectionDate" DESC`,
     [userId]
   );
   return result.rows;

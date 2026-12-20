@@ -16,3 +16,20 @@ ALTER TABLE "DailyReflection" ADD COLUMN "notesRevision" INTEGER NOT NULL DEFAUL
 ALTER TABLE "DailyReflection" ALTER COLUMN "outputLevel" DROP NOT NULL;
 ALTER TABLE "DailyReflection" ADD CONSTRAINT "DailyReflection_mood_check"
   CHECK ("mood" IN ('HEAVY', 'LOW', 'OKAY', 'GOOD', 'BRIGHT'));
+
+-- The previous application version rewrites the whole row when the energy answer changes and
+-- would empty the journal text, e.g. after a rollback or from an instance still serving during
+-- the release. It never touches "notesRevision"; every version that can write a journal raises
+-- it with each change of the text. So text that disappears without a new revision is kept.
+CREATE FUNCTION "DailyReflection_keep_notes"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.notes := OLD.notes;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER "DailyReflection_keep_notes"
+  BEFORE UPDATE ON "DailyReflection"
+  FOR EACH ROW
+  WHEN (OLD.notes IS NOT NULL AND NEW.notes IS NULL AND NEW."notesRevision" = OLD."notesRevision")
+  EXECUTE FUNCTION "DailyReflection_keep_notes"();
