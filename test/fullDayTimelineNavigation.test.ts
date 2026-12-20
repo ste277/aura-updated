@@ -45,7 +45,7 @@ check("2. onNextShiftClick no longer calls setActiveTab('timeline') -- it stays 
 // ============================================================
 
 const setActiveTabTimelineCount = (pageSource.match(/setActiveTab\('timeline'\)/g) ?? []).length;
-check("3/6. exactly 3 OTHER call sites legitimately navigate to the Panchang timeline tab (onViewTimeline, onViewTodayRhythm, Explore's onOpenRhythm) -- unrelated navigation is unchanged", setActiveTabTimelineCount === 3);
+check("3/6. exactly 2 OTHER call sites legitimately navigate to the Panchang timeline tab (openTodaysRhythm for Explore and Ask Aura, handleExploreRhythmOfDay for Panchang Calendar) -- unrelated navigation is unchanged", setActiveTabTimelineCount === 2);
 
 // ============================================================
 // 3. The existing focus effect remains authoritative: no second

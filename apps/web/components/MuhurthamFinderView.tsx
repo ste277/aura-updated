@@ -9,9 +9,7 @@ import type { TimingCandidate, TimingTimePreference } from '../../../packages/re
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { getActivityDefinition } from '../../../packages/recommendation/src/activityDefinitions';
 import { formatMuhurtaReason } from '../../../packages/muhurta/src/muhurtaReasonFormat';
-import { traditionalCoverageExplanation } from '../lib/muhurthamTraditionalCoverageText';
-import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
-import { planSaveErrorMessage, PlanSaveIdentities } from '../lib/planWriteOutcome';
+import { MuhurthamTradition } from './MuhurthamTradition';
 import { ExploreModeToggle } from './ExploreModeToggle';
 import { getDatePartsInTimezone, isValidIanaTimezone, searchTimezones, TimezoneOption } from '../lib/timezone';
 import { CITY_OPTIONS, CityOption, formatCoordinateDirectional, isValidCustomLocation, parseCoordinate } from '../lib/cities';
@@ -19,6 +17,7 @@ import { personHasChartDetails, RELATIONSHIP_ICON, RELATIONSHIP_LABEL, SavedPers
 import { trackEvent } from '../lib/trackEvent';
 import * as theme from './theme';
 import { BackLink, PageHeader, SegmentedControl } from './ui';
+import { Icon } from './Icon';
 
 /** Event Location Search V1: the user's persistent everyday Timing
  * Location -- passed down as a full location object (not just a timezone
@@ -48,7 +47,6 @@ interface MuhurthamFinderViewProps {
    * 14's "View full Panchang -> ") -- must reuse that same calendar/day-detail
    * implementation, never a second one. */
   onViewFullPanchang: (dateStr: string) => void;
-  onPlanLogged?: () => void;
   /** Reuses the existing birth-profile setup screen (You -> Birth Chart) for
    * the "Complete profile" affordance in the incomplete-profile state --
    * brief section 11: "Reuse existing birth-profile setup/navigation. Do
@@ -79,15 +77,16 @@ const RANGE_PRESET_OPTIONS: Array<{ value: RangePreset; label: string }> = [
   { value: 'CUSTOM', label: 'Choose dates' },
 ];
 
-const TIME_PREFERENCE_OPTIONS: Array<{ value: TimingTimePreference; label: string; icon: string }> = [
-  { value: 'ANY', label: 'Any time', icon: '✨' },
-  { value: 'MORNING', label: 'Morning', icon: '🌅' },
-  { value: 'AFTERNOON', label: 'Afternoon', icon: '☀️' },
-  { value: 'EVENING', label: 'Evening', icon: '🌇' },
-  { value: 'NIGHT', label: 'Night', icon: '🌙' },
+const TIME_PREFERENCE_OPTIONS: Array<{ value: TimingTimePreference; label: string }> = [
+  { value: 'ANY', label: 'Any time' },
+  { value: 'MORNING', label: 'Morning' },
+  { value: 'AFTERNOON', label: 'Afternoon' },
+  { value: 'EVENING', label: 'Evening' },
+  { value: 'NIGHT', label: 'Night' },
 ];
 
 const DURATION_OPTIONS_MINUTES = [30, 60, 90, 120];
+const durationLabel = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${minutes / 60} hr`);
 
 const RATING_TEXT: Record<MuhurthamDateCandidate['rating'], string> = {
   EXCELLENT: 'Excellent',
@@ -190,7 +189,7 @@ function formatClockTime(iso: string, timezone: string): string {
   return new Date(iso).toLocaleTimeString('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' });
 }
 
-export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack, onOpenPanchangCalendar, onViewFullPanchang, onPlanLogged, onOpenBirthProfile, onOpenPeople, initialActivityId, initialActivityIdKey }: MuhurthamFinderViewProps) {
+export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack, onOpenPanchangCalendar, onViewFullPanchang, onOpenBirthProfile, onOpenPeople, initialActivityId, initialActivityIdKey }: MuhurthamFinderViewProps) {
   // I2-R9: this component's requests and effects are bound to its originating session operation.
   const apiFetch = useSessionFetch();
   const sessionOp = useSessionOperation();
@@ -214,16 +213,9 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
    * active, which is also the byte-equivalence case (brief section 2). */
   const displayLocation: MuhurthamTimingLocation = resultEventLocation ?? timingLocation;
   const displayTimezone = displayLocation.timezone;
-  /** Event Location Plan Persistence V1 enabled Save unconditionally
-   * (PlannedActivity persists an Event Location snapshot). Event Location
-   * AuraMoment Persistence V1 does the same for Share: AuraMoment now also
-   * persists a correct snapshot (timezone/locationName, see
-   * handleShareMoment below), so a custom Event Location result no longer
-   * needs to be blocked from sharing either. Kept as two separate flags
-   * (rather than collapsing back to one) since Save and Share still go
-   * through genuinely different persistence paths that could, in
-   * principle, regress independently. */
-  const saveDisabled = false;
+  /** AuraMoment persists an Event Location snapshot (see handleShareMoment), so a custom Event
+   * Location result can be shared like any other. Saving to Plan left this screen with AURA-UX-02
+   * Explore: Explore discovers; Plan and Ask Aura schedule. */
   const shareDisabled = false;
 
   /** The location the NEXT search will actually use -- the live picker
@@ -243,7 +235,6 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
 
   const [searching, setSearching] = useSessionState(false);
   const [error, setError] = useSessionState('');
-  const saveIdentities = useRef(new PlanSaveIdentities('muhurtham'));
   const [result, setResult] = useSessionState<MuhurthamSearchResult | null>(null);
   const [personalOutcome, setPersonalOutcome] = useSessionState<MuhurthamPersonalSearchOutcome | null>(null);
   const [sharedOutcome, setSharedOutcome] = useSessionState<MuhurthamSharedSearchOutcome | null>(null);
@@ -252,8 +243,6 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
   const [showAllDates, setShowAllDates] = useSessionState(false);
   const [showAcceptable, setShowAcceptable] = useSessionState(false);
   const [expandedDate, setExpandedDate] = useSessionState<string | null>(null);
-  const [savingWindowKey, setSavingWindowKey] = useSessionState<string | null>(null);
-  const [savedWindowKeys, setSavedWindowKeys] = useSessionState<Set<string>>(new Set());
   const [sharingWindowKey, setSharingWindowKey] = useSessionState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useSessionState<{ key: string; text: string } | null>(null);
 
@@ -371,7 +360,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       return;
     }
     if (scope === 'SHARED' && !selectedPersonId) {
-      setError('Choose a person to plan with.');
+      setError('Choose a person first.');
       return;
     }
     runSearch(requestedRange, timePreference, scope);
@@ -423,41 +412,6 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
 
   const windowKey = (dateKey: string, window: TimingCandidate) => `${dateKey}-${window.start}-${window.end}`;
 
-  const handleUseThisTime = async (dateKey: string, window: TimingCandidate, sharedWithName?: string) => {
-    const key = windowKey(dateKey, window);
-    setSavingWindowKey(key);
-    try {
-      // Event Location Plan Persistence V1: the snapshot that produced the
-      // CURRENTLY DISPLAYED result set -- resultEventLocation, never the
-      // live picker (brief section 5) -- trimmed to {cityName, timezone}
-      // at this save boundary, never coordinates (brief section 7).
-      // Undefined for an ordinary Timing Location result, exactly
-      // preserving prior behavior for that case.
-      const eventLocation = resultEventLocation ? { cityName: resultEventLocation.cityName, timezone: resultEventLocation.timezone } : undefined;
-      // Planned Activity Canonical Identity Propagation V1 -- this view's
-      // own `activityId` state is already a genuine SUPPORTED_MUHURTHAM_ACTIVITY_IDS
-      // value (a subset of the same FULL_ACTIVITY_CATALOG namespace), never
-      // re-derived here.
-      // AURA-PLAN-WRITE-01 (F3) -- this window's save identity, kept across its retries until confirmed.
-      const actionKey = `${key}|${durationMinutes}|${activityId ?? ''}|${sharedWithName ?? ''}`;
-      try {
-        await saveUpcomingPlanFromCandidate(window, durationMinutes, { sharedWithName, eventLocation, activityId, fetchImpl: apiFetch, clientRequestId: saveIdentities.current.keyFor(actionKey) });
-      } catch (saveErr) {
-        saveIdentities.current.settleFromError(actionKey, saveErr);
-        throw saveErr;
-      }
-      saveIdentities.current.settle(actionKey, 'success');
-      setSavedWindowKeys((prev) => new Set(prev).add(key));
-      onPlanLogged?.();
-    } catch (err) {
-      // AURA-PLAN-WRITE-01 (F2) -- the shared outcome copy: never "failed" for an unconfirmed save; stale: nothing.
-      const message = planSaveErrorMessage(err, 'Unable to save this time. Please try again.');
-      if (message) setError(message);
-    } finally {
-      setSavingWindowKey(null);
-    }
-  };
-
   /** Aura Moment Sharing V1 -- creates a snapshot of the SELECTED candidate
    * (never re-runs search) via POST /api/aura-moments, then opens the
    * native share sheet when available (brief section 7: "open native share
@@ -472,7 +426,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
     setShareFeedback(null);
     try {
       // Event Location AuraMoment Persistence V1: the exact same
-      // resultEventLocation snapshot handleUseThisTime uses above (brief
+      // resultEventLocation snapshot the save path used (brief
       // section 6/20) -- never the live eventLocation picker state.
       // Undefined for an ordinary Timing Location result, so the request
       // omits eventLocation entirely and the route falls back to
@@ -526,17 +480,34 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'var(--as-font-body)', color: 'var(--as-text-strong)' }}>
       <BackLink label="Explore" onClick={onBack} />
-      <PageHeader title="Muhurtham Finder" subtitle="Favorable dates and times for an occasion." />
+      <PageHeader title="Muhurtham" subtitle="Auspicious, specially chosen times for important occasions." />
 
       <ExploreModeToggle active="muhurtham" onSelectCalendar={onOpenPanchangCalendar} />
 
+      <section style={cardStyle}>
+        <label htmlFor="muhurtham-occasion" style={sectionKickerStyle}>Occasion</label>
+        <select id="muhurtham-occasion" value={activityId} onChange={(e) => setActivityId(e.target.value as SupportedMuhurthamActivityId)} style={selectStyle}>
+          {SUPPORTED_MUHURTHAM_ACTIVITY_IDS.map((id) => {
+            const catalogEntry = FULL_ACTIVITY_CATALOG.find((a) => a.id === id);
+            return (
+              <option key={id} value={id}>
+                {catalogEntry?.title ?? id}
+              </option>
+            );
+          })}
+        </select>
+      </section>
+
+      <MuhurthamTradition activityId={activityId} title={activity?.title ?? ''} />
+
+      <h2 style={{ ...theme.typography.sectionTitle, marginTop: 8 }}>Auspicious dates</h2>
       <div>
-        <div style={{ ...sectionKickerStyle, marginBottom: 8 }}>For</div>
+        <div style={{ ...sectionKickerStyle, marginBottom: 8 }}>Auspicious for</div>
         <SegmentedControl
           options={[
-            { value: 'GENERAL' as const, label: <>🌐 General</> },
-            { value: 'PERSONAL' as const, label: <>✨ Me</> },
-            { value: 'SHARED' as const, label: <>❤️ Us</> },
+            { value: 'GENERAL' as const, label: 'General' },
+            { value: 'PERSONAL' as const, label: 'Me' },
+            { value: 'SHARED' as const, label: 'Us' },
           ]}
           value={scope}
           onChange={handleScopeChange}
@@ -550,7 +521,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
             <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 10 }}>Loading your people…</p>
           ) : savedPeople && savedPeople.length === 0 ? (
             <>
-              <div style={{ fontSize: 14, fontWeight: 800, marginTop: 10 }}>Plan together</div>
+              <div style={{ fontSize: 14, fontWeight: 800, marginTop: 10 }}>For both of you</div>
               <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
                 Add someone to find timings that work well for both of you.
               </p>
@@ -571,19 +542,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       )}
 
       <section style={cardStyle}>
-        <div style={sectionKickerStyle}>What are you planning?</div>
-        <select value={activityId} onChange={(e) => setActivityId(e.target.value as SupportedMuhurthamActivityId)} style={selectStyle}>
-          {SUPPORTED_MUHURTHAM_ACTIVITY_IDS.map((id) => {
-            const catalogEntry = FULL_ACTIVITY_CATALOG.find((a) => a.id === id);
-            return (
-              <option key={id} value={id}>
-                {catalogEntry ? `${catalogEntry.icon} ${catalogEntry.title}` : id}
-              </option>
-            );
-          })}
-        </select>
-
-        <div style={{ ...sectionKickerStyle, marginTop: 16 }}>When?</div>
+        <div style={sectionKickerStyle}>Period</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
           {RANGE_PRESET_OPTIONS.map((option) => (
             <PillButton key={option.value} label={option.label} active={rangePreset === option.value} onClick={() => setRangePreset(option.value)} />
@@ -597,17 +556,27 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
           </div>
         )}
 
-        <div style={{ ...sectionKickerStyle, marginTop: 16 }}>Preferred time (optional)</div>
+        <details data-muhurtham-refine style={{ marginTop: 12 }}>
+          <summary style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 48, cursor: 'pointer', listStyle: 'none' }}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ ...theme.typography.bodyStrong, display: 'block' }}>Refine</span>
+              <span style={{ ...theme.typography.meta, display: 'block', marginTop: 2 }}>
+                {[TIME_PREFERENCE_OPTIONS.find((o) => o.value === timePreference)?.label, durationLabel(durationMinutes), searchLocation.cityName].join(' · ')}
+              </span>
+            </span>
+            <span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={18} /></span>
+          </summary>
+        <div style={{ ...sectionKickerStyle, marginTop: 8 }}>Time of day</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
           {TIME_PREFERENCE_OPTIONS.map((option) => (
-            <PillButton key={option.value} label={`${option.icon} ${option.label}`} active={timePreference === option.value} onClick={() => setTimePreference(option.value)} />
+            <PillButton key={option.value} label={option.label} active={timePreference === option.value} onClick={() => setTimePreference(option.value)} />
           ))}
         </div>
 
-        <div style={{ ...sectionKickerStyle, marginTop: 16 }}>Duration</div>
+        <div style={{ ...sectionKickerStyle, marginTop: 16 }}>Length of the ceremony or event</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
           {DURATION_OPTIONS_MINUTES.map((minutes) => (
-            <PillButton key={minutes} label={minutes < 60 ? `${minutes} min` : `${minutes / 60} hr`} active={durationMinutes === minutes} onClick={() => setDurationMinutes(minutes)} />
+            <PillButton key={minutes} label={durationLabel(minutes)} active={durationMinutes === minutes} onClick={() => setDurationMinutes(minutes)} />
           ))}
         </div>
 
@@ -642,6 +611,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
         <p style={{ fontSize: 12, color: 'var(--as-text-subtle)', marginTop: 6, lineHeight: 1.5 }}>
           Used to calculate Panchang and Muhurtham timings for this event.
         </p>
+        </details>
 
         <button
           type="button"
@@ -649,7 +619,7 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
           disabled={searching || (scope === 'SHARED' && savedPeople?.length === 0)}
           style={{ ...primaryButtonStyle, marginTop: 18, opacity: searching || (scope === 'SHARED' && savedPeople?.length === 0) ? 0.7 : 1 }}
         >
-          {searching ? 'Searching…' : 'Find Favorable Dates'}
+          {searching ? 'Searching…' : 'Show auspicious dates'}
         </button>
         {error && <div style={{ ...errorBoxStyle, marginTop: 10 }}>{error}</div>}
       </section>
@@ -657,7 +627,6 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       {scope === 'GENERAL' && result && (
         <>
           {resultEventLocation && <EventLocationResultBanner location={resultEventLocation} />}
-          <TraditionalCoverageBanner coverage={result.activity.traditionalCoverage} />
           {visibleDates.length === 0 ? (
             <section style={cardStyle}>
               <div style={{ fontSize: 14, fontWeight: 800 }}>No strongly favorable dates were found in this range.</div>
@@ -692,14 +661,10 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
                   expanded={expandedDate === date.date}
                   onToggleExpand={() => setExpandedDate((current) => (current === date.date ? null : date.date))}
                   onViewFullPanchang={() => onViewFullPanchang(date.date)}
-                  onUseThisTime={(window) => handleUseThisTime(date.date, window)}
-                  savingWindowKey={savingWindowKey}
-                  savedWindowKeys={savedWindowKeys}
                   windowKey={windowKey}
                   onShareMoment={(window) => handleShareMoment(date.date, window, 'GENERAL', date.rating)}
                   sharingWindowKey={sharingWindowKey}
                   shareFeedback={shareFeedback}
-                  saveDisabled={saveDisabled}
                   shareDisabled={shareDisabled}
                 />
               ))}
@@ -733,7 +698,6 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       {scope === 'PERSONAL' && personalOk && (
         <>
           {resultEventLocation && <EventLocationResultBanner location={resultEventLocation} />}
-          <TraditionalCoverageBanner coverage={personalOk.activity.traditionalCoverage} />
           {personalVisible.length === 0 ? (
             <section style={cardStyle}>
               <div style={{ fontSize: 14, fontWeight: 800 }}>No strongly favorable dates were found in this range.</div>
@@ -769,14 +733,10 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
                   expanded={expandedDate === date.date}
                   onToggleExpand={() => setExpandedDate((current) => (current === date.date ? null : date.date))}
                   onViewFullPanchang={() => onViewFullPanchang(date.date)}
-                  onUseThisTime={(window) => handleUseThisTime(date.date, window)}
-                  savingWindowKey={savingWindowKey}
-                  savedWindowKeys={savedWindowKeys}
                   windowKey={windowKey}
                   onShareMoment={(window) => handleShareMoment(date.date, window, 'PERSONAL', date.rating)}
                   sharingWindowKey={sharingWindowKey}
                   shareFeedback={shareFeedback}
-                  saveDisabled={saveDisabled}
                   shareDisabled={shareDisabled}
                 />
               ))}
@@ -822,7 +782,6 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
       {scope === 'SHARED' && sharedOk && (
         <>
           {resultEventLocation && <EventLocationResultBanner location={resultEventLocation} />}
-          <TraditionalCoverageBanner coverage={sharedOk.activity.traditionalCoverage} />
           {sharedVisible.length === 0 ? (
             <section style={cardStyle}>
               <div style={{ fontSize: 14, fontWeight: 800 }}>No strongly favorable dates were found in this range.</div>
@@ -858,14 +817,10 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
                   expanded={expandedDate === date.date}
                   onToggleExpand={() => setExpandedDate((current) => (current === date.date ? null : date.date))}
                   onViewFullPanchang={() => onViewFullPanchang(date.date)}
-                  onUseThisTime={(window) => handleUseThisTime(date.date, window, date.person.name)}
-                  savingWindowKey={savingWindowKey}
-                  savedWindowKeys={savedWindowKeys}
                   windowKey={windowKey}
                   onShareMoment={(window) => handleShareMoment(date.date, window, 'SHARED', date.rating, date.person.savedPersonId)}
                   sharingWindowKey={sharingWindowKey}
                   shareFeedback={shareFeedback}
-                  saveDisabled={saveDisabled}
                   shareDisabled={shareDisabled}
                 />
               ))}
@@ -883,6 +838,11 @@ export function MuhurthamFinderView({ timingLocation, locationConfirmed, onBack,
           )}
         </>
       )}
+      {(result?.dates.length || personalOk?.dates.length || sharedOk?.dates.length) ? (
+        <p data-muhurtham-plan-note style={{ ...theme.typography.meta, textAlign: 'center' }}>
+          To plan for one of these times, ask Aura to check it or choose your own time in Plan.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -893,14 +853,10 @@ function MuhurthamDateCard({
   expanded,
   onToggleExpand,
   onViewFullPanchang,
-  onUseThisTime,
-  savingWindowKey,
-  savedWindowKeys,
   windowKey,
   onShareMoment,
   sharingWindowKey,
   shareFeedback,
-  saveDisabled,
   shareDisabled,
 }: {
   date: MuhurthamDateCandidate;
@@ -908,20 +864,14 @@ function MuhurthamDateCard({
   expanded: boolean;
   onToggleExpand: () => void;
   onViewFullPanchang: () => void;
-  onUseThisTime: (window: TimingCandidate) => void;
-  savingWindowKey: string | null;
-  savedWindowKeys: Set<string>;
   windowKey: (dateKey: string, window: TimingCandidate) => string;
   onShareMoment: (window: TimingCandidate) => void;
   sharingWindowKey: string | null;
   shareFeedback: { key: string; text: string } | null;
-  saveDisabled: boolean;
   shareDisabled: boolean;
 }) {
   const topReasons = date.reasons.slice(0, 3);
   const bestKey = windowKey(date.date, date.bestWindow);
-  const bestSaved = savedWindowKeys.has(bestKey);
-  const bestSaving = savingWindowKey === bestKey;
 
   return (
     <section style={cardStyle}>
@@ -944,11 +894,8 @@ function MuhurthamDateCard({
       )}
 
       <div style={{ display: 'flex', gap: 14, marginTop: 12, flexWrap: 'wrap' }}>
-        <button type="button" onClick={onToggleExpand} style={linkButtonStyle}>
-          {expanded ? 'Hide details' : 'View details'} {expanded ? '▲' : '▼'}
-        </button>
-        <button type="button" onClick={() => onUseThisTime(date.bestWindow)} disabled={bestSaving || bestSaved || saveDisabled} style={{ ...linkButtonStyle, color: bestSaved ? 'var(--as-positive)' : 'var(--as-info)' }}>
-          {bestSaved ? 'Added to Plan ✓' : bestSaving ? 'Saving…' : 'Use this time →'}
+        <button type="button" onClick={onToggleExpand} aria-expanded={expanded} style={linkButtonStyle}>
+          {expanded ? 'Hide why' : 'Why this date'}
         </button>
         <ShareMomentButton window={date.bestWindow} onShareMoment={onShareMoment} sharingWindowKey={sharingWindowKey} shareFeedback={shareFeedback} windowKeyValue={bestKey} disabled={shareDisabled} />
       </div>
@@ -994,14 +941,9 @@ function MuhurthamDateCard({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
                 {date.alternateWindows.map((window) => {
                   const key = windowKey(date.date, window);
-                  const saved = savedWindowKeys.has(key);
-                  const saving = savingWindowKey === key;
                   return (
                     <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontSize: 12, color: 'var(--as-text-secondary)' }}>{formatClockTime(window.start, timezone)} – {formatClockTime(window.end, timezone)}</span>
-                      <button type="button" onClick={() => onUseThisTime(window)} disabled={saving || saved || saveDisabled} style={{ ...linkButtonStyle, fontSize: 12, color: saved ? 'var(--as-positive)' : 'var(--as-info)' }}>
-                        {saved ? 'Added ✓' : saving ? 'Saving…' : 'Use this time →'}
-                      </button>
                     </div>
                   );
                 })}
@@ -1036,14 +978,10 @@ function MuhurthamPersonalDateCard({
   expanded,
   onToggleExpand,
   onViewFullPanchang,
-  onUseThisTime,
-  savingWindowKey,
-  savedWindowKeys,
   windowKey,
   onShareMoment,
   sharingWindowKey,
   shareFeedback,
-  saveDisabled,
   shareDisabled,
 }: {
   date: MuhurthamPersonalDateCandidate;
@@ -1052,26 +990,20 @@ function MuhurthamPersonalDateCard({
   expanded: boolean;
   onToggleExpand: () => void;
   onViewFullPanchang: () => void;
-  onUseThisTime: (window: TimingCandidate) => void;
-  savingWindowKey: string | null;
-  savedWindowKeys: Set<string>;
   windowKey: (dateKey: string, window: TimingCandidate) => string;
   onShareMoment: (window: TimingCandidate) => void;
   sharingWindowKey: string | null;
   shareFeedback: { key: string; text: string } | null;
-  saveDisabled: boolean;
   shareDisabled: boolean;
 }) {
   const topReasons = date.reasons.slice(0, 3);
   const bestKey = windowKey(date.date, date.bestWindow);
-  const bestSaved = savedWindowKeys.has(bestKey);
-  const bestSaving = savingWindowKey === bestKey;
   const generalRating = scoreRatingLabel(date.generalScore);
   const taraBala = date.personalFactors.taraBala;
 
   return (
     <section style={cardStyle}>
-      {isBestForYou && <div style={{ ...sectionKickerStyle, color: 'var(--as-traditional)', marginBottom: 8 }}>✨ Best for you</div>}
+      {isBestForYou && <div style={{ ...sectionKickerStyle, color: 'var(--as-traditional)', marginBottom: 8 }}>Best for you</div>}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
         <div>
           <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date, timezone)}</div>
@@ -1102,11 +1034,8 @@ function MuhurthamPersonalDateCard({
       )}
 
       <div style={{ display: 'flex', gap: 14, marginTop: 12, flexWrap: 'wrap' }}>
-        <button type="button" onClick={onToggleExpand} style={linkButtonStyle}>
+        <button type="button" onClick={onToggleExpand} aria-expanded={expanded} style={linkButtonStyle}>
           {expanded ? 'Hide details' : 'Why this time?'} {expanded ? '▲' : '▼'}
-        </button>
-        <button type="button" onClick={() => onUseThisTime(date.bestWindow)} disabled={bestSaving || bestSaved || saveDisabled} style={{ ...linkButtonStyle, color: bestSaved ? 'var(--as-positive)' : 'var(--as-info)' }}>
-          {bestSaved ? 'Added to Plan ✓' : bestSaving ? 'Saving…' : 'Use this time →'}
         </button>
         <ShareMomentButton window={date.bestWindow} onShareMoment={onShareMoment} sharingWindowKey={sharingWindowKey} shareFeedback={shareFeedback} windowKeyValue={bestKey} disabled={shareDisabled} />
       </div>
@@ -1161,14 +1090,9 @@ function MuhurthamPersonalDateCard({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
                 {date.alternateWindows.map((window) => {
                   const key = windowKey(date.date, window);
-                  const saved = savedWindowKeys.has(key);
-                  const saving = savingWindowKey === key;
                   return (
                     <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontSize: 12, color: 'var(--as-text-secondary)' }}>{formatClockTime(window.start, timezone)} – {formatClockTime(window.end, timezone)}</span>
-                      <button type="button" onClick={() => onUseThisTime(window)} disabled={saving || saved || saveDisabled} style={{ ...linkButtonStyle, fontSize: 12, color: saved ? 'var(--as-positive)' : 'var(--as-info)' }}>
-                        {saved ? 'Added ✓' : saving ? 'Saving…' : 'Use this time →'}
-                      </button>
                     </div>
                   );
                 })}
@@ -1203,14 +1127,10 @@ function MuhurthamSharedDateCard({
   expanded,
   onToggleExpand,
   onViewFullPanchang,
-  onUseThisTime,
-  savingWindowKey,
-  savedWindowKeys,
   windowKey,
   onShareMoment,
   sharingWindowKey,
   shareFeedback,
-  saveDisabled,
   shareDisabled,
 }: {
   date: MuhurthamSharedDateCandidate;
@@ -1219,19 +1139,13 @@ function MuhurthamSharedDateCard({
   expanded: boolean;
   onToggleExpand: () => void;
   onViewFullPanchang: () => void;
-  onUseThisTime: (window: TimingCandidate) => void;
-  savingWindowKey: string | null;
-  savedWindowKeys: Set<string>;
   windowKey: (dateKey: string, window: TimingCandidate) => string;
   onShareMoment: (window: TimingCandidate) => void;
   sharingWindowKey: string | null;
   shareFeedback: { key: string; text: string } | null;
-  saveDisabled: boolean;
   shareDisabled: boolean;
 }) {
   const bestKey = windowKey(date.date, date.bestWindow);
-  const bestSaved = savedWindowKeys.has(bestKey);
-  const bestSaving = savingWindowKey === bestKey;
   const generalRating = scoreRatingLabel(date.generalScore);
   const userRating = scoreRatingLabel(date.user.score);
   const personRating = scoreRatingLabel(date.person.score);
@@ -1240,7 +1154,7 @@ function MuhurthamSharedDateCard({
 
   return (
     <section style={cardStyle}>
-      {isBestForBoth && <div style={{ ...sectionKickerStyle, color: 'var(--as-relationship)', marginBottom: 8 }}>❤️ Best for both</div>}
+      {isBestForBoth && <div style={{ ...sectionKickerStyle, color: 'var(--as-relationship)', marginBottom: 8 }}>Best for both</div>}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
         <div>
           <div style={{ fontSize: 16, fontWeight: 800 }}>{formatDateLabel(date.date, timezone)}</div>
@@ -1276,11 +1190,8 @@ function MuhurthamSharedDateCard({
       </div>
 
       <div style={{ display: 'flex', gap: 14, marginTop: 12, flexWrap: 'wrap' }}>
-        <button type="button" onClick={onToggleExpand} style={linkButtonStyle}>
+        <button type="button" onClick={onToggleExpand} aria-expanded={expanded} style={linkButtonStyle}>
           {expanded ? 'Hide details' : 'Why this time?'} {expanded ? '▲' : '▼'}
-        </button>
-        <button type="button" onClick={() => onUseThisTime(date.bestWindow)} disabled={bestSaving || bestSaved || saveDisabled} style={{ ...linkButtonStyle, color: bestSaved ? 'var(--as-positive)' : 'var(--as-info)' }}>
-          {bestSaved ? 'Added to Plan ✓' : bestSaving ? 'Saving…' : 'Use this time →'}
         </button>
         <ShareMomentButton window={date.bestWindow} onShareMoment={onShareMoment} sharingWindowKey={sharingWindowKey} shareFeedback={shareFeedback} windowKeyValue={bestKey} disabled={shareDisabled} />
       </div>
@@ -1348,14 +1259,9 @@ function MuhurthamSharedDateCard({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
                 {date.alternateWindows.map((window) => {
                   const key = windowKey(date.date, window);
-                  const saved = savedWindowKeys.has(key);
-                  const saving = savingWindowKey === key;
                   return (
                     <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontSize: 12, color: 'var(--as-text-secondary)' }}>{formatClockTime(window.start, timezone)} – {formatClockTime(window.end, timezone)}</span>
-                      <button type="button" onClick={() => onUseThisTime(window)} disabled={saving || saved || saveDisabled} style={{ ...linkButtonStyle, fontSize: 12, color: saved ? 'var(--as-positive)' : 'var(--as-info)' }}>
-                        {saved ? 'Added ✓' : saving ? 'Saving…' : 'Use this time →'}
-                      </button>
                     </div>
                   );
                 })}
@@ -1404,7 +1310,7 @@ function ShareMomentButton({
 function PanchangaMiniCell({ label, value }: { label: string; value: string }) {
   return (
     <div style={panchangaCellStyle}>
-      <div style={{ fontSize: 12, color: 'var(--as-text-subtle)', fontFamily: 'var(--as-font-mono)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{label}</div>
+      <div style={{ fontSize: 12, color: 'var(--as-text-subtle)', }}>{label}</div>
       <div style={{ fontSize: 12, fontWeight: 800, marginTop: 2 }}>{value}</div>
     </div>
   );
@@ -1419,23 +1325,8 @@ function EventLocationResultBanner({ location }: { location: CityOption }) {
   return (
     <div style={{ ...cardStyle, padding: '10px 14px' }}>
       <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--as-text-secondary)' }}>
-        📍 Event location: {location.cityName} ({formatCoordinateDirectional(location.latitude, 'lat')}, {formatCoordinateDirectional(location.longitude, 'lng')})
+        Event location: {location.cityName} ({formatCoordinateDirectional(location.latitude, 'lat')}, {formatCoordinateDirectional(location.longitude, 'lng')})
       </div>
-    </div>
-  );
-}
-
-/** PCE-2A: one small, non-badge explanation of which traditional rule data
- * produced the current results -- never per-date (the tier is the same for
- * every date in a result, see muhurthamFinder.ts's own doc comment), so
- * this renders once per search, next to the other result-level banners. No
- * warning styling (same neutral palette as EventLocationResultBanner
- * above) -- a GENERAL_PANCHANGAM result is a normal, expected outcome for
- * 5 of today's 7 supported occasions, not a degraded state. */
-function TraditionalCoverageBanner({ coverage }: { coverage: MuhurthamSearchResult['activity']['traditionalCoverage'] }) {
-  return (
-    <div style={{ ...cardStyle, padding: '10px 14px' }}>
-      <div style={{ fontSize: 12, color: 'var(--as-text-subtle)', lineHeight: 1.5 }}>{traditionalCoverageExplanation(coverage)}</div>
     </div>
   );
 }

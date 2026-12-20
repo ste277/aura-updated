@@ -14,14 +14,18 @@ import { PageHeader, SectionHeader, TextButton } from './ui';
  *
  * AURA-UX-02 -- one calm landing screen in three parts:
  *   1. Today's Rhythm, the live Panchang dial (the primary entry);
- *   2. Find the right time: Panchang Calendar, Muhurtham Finder, Plan Ahead,
- *      and shortcuts into Muhurtham Finder with an occasion preselected;
+ *   2. Panchang and Muhurtham: Panchang Calendar, Muhurtham Finder, and
+ *      shortcuts into the finder with an occasion preselected;
  *   3. Know yourself: Birth Chart, Palmistry, Numerology.
  *
  * Part 3 is gated by its callers: an entry exists only when page.tsx passes
  * both its handler and (for gated guides) its card copy, so a closed launch
  * gate leaves no trace here -- no "coming soon" text. A later tradition
  * (Wisdom, Kabala) joins by adding one gated ExploreRow to that list.
+ *
+ * Explore is for discovery and knowledge (Product decision, 2026-12-20):
+ * finding a time for an everyday activity, planning it and logging it belong
+ * to Home and Plan, so nothing here opens them.
  *
  * The occasion list is never a second catalog -- it's
  * SUPPORTED_MUHURTHAM_ACTIVITY_IDS, the exact same list Muhurtham Finder's
@@ -40,11 +44,6 @@ interface ExploreViewProps {
   /** Quick Explore shortcuts: open Muhurtham Finder with this occasion
    * already selected (see MuhurthamFinderView's initialActivityId/Key). */
   onOpenMuhurthamWithActivity: (activityId: string) => void;
-  /** Forward Planner V1 -- opens the "Plan Ahead" surface (activity + future
-   * date range -> best personalized future times). A dedicated, user-invoked
-   * screen, same entry-point convention as Muhurtham Finder above -- never
-   * added to Home. */
-  onOpenForwardPlanner: () => void;
   /** AURA-PALM-01-I1 -- opens the educational Palmistry guide (the fourth
    * card). Purely educational and independent of every timing engine:
    * it never touches Panchang, Muhurtham or Plan Ahead state. Omitted
@@ -63,11 +62,11 @@ interface ExploreViewProps {
   numerologyCard?: { kicker: string; actionLabel: string; description: string; footer: string } | null;
 }
 
-type ExploreCardCopy = { kicker: string; actionLabel: string; description: string };
+type ExploreCardCopy = { kicker: string; actionLabel: string; description: string; footer?: string };
 
 const FIRST_OCCASIONS = 4;
 
-export function ExploreView({ timezone, rhythm, onOpenRhythm, onOpenBirthChart, onOpenPanchang, onOpenMuhurtham, onOpenMuhurthamWithActivity, onOpenForwardPlanner, onOpenPalmistry, palmistryCard, onOpenNumerology, numerologyCard }: ExploreViewProps) {
+export function ExploreView({ timezone, rhythm, onOpenRhythm, onOpenBirthChart, onOpenPanchang, onOpenMuhurtham, onOpenMuhurthamWithActivity, onOpenPalmistry, palmistryCard, onOpenNumerology, numerologyCard }: ExploreViewProps) {
   const todayLabel = new Date().toLocaleDateString('en-US', { timeZone: timezone, weekday: 'long', month: 'long', day: 'numeric' });
   const [showAllOccasions, setShowAllOccasions] = React.useState(false);
 
@@ -81,7 +80,7 @@ export function ExploreView({ timezone, rhythm, onOpenRhythm, onOpenBirthChart, 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xxl, paddingBottom: spacing.xxl, fontFamily: 'var(--as-font-body)', color: tokens.textPrimary }}>
-      <PageHeader title="Explore" subtitle="Understand today. Find the right time." />
+      <PageHeader title="Explore" subtitle="Understand the day, the traditions and yourself." />
 
       {onOpenRhythm && (
         <button type="button" data-explore-rhythm aria-label={`Today’s Rhythm${rhythm ? `: ${rhythm.title}, ${rhythm.detail}` : ''}`} onClick={onOpenRhythm} style={{ ...groupStyle, display: 'flex', alignItems: 'center', gap: spacing.lg, padding: spacing.lg, width: '100%', textAlign: 'left', cursor: 'pointer', color: tokens.textPrimary }}>
@@ -104,11 +103,10 @@ export function ExploreView({ timezone, rhythm, onOpenRhythm, onOpenBirthChart, 
       )}
 
       <section>
-        <SectionHeader label="Find the right time" />
+        <SectionHeader label="Panchang and Muhurtham" />
         <div style={groupStyle}>
           <ExploreRow icon="plan" copy={{ kicker: 'Panchang Calendar', actionLabel: 'Explore the day', description: 'Tithi, Nakshatra, Yoga and Karana for any date.' }} onClick={onOpenPanchang} first />
           <ExploreRow icon="sunrise" copy={{ kicker: 'Muhurtham Finder', actionLabel: 'Find an auspicious time', description: 'Favorable dates for an important occasion.' }} onClick={onOpenMuhurtham} />
-          <ExploreRow icon="search" copy={{ kicker: 'Plan Ahead', actionLabel: 'Find the best future time', description: 'Your best time for an activity in the coming days.' }} onClick={onOpenForwardPlanner} />
         </div>
 
         <h3 style={{ ...typography.sectionEyebrow, margin: `${spacing.lg}px 0 ${spacing.sm}px` }}>Start with an occasion</h3>
@@ -157,6 +155,7 @@ function ExploreRow({ icon, copy, onClick, first = false }: { icon: IconName; co
       <span style={{ minWidth: 0, flex: 1 }}>
         <span style={{ ...typography.bodyStrong, display: 'block', fontSize: rem(15) }}>{copy.kicker}</span>
         <span style={{ ...typography.meta, display: 'block', marginTop: 2 }}>{copy.description}</span>
+        {copy.footer && <span style={{ ...typography.meta, display: 'block', marginTop: 4, fontWeight: 600 }}>{copy.footer}</span>}
       </span>
       <span style={{ color: tokens.textMuted }}><Icon name="chevronRight" size={18} /></span>
     </button>

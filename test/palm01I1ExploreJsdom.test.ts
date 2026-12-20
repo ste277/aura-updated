@@ -51,7 +51,7 @@ function makeSpies() {
 
 async function run() {
   // ============================================================
-  // A. Explore: three existing cards preserved, Palmistry is fourth
+  // A. Explore: Panchang and Muhurtham first, Palmistry after them (Plan Ahead left Explore, AURA-UX-02)
   // ============================================================
   {
     const { calls, spy } = makeSpies();
@@ -61,27 +61,25 @@ async function run() {
         onOpenPanchang: spy('panchang'),
         onOpenMuhurtham: spy('muhurtham'),
         onOpenMuhurthamWithActivity: spy('muhurthamWithActivity'),
-        onOpenForwardPlanner: spy('planner'),
         onOpenPalmistry: spy('palmistry'),
         palmistryCard: PALMISTRY_EXPLORE_CARD,
       })
     );
     const cards = Array.from(h.container.querySelectorAll('button[aria-label]')).filter((b) => / — /.test(b.getAttribute('aria-label') ?? ''));
     const labels = cards.map((b) => b.getAttribute('aria-label'));
-    check('A1. Explore renders exactly four feature cards', cards.length === 4);
-    check('A2. first three cards are unchanged and in their original order', labels[0] === 'Panchang Calendar — Explore the day' && labels[1] === 'Muhurtham Finder — Find an auspicious time' && labels[2] === 'Plan Ahead — Find the best future time');
-    check('A3. Palmistry is the fourth card', labels[3] === 'Palmistry — Learn the lines of the hand');
-    check('A4. Palmistry card carries the approved description', /Explore traditional Indian interpretations of palm lines and symbols\./.test(cards[3]?.textContent ?? ''));
+    check('A1. Explore renders exactly three feature cards', cards.length === 3);
+    check('A2. the first two cards are unchanged and in their original order', labels[0] === 'Panchang Calendar — Explore the day' && labels[1] === 'Muhurtham Finder — Find an auspicious time');
+    check('A3. Palmistry is the third card', labels[2] === 'Palmistry — Learn the lines of the hand');
+    check('A4. Palmistry card carries the approved description', /Explore traditional Indian interpretations of palm lines and symbols\./.test(cards[2]?.textContent ?? ''));
     check('A5. the occasion shortcuts still render', /Start with an occasion/.test(h.container.textContent ?? ''));
 
-    await click(cards[3]!);
+    await click(cards[2]!);
     check('A6. selecting Palmistry calls onOpenPalmistry exactly once', (calls.palmistry ?? []).length === 1);
-    check('A7. selecting Palmistry calls no other navigation callback', !calls.panchang && !calls.muhurtham && !calls.planner && !calls.muhurthamWithActivity);
+    check('A7. selecting Palmistry calls no other navigation callback', !calls.panchang && !calls.muhurtham && !calls.muhurthamWithActivity);
 
     await click(cards[0]!);
     await click(cards[1]!);
-    await click(cards[2]!);
-    check('A8. the existing three cards still navigate to their own destinations', (calls.panchang ?? []).length === 1 && (calls.muhurtham ?? []).length === 1 && (calls.planner ?? []).length === 1);
+    check('A8. the other two cards still navigate to their own destinations', (calls.panchang ?? []).length === 1 && (calls.muhurtham ?? []).length === 1);
     await h.unmount();
   }
 
@@ -94,11 +92,10 @@ async function run() {
         onOpenPanchang: () => {},
         onOpenMuhurtham: () => {},
         onOpenMuhurthamWithActivity: () => {},
-        onOpenForwardPlanner: () => {},
       })
     );
     const cards = Array.from(h.container.querySelectorAll('button[aria-label]')).filter((b) => / — /.test(b.getAttribute('aria-label') ?? ''));
-    check('A9. gate closed: Explore shows only the original three cards', cards.length === 3 && !/Palmistry/.test(h.container.textContent ?? ''));
+    check('A9. gate closed: Explore shows only the Panchang and Muhurtham cards', cards.length === 2 && !/Palmistry/.test(h.container.textContent ?? ''));
     await h.unmount();
   }
   check('A10. gate: pending content is hidden in a production build', isPalmistryAvailable('PENDING_HUMAN_REVIEW', 'production') === false);
@@ -113,13 +110,12 @@ async function run() {
         onOpenPanchang: () => {},
         onOpenMuhurtham: () => {},
         onOpenMuhurthamWithActivity: () => {},
-        onOpenForwardPlanner: () => {},
         onOpenPalmistry: () => {},
         palmistryCard: stub.PALMISTRY_EXPLORE_CARD,
       })
     );
     const cards = Array.from(h.container.querySelectorAll('button[aria-label]')).filter((b) => / — /.test(b.getAttribute('aria-label') ?? ''));
-    check('A14. with the stand-in card copy (null) Explore shows only the original three cards', cards.length === 3 && !/Palmistry/.test(h.container.textContent ?? ''));
+    check('A14. with the stand-in card copy (null) Explore shows only the Panchang and Muhurtham cards', cards.length === 2 && !/Palmistry/.test(h.container.textContent ?? ''));
     await h.unmount();
   }
   // S1-S3: the production stand-in is inert.

@@ -374,8 +374,8 @@ async function main() {
   }
   (global as any).Date = (window as any).Date = RealDate;
   {
-    // Home and Timeline go through the SAME contract: an open operation for "Workout" (from durable storage)
-    // withholds Timeline's / Home's fresh submission; the error names that operation.
+    // Home goes through the shared contract: an open operation for "Workout" (from durable storage)
+    // withholds Home's fresh submission; the error names that operation.
     await fresh();
     const s = await tab(CUR);
     dev.fault('POST', route, 'network-before');
@@ -385,10 +385,12 @@ async function main() {
     const banner = textOf(P.c);
     const handlerSrc = fs.readFileSync(path.join(WEB, 'app', 'page.tsx'), 'utf8');
     const oneEntry = (handlerSrc.match(/findRecoverableOperation\(/g) ?? []).length === 1 && /throw new ActivityRecoveryRequiredError\(open\.clientRequestId, open\.activityTitle(, open\.retryable !== false)?\)/.test(handlerSrc);
-    const surfaces = ['HomeDashboard.tsx', 'Timeline.tsx', 'PastActivityModal.tsx'].every((f) => /recoveryOperationOf\(err\)/.test(fs.readFileSync(path.join(WEB, 'components', f), 'utf8')));
+    const surfaces = ['HomeDashboard.tsx', 'PastActivityModal.tsx'].every((f) => /recoveryOperationOf\(err\)/.test(fs.readFileSync(path.join(WEB, 'components', f), 'utf8')));
+    // AURA-UX-02 Explore: Today's Rhythm (Timeline.tsx) is knowledge only, so it can submit nothing.
+    const timelineSubmitsNothing = !/onLogActivity|submitActivityLog|\/api\/activities/.test(fs.readFileSync(path.join(WEB, 'components', 'Timeline.tsx'), 'utf8'));
     const noLocalReconciliation = !/resolvePendingActivityStatus/.test(fs.readFileSync(path.join(WEB, 'components', 'HomeDashboard.tsx'), 'utf8') + fs.readFileSync(path.join(WEB, 'components', 'Timeline.tsx'), 'utf8') + fs.readFileSync(path.join(WEB, 'components', 'PastActivityModal.tsx'), 'utf8') + fs.readFileSync(path.join(WEB, 'components', 'CalendarViewSection.tsx'), 'utf8'));
     await P.h.unmount();
-    check(`G6 one shared recovery contract: page.tsx handleLogActivity is the single gate (${oneEntry}); Home, Timeline and Past Activity consume its error (${surfaces}); no view-specific reconciliation (${noLocalReconciliation}); the queued operation (${queued.kind}) is restart-visible`, oneEntry && surfaces && noLocalReconciliation && queued.kind === 'queued' && banner.length > 0);
+    check(`G6 one shared recovery contract: page.tsx handleLogActivity is the single gate (${oneEntry}); Home and Past Activity consume its error (${surfaces}); Today's Rhythm submits nothing (${timelineSubmitsNothing}); no view-specific reconciliation (${noLocalReconciliation}); the queued operation (${queued.kind}) is restart-visible`, oneEntry && surfaces && timelineSubmitsNothing && noLocalReconciliation && queued.kind === 'queued' && banner.length > 0);
   }
   finish();
 }

@@ -206,7 +206,7 @@ export function SouthIndianChart({
                         }}
                       >
                         <span>{p.graha}</span>
-                        <span style={{ fontSize: 9, opacity: 0.75, fontWeight: 400 }}>
+                        <span style={{ fontSize: 10, fontWeight: 400 }}>
                           {Math.floor(p.degreeInRashi)}°
                         </span>
                       </div>

@@ -368,7 +368,7 @@ check('LocationPicker.tsx was not touched by this change (no reference to offlin
 // through the exact same syncStatus discriminator those already branch
 // on, so no new presentation logic was (or needed to be) added.
 check('CalendarViewSection.tsx\'s pending-row StatusBadge treatment (PR #90) is untouched', /log\.syncStatus === 'pending' \?[\s\S]*?<StatusBadge label="Not confirmed" tone="caution" \/>/.test(calendarSource));
-check('Timeline.tsx\'s PR #90 pending count/badge treatment is untouched', /windowPendingCount = windowLogs\.filter\(\(log\) => log\.syncStatus === 'pending'\)\.length/.test(timelineSource));
+check('Timeline.tsx (Today\'s Rhythm) shows no logged activity at all, so it can never label a pending one as logged (AURA-UX-02 Explore: knowledge only)', !/logEntries|syncStatus|Logged/.test(timelineSource));
 check('InsightsView.tsx\'s PR #90 confirmed-only evidence filter is untouched', /const confirmedLogEntries = logEntries\.filter\(\(entry\) => entry\.syncStatus !== 'pending'\);/.test(insightsSource));
 check('InsightsView.tsx\'s Recent Activity Trail still visibly labels a pending entry (untouched)', /entry\.syncStatus === 'pending' && <StatusBadge label="Not confirmed" tone="caution" \/>/.test(insightsSource));
 

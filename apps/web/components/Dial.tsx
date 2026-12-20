@@ -71,7 +71,8 @@ export function Dial({
   children,
 }: {
   segments: DialSegment[];
-  nowMinute: number;
+  /** null = another date: no "now" marker. */
+  nowMinute: number | null;
   selectedKey?: string | null;
   onSelect?: (key: string) => void;
   ariaLabel?: string;
@@ -81,7 +82,7 @@ export function Dial({
   const interactive = Boolean(onSelect);
   const named = segments.filter((s) => s.type !== null && DIAL_COLOR[s.type]);
   const steady = segments.filter((s) => s.type === null);
-  const now = point((OUTER_R + INNER_R) / 2, nowMinute);
+  const now = nowMinute === null ? null : point((OUTER_R + INNER_R) / 2, nowMinute);
 
   return (
     <div data-panchang-dial style={{ position: 'relative', width: '100%', maxWidth: interactive ? 360 : 132, margin: interactive ? '0 auto' : 0, aspectRatio: interactive ? '348 / 320' : '1' }}>
@@ -92,7 +93,7 @@ export function Dial({
         aria-hidden={interactive ? undefined : true}
         style={{ display: 'block', width: '100%', height: '100%', overflow: 'visible' }}
       >
-        {interactive && <style>{'.as-dial-window:focus-visible .as-dial-focus{stroke:var(--as-border-focus)!important}'}</style>}
+        {interactive && <style>{'.as-dial-window:focus-visible .as-dial-focus{stroke:var(--as-border-focus)!important;stroke-width:34px}'}</style>}
         <circle cx={C} cy={C} r={OUTER_R} fill="none" style={{ stroke: 'var(--as-neutral-arc, #262c57)' }} strokeWidth={BAND} />
         <circle cx={C} cy={C} r={INNER_R} fill="none" style={{ stroke: 'var(--as-neutral-arc, #262c57)' }} strokeWidth={BAND} opacity={0.6} />
 
@@ -146,7 +147,7 @@ export function Dial({
           );
         })}
 
-        <circle cx={now.x} cy={now.y} r={interactive ? 9 : 14} strokeWidth={3} pointerEvents="none" data-dial-now style={{ fill: 'var(--as-text-strong)', stroke: 'var(--as-bg)' }} />
+        {now && <circle cx={now.x} cy={now.y} r={interactive ? 9 : 14} strokeWidth={3} pointerEvents="none" data-dial-now style={{ fill: 'var(--as-text-strong)', stroke: 'var(--as-bg)' }} />}
       </svg>
       {children && (
         <div style={{ position: 'absolute', inset: '25%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', pointerEvents: 'none' }}>

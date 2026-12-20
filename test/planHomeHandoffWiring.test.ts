@@ -47,8 +47,7 @@ check('2. the generic prompt/voice/chip onPlanClick calls remain title-only (no 
 // card.activityId (ActionCard's own genuine field).
 // ============================================================
 
-check('3. Timeline\'s onPlanActivity prop accepts an optional activityId', /onPlanActivity\?:\s*\(activityTitle:\s*string,\s*activityId\?:\s*string\)\s*=>\s*void;/.test(timelineSource));
-check('3. the one activity list (AURA-UX-02: "good for now" and a picked window share it) passes card.activityId through', (timelineSource.match(/onPlanActivity\(/g) || []).length === 1 && /onPlanActivity\(card\.title, card\.activityId\)/.test(timelineSource));
+check('3. Today\'s Rhythm (Explore) opens no Plan: Explore is knowledge only (Product decision 2026-12-20)', !/onPlanActivity|onLogActivity/.test(timelineSource));
 
 // ============================================================
 // 4. AskAuraView.tsx: onOpenPlan's type widened; the OPEN_PLAN action
