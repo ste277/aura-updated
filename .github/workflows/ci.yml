@@ -385,6 +385,14 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/ux02I3ReflectionScreensJsdom.test.ts
+      # AURA-UX-02 Insights -- one page of facts: what is counted, over which days, and what it may never become again
+      # (scores, streaks, averages, comparisons).
+      - name: Run Insights page counting test
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/insightsPage.test.ts
+      - name: Run Insights page screen test
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/insightsPageJsdom.test.ts
       - name: Run reflection date test (the owner's local day; in CI since AURA-UX-02-I3)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/reflectionTimezone.test.ts
       - name: Run Home rhythm structure test (suggestion gate, markers, briefing expiry; in CI since AURA-UX-02-I2)
@@ -2558,6 +2566,9 @@ jobs:
       # it), partial and simultaneous saves, local dates, Insights unchanged, two accounts, export, deletion, logs.
       - name: Run Daily Reflection data and privacy DB test (AURA-UX-02-I3)
         run: npx ts-node test/ux02I3ReflectionDb.test.ts
+      # AURA-UX-02 Insights -- this week's plans by local week, the moods without the journal text, two accounts.
+      - name: Run Insights page data DB test
+        run: npx ts-node test/insightsPageDb.test.ts
       # AURA-PLAN-WRITE-01-I1 -- the Plan write routes against this job's Postgres: attested refusals (rollback-gated),
       # idempotent cancel / explicit remove, save identity replay, lost-answer and failed-ROLLBACK fault injection.
       - name: Run Plan write lifecycle DB test (PLAN-WRITE-01-I1)

@@ -21,6 +21,7 @@ export function MyRhythmView({
   pausedRhythms,
   timezone,
   onBack,
+  backLabel = 'You',
   onWeeklyReviewClosed,
   status = 'loaded',
   onRetry,
@@ -29,6 +30,7 @@ export function MyRhythmView({
   pausedRhythms: readonly HomePausedGoalRhythm[];
   timezone: string;
   onBack: () => void;
+  backLabel?: string;
   onWeeklyReviewClosed?: () => void;
   /** The rhythm read's own state: only a successful read may say "no rhythms". */
   status?: 'loading' | 'loaded' | 'error';
@@ -43,7 +45,7 @@ export function MyRhythmView({
   const allDismissed = suggestions.length > 0 && pausedRhythms.length === 0 && computeGoalRhythmHomeView(suggestions, dismissedIds).visible.length === 0;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xl, paddingBottom: spacing.xxl }}>
-      <BackLink label="You" onClick={onBack} />
+      <BackLink label={backLabel} onClick={onBack} />
       <PageHeader title="My Rhythm" />
       {allDismissed ? (
         <SurfaceCard>

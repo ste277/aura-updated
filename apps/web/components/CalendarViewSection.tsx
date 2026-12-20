@@ -103,6 +103,7 @@ interface CalendarViewSectionProps {
   /** R15: the ID-keyed operation projection (accepted for prop symmetry; the modal follows its own operation). */
   operations?: unknown;
   onBack?: () => void;
+  backLabel?: string;
 }
 
 export function CalendarViewSection({
@@ -111,6 +112,7 @@ export function CalendarViewSection({
   onLogActivity,
   onCheckActivity,
   onBack,
+  backLabel = 'You',
 }: CalendarViewSectionProps) {
   const today = useMemo(() => new Date(), []);
   
@@ -239,11 +241,11 @@ export function CalendarViewSection({
           <button
             type="button"
             onClick={onBack}
-            aria-label="Back to You"
+            aria-label={`Back to ${backLabel}`}
             style={{ minHeight: 34, borderRadius: 17, border: '1px solid rgba(148, 163, 184, 0.22)', background: 'rgba(15, 23, 42, 0.75)', color: '#f8fafc', fontSize: 12, cursor: 'pointer', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '0 10px', fontWeight: 800 }}
           >
             <span style={{ fontSize: 16, lineHeight: 1 }}>←</span>
-            You
+            {backLabel}
           </button>
         )}
         <div>

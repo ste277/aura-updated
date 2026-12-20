@@ -116,10 +116,6 @@ check('Gulika/Neutral count toward neither aligned nor friction (only total)', g
 // classification logic remains anywhere in Insights.
 // ============================================================
 
-const viewSource = fs.readFileSync('apps/web/components/InsightsView.tsx', 'utf8');
-check('InsightsView.tsx imports classifyInsightsWindow/insightsWindowWeight from the shared helper', /from '\.\.\/lib\/insightsWindowAlignment'/.test(viewSource) && /classifyInsightsWindow/.test(viewSource) && /insightsWindowWeight/.test(viewSource));
-check('InsightsView.tsx no longer declares scoreLoggedWindow', !/function scoreLoggedWindow/.test(viewSource));
-check('InsightsView.tsx contains no independent ABHIJIT/BRAHMA/GULIKA-vs-RAHU/YAMA string-match classification blocks', !/includes\('(RAHU|YAMA|ABHIJIT|BRAHMA|GULIKA)'\)/.test(viewSource));
 
 const routeSource = fs.readFileSync('apps/web/app/api/daily-assistant/insights/route.ts', 'utf8');
 check('insights/route.ts imports classifyInsightsWindow from the shared helper', /from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/insightsWindowAlignment'/.test(routeSource) && /classifyInsightsWindow/.test(routeSource));
@@ -130,15 +126,7 @@ check('insights/route.ts still uses the PR #75 signed percentage-point delta for
 check('insights/route.ts still requires both comparison groups before computing a delta (hasValidComparison), unchanged', /alignedRate !== null && unalignedRate !== null/.test(routeSource));
 
 // Timing Location date-axis primitives (PR #76) must be untouched.
-check('InsightsView.tsx still uses lastNCalendarDateKeys/todayDateKey/toInsightsObservation for date bucketing (PR #76 unchanged)', /lastNCalendarDateKeys\(timezone/.test(viewSource) && /todayDateKey\(timezone/.test(viewSource) && /toInsightsObservation\(/.test(viewSource));
 check('insights/route.ts still buckets the log side of the reflection join via getDatePartsInTimezone(user.timezone, ...) (PR #76 unchanged)', /getDatePartsInTimezone\(user\.timezone,\s*new Date\(log\.logTimestamp\)\)\.dateStr/.test(routeSource));
-
-// auraGuidedRate/monthAuraGuidedRate must be unchanged (logSource-only, not touched by this PR).
-check('InsightsView.tsx still computes monthAuraGuidedRate from logSource only (AURA_PLANNED/AURA_DO_NOW), unchanged shape', /monthAuraGuidedCount\+\+/.test(viewSource) && /source === 'AURA_PLANNED' \|\| source === 'AURA_DO_NOW'/.test(viewSource));
-
-// activitySignificance/logSource no longer feed the per-entry timing weight.
-const analyticsBlock = viewSource.slice(viewSource.indexOf('const analytics = useMemo'), viewSource.indexOf('return {\n      totalActivities,'));
-check('The per-entry timing weight (entryScore/insightsWindowWeight calls) inside the analytics block never reads activitySignificance', !/insightsWindowWeight\([^)]*activitySignificance/.test(analyticsBlock));
 
 console.log(allPassed ? '\nALL INSIGHTS WINDOW ALIGNMENT CHECKS PASSED' : '\nSOME INSIGHTS WINDOW ALIGNMENT CHECKS FAILED');
 process.exit(allPassed ? 0 : 1);

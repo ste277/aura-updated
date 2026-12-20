@@ -74,7 +74,7 @@ check('B5 the sections keep their existing content: Ask Aura input, Plan my day,
 // ============================================================
 // C. Calm theme on Home, tokens everywhere Home renders
 // ============================================================
-check('C1 Home, My Rhythm and (Stage 3) My Reflections are on the calm theme; other tabs stay legacy', calmThemeForTab('home') && calmThemeForTab('rhythm') && calmThemeForTab('reflections') && [...CALM_THEME_TABS].length === 3 && !calmThemeForTab('plan') && !calmThemeForTab('you') && !calmThemeForTab('insights'));
+check('C1 Home, My Rhythm, My Reflections and Insights are on the calm theme; other tabs stay legacy', calmThemeForTab('home') && calmThemeForTab('rhythm') && calmThemeForTab('reflections') && calmThemeForTab('insights') && [...CALM_THEME_TABS].length === 4 && !calmThemeForTab('plan') && !calmThemeForTab('you'));
 const page = read('app/page.tsx');
 check('C2 page.tsx applies the scope on <html> for the active tab, signed in only (left as-is while the session is unknown)', /useThemeScope\(user === undefined \? 'inherit' : user && calmThemeForTab\(activeTab\) \? 'calm' : 'legacy'\);/.test(page));
 const { FIRST_PAINT_THEME_SCRIPT, THEME_HINT_KEY } = require('../apps/web/lib/uxThemeScope');
@@ -119,10 +119,10 @@ check('C10 calm section labels are sentence case in the body face; legacy keeps 
 // ============================================================
 check('D1 Home no longer renders, filters or receives rhythm suggestions', !/GoalRhythmSuggestionsCard|goalRhythmSuggestions|excludeGoalRhythmSuggestionsDuplicatingActivities|pausedGoalRhythms/.test(home) && !/<HomeDashboard[\s\S]{0,4000}goalRhythmSuggestions=/.test(page));
 check('D2 rhythm is a valid tab (deep link ?tab=rhythm) owned by You', /const VALID_TABS: AppTab\[\] = \(\[[^\]]*'rhythm'/.test(page) && navSectionForTab('rhythm') === 'you');
-check('D3 page renders My Rhythm with the same data and refresh the Home card had', /<MyRhythmView\s+suggestions=\{goalRhythmSuggestions\}\s+pausedRhythms=\{pausedGoalRhythms\}\s+timezone=\{userTz\}\s+onBack=\{\(\) => setActiveTab\('you'\)\}\s+onWeeklyReviewClosed=\{handleMyDayOrGuidanceChanged\}/.test(page));
+check('D3 page renders My Rhythm with the same data and refresh the Home card had', /<MyRhythmView\s+suggestions=\{goalRhythmSuggestions\}\s+pausedRhythms=\{pausedGoalRhythms\}\s+timezone=\{userTz\}\s+backLabel=\{RETURN_LABEL\[rhythmReturnTo\]\}\s+onBack=\{\(\) => setActiveTab\(rhythmReturnTo\)\}\s+onWeeklyReviewClosed=\{handleMyDayOrGuidanceChanged\}/.test(page));
 check('D4 the page still loads and refreshes rhythm data after plan writes and Home changes', /const refreshGoalRhythmSuggestions = useCallback/.test(page) && (page.match(/refreshGoalRhythmSuggestions\(\)/g) ?? []).length >= 3);
 const you = read('components/YouView.tsx');
-check('D5 You lists My Rhythm under "Your journey", inside the session-locked region', /title="My Rhythm"[^\n]*onClick=\{onOpenMyRhythm\}/.test(you) && you.indexOf('title="My Rhythm"') > you.indexOf('<fieldset disabled={sessionLocked}') && you.indexOf('title="My Rhythm"') < you.indexOf('</fieldset>') && /onOpenMyRhythm=\{\(\) => setActiveTab\('rhythm'\)\}/.test(page));
+check('D5 You lists My Rhythm under "Your journey", inside the session-locked region', /title="My Rhythm"[^\n]*onClick=\{onOpenMyRhythm\}/.test(you) && you.indexOf('title="My Rhythm"') > you.indexOf('<fieldset disabled={sessionLocked}') && you.indexOf('title="My Rhythm"') < you.indexOf('</fieldset>') && /onOpenMyRhythm=\{\(\) => requestLeave\(\(\) => \{ setRhythmReturnTo\('you'\); setActiveTab\('rhythm'\); \}\)\}/.test(page));
 const rhythm = read('components/MyRhythmView.tsx');
 check('D6 My Rhythm renders the same GoalRhythmSuggestionsCard (suggestions, paused, weekly review) with session-only dismissal', /<GoalRhythmSuggestionsCard[\s\S]*suggestions=\{suggestions\}[\s\S]*dismissedIds=\{dismissedIds\}[\s\S]*pausedRhythms=\{pausedRhythms\}/.test(rhythm) && /useSessionState<ReadonlySet<string>>\(new Set\(\)\)/.test(rhythm) && !/fetch\(/.test(rhythm));
 
@@ -130,7 +130,7 @@ check('D6 My Rhythm renders the same GoalRhythmSuggestionsCard (suggestions, pau
 // E. Clutter reduction
 // ============================================================
 const briefing = read('components/DailyBriefingCard.tsx');
-check('E1 Home hides the unavailable briefing; Insights keeps the prompt (default unchanged)', /<DailyBriefingCard hideWhenUnavailable /.test(home) && /if \(state\.status === 'unavailable'\) \{\s*if \(hideWhenUnavailable\) return null;/.test(briefing) && /hideWhenUnavailable = false/.test(briefing) && !/hideWhenUnavailable/.test(read('components/InsightsDailyBriefingSection.tsx')));
+check('E1 Home hides the unavailable briefing; the card itself still prompts by default', /<DailyBriefingCard hideWhenUnavailable /.test(home) && /if \(state\.status === 'unavailable'\) \{\s*if \(hideWhenUnavailable\) return null;/.test(briefing) && /hideWhenUnavailable = false/.test(briefing));
 const dayBuilder = read('components/DayBuilderCard.tsx');
 check('E2 Day Builder shows the first idea; the rest of the SAME visible set sits behind "More ideas (n)"', /const shownSuggestions = showAllIdeas \? visible : visible\.slice\(0, 1\);/.test(dayBuilder) && /\{shownSuggestions\.map\(\(suggestion\) => \{/.test(dayBuilder) && /More ideas \(\$\{hiddenIdeaCount\}\)/.test(dayBuilder) && /setVisibleIds\(fresh\.slice\(0, 3\)/.test(dayBuilder));
 const hookIdx = dayBuilder.indexOf('const [showAllIdeas, setShowAllIdeas] = useSessionState(false);');

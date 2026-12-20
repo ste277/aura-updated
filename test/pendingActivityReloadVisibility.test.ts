@@ -369,8 +369,7 @@ check('LocationPicker.tsx was not touched by this change (no reference to offlin
 // on, so no new presentation logic was (or needed to be) added.
 check('CalendarViewSection.tsx\'s pending-row StatusBadge treatment (PR #90) is untouched', /log\.syncStatus === 'pending' \?[\s\S]*?<StatusBadge label="Not confirmed" tone="caution" \/>/.test(calendarSource));
 check('Timeline.tsx\'s PR #90 pending count/badge treatment is untouched', /windowPendingCount = windowLogs\.filter\(\(log\) => log\.syncStatus === 'pending'\)\.length/.test(timelineSource));
-check('InsightsView.tsx\'s PR #90 confirmed-only evidence filter is untouched', /const confirmedLogEntries = logEntries\.filter\(\(entry\) => entry\.syncStatus !== 'pending'\);/.test(insightsSource));
-check('InsightsView.tsx\'s Recent Activity Trail still visibly labels a pending entry (untouched)', /entry\.syncStatus === 'pending' && <StatusBadge label="Not confirmed" tone="caution" \/>/.test(insightsSource));
+check('Insights counts confirmed entries only (behaviour: pendingActivityVisualConsistency)', /logs\.filter\(\(entry\) => entry\.syncStatus !== 'pending'\)/.test(fs.readFileSync('apps/web/lib/insightsPage.ts', 'utf8')) && /confirmedLogs\(logEntries\)/.test(insightsSource));
 
 if (!allPassed) {
   console.error('\nSome Pending Activity Reload Visibility checks FAILED.');

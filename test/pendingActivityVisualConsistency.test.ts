@@ -15,6 +15,7 @@
  * test/habitLogActivityIdentity.test.ts).
  */
 import * as fs from 'fs';
+import { countWeekActivities, summarizeRecentActivities } from '../apps/web/lib/insightsPage';
 
 let allPassed = true;
 function check(label: string, condition: boolean) {
@@ -26,17 +27,6 @@ const calendarSource = fs.readFileSync('apps/web/components/CalendarViewSection.
 const timelineSource = fs.readFileSync('apps/web/components/Timeline.tsx', 'utf8');
 const insightsSource = fs.readFileSync('apps/web/components/InsightsView.tsx', 'utf8');
 const pageSource = fs.readFileSync('apps/web/app/page.tsx', 'utf8');
-
-function extractBraced(text: string, openBraceIndex: number): string {
-  let depth = 1;
-  let i = openBraceIndex + 1;
-  while (i < text.length && depth > 0) {
-    if (text[i] === '{') depth++;
-    else if (text[i] === '}') depth--;
-    i++;
-  }
-  return text.slice(openBraceIndex + 1, i - 1);
-}
 
 // ============================================================
 // 0. Canonical discriminator itself, unchanged.
@@ -126,63 +116,20 @@ check('Timeline still declares its own local optimisticLogged state (untouched, 
 // ============================================================
 
 check('InsightsView no longer independently declares its own LoggedEntryItem interface', !/export interface LoggedEntryItem \{/.test(insightsSource));
-check('InsightsView imports the canonical LoggedEntryItem from CalendarViewSection', /import \{ LoggedEntryItem \} from '\.\/CalendarViewSection';/.test(insightsSource));
+check('InsightsView imports the canonical LoggedEntryItem from CalendarViewSection', /import type \{ LoggedEntryItem \} from '\.\/CalendarViewSection';/.test(insightsSource));
 
 // ============================================================
-// 11/12. Insights -- every evidence/aggregate calculation inside the
-// analytics useMemo uses confirmedLogEntries, never the raw prop.
+// 11/12. Insights -- nothing is counted before the server confirmed it. AURA-UX-02 Insights replaced the dashboard and
+// its Recent Activity Trail; the rule is now checked on the counting functions themselves.
 // ============================================================
 
-const analyticsStart = insightsSource.indexOf('const analytics = useMemo(() => {');
-check('the analytics useMemo was located', analyticsStart !== -1);
-const analyticsBraceIndex = insightsSource.indexOf('{', insightsSource.indexOf('=> {', analyticsStart));
-const analyticsBody = extractBraced(insightsSource, analyticsBraceIndex);
-
-check(
-  'confirmedLogEntries is derived once, filtering out syncStatus === \'pending\'',
-  /const confirmedLogEntries = logEntries\.filter\(\(entry\) => entry\.syncStatus !== 'pending'\);/.test(analyticsBody)
-);
-
-// Every use of the entries collection inside the useMemo body must go
-// through confirmedLogEntries -- the ONLY acceptable bare "logEntries."
-// reference inside this block is the one defining confirmedLogEntries
-// itself.
-const bareLogEntriesUsages = (analyticsBody.match(/(?<!confirmed)logEntries\./g) ?? []).length;
-check(
-  'the analytics useMemo references the raw logEntries prop exactly once (only to define confirmedLogEntries) -- every calculation uses confirmedLogEntries',
-  bareLogEntriesUsages === 1
-);
-
-const requiredConfirmedOnlyUsages = [
-  ['totalActivities', 'const totalActivities = confirmedLogEntries.length;'],
-  ['observations map', 'const observations = new Map(confirmedLogEntries.map('],
-  ['30-day heatmap dayLogs', 'const dayLogs = confirmedLogEntries.filter((e) => observationOf(e).dateKey === dateKey);'],
-  ['past7Logs (7-day alignment)', 'const past7Logs = confirmedLogEntries.filter((e) => past7DateKeySet.has(observationOf(e).dateKey));'],
-  ['time-of-day pattern counts', 'confirmedLogEntries.forEach((e) => {'],
-  ['streak loggedDaysSet', 'const loggedDaysSet = new Set(confirmedLogEntries.map((entry) => observationOf(entry).dateKey));'],
-  ['This Month monthEntries', 'const monthEntries = confirmedLogEntries.filter((e) => isInCalendarMonth(observationOf(e).dateKey, currentYear, currentMonth));'],
-  ['window breakdown forEach', 'confirmedLogEntries.forEach((entry) => {'],
-  ['resolvedDurations', 'const resolvedDurations = confirmedLogEntries.map((e) => e.durationMinutes ?? 30);'],
-];
-for (const [label, snippet] of requiredConfirmedOnlyUsages) {
-  check(`${label} uses confirmedLogEntries (evidence excludes pending)`, analyticsBody.includes(snippet));
-}
-
-// ============================================================
-// 12/13. The Recent Activity Trail is the deliberate exception: it may
-// still show the full, unfiltered logEntries, but only because pending
-// rows are now visibly labeled -- never presented as settled evidence.
-// ============================================================
-
-// indexOf('Recent Activity Trail') alone would match this test file's own
-// explanatory comment earlier in the source (added by this very fix) --
-// anchor on the actual rendered map call instead, which is unique.
-const trailMapStart = insightsSource.indexOf('{logEntries.slice(0, 5).map((entry) => (');
-check('the Recent Activity Trail section was located', trailMapStart !== -1);
-const trailBlock = insightsSource.slice(trailMapStart, trailMapStart + 1500);
-
-check('the Recent Activity Trail still maps over the full, unfiltered logEntries (not confirmedLogEntries)', /\{logEntries\.slice\(0, 5\)\.map\(\(entry\) => \(/.test(trailBlock));
-check('a pending entry in the trail is visibly labeled via StatusBadge label="Not confirmed"', /entry\.syncStatus === 'pending' && <StatusBadge label="Not confirmed" tone="caution" \/>/.test(trailBlock));
+const at = (iso: string, syncStatus?: 'pending') => ({ id: iso + (syncStatus ?? ''), activityTitle: 'Walk', activeWindow: 'NEUTRAL', loggedAt: new Date(iso), logSource: 'AURA_PLANNED' as const, syncStatus });
+const logs = [at('2026-12-21T05:00:00Z'), at('2026-12-21T06:00:00Z', 'pending'), at('2026-12-20T06:00:00Z', 'pending')];
+const week = countWeekActivities(logs, { startDate: '2026-12-21', endDate: '2026-12-27' }, 'Asia/Kolkata');
+check('the week counts confirmed activities only', week.total === 1 && week.planned === 1);
+const recent = summarizeRecentActivities(logs, 'Asia/Kolkata', new Date('2026-12-21T12:00:00Z'));
+check('the last 30 days, the calendar and the timing details count confirmed activities only', recent.total === 1 && recent.days.filter((d) => d.count > 0).length === 1 && recent.periods.reduce((n, p) => n + p.count, 0) === 1);
+check('InsightsView takes every count from those functions, never from the raw entries', (insightsSource.match(/logEntries/g) ?? []).length === 5 && !/logEntries\.(length|filter|map|slice)/.test(insightsSource));
 
 // ============================================================
 // Regression guards -- PR #86 (direct-log classification/queue) and

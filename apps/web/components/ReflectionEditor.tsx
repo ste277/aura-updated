@@ -3,16 +3,16 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { useSessionState } from '../lib/sessionOperation';
 import { JOURNAL_MAX_CHARACTERS, MOODS, MOOD_LABEL, journalLength, normalizeJournal, type Mood, type OutputLevel, type ReflectionRecord } from '../lib/reflectionRules';
-import { reflectionDayName, type ReflectionChange, type ReflectionSaveResult } from '../lib/reflectionClient';
+import { MOOD_ICON, reflectionDayName } from '../lib/dayPresentation';
+import type { ReflectionChange, ReflectionSaveResult } from '../lib/reflectionClient';
 import { requestLeave } from '../lib/unsavedChanges';
 import type { ReflectionDay } from '../lib/useReflectionDay';
-import { Icon, type IconName } from './Icon';
+import { Icon } from './Icon';
 import { LoadingBlock } from './Skeleton';
 import { radius, rem, spacing, tokens, typography } from './theme';
 import { DestructiveButton, FieldError, PrimaryButton, SecondaryButton, TextAreaInput, TextButton } from './ui';
 import { useUnsavedChanges } from './UnsavedChangesDialog';
 
-export const MOOD_ICON: Record<Mood, IconName> = { HEAVY: 'moodHeavy', LOW: 'moodLow', OKAY: 'moodOkay', GOOD: 'moodGood', BRIGHT: 'moodBright' };
 export const ENERGY_LABEL: Record<OutputLevel, string> = { LOW: 'Low', MODERATE: 'Balanced', PEAK_FLOW: 'Strong' };
 
 // ============================================================ the text being written

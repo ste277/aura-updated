@@ -27,8 +27,8 @@
  * packages/daily-guidance/src/engine.ts and every other pure engine in
  * this repo already follows). `HabitLogRow` is imported `import type`
  * only (erased at compile time, zero runtime DB dependency) -- the exact
- * same precedent apps/web/lib/insightsAuraFit.ts and
- * apps/web/lib/insightsEvidence.ts already establish for a "pure" module
+ * same precedent apps/web/lib/insightsAuraFit.ts
+ * already establishes for a "pure" module
  * that still types against a DB row shape.
  *
  * DEDUPLICATION (merge-critical, see this module's own architecture audit
@@ -120,7 +120,7 @@ export const BEHAVIORAL_AFFINITY_POLICY_VERSION = 'BEHAVIORAL_AFFINITY_POLICY_V2
 // ============================================================
 
 /** 0-2 completed observations -> NEUTRAL (reuses the exact 0/1-2/3+
- * boundary apps/web/lib/insightsEvidence.ts's deriveInsightsEvidenceState
+ * boundary Insights' former deriveInsightsEvidenceState
  * already ships and a prior audit already validated as correctly
  * calibrated for "is there enough evidence to say something"). */
 const MODERATE_MIN_EVIDENCE = 3;

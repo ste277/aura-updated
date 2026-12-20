@@ -9,8 +9,9 @@ import {
   countDeletedNonGoalCompletionsInRange,
 } from '../../../../lib/db';
 import { getDatePartsInTimezone } from '../../../../lib/timezone';
-import { normalizeGoalActivityRhythm } from '../../../../lib/goalActivityRhythm';
-import { buildGoalSummary, summarizePlanningStatus, classifyPlanningStatus } from '../../../../lib/insightsReporting';
+import { buildGoalSummary, summarizePlanningStatus, classifyPlanningStatus, summarizeWeekPlans } from '../../../../lib/insightsReporting';
+import { localCalendarWeekBounds, normalizeGoalActivityRhythm } from '../../../../lib/goalActivityRhythm';
+import { localDayBoundsUTC } from '../../../../lib/myDayOrchestrator';
 import { computeImprovementSuggestions } from '../../../../lib/improvementSignalsComposition';
 
 const DEFAULT_RANGE_DAYS = 30;
@@ -114,6 +115,12 @@ export async function GET(req: NextRequest) {
     .slice(0, AWAITING_CONFIRMATION_ITEM_LIMIT)
     .map((plan) => ({ id: plan.id, title: plan.title, plannedStartAt: plan.plannedStartAt, plannedEndAt: plan.plannedEndAt }));
 
+  // AURA-UX-02 Insights -- this week's plans, over the same Monday-to-Sunday week the goal rhythms use.
+  const week = localCalendarWeekBounds(todayLocalDate);
+  const weekFrom = localDayBoundsUTC(week.startDate, user.timezone).from;
+  const weekTo = new Date(localDayBoundsUTC(week.endDate, user.timezone).to.getTime() - 1); // the query includes its end
+  const weekPlans = summarizeWeekPlans(await listPlannedActivitiesForReporting(session.userId, weekFrom, weekTo), now);
+
   // ============================================================
   // Insights V1 PR5 -- Evidence-Backed Improvement Prompts. Read-only,
   // additive: no write, no second recommendation engine. The full
@@ -139,6 +146,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     range: { from: from.toISOString(), to: to.toISOString() },
+    week: { ...week, plans: weekPlans },
     goals: goalSummaries,
     planningStatus,
     awaitingConfirmation: {

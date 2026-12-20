@@ -6,8 +6,9 @@
  *  - I2: Home, and You > My Rhythm (its card, paused note and weekly
  *    review modal read tokens only).
  *  - I3: You > My Reflections.
+ *  - Insights (one page, replacing the four-tab dashboard).
  */
-export const CALM_THEME_TABS: ReadonlySet<string> = new Set(['home', 'rhythm', 'reflections']);
+export const CALM_THEME_TABS: ReadonlySet<string> = new Set(['home', 'rhythm', 'reflections', 'insights']);
 
 export function calmThemeForTab(tab: string): boolean {
   return CALM_THEME_TABS.has(tab);

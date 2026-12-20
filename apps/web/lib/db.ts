@@ -3167,6 +3167,17 @@ export async function listDailyReflectionHistory(userId: string, before: string 
   return result.rows;
 }
 
+/** AURA-UX-02 Insights -- the moods noted from `from` to `to`, oldest first: never the journal text, not even read. */
+export async function listMoodHistory(userId: string, from: string, to: string): Promise<{ date: string; mood: Mood }[]> {
+  const result = await pool.query(
+    `SELECT "reflectionDate"::text AS "date", "mood" FROM "DailyReflection"
+      WHERE "userId" = $1 AND "mood" IS NOT NULL AND "reflectionDate" BETWEEN $2::date AND $3::date
+      ORDER BY "reflectionDate"`,
+    [userId, from, to]
+  );
+  return result.rows;
+}
+
 /**
  * The latest energy check-ins for the Insights comparison: never the journal text, and never days without an energy
  * level, which would otherwise push older energy days out of the `limit`.
