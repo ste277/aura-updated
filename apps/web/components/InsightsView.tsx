@@ -249,7 +249,7 @@ function WorthNoticing({ report, onOpenPlanReview }: { report: InsightsReport; o
 
 // ============================================================ 3. goals
 
-interface GoalLine { id: string; title: string; text: string; weekly: boolean }
+interface GoalLine { id: string; title: string; text: string; weekly: boolean; routine: boolean }
 interface GoalFacts {
   lines: GoalLine[];
   /** Weekly goals with nothing done or planned yet: told together, once, instead of one after another. */
@@ -260,9 +260,10 @@ function goalFacts(goals: readonly GoalView[]): GoalFacts {
   const lines: GoalLine[] = [];
   const quiet: GoalLine[] = [];
   for (const goal of goals) {
-    // What was set aside or paused is not waiting to be done (My Rhythm leaves it out too).
+    const rhythms = goal.activities.flatMap((a) => (a.rhythm.kind === 'N_PER_WEEK' ? [a.rhythm] : []));
+    // What was set aside or paused is not waiting to be done (My Rhythm leaves it out too), but what was done of it was done.
     const current = goal.activities.filter((a) => a.derivedState !== 'DISMISSED');
-    const rhythms = current.flatMap((a) => (a.rhythm.kind === 'N_PER_WEEK' && !a.paused ? [a.rhythm] : []));
+    const routine = current.some((a) => a.rhythm.kind === 'N_PER_WEEK' && !a.paused);
     const once = current.filter((a) => a.rhythm.kind === 'NONE');
     const onceDone = once.filter((a) => a.derivedState === 'COMPLETED').length;
     const sum = (key: 'completedThisWeek' | 'committedThisWeek') => rhythms.reduce((n, r) => n + r[key], 0);
@@ -270,14 +271,14 @@ function goalFacts(goals: readonly GoalView[]): GoalFacts {
     const planned = sum('committedThisWeek');
     const weekly = done + planned > 0;
     if (!weekly && once.length === 0) {
-      if (rhythms.length > 0) quiet.push({ id: goal.id, title: goal.title, text: 'Nothing done or planned yet this week', weekly: true });
+      if (routine) quiet.push({ id: goal.id, title: goal.title, text: 'Nothing done or planned yet this week', weekly: true, routine });
       continue;
     }
     const parts = [
       weekly && formatGoalActivityRhythmWeeklyProgressLabel({ ...rhythms[0], completedThisWeek: done, committedThisWeek: planned }),
-      once.length > 0 && `${onceDone} of ${once.length}${rhythms.length > 0 ? ' one-time activities' : ''} completed`,
+      once.length > 0 && `${onceDone} of ${rhythms.length > 0 ? countOf(once.length, 'one-time activity', 'one-time activities') : once.length} completed`,
     ];
-    lines.push({ id: goal.id, title: goal.title, text: parts.filter(Boolean).join(' · '), weekly });
+    lines.push({ id: goal.id, title: goal.title, text: parts.filter(Boolean).join(' · '), weekly, routine: routine || weekly });
   }
   lines.sort((a, b) => Number(b.weekly) - Number(a.weekly));
   return quiet.length === 1 ? { lines: [...lines, quiet[0]], quiet: 0 } : { lines, quiet: quiet.length };
@@ -299,7 +300,7 @@ function Goals({ goals: { lines, quiet }, onOpenMyRhythm }: { goals: GoalFacts; 
       </ul>}
       {quiet > 0 && <p style={{ ...typography.body, color: tokens.textSecondary, marginTop: lines.length > 0 ? spacing.md : 0 }}>{lines.length > 0 ? `${quiet} other goals have` : `${quiet} goals have`} nothing done or planned yet this week.</p>}
       <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: spacing.lg }}>
-        {(quiet > 0 || lines.some((g) => g.weekly)) && <TextButton style={LINK} onClick={onOpenMyRhythm}>My Rhythm →</TextButton>}
+        {(quiet > 0 || lines.some((g) => g.routine)) && <TextButton style={LINK} onClick={onOpenMyRhythm}>My Rhythm →</TextButton>}
         <TextButton style={LINK} onClick={() => { sessionOp.navigate('/goals'); }}>{more > 0 ? `Goals, ${more} more →` : 'Goals →'}</TextButton>
       </div>
     </section>

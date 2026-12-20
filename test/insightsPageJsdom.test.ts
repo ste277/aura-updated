@@ -195,11 +195,12 @@ async function open(logEntries: unknown[] = [], over: Record<string, unknown> = 
   const goals = async (...list: unknown[]) => { serve(report({ goals: list })); h = await open([log('2026-12-22T08:00')]); const t = text('[data-insights="goals"]'); await h.unmount(); return t; };
   const weeklyAct = (done: number, planned: number, state = 'SUGGESTED', paused = false) => item(state, rhythm(done, planned), paused);
   check('34. a dismissed or paused routine is not mentioned as undone', (await goals(goal('d', 'Dismissed', { activities: [weeklyAct(0, 0, 'DISMISSED')] }), goal('p', 'Paused', { activities: [weeklyAct(0, 0, 'SUGGESTED', true)] }))) === '');
-  check('35. beside an active one only the active one counts', /^Making time for what mattersFit1 done this week/.test(await goals(goal('f', 'Fit', { activities: [weeklyAct(1, 0), weeklyAct(2, 2, 'DISMISSED'), weeklyAct(1, 1, 'SUGGESTED', true)] }))));
+  const setAside = await goals(goal('f', 'Fit', { activities: [weeklyAct(0, 0), weeklyAct(2, 0, 'SUGGESTED', true)] }), goal('g', 'Calm', { activities: [weeklyAct(0, 0), weeklyAct(1, 0, 'DISMISSED')] }));
+  check('35. what was done of a routine before it was paused or dismissed was done: never "nothing"', /Fit2 done this week/.test(setAside) && /Calm1 done this week/.test(setAside) && !/nothing/i.test(setAside), setAside);
   const mixed = await goals(goal('m', 'Mixed', { kind: 'MIXED', activities: [weeklyAct(0, 0), item('COMPLETED'), item()] }));
-  check('36. a goal whose one-time activity was done is never "nothing done"', /Mixed1 of 2 one-time activities completed/.test(mixed) && !/nothing/i.test(mixed), mixed);
+  check('36. a goal whose one-time activity was done is never "nothing done"', /Mixed1 of 2 one-time activities completedMy Rhythm/.test(mixed) && !/nothing/i.test(mixed), mixed);
   const both = await goals(goal('m', 'Mixed', { kind: 'MIXED', activities: [weeklyAct(2, 1), item('COMPLETED')] }));
-  check('37. with both, both are told', /Mixed2 done this week · 1 planned · 1 of 1 one-time activities completed/.test(both), both);
+  check('37. with both, both are told', /Mixed2 done this week · 1 planned · 1 of 1 one-time activity completed/.test(both), both);
 
   serve(report(), Array.from({ length: 20 }, (_, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, mood: 'GOOD' })));
   h = await open([]);
