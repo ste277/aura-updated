@@ -5,6 +5,7 @@ import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { isAnyModalOpen, closeTopmostModal } from '../components/ui';
 import { decideBackAction } from './androidBackNavigation';
+import { requestLeave } from './unsavedChanges';
 
 /**
  * AURA-MOBILE-01-M2-B/AND-02 -- Android's hardware back button has no
@@ -66,12 +67,15 @@ export function useAndroidBackButton<T>(activeTab: T, setActiveTab: (tab: T) => 
           closeTopmostModal();
           return;
         case 'navigate':
-          historyStackRef.current.pop();
-          previousTabRef.current = action.tab;
-          setActiveTab(action.tab);
+          // Unsaved text is asked about first; staying leaves the history as it was.
+          requestLeave(() => {
+            historyStackRef.current.pop();
+            previousTabRef.current = action.tab;
+            setActiveTab(action.tab);
+          });
           return;
         case 'exit':
-          App.exitApp();
+          requestLeave(() => { App.exitApp(); });
           return;
       }
     });

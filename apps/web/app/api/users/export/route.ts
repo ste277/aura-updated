@@ -70,6 +70,7 @@ export async function GET(req: NextRequest) {
   return new NextResponse(JSON.stringify(payload, null, 2), {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'private, no-store',
       'Content-Disposition': `attachment; filename="myauramoment-export-${exportedAt.slice(0, 10)}.json"`,
     },
   });

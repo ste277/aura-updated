@@ -60,7 +60,7 @@ check('3b. the confirm button is never disabled/conditionally hidden inside the 
 check('3c. page.tsx wires LocationTrustBanner\'s onConfirmLocation to handleConfirmLocationFromBanner', /onConfirmLocation=\{handleConfirmLocationFromBanner\}/.test(pageSource));
 check(
   '3d. handleConfirmLocationFromBanner actually navigates to the You tab\'s Location & Time panel (not a no-op)',
-  /const handleConfirmLocationFromBanner = useCallback\(\(\) => \{\s*setYouInitialPanel\('location'\);\s*setActiveTab\('you'\);/.test(pageSource)
+  /const handleConfirmLocationFromBanner = useCallback\(\(\) => \{\s*requestLeave\(\(\) => \{\s*setYouInitialPanel\('location'\);\s*setActiveTab\('you'\);/.test(pageSource)
 );
 check(
   '3e. YouView seeds its expanded settings panel from initialOpenPanel (the banner\'s action lands directly on the editable row, not a collapsed list)',

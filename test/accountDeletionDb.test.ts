@@ -103,6 +103,8 @@ async function seedUser(label: string): Promise<{ id: string; email: string; tok
   await q(`INSERT INTO "HabitLog" ("id","userId","habitId","activityTitle","activeWindow","logMinuteOfDay") VALUES ($1,$2,$3,'Walk','BRAHMA',300)`, [randomUUID(), id, habitId]);
   await q(`INSERT INTO "VisitLog" ("id","userId") VALUES ($1,$2)`, [randomUUID(), id]);
   await q(`INSERT INTO "AuthCode" ("id","email","codeHash","expiresAt") VALUES ($1,$2,'x',now() + interval '10 minutes')`, [randomUUID(), email]);
+  // AURA-UX-02-I3: a private check-in with journal text goes with the account.
+  await q(`INSERT INTO "DailyReflection" ("id","userId","reflectionDate","mood",notes) VALUES ($1,$2,'2026-01-01','HEAVY','private words')`, [randomUUID(), id]);
   const token = await createTestSessionToken(id);
   const token2 = await createTestSessionToken(id);
   await q(

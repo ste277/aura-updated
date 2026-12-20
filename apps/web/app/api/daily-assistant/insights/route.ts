@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { listDailyReflections, listHabitLogsForInsights, INSIGHTS_HISTORY_DAYS } from '../../../../lib/db';
+import { listEnergyCheckInsForInsights, listHabitLogsForInsights, INSIGHTS_HISTORY_DAYS } from '../../../../lib/db';
 import { SESSION_UNAVAILABLE, sessionUnavailableResponse, getSessionWithUserFromRequest } from '../../../../lib/session';
 import { getDatePartsInTimezone } from '../../../../lib/timezone';
 import { classifyInsightsWindow } from '../../../../lib/insightsWindowAlignment';
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
   const sinceDate = new Date(Date.now() - INSIGHTS_HISTORY_DAYS * 24 * 60 * 60 * 1000);
   const [logs, reflections] = await Promise.all([
     listHabitLogsForInsights(session.userId, sinceDate),
-    listDailyReflections(session.userId, REFLECTION_HISTORY_DAYS),
+    listEnergyCheckInsForInsights(session.userId, REFLECTION_HISTORY_DAYS),
   ]);
 
   // Insights Timezone Consistency V1 -- the log side of this join now
@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
   // definition, new display thresholds and neutral wording) lives in
   // lib/insightsAlignment.ts. reflectionDate (@db.Date) is a semantic
   // "YYYY-MM-DD" stored as UTC midnight, so `.toISOString().slice(0, 10)`
-  // decodes it unchanged (see reflection/route.ts getReflectionDate()).
+  // decodes it unchanged.
   const alignment = computeAlignmentComparison(
     reflections.map((reflection) => ({
       dateKey: new Date(reflection.reflectionDate).toISOString().slice(0, 10),

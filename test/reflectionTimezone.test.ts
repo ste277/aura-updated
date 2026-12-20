@@ -11,6 +11,7 @@
  */
 import * as fs from 'fs';
 import { getDatePartsInTimezone } from '../apps/web/lib/timezone';
+import { checkReflectionDate, isFutureReflectionDate } from '../apps/web/lib/reflectionRules';
 
 let allPassed = true;
 function check(label: string, condition: boolean) {
@@ -18,12 +19,11 @@ function check(label: string, condition: boolean) {
   if (!condition) allPassed = false;
 }
 
-// Exact replica of reflection/route.ts's getReflectionDate().
-function getReflectionDate(rawDate: string | null | undefined, timezone: string, now: Date): Date {
-  const dateKey = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
-    ? rawDate
-    : getDatePartsInTimezone(timezone, now).dateStr;
-  return new Date(`${dateKey}T00:00:00.000Z`);
+// The real rule (AURA-UX-02-I3 moved it to lib/reflectionRules.ts), as the stored UTC-midnight date.
+function getReflectionDate(rawDate: string | undefined, timezone: string, now: Date): Date {
+  const checked = checkReflectionDate(rawDate, timezone, now);
+  if (!checked.ok) throw new Error(checked.code);
+  return new Date(`${checked.value}T00:00:00.000Z`);
 }
 
 // ============================================================
@@ -34,7 +34,7 @@ function getReflectionDate(rawDate: string | null | undefined, timezone: string,
 // ============================================================
 
 const kolkataNow = new Date('2026-09-04T19:00:00.000Z'); // 00:30 IST on 2026-09-05
-const kolkataReflection = getReflectionDate(null, 'Asia/Kolkata', kolkataNow);
+const kolkataReflection = getReflectionDate(undefined, 'Asia/Kolkata', kolkataNow);
 check('Asia/Kolkata: a reflection submitted at 00:30 IST gets dated 2026-09-05 (Timing-Location today), not 2026-09-04 (server-UTC today)', kolkataReflection.toISOString().slice(0, 10) === '2026-09-05');
 
 const oldServerUtcFallback = new Date(`${kolkataNow.toISOString().slice(0, 10)}T00:00:00.000Z`);
@@ -49,7 +49,7 @@ check('Sanity check: the OLD server-UTC fallback would have produced the wrong d
 // ============================================================
 
 const laEveningNow = new Date('2026-09-05T04:30:00.000Z'); // 21:30 PDT on 2026-09-04 (UTC date is already 09-05)
-const laReflection = getReflectionDate(null, 'America/Los_Angeles', laEveningNow);
+const laReflection = getReflectionDate(undefined, 'America/Los_Angeles', laEveningNow);
 check('America/Los_Angeles: a reflection submitted at 21:30 PDT (UTC date already 2026-09-05) gets dated 2026-09-04 (the real Pacific today), not 2026-09-05 (server-UTC today)', laReflection.toISOString().slice(0, 10) === '2026-09-04');
 
 // ============================================================
@@ -60,15 +60,18 @@ const explicitDate = getReflectionDate('2026-01-15', 'Asia/Kolkata', new Date('2
 check('Explicit valid body.date ("2026-01-15") remains authoritative regardless of `now` or timezone', explicitDate.toISOString().slice(0, 10) === '2026-01-15');
 
 // ============================================================
-// E. Invalid body.date falls back safely to Timing-Location today (not a
-// crash, not a garbage date).
+// E. An invalid date is refused. It used to fall back to today, which is no longer safe: past days can be edited now
+// (AURA-UX-02-I3), so a mistyped day would silently overwrite today's check-in.
 // ============================================================
 
-const invalidDateFallback = getReflectionDate('not-a-date', 'Asia/Kolkata', new Date('2026-09-05T12:00:00.000Z'));
-check('Invalid body.date ("not-a-date") falls back to Timing-Location today (2026-09-05), fail-safe rather than crashing or storing garbage', invalidDateFallback.toISOString().slice(0, 10) === '2026-09-05');
-
-const malformedShapeFallback = getReflectionDate('2026/09/05', 'Asia/Kolkata', new Date('2026-09-05T12:00:00.000Z'));
-check('A wrongly-shaped date ("2026/09/05", not YYYY-MM-DD) also falls back to Timing-Location today, not a mis-parsed date', malformedShapeFallback.toISOString().slice(0, 10) === '2026-09-05');
+const refusedAs = (raw: string) => {
+  const checked = checkReflectionDate(raw, 'Asia/Kolkata', new Date('2026-09-05T12:00:00.000Z'));
+  return checked.ok ? null : checked.code;
+};
+check('Invalid body.date ("not-a-date") is refused, never saved as today', refusedAs('not-a-date') === 'INVALID_DATE');
+check('A wrongly-shaped date ("2026/09/05", not YYYY-MM-DD) is refused, never mis-parsed', refusedAs('2026/09/05') === 'INVALID_DATE');
+const noonUtc = new Date('2026-09-05T12:00:00.000Z');
+check("A day after the owner's local today is a future day; that today itself is not", isFutureReflectionDate('2026-09-06', 'Asia/Kolkata', noonUtc) && !isFutureReflectionDate('2026-09-05', 'Asia/Kolkata', noonUtc));
 
 // ============================================================
 // F/G/H. Reflection <-> HabitLog join -- exact replica of
@@ -109,17 +112,10 @@ check('H (control): that same log DOES correctly join its own actual day (2026-0
 // ============================================================
 
 const reflectionRouteSource = fs.readFileSync('apps/web/app/api/daily-assistant/reflection/route.ts', 'utf8');
-check('reflection/route.ts fetches the owner user (getUserById) for their Timing Location', /getUserById\(session\.userId\)/.test(reflectionRouteSource));
-check('reflection/route.ts\'s getReflectionDate fallback uses getDatePartsInTimezone(timezone, now), not new Date().toISOString()', /getDatePartsInTimezone\(timezone, now\)\.dateStr/.test(reflectionRouteSource));
-// Strip block comments first -- the route's own doc comment legitimately
-// mentions the OLD `new Date().toISOString().slice(0,10)` fallback in
-// prose to explain what was fixed; that must not read as surviving code.
-const reflectionRouteSourceNoComments = reflectionRouteSource.replace(/\/\*[\s\S]*?\*\//g, '');
-check('reflection/route.ts no longer has the old server-UTC fallback (new Date().toISOString().slice(0,10)) as live code', !/new Date\(\)\.toISOString\(\)\.slice\(0,\s*10\)/.test(reflectionRouteSourceNoComments));
-check('reflection/route.ts still validates an explicit rawDate against the YYYY-MM-DD shape before trusting it', /\/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\//.test(reflectionRouteSource));
+check("reflection/route.ts judges the date by the owner's Timing Location, for reading and saving", (reflectionRouteSource.match(/checkReflectionDate\([^;]*session\.user\.timezone\)/g) ?? []).length === 2);
 
 const insightsRouteSource = fs.readFileSync('apps/web/app/api/daily-assistant/insights/route.ts', 'utf8');
-check('insights/route.ts fetches the owner user (getUserById) for their Timing Location', /getUserById\(session\.userId\)/.test(insightsRouteSource));
+check('insights/route.ts reads the owner user with the session for their Timing Location', /getSessionWithUserFromRequest\(req\)/.test(insightsRouteSource));
 check('insights/route.ts buckets the log side of the join via getDatePartsInTimezone(user.timezone, ...), not a UTC slice', /getDatePartsInTimezone\(user\.timezone,\s*new Date\(log\.logTimestamp\)\)\.dateStr/.test(insightsRouteSource));
 check('insights/route.ts still decodes the reflection side via reflectionDate.toISOString().slice(0,10) (a semantic-value decode, not a UTC reinterpretation -- see the route\'s own doc comment)', /new Date\(reflection\.reflectionDate\)\.toISOString\(\)\.slice\(0,\s*10\)/.test(insightsRouteSource));
 

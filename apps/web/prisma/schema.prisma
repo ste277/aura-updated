@@ -660,9 +660,11 @@ model DailyReflection {
   userId          String
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   reflectionDate  DateTime @db.Date
-  outputLevel     String   // "LOW" | "MODERATE" | "PEAK_FLOW"
+  mood            String?  // "HEAVY" | "LOW" | "OKAY" | "GOOD" | "BRIGHT" (CHECK, 0063)
+  outputLevel     String?  // energy: "LOW" | "MODERATE" | "PEAK_FLOW"
   followedGuidance Boolean @default(false)
-  notes           String?  @db.Text
+  notes           String?  @db.Text // the private journal text
+  notesRevision   Int      @default(0)
   createdAt       DateTime @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 

@@ -309,7 +309,7 @@ function main() {
     const page = read('apps/web/app/page.tsx');
     check(
       "18. [STRUCTURAL] handleHomeAskAuraSubmit creates a handoff and navigates to 'ask' -- never an unconditional 'plan' redirect",
-      /const handleHomeAskAuraSubmit = useCallback\(\(text: string\) => \{\s*askAuraHandoffKeyRef\.current \+= 1;\s*setPendingAskAuraHandoff\(createAskAuraHandoff\(text, \(\) => askAuraHandoffKeyRef\.current\)\);\s*setActiveTab\('ask'\);\s*showSectionFromTop\(\);\s*\}, \[\]\);/.test(page)
+      /const handleHomeAskAuraSubmit = useCallback\(\(text: string\) => \{\s*requestLeave\(\(\) => \{\s*askAuraHandoffKeyRef\.current \+= 1;\s*setPendingAskAuraHandoff\(createAskAuraHandoff\(text, \(\) => askAuraHandoffKeyRef\.current\)\);\s*setActiveTab\('ask'\);\s*showSectionFromTop\(\);\s*\}\);\s*\}, \[\]\);/.test(page)
     );
   }
 }

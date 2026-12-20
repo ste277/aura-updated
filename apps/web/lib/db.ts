@@ -16,6 +16,7 @@ import {
 } from './plannedMomentRequest';
 import { derivePlanCompletionHistory } from './planCompletionHistory';
 import { validateCaptureTitle } from './captures';
+import type { Mood, OutputLevel, ReflectionPatch, ReflectionRecord } from './reflectionRules';
 import { parseSchedulingMode, type PlannedActivitySchedulingMode } from './plannedActivitySchedulingMode';
 import { toPersistedCompletionRequirement, normalizeGoalActivityCompletionRequirement, type CompletionRequirement } from './goalCompletion';
 import {
@@ -1211,9 +1212,11 @@ export interface DailyReflection {
   id: string;
   userId: string;
   reflectionDate: Date;
-  outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW';
+  mood: Mood | null;
+  outputLevel: OutputLevel | null;
   followedGuidance: boolean;
-  notes?: string | null;
+  notes: string | null;
+  notesRevision: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -3093,47 +3096,75 @@ export async function listAllHabitLogsForExport(userId: string): Promise<HabitLo
   return result.rows;
 }
 
-export async function upsertDailyReflection(input: {
-  userId: string;
-  reflectionDate: Date;
-  outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW';
-  followedGuidance: boolean;
-  notes?: string;
-}): Promise<DailyReflection> {
-  const id = randomUUID();
+/** The API's view of one day. The date is read as text, so no server timezone can shift it. */
+const REFLECTION_RECORD_COLUMNS = `"reflectionDate"::text AS "date", "mood", "outputLevel", "followedGuidance", notes, "notesRevision", "updatedAt"`;
+
+export type ReflectionSave = { saved: true; record: ReflectionRecord | null } | { saved: false; current: ReflectionRecord | null };
+
+/**
+ * AURA-UX-02-I3 -- saves only the fields in `patch`, in one statement, so two saves of different fields at the same
+ * moment both survive and an omitted field (the journal above all) is never overwritten.
+ *
+ * `saved: false` (nothing was saved): the journal text was edited from another version than the stored one, or from a
+ * version of a day that has no record. Repeating a save whose answer was lost is not a conflict: the text is already
+ * the stored one. Clearing a day without a record leaves it without one.
+ */
+export async function saveDailyReflection(userId: string, date: string, patch: ReflectionPatch): Promise<ReflectionSave> {
   const result = await pool.query(
-    `INSERT INTO "DailyReflection"
-       (id, "userId", "reflectionDate", "outputLevel", "followedGuidance", notes)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT ("userId", "reflectionDate")
-     DO UPDATE SET "outputLevel" = EXCLUDED."outputLevel",
-                   "followedGuidance" = EXCLUDED."followedGuidance",
-                   notes = EXCLUDED.notes,
-                   "updatedAt" = now()
-     RETURNING *`,
+    `INSERT INTO "DailyReflection" AS stored
+       (id, "userId", "reflectionDate", "mood", "outputLevel", "followedGuidance", notes, "notesRevision")
+     SELECT $1::text, $2::text, $3::date, $4::text, $5::text, COALESCE($6::boolean, false), $7::text, CASE WHEN $7::text IS NULL THEN 0 ELSE 1 END
+      WHERE (COALESCE($4::text, $5::text, $7::text) IS NOT NULL AND $11::int = 0)
+         OR EXISTS (SELECT 1 FROM "DailyReflection" WHERE "userId" = $2::text AND "reflectionDate" = $3::date)
+     ON CONFLICT ("userId", "reflectionDate") DO UPDATE SET
+       "mood" = CASE WHEN $8::boolean THEN EXCLUDED."mood" ELSE stored."mood" END,
+       "outputLevel" = CASE WHEN $9::boolean THEN EXCLUDED."outputLevel" ELSE stored."outputLevel" END,
+       "followedGuidance" = COALESCE($6::boolean, stored."followedGuidance"),
+       notes = CASE WHEN $10::boolean THEN EXCLUDED.notes ELSE stored.notes END,
+       "notesRevision" = stored."notesRevision" + CASE WHEN $10::boolean AND stored.notes IS DISTINCT FROM EXCLUDED.notes THEN 1 ELSE 0 END,
+       "updatedAt" = now()
+     WHERE NOT $10::boolean OR stored."notesRevision" = $11::int OR stored.notes IS NOT DISTINCT FROM EXCLUDED.notes
+     RETURNING ${REFLECTION_RECORD_COLUMNS}`,
     [
-      id,
-      input.userId,
-      input.reflectionDate,
-      input.outputLevel,
-      input.followedGuidance,
-      input.notes ?? null,
+      randomUUID(),
+      userId,
+      date,
+      patch.mood ?? null,
+      patch.outputLevel ?? null,
+      patch.followedGuidance ?? null,
+      patch.notes?.text ?? null,
+      patch.mood !== undefined,
+      patch.outputLevel !== undefined,
+      patch.notes !== undefined,
+      patch.notes?.expectedRevision ?? 0,
     ]
   );
-  return result.rows[0];
+  if (result.rows[0]) return { saved: true, record: result.rows[0] };
+  const current = await getDailyReflection(userId, date);
+  const { notes } = patch;
+  if (current === null) return notes?.expectedRevision ? { saved: false, current } : { saved: true, record: null };
+  if (notes && notes.expectedRevision !== current.notesRevision && notes.text !== current.notes) return { saved: false, current };
+  // Not a conflict: only clearing was asked for, and another save created the day meanwhile. It exists now, so this ends.
+  return saveDailyReflection(userId, date, patch);
 }
 
-export async function getDailyReflection(userId: string, reflectionDate: Date): Promise<DailyReflection | null> {
+export async function getDailyReflection(userId: string, date: string): Promise<ReflectionRecord | null> {
   const result = await pool.query(
-    `SELECT * FROM "DailyReflection" WHERE "userId" = $1 AND "reflectionDate" = $2 LIMIT 1`,
-    [userId, reflectionDate]
+    `SELECT ${REFLECTION_RECORD_COLUMNS} FROM "DailyReflection" WHERE "userId" = $1 AND "reflectionDate" = $2::date`,
+    [userId, date]
   );
   return result.rows[0] ?? null;
 }
 
-export async function listDailyReflections(userId: string, limit = 60): Promise<DailyReflection[]> {
+/**
+ * The latest energy check-ins for the Insights comparison: never the journal text, and never days without an energy
+ * level, which would otherwise push older energy days out of the `limit`.
+ */
+export async function listEnergyCheckInsForInsights(userId: string, limit: number): Promise<{ reflectionDate: string; outputLevel: OutputLevel; followedGuidance: boolean }[]> {
   const result = await pool.query(
-    `SELECT * FROM "DailyReflection" WHERE "userId" = $1 ORDER BY "reflectionDate" DESC LIMIT $2`,
+    `SELECT "reflectionDate"::text AS "reflectionDate", "outputLevel", "followedGuidance"
+       FROM "DailyReflection" WHERE "userId" = $1 AND "outputLevel" IS NOT NULL
+      ORDER BY "reflectionDate" DESC LIMIT $2`,
     [userId, limit]
   );
   return result.rows;
@@ -3141,7 +3172,8 @@ export async function listDailyReflections(userId: string, limit = 60): Promise<
 
 export async function listAllDailyReflectionsForExport(userId: string): Promise<DailyReflection[]> {
   const result = await pool.query(
-    `SELECT * FROM "DailyReflection" WHERE "userId" = $1 ORDER BY "reflectionDate" DESC`,
+    // A day whose every answer was cleared is kept only for its journal version: nothing to export.
+    `SELECT * FROM "DailyReflection" WHERE "userId" = $1 AND COALESCE("mood", "outputLevel", notes) IS NOT NULL ORDER BY "reflectionDate" DESC`,
     [userId]
   );
   return result.rows;
