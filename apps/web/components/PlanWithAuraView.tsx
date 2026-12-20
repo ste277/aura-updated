@@ -605,6 +605,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   const [planUndo, setPlanUndo] = useSessionState<PlanUndoEntry | null>(null);
   const [undoingPlanId, setUndoingPlanId] = useSessionState<string | null>(null);
   const undoingPlanRef = useRef<string | null>(null);
+  const planUndoRef = useRef<PlanUndoEntry | null>(null);
+  planUndoRef.current = planUndo;
   const [planUndoSaid, setPlanUndoSaid] = useSessionState<string | null>(null);
   const plansNoticeRef = useRef<HTMLDivElement | null>(null);
   // Insights V1 PR7 (finding F-4) -- when an Insights suggestion's
@@ -621,6 +623,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   const [plansLoad, setPlansLoad] = useSessionState<'loading' | 'loaded' | 'failed'>('loading');
   /** The latest plans load: an older (or abandoned, e.g. StrictMode-replayed) load never applies. */
   const plansLoadSeq = useRef(0);
+  const movedPlansRef = useRef<Map<string, string>>(new Map());
   const saveIdentities = useRef(new PlanSaveIdentities('plan-tab'));
   const [expandedPlanId, setExpandedPlanId] = useSessionState<string | null>(null);
   const [reschedulingPlanId, setReschedulingPlanId] = useSessionState<string | null>(null);
@@ -796,6 +799,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     const read = await readPlanList(apiFetch);
     if (seq !== plansLoadSeq.current) return false;
     if (read.kind === 'loaded') {
+      // The list leaves moved plans out; the plan each move made names the one it replaced.
+      movedPlansRef.current = new Map((read.rows as Array<{ title?: unknown; rescheduledFromPlanId?: unknown }>).flatMap((row) => (typeof row.rescheduledFromPlanId === 'string' ? [[row.rescheduledFromPlanId, String(row.title)] as [string, string]] : [])));
       setSavedPlans(read.rows.map((row) => mapPlanRow(row as PlanApiRow, timezone)));
       setPlansLoad('loaded');
     } else {
@@ -1222,6 +1227,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       const row = outcome.value;
       saveIdentities.current.settle(saveAction, 'success');
       setError(''); // a confirmed save supersedes an earlier "couldn't confirm" for it
+      setSchedulingConflict(null); // ...and an earlier refusal
       setPlanOverlap(null);
       const saved = mapPlanRow(row as PlanApiRow, timezone);
       setSavedPlans((plans) => [saved, ...plans.filter((item) => item.id !== saved.id)]);
@@ -1395,7 +1401,9 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       const issue = outcome.kind === 'rejected'
         ? planUndoRefusal(entry.title, outcome.code ?? null, parseUndoOtherPlan((outcome.body as { other?: unknown } | null)?.other), timezone || 'UTC')
         : { text: planWriteMessage(outcome.kind, 'undone', '') ?? '' };
-      setPlanUndo((current) => (current && current.planId === entry.planId ? { ...current, issue } : current));
+      if (planUndoRef.current?.planId === entry.planId) setPlanUndo({ ...entry, issue });
+      // Another plan's Undo is showing by now: say this one beside it rather than not at all.
+      else setPlanUndoSaid(issue.text);
       triggerHaptic('warning');
     }
     plansNoticeRef.current?.focus();
@@ -1409,6 +1417,19 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     setFindResult(null);
     setCheckResult(null);
     bumpRequestGeneration();
+    if (planView === 'FIND') {
+      // Settled while the user was still choosing: usually a move whose answer was lost but which did happen.
+      // Its title must not stay behind as a new search, which would plan the activity a second time.
+      const movedTitle = movedPlansRef.current.get(reschedulingPlanId);
+      setTaskTitle('');
+      setCheckTaskTitle('');
+      setPlanView('PLANS');
+      if (movedTitle !== undefined) {
+        setError('');
+        setPlanUndo(null);
+        setPlanUndoSaid(planChangeSaid('MOVED', movedTitle));
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedPlans, plansLoad, reschedulingPlanId]);
   // The search button is disabled while it runs, which drops keyboard focus: continue at the answer.
@@ -1769,6 +1790,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (!checkTaskTitle.trim() || !checkDate || !checkStartTime) return;
     setIsChecking(true);
     setCheckError('');
+    setSchedulingConflict(null);
     // DR4-F2B blocking-fix -- same generation guard as handleFindTime (see
     // its own comment). The ORIGINAL DR4-F2B guard here only compared
     // reschedulingPlanId, which missed the actual reported defect: editing
@@ -1806,6 +1828,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (!compareTaskTitle.trim() || !compareADate || !compareAStartTime || !compareBDate || !compareBStartTime) return;
     setIsComparing(true);
     setCompareError('');
+    setSchedulingConflict(null);
     try {
       const selection = resolveActivitySelection(compareTaskTitle);
       const candidateStarts = [

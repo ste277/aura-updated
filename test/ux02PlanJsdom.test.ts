@@ -276,6 +276,38 @@ async function main() {
     await h.unmount();
   }
   {
+    // The move happened but its answer was lost: the re-read list says so, and nothing invites planning it twice.
+    const { h, root, setRows } = await open([A, B]);
+    await click(tab(root, 'My plans'));
+    await act1(root, 'p-a', 'Move');
+    await click(byIncl(root, 'button', 'Find My Best Time')[0]);
+    await settle();
+    const moved = planRecord('p-a3', 'UPCOMING', { title: 'Evening walk', activityType: 'Evening walk', plannedStartAt: at(DAY), plannedEndAt: at(DAY + 1800000), durationMinutes: 30, rescheduledFromPlanId: 'p-a' });
+    routes['POST /api/plans/p-a/move'] = () => { setRows([moved, B]); /* as the server: moved plans are left out */ return { status: 504, body: '<html/>', raw: true }; };
+    await click(byText(root, 'button', 'Use this time')[0]);
+    await settle();
+    check('U3 a move whose answer was lost but which happened is shown in My plans, not left as a new search', view(root) === 'plans' && /^Evening walk moved\./.test(notice(root)) && alerts(root).length === 0 && !!planRow(root, 'p-a3') && (root.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement).value === '', { v: view(root), n: notice(root), a: alerts(root) });
+    await h.unmount();
+  }
+  {
+    // Undo of A is refused after B was marked done: both are said.
+    const { h, root, setRows } = await open([A, B]);
+    await click(tab(root, 'My plans'));
+    const doneA = as('LOGGED', A, { loggedAt: at(0), habitLogId: 'h1' });
+    const doneB = as('LOGGED', B, { loggedAt: at(0), habitLogId: 'h2' });
+    routes['POST /api/plans/p-a/log'] = () => { setRows([doneA, B]); return { status: 200, body: { plan: doneA, habitLog: { id: 'h1' } } }; };
+    routes['POST /api/plans/p-b/log'] = () => { setRows([doneA, doneB]); return { status: 200, body: { plan: doneB, habitLog: { id: 'h2' } } }; };
+    let answer: (r: Reply) => void = () => {};
+    routes['POST /api/plans/p-a/undo'] = () => new Promise<Reply>((resolve) => { answer = resolve; });
+    await act1(root, 'p-a', 'Done');
+    await click(button(root, 'Undo'));
+    await act1(root, 'p-b', 'Done');
+    await act(async () => { answer({ status: 409, refused: true, body: { error: 'x', code: 'TOO_OLD' } }); });
+    await settle();
+    check('U4 a refusal is never silent, even when another Undo is showing by then', /Dentist marked done\./.test(notice(root)) && /Evening walk was changed too long ago to undo\./.test(notice(root)) && !!button(root, 'Undo'), notice(root));
+    await h.unmount();
+  }
+  {
     const { h, root } = await open([A]);
     await click(button(root, 'Compare'));
     await click(tab(root, 'My plans'));
@@ -298,6 +330,10 @@ async function main() {
     routes['POST /api/plans'] = () => ({ status: 409, refused: true, body: { error: 'x', code: 'CAPACITY_EXCEEDED' } });
     if (uses[1]) { await click(uses[1]); await settle(); }
     check('E1 a refused Compare save says why, once', alerts(root).length === 1 && !!button(root, 'View your plans'), alerts(root));
+    routes['POST /api/plans'] = (b) => ({ status: 200, body: planRecord('p-new', 'UPCOMING', { title: b.title, activityType: b.title, plannedStartAt: b.plannedStartAt, plannedEndAt: b.plannedEndAt, durationMinutes: b.durationMinutes }) });
+    await click(byText(root, 'button', 'Use this time')[0]);
+    await settle();
+    check('E1 saving the other option clears that refusal', byText(root, 'button', 'Planned').length === 1 && alerts(root).length === 0, alerts(root));
     await h.unmount();
   }
   {

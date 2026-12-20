@@ -352,7 +352,7 @@ async function planViews() {
   check('N1 a Moment update opens My plans, where Moments are', (await from(() => home().onViewMomentUpdate('tok'))) === 'plans', view());
   const input = () => (root.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement).value;
   check('N1 an activity handed over after those opens Find a time, filled in', (await from(() => home().onPlanClick('Study'))) === 'find' && input() === 'Study', view());
-  check('N1 "Plan tomorrow" opens Find a time too', (await from(() => home().onPlanTomorrow?.() ?? home().onPlanClick('Study'))) === 'find', view());
+  check('N1 "Plan tomorrow" opens Find a time too', (await from(() => home().onPlanTomorrow())) === 'find' && (root.querySelector('select[aria-label="When"]') as HTMLSelectElement).value === 'TOMORROW', view());
   await h.unmount();
 }
 
