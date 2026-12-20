@@ -206,6 +206,29 @@ async function main() {
     if (race.filter((r) => r.status === 200).length === 1 && race.filter((r) => r.status === 409).length === 1 && end.notes === winner?.body.notes) oneWinner++;
   }
   check(`R1. mood, energy and journal saved at the same moment all survive (${allFields}/${ROUNDS})`, allFields === ROUNDS);
+  // Clearing a field while another save creates the day: forced by pausing right after the clearing statement.
+  {
+    const WebPool = require('../apps/web/node_modules/pg').Pool;
+    const realQuery = WebPool.prototype.query;
+    const date = day(-4);
+    let created = false;
+    WebPool.prototype.query = async function (...args: any[]) {
+      const result = await realQuery.apply(this, args);
+      if (!created && /INSERT INTO "DailyReflection"/.test(String(args[0]))) {
+        created = true;
+        await save(c.token, { date, outputLevel: 'LOW', mood: 'GOOD' });
+      }
+      return result;
+    };
+    let clear: Answer;
+    try {
+      clear = await save(c.token, { date, outputLevel: null });
+    } finally {
+      WebPool.prototype.query = realQuery;
+    }
+    check('R3. clearing energy while another save creates the day clears it, with no false journal conflict', created && clear.status === 200 && clear.body?.outputLevel === null && clear.body.mood === 'GOOD', clear);
+    await q('DELETE FROM "DailyReflection" WHERE "userId" = $1 AND "reflectionDate" = $2::date', [c.id, date]);
+  }
   check(`R2. two different journal edits at the same moment: one saved, the other told (${oneWinner}/${ROUNDS})`, oneWinner === ROUNDS);
 
   // ---------------------------------------------------------------- I Insights

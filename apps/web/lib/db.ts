@@ -3141,8 +3141,11 @@ export async function saveDailyReflection(userId: string, date: string, patch: R
   );
   if (result.rows[0]) return { saved: true, record: result.rows[0] };
   const current = await getDailyReflection(userId, date);
-  const nothingToClear = current === null && !patch.notes?.expectedRevision;
-  return nothingToClear ? { saved: true, record: null } : { saved: false, current };
+  const { notes } = patch;
+  if (current === null) return notes?.expectedRevision ? { saved: false, current } : { saved: true, record: null };
+  if (notes && notes.expectedRevision !== current.notesRevision && notes.text !== current.notes) return { saved: false, current };
+  // Not a conflict: only clearing was asked for, and another save created the day meanwhile. It exists now, so this ends.
+  return saveDailyReflection(userId, date, patch);
 }
 
 export async function getDailyReflection(userId: string, date: string): Promise<ReflectionRecord | null> {
