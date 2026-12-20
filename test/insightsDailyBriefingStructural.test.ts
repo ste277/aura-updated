@@ -85,7 +85,7 @@ check('6. the error state uses role="alert"', /role="alert"/.test(sectionSource)
 // ============================================================
 
 check('7. the fetch effect declares `cancelled` FRESH inside its own body on every invocation (the exact closure shape DB2\'s review independently proved race-safe)', /let cancelled = false;/.test(sectionSource));
-check('7. the effect checks `cancelled` before EVERY state commit (briefing fetch AND the yesterday-only reflection fetch)', (sectionSource.match(/if \(cancelled\) return;/g) || []).length >= 3);
+check('7. the effect checks `cancelled` before EVERY state commit (the fetch and its body)', (sectionSource.match(/if \(cancelled\) return;/g) || []).length >= 2);
 check('7. the effect\'s own dependency array includes selectedDate alongside userId/timezone/retryKey (a date-selection change invalidates an in-flight request, the same as a user/timezone change)', /\[userId, timezone, selectedDate, retryKey\]/.test(sectionSource));
 check('7. cleanup sets cancelled=true (unmount AND every dependency-change-triggered re-run)', /cancelled = true;/.test(sectionSource));
 
@@ -93,10 +93,7 @@ check('7. cleanup sets cancelled=true (unmount AND every dependency-change-trigg
 // 8. Reflection integration
 // ============================================================
 
-check('8. the reflection fetch reuses the EXISTING, unmodified GET /api/daily-assistant/reflection?date= route (no new reflection storage/endpoint)', /fetch\(`\/api\/daily-assistant\/reflection\?date=\$\{data\.briefing\.localDate\}`\)/.test(sectionSource));
-check('8. the reflection is only ever fetched for YESTERDAY, never today (today has no "record" to show yet)', /if \(selectedDate === 'YESTERDAY'\) \{[\s\S]{0,400}reflection\?date=/.test(sectionSource));
-check('8. the reflection is rendered in its own, separately labeled section ("Your reflection"), visually distinct from the traditional interpretation above it', /Your reflection/.test(sectionSource));
-check('8. the reflection section explicitly frames itself as the user\'s own record, not part of the traditional interpretation', /not part of the traditional interpretation/.test(sectionSource));
+check('8. (AURA-UX-02-I3) the briefing no longer reads or shows the private check-in', !/reflection/i.test(sectionSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')));
 
 // ============================================================
 // 9. page.tsx / InsightsView wiring

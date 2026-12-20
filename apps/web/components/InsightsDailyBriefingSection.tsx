@@ -4,7 +4,7 @@ import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 import React, { useEffect, useState } from 'react';
 import { colors, spacing, typography } from './theme';
-import { SectionHeader, SurfaceCard, SegmentedControl, TextButton, StatusBadge } from './ui';
+import { SectionHeader, SurfaceCard, SegmentedControl, TextButton } from './ui';
 import { getDatePartsInTimezone, addDaysToDateStr } from '../lib/timezone';
 import type { AstroDailyBriefing, GocharEvidenceRef } from '../lib/dailyAstroBriefing';
 
@@ -44,18 +44,6 @@ type FetchState =
   | { status: 'ok'; briefing: AstroDailyBriefing }
   | { status: 'unavailable'; reason: 'INCOMPLETE_BIRTH_PROFILE' | 'INVALID_BIRTH_PROFILE' }
   | { status: 'error' };
-
-interface ReflectionSummary {
-  outputLevel: 'LOW' | 'MODERATE' | 'PEAK_FLOW';
-  followedGuidance: boolean;
-  notes?: string | null;
-}
-
-const OUTPUT_LEVEL_LABEL: Record<ReflectionSummary['outputLevel'], string> = {
-  LOW: 'Low',
-  MODERATE: 'Balanced',
-  PEAK_FLOW: 'Strong',
-};
 
 /** The user's own "yesterday", computed via the SAME utilities (getDatePartsInTimezone
  * + addDaysToDateStr) DB1/DB2 already use for every other local-date
@@ -130,14 +118,12 @@ export function InsightsDailyBriefingSection({
   const apiFetch = useSessionFetch();
   const [selectedDate, setSelectedDate] = useSessionState<'TODAY' | 'YESTERDAY'>('TODAY');
   const [state, setState] = useSessionState<FetchState>({ status: 'loading' });
-  const [reflection, setReflection] = useSessionState<ReflectionSummary | null>(null);
   const [retryKey, setRetryKey] = useSessionState(0);
   const [expandedWhy, setExpandedWhy] = useSessionState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
     setState({ status: 'loading' });
-    setReflection(null);
 
     (async () => {
       const url = selectedDate === 'YESTERDAY' ? `/api/daily-briefing/today?date=${resolveYesterdayLocalDate(timezone)}` : '/api/daily-briefing/today';
@@ -152,15 +138,6 @@ export function InsightsDailyBriefingSection({
       }
       if (data.status === 'OK' && data.briefing) {
         setState({ status: 'ok', briefing: data.briefing as AstroDailyBriefing });
-        if (selectedDate === 'YESTERDAY') {
-          const refRes = await apiFetch(`/api/daily-assistant/reflection?date=${data.briefing.localDate}`).catch(() => null);
-          if (cancelled) return;
-          const refData = await refRes?.json().catch(() => null);
-          if (cancelled) return;
-          if (refData && typeof refData.outputLevel === 'string') {
-            setReflection({ outputLevel: refData.outputLevel, followedGuidance: Boolean(refData.followedGuidance), notes: refData.notes ?? null });
-          }
-        }
         return;
       }
       if (data.status === 'UNAVAILABLE' && (data.reason === 'INCOMPLETE_BIRTH_PROFILE' || data.reason === 'INVALID_BIRTH_PROFILE')) {
@@ -246,18 +223,8 @@ export function InsightsDailyBriefingSection({
           <BriefingSection label="Career" category="CAREER" text={state.briefing.career} evidence={state.briefing.evidence} expanded={expandedWhy.has('CAREER')} onToggle={() => toggleWhy('CAREER')} />
           <BriefingSection label="Finances" category="FINANCE" text={state.briefing.finance} evidence={state.briefing.evidence} expanded={expandedWhy.has('FINANCE')} onToggle={() => toggleWhy('FINANCE')} />
           <BriefingSection label="Focus" category="FOCUS" text={state.briefing.focus} evidence={state.briefing.evidence} expanded={expandedWhy.has('FOCUS')} onToggle={() => toggleWhy('FOCUS')} />
-          <BriefingSection label="Be Mindful" category="MINDFUL" text={state.briefing.beMindful} evidence={state.briefing.evidence} expanded={expandedWhy.has('MINDFUL')} onToggle={() => toggleWhy('MINDFUL')} last={selectedDate === 'TODAY' || !reflection} />
+          <BriefingSection label="Be Mindful" category="MINDFUL" text={state.briefing.beMindful} evidence={state.briefing.evidence} expanded={expandedWhy.has('MINDFUL')} onToggle={() => toggleWhy('MINDFUL')} last />
 
-          {selectedDate === 'YESTERDAY' && reflection && (
-            <div style={{ marginTop: spacing.lg, paddingTop: spacing.lg, borderTop: `1px solid ${colors.borderSubtle}` }}>
-              <div style={{ ...typography.meta, color: colors.textMuted, fontWeight: 800, marginBottom: 4 }}>Your reflection</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
-                <StatusBadge label={OUTPUT_LEVEL_LABEL[reflection.outputLevel]} tone={reflection.outputLevel === 'PEAK_FLOW' ? 'positive' : reflection.outputLevel === 'LOW' ? 'caution' : 'neutral'} />
-                <span style={{ ...typography.caption, color: colors.textFaint }}>how you said yesterday felt -- your own record, not part of the traditional interpretation above</span>
-              </div>
-              {reflection.notes && <p style={{ ...typography.body, marginTop: spacing.sm }}>{reflection.notes}</p>}
-            </div>
-          )}
         </SurfaceCard>
       )}
     </div>

@@ -32,10 +32,14 @@ check('0. the scan covers the app, Ask Aura and the MCP server', files.length > 
 
 const table = using(/"DailyReflection"/);
 check('1. only lib/db.ts reads or writes the table', same(table, ['apps/web/lib/db.ts']), table);
-const readers = using(/\b(getDailyReflection|saveDailyReflection|listAllDailyReflectionsForExport|listEnergyCheckInsForInsights)\b/);
-check('2. only the check-in, Insights and export routes use it: not Ask Aura, not the MCP server, not an AI provider', same(readers, ['apps/web/app/api/daily-assistant/insights/route.ts', 'apps/web/app/api/daily-assistant/reflection/route.ts', 'apps/web/app/api/users/export/route.ts', 'apps/web/lib/db.ts']), readers);
+const readers = using(/\b(getDailyReflection|saveDailyReflection|listAllDailyReflectionsForExport|listEnergyCheckInsForInsights|listDailyReflectionHistory)\b/);
+check('2. only the check-in, Insights and export routes use it: not Ask Aura, not the MCP server, not an AI provider', same(readers, ['apps/web/app/api/daily-assistant/insights/route.ts', 'apps/web/app/api/daily-assistant/reflection/history/route.ts', 'apps/web/app/api/daily-assistant/reflection/route.ts', 'apps/web/app/api/users/export/route.ts', 'apps/web/lib/db.ts']), readers);
 const clients = using(/api\/daily-assistant\/reflection/);
-check('3. only Home and the Insights briefing request it', same(clients, ['apps/web/app/page.tsx', 'apps/web/components/InsightsDailyBriefingSection.tsx']), clients);
+check('3. only the reflection client requests it: not Insights', same(clients, ['apps/web/lib/reflectionClient.ts']), clients);
+const clientUsers = using(/from '[^']*(reflectionClient|useReflectionDay|ReflectionEditor)'/);
+check('3b. and only Home and My Reflections use that client: not Ask Aura, not Plan', same(clientUsers, ['apps/web/app/page.tsx', 'apps/web/components/HomeDashboard.tsx', 'apps/web/components/MyReflectionsView.tsx', 'apps/web/components/ReflectionEditor.tsx', 'apps/web/lib/useReflectionDay.ts']), clientUsers);
+const insights = files.find((f) => f.rel === 'apps/web/components/InsightsDailyBriefingSection.tsx')!.code;
+check('3c. Insights never shows or keeps the private words', !/notes/.test(insights));
 
 const dbCode = files.find((f) => f.rel === 'apps/web/lib/db.ts')!.code;
 const energyQuery = dbCode.slice(dbCode.indexOf('function listEnergyCheckInsForInsights'), dbCode.indexOf('function listAllDailyReflectionsForExport'));
@@ -49,8 +53,10 @@ const sw = strip(fs.readFileSync(path.join(ROOT, 'apps/web/public/sw.js'), 'utf8
 const apiBranch = sw.slice(sw.indexOf("url.includes('/api/')"), sw.indexOf("url.includes('/api/')") + 1600);
 check('6. the service worker answers /api from the network only', /fetch\(event\.request\)/.test(apiBranch) && !/caches?\.(match|put|open)|cache\.put/.test(apiBranch.split('return;')[0]));
 
-const editorCode = ['apps/web/lib/unsavedChanges.ts', 'apps/web/components/UnsavedChangesDialog.tsx', 'apps/web/lib/reflectionRules.ts', 'apps/web/app/api/daily-assistant/reflection/route.ts'].map((rel) => files.find((f) => f.rel === rel)?.code ?? 'localStorage');
+const editorCode = ['apps/web/lib/unsavedChanges.ts', 'apps/web/components/UnsavedChangesDialog.tsx', 'apps/web/lib/reflectionRules.ts', 'apps/web/app/api/daily-assistant/reflection/route.ts', 'apps/web/app/api/daily-assistant/reflection/history/route.ts', 'apps/web/lib/reflectionClient.ts', 'apps/web/lib/useReflectionDay.ts', 'apps/web/components/ReflectionEditor.tsx', 'apps/web/components/MyReflectionsView.tsx'].map((rel) => files.find((f) => f.rel === rel)?.code ?? 'localStorage');
 check('7. nothing in the check-in code stores on the device', editorCode.every((c) => !/localStorage|sessionStorage|indexedDB|caches/.test(c)));
+check('7b. the screens never log or track: no text can reach a console or an event', editorCode.slice(5).every((c) => !/console\.|track\(|trackEvent/.test(c)));
+check('7c. the browser is told not to remember the text', /autoComplete="off"/.test(editorCode[7]));
 check("8. the route logs an error code, never an error object or the request", (editorCode[3].match(/console\./g) ?? []).length === 1 && /console\.error\(`\[daily-reflection\] \$\{action\} failed \(\$\{typeof code === 'string' \? code : 'no code'\}\)`\)/.test(editorCode[3]));
 
 const moodOnly = MOODS.map((mood) => checkReflectionPatch({ mood }));

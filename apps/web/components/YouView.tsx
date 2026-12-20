@@ -65,13 +65,14 @@ interface YouViewProps {
     }>
   ) => void;
   onLocationChanged: (city: { cityName: string; latitude: number; longitude: number; timezone: string; locationConfirmedAt: string | null }) => void;
-  onOpenHome: () => void;
   onOpenChart: () => void;
   onOpenActivityLog: () => void;
   /** AURA-UX-02-I1 (D-2): Insights moved from the dock to You. */
   onOpenInsights?: () => void;
   /** AURA-UX-02-I2: "Your rhythm this week" moved from Home to You -> My Rhythm. */
   onOpenMyRhythm?: () => void;
+  /** AURA-UX-02-I3: the private record of how days felt. */
+  onOpenReflections?: () => void;
   onOpenPeople: () => void;
   /** Product Structure V2 (brief section 21): "Your Moments" is no longer a
    * primary You destination -- this now navigates into Plan's embedded
@@ -117,11 +118,11 @@ export function YouView({
   dayBuilderPriorityPersonIds,
   onDayBuilderPrefsChange,
   onLocationChanged,
-  onOpenHome,
   onOpenChart,
   onOpenActivityLog,
   onOpenInsights,
   onOpenMyRhythm,
+  onOpenReflections,
   onOpenPeople,
   onOpenSharedMoments,
   onSignOut,
@@ -145,7 +146,7 @@ export function YouView({
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, []);
   const [openSettingsPanel, setOpenSettingsPanel] = useSessionState<
-    'location' | 'calendar' | 'checkIn' | 'help' | 'about' | null
+    'location' | 'calendar' | 'help' | 'about' | null
   >(initialOpenPanel ?? null);
   const [calendarCopyState, setCalendarCopyState] = useSessionState<'idle' | 'copied' | 'failed'>('idle');
   // AURA-ANDROID-REL-04 IR-01 (R4): in-app downloads are bound to the account
@@ -232,11 +233,12 @@ export function YouView({
 
       {/* AURA-UX-02-I1 (D-2) -- Your journey: Insights, moved here from the
        * navigation dock; unchanged screen, same data, "‹ You" returns here. */}
-      {(onOpenInsights || onOpenMyRhythm) && (
+      {(onOpenInsights || onOpenMyRhythm || onOpenReflections) && (
         <div>
           <SectionHeader label="Your journey" />
           <SurfaceCard padding={0} style={{ overflow: 'hidden' }}>
             {onOpenMyRhythm && <SettingsRow icon="🔁" title="My Rhythm" detail="Your weekly rhythms and this week's progress" onClick={onOpenMyRhythm} />}
+            {onOpenReflections && <SettingsRow icon="🌤️" title="My Reflections" detail="Your days, in your own words" onClick={onOpenReflections} />}
             {onOpenInsights && <SettingsRow icon="📊" title="Insights" detail="Patterns from your journey" onClick={onOpenInsights} />}
           </SurfaceCard>
         </div>
@@ -294,17 +296,6 @@ export function YouView({
             </div>
           )}
           <SettingsRow icon="📋" title="Activity Log" detail="View logged activities" onClick={onOpenActivityLog} />
-          <SettingsRow icon="✅" title="Daily Check-In" detail="How check-ins affect Insights" expanded={openSettingsPanel === 'checkIn'} onClick={() => toggleSettingsPanel('checkIn')} />
-          {openSettingsPanel === 'checkIn' && (
-            <div style={settingsPanelStyle}>
-              <div style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 1.45 }}>
-                Daily Check-In compares how the day felt with your logged activity timing. Low counts as 0%, Balanced as 50%, and Strong as 100% toward Alignment Proof.
-              </div>
-              <button type="button" onClick={onOpenHome} style={{ ...calendarPrimaryActionStyle, marginTop: spacing.md }}>
-                Update today&apos;s check-in
-              </button>
-            </div>
-          )}
         </SurfaceCard>
       </div>
 
