@@ -2,7 +2,7 @@
 import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/sessionOperation';
 
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import type { PanchangDay, PanchangDaySummary, PanchangWindowSpan } from '../../../packages/panchang/src/panchangDay';
 import type { ObservancePeriodStatus, PanchangCalendarDay } from '../lib/panchangCalendarDay';
 import { PANCHANG_EXPLANATIONS, PERIOD_SUITABILITY, type PanchangExplanationKey } from '../lib/panchangCalendarExplanations';
@@ -47,7 +47,7 @@ export interface PanchangRhythmHandoff {
 /** Wide enough for the month and the day side by side; narrower screens open the day in a bottom sheet. */
 const SIDE_PANEL_QUERY = '(min-width: 800px)';
 function useSidePanel(): boolean {
-  const [wide, setWide] = useState(false);
+  const [wide, setWide] = useSessionState(false);
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return undefined;
     const query = window.matchMedia(SIDE_PANEL_QUERY);
