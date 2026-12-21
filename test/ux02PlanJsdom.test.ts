@@ -319,7 +319,18 @@ async function main() {
     routes['POST /api/plans/p-a/move'] = () => { setRows([B]); return { status: 504, body: '<html/>', raw: true }; };
     await click(byText(root, 'button', 'Use this time')[0]);
     await settle();
-    check('U3 a plan that went elsewhere is said to be no longer upcoming, never "moved"', view(root) === 'plans' && /Evening walk is no longer upcoming\. It was not moved\./.test(notice(root)) && !/moved\./.test(notice(root).replace('not moved.', '')) && alerts(root).length === 0, { n: notice(root), a: alerts(root) });
+    check('U3 a plan that went elsewhere is never called moved, and the move\'s own "couldn\'t confirm" stays', view(root) === 'plans' && !/moved\./.test(notice(root)) && /couldn't confirm whether this was rescheduled/.test(notice(root)) && (root.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement).value === '', { n: notice(root), a: alerts(root) });
+    await h.unmount();
+  }
+  {
+    // Another plan's unconfirmed answer is never replaced when the plan being moved settles elsewhere.
+    const { h, root, setRows } = await open([A, B]);
+    await click(tab(root, 'My plans'));
+    await act1(root, 'p-a', 'Move');
+    await click(tab(root, 'My plans'));
+    routes['POST /api/plans/p-b/skip'] = () => { setRows([B]); return { status: 504, body: '<html/>', raw: true }; };
+    await act1(root, 'p-b', 'Skip');
+    check('U3 another plan\'s "couldn\'t confirm" stays when the plan being moved settles elsewhere', /couldn't confirm whether this was skipped/.test(notice(root)) && !/upcoming|moved\./.test(notice(root)), notice(root));
     await h.unmount();
   }
   {

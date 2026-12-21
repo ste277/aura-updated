@@ -1420,7 +1420,6 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     // Settled while the user was still choosing (in either view): usually a move whose answer was lost but which
     // did happen. Its title must not stay behind as a new search, which would plan the activity a second time.
     const movedTitle = movedPlansRef.current.get(reschedulingPlanId);
-    const settledTitle = movedTitle ?? taskTitle;
     setTaskTitle('');
     setCheckTaskTitle('');
     if (planView === 'FIND') setPlanView('PLANS');
@@ -1428,11 +1427,9 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       setError('');
       setPlanUndo(null);
       setPlanUndoSaid(planChangeSaid('MOVED', movedTitle));
-    } else if (error) {
-      // An earlier "couldn't confirm" is answered by the list: it was not moved, and is no longer upcoming.
-      setError('');
-      setPlanUndoSaid(`${settledTitle} is no longer upcoming. It was not moved.`);
     }
+    // Otherwise it was done, skipped or cancelled: any message (the move's "couldn't confirm", or another
+    // plan's) stays as it is, since only the move's own successor proves what happened to the move.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedPlans, plansLoad, reschedulingPlanId]);
   // The search button is disabled while it runs, which drops keyboard focus: continue at the answer.
