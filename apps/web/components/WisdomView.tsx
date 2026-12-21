@@ -192,7 +192,7 @@ function Passage({ passage }: { passage: ReadingPassage }) {
   return (
     <article data-reading={passage.id} style={{ display: 'flex', flexDirection: 'column', gap: spacing.xxl }}>
       <PageHeader title={passage.title} subtitle={passage.reference} />
-      <Quotation translation={translation} large />
+      <Quotation translation={translation} speakers={passage.speakers} large />
       <section aria-labelledby={`meaning-${passage.id}`}>
         <h2 id={`meaning-${passage.id}`} style={HEADING}>In plain words</h2>
         <p style={PROSE}>{passage.meaning}</p>
@@ -216,11 +216,16 @@ function Passage({ passage }: { passage: ReadingPassage }) {
 const HEADING: React.CSSProperties = { ...typography.bodyStrong, margin: 0, fontSize: rem(15) };
 const PROSE: React.CSSProperties = { ...typography.body, margin: `${spacing.xs}px 0 0`, fontSize: rem(16), lineHeight: 1.6, color: tokens.textPrimary };
 
-function Quotation({ translation, large = false }: { translation: ReadingPassage['translation']; large?: boolean }) {
+function Quotation({ translation, speakers, large = false }: { translation: ReadingPassage['translation']; speakers?: readonly string[]; large?: boolean }) {
   return (
     <figure data-quotation style={{ margin: 0, paddingLeft: spacing.lg, borderLeft: `3px solid ${tokens.traditional}` }}>
       <blockquote style={{ margin: 0, fontFamily: large ? 'var(--as-title-font, inherit)' : 'inherit', fontSize: rem(large ? 20 : 16), lineHeight: 1.5, color: tokens.textPrimary }}>
-        {translation.text.split(' / ').map((line, i) => <span key={i} style={{ display: 'block', marginTop: i > 0 ? 4 : 0 }}>{line}</span>)}
+        {translation.text.split(' / ').map((line, i) => (
+          <span key={i} style={{ display: 'block', marginTop: i > 0 ? (speakers ? spacing.md : 4) : 0 }}>
+            {speakers?.[i] && <span data-speaker style={{ ...typography.caption, display: 'block', fontFamily: 'var(--as-font-body)', fontStyle: 'italic', marginBottom: 2 }}>{speakers[i]}</span>}
+            {line}
+          </span>
+        ))}
       </blockquote>
       <figcaption style={{ ...typography.caption, marginTop: spacing.sm }}>Translated by {translation.translator}</figcaption>
     </figure>

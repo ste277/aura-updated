@@ -65,6 +65,11 @@ for (const t of ['gita', 'kural'] as const) {
 }
 check('A16. an impossible date or an empty list offers nothing', eveningPassage(library, 'gita', 'nonsense') === null && eveningPassage([], 'gita', '2026-12-21') === null);
 
+const g11 = by('G11');
+check('A17. Gita 6.34–35 stays in the evening set as a dialogue: both verses, each under the speaker Telang prints', g11.evening && g11.restrictions.join() === 'not-for-anxiety-disorder' && JSON.stringify(g11.speakers) === '["Arguna said:","The Deity said:"]' && g11.translation.text.split(' / ').length === 2 && g11.translation.text === RESEARCH_RECORDS.find((r) => r.id === 'G11')!.translation.text && g11.translation.source.page === 'p. 71');
+check('A18. it names both means, abhyāsa and vairāgya, in Telang\'s words and in plain ones, and links them to no mood', /abhyāsa, practice/.test(g11.meaning) && /vairāgya, which Telang translates as indifference to worldly objects/.test(g11.meaning) && !/mood|feel(ing)?s?\b|calm|anxi|worr|restless (night|day)/i.test(g11.meaning.replace('restless, and', '') + g11.context));
+check('A19. only dialogues carry speakers, one for each line', library.every((p) => !p.speakers || p.speakers.length === p.translation.text.split(' / ').length) && library.filter((p) => p.speakers).map((p) => p.id).join() === 'G11');
+
 // ---------------------------------------------------------------- B. the gate
 const env = process.env as Record<string, string | undefined>;
 const gate = (node: string | undefined, vercel?: string) => { const keep = { ...env }; if (node === undefined) delete env.NODE_ENV; else env.NODE_ENV = node; if (vercel) env.VERCEL_ENV = vercel; else delete env.VERCEL_ENV; const r = readingLibrary(); env.NODE_ENV = keep.NODE_ENV; if (keep.VERCEL_ENV) env.VERCEL_ENV = keep.VERCEL_ENV; else delete env.VERCEL_ENV; return r !== null; };

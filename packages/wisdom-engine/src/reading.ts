@@ -31,6 +31,8 @@ export interface ReadingPassage {
   /** Aura's own short name for the passage, not part of the text. */
   title: string;
   translation: ReadingTranslation;
+  /** A dialogue: the speaker of each line of `translation` (split at " / "), exactly as the translator's edition prints it. */
+  speakers?: readonly string[];
   second?: ReadingTranslation;
   /** Aura's words: what the passage says, in plain language. */
   meaning: string;
@@ -49,7 +51,7 @@ const telang = (text: string, page: string): ReadingTranslation => ({ text, tran
 const pope = (text: string, page: string): ReadingTranslation => ({ text, translator: 'G. U. Pope (1886)', source: { edition: POPE, page, scan: 'IA tiruvalluvanayan00tiruuoft' } });
 const aiyar = (text: string, page: string): ReadingTranslation => ({ text, translator: 'V. V. S. Aiyar (1916)', source: { edition: AIYAR, page, scan: 'DLI in.ernet.dli.2015.102804' } });
 
-interface Note { theme: ReadingTheme; title: string; meaning: string; context: string; evening?: true }
+interface Note { theme: ReadingTheme; title: string; meaning: string; context: string; evening?: true; speakers?: readonly string[] }
 
 /**
  * The research records that are also good reading, in the order they are read. Left out on purpose:
@@ -71,8 +73,10 @@ const FROM_RESEARCH: Readonly<Record<string, Note>> = {
     meaning: 'Here yoga is given a simple meaning: evenness. Success and failure both come, and the verse pictures someone who can work wholeheartedly without being ruled by either.',
     context: 'It follows directly on the verse about action and its fruit. Telang translates “yoga” as “devotion”; many later translators keep the Sanskrit word.' },
   G11: { theme: 'Patience and steadiness', title: 'A mind like the wind', evening: true,
-    meaning: 'Arjuna says what many have felt: the mind will not stay still. The answer begins by agreeing with him, and then names two things: constant practice, and indifference to worldly objects.',
-    context: 'From the chapter on meditation. The first sentence is Arjuna\'s and the rest is Krishna\'s reply: the pupil objects, and the teacher grants the point before going on.' },
+    // Telang 1882, p. 71: the speakers' headings as printed ("Arguna" is his spelling of Arjuna).
+    speakers: ['Arguna said:', 'The Deity said:'],
+    meaning: 'Arjuna says the mind is restless, and as hard to hold as the wind. Krishna agrees, and names two means. The first is abhyāsa, practice: the same effort returned to again and again. The second is vairāgya, which Telang translates as indifference to worldly objects and others as dispassion: no longer being pulled by the things the mind runs after.',
+    context: 'From the chapter on meditation. The two verses are a short exchange: Arjuna objects, and Krishna grants the point before he answers. Telang spells the name Arguna. Practice and dispassion are also paired at the start of Patañjali’s Yoga Sūtras.' },
   G02: { theme: 'Patience and steadiness', title: 'What comes and goes',
     meaning: 'Heat and cold, pleasure and pain: the verse puts them side by side as things that arrive and leave. It points to their passing. It does not say that they are small.',
     context: 'An early step in the teaching, which goes on to speak of what does not pass. “Bear them” speaks of the changing senses; it is not a reason to accept being harmed by someone.' },
@@ -173,6 +177,7 @@ function build(): ReadingPassage[] {
       id, tradition: record.tradition, reference: record.reference, theme: note.theme, title: note.title,
       translation: named(record.translation),
       ...(record.alternativeTranslation ? { second: named(record.alternativeTranslation) } : {}),
+      ...(note.speakers ? { speakers: note.speakers } : {}),
       meaning: note.meaning, context: note.context, restrictions: record.restrictions,
       evening: offered(note.evening, record.restrictions),
     };

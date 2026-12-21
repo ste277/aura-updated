@@ -83,7 +83,9 @@ const open = async (over: Record<string, unknown> = {}) => { const h = await mou
   await onTitle();
   check('19. the other tradition replaces it and keeps the evening setting', document.querySelectorAll('[data-passage]').length === library.filter((x) => x.tradition === 'gita').length && JSON.stringify(readWisdomChoice('reader')) === '{"tradition":"gita","evening":true}');
   await click($('[data-passage="G11"]'));
-  check('20. a passage with one translation offers no second', !/Another translation/.test(text()) && document.querySelectorAll('blockquote span').length === 2);
+  check('20. a passage with one translation offers no second', !/Another translation/.test(text()) && !document.querySelector('details summary')?.textContent?.includes('Another'));
+  const lines = [...document.querySelectorAll('blockquote > span')].map((s) => s.textContent);
+  check('20b. a dialogue keeps both verses together, each under its printed speaker', lines.length === 2 && /^Arguna said:For, O Krishna!/.test(lines[0]!) && /^The Deity said:Doubtless, O you of mighty arms!/.test(lines[1]!) && document.querySelectorAll('[data-speaker]').length === 2, lines);
   await click($('[data-back-link]'));
   await click($('[data-back-link]'));
   check('21. from the list, back leaves the screen', backs === 1);
