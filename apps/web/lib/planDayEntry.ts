@@ -117,7 +117,7 @@ export interface PlanDayIntentRow {
 
 export const MAX_PLAN_DAY_INTENTS = 12; // mirrors F1's own MAX_INTENTS_PER_REQUEST (dayConstructorPreviewRequest.ts) -- the hard upper bound, not a new limit.
 
-/** Same numeric options `ForwardPlannerView.tsx` already uses
+/** Same numeric options the retired Plan Ahead screen used
  * (`DURATION_OPTIONS_MINUTES`) -- reused verbatim rather than inventing a
  * second duration taxonomy (this ticket's own section 13). `null`
  * ("Automatic") is this form's own addition, since Forward Planner always

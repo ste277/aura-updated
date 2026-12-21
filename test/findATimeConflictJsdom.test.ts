@@ -200,7 +200,7 @@ async function main() {
   postQueue.push(() => json(200, savedRow({ title: 'Workout', activityType: 'Workout', plannedStartAt: localDateTimeToUTC(D1, '19:30', TZ).toISOString(), plannedEndAt: localDateTimeToUTC(D1, '20:30', TZ).toISOString(), durationMinutes: 60, windowType: 'NEUTRAL' })));
   await click(useButtons()[0]);
   await settle();
-  check('T16 UI: Check a Time save posts the explicit time without overlapPolicy (manual semantics unchanged)', posts.length === postsBeforeCheck + 1 && !('overlapPolicy' in posts[posts.length - 1]) && posts[posts.length - 1].plannedStartAt === localDateTimeToUTC(D1, '19:30', TZ).toISOString());
+  check('T16 UI: Check a Time save posts the explicit time and, like Find a Time, asks before overlapping a plan (REJECT_ACTIVE_OVERLAP; AURA-UX-02 Plan follow-up, owner decision)', posts.length === postsBeforeCheck + 1 && posts[posts.length - 1].overlapPolicy === 'REJECT_ACTIVE_OVERLAP' && posts[posts.length - 1].plannedStartAt === localDateTimeToUTC(D1, '19:30', TZ).toISOString());
 
   await h.unmount();
   console.log(`\n${count} checks`);

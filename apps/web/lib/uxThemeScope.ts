@@ -17,7 +17,7 @@ export const CALM_THEME_TABS: ReadonlySet<string> = new Set([
   'rhythm',
   'reflections',
   'insights',
-  'explore', 'timeline', 'panchang', 'muhurtham', 'planner', 'palmistry', 'numerology', 'chart',
+  'explore', 'timeline', 'panchang', 'muhurtham', 'palmistry', 'numerology', 'chart',
 ]);
 
 export function calmThemeForTab(tab: string): boolean {
@@ -35,4 +35,4 @@ export function calmThemeForTab(tab: string): boolean {
 export const THEME_HINT_KEY = 'aura-theme-hint';
 
 /** The inline <head> script (kept dependency-free and tiny; tested). */
-export const FIRST_PAINT_THEME_SCRIPT = `try{var h=localStorage.getItem('${THEME_HINT_KEY}');var t=new URLSearchParams(location.search).get('tab');if(h==='calm'&&(!t||${JSON.stringify([...CALM_THEME_TABS])}.indexOf(t)>=0)&&location.pathname==='/')document.documentElement.setAttribute('data-as-theme','calm');}catch(e){}`;
+export const FIRST_PAINT_THEME_SCRIPT = `try{var h=localStorage.getItem('${THEME_HINT_KEY}');var t=new URLSearchParams(location.search).get('tab');if(t==='planner')t='plan';if(h==='calm'&&(!t||${JSON.stringify([...CALM_THEME_TABS])}.indexOf(t)>=0)&&location.pathname==='/')document.documentElement.setAttribute('data-as-theme','calm');}catch(e){}`;
