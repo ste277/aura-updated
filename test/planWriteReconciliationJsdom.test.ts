@@ -34,7 +34,7 @@ Object.defineProperty((global as any).window, 'localStorage', { value: ls, confi
 let passes = 0;
 let failures = 0;
 // 39314-R1 suite integrity: every declared case must run and check; a drained event loop or early exit fails.
-const I = guardSuite('planWriteReconciliationJsdom', ['S1', 'P1', 'P2', 'P3', 'P4', 'P5', 'G1', 'H1', 'H2', 'K1', 'L1'], { timeoutMs: 480_000 });
+const I = guardSuite('planWriteReconciliationJsdom', ['S1', 'P1', 'P2', 'P3', 'P4', 'P5', 'G1', 'H1', 'H2', 'K1', 'L1', 'N1'], { timeoutMs: 480_000 });
 function check(label: string, ok: boolean, note: unknown = '') {
   I.ran(label.split(/\s+/, 1)[0]);
   I.checked(label);
@@ -78,6 +78,7 @@ const raw = (status: number, text: string) => new Response(text, { status, heade
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 async function settle(n = 25) { for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); }); }
 async function until(cond: () => boolean, ms = 5000) { const t0 = Date.now(); while (!cond() && Date.now() - t0 < ms) await settle(2); return cond(); }
+(global as any).requestAnimationFrame ??= (cb: () => void) => setTimeout(cb, 0);
 const Page = require('../apps/web/app/page').default;
 function findFiber(container: HTMLElement, pred: (f: any) => boolean): any {
   const key = Object.keys(container).find((k) => k.startsWith('__reactContainer$'));
@@ -337,6 +338,24 @@ async function askAura() {
   await h2.unmount();
 }
 
+// N1 -- AURA-UX-02: on the real page, each way into Plan opens the view it means, whatever was opened before.
+async function planViews() {
+  const soon = planRecord('n1', 'UPCOMING', { title: 'PW soon n1', plannedStartAt: hoursAgo(-30), plannedEndAt: hoursAgo(-31), durationMinutes: 60 });
+  const { h, root } = await freshPage(() => ({ status: 200, body: [soon, missed('n2')] }));
+  const view = () => ([...root.querySelectorAll('[data-plan-view]')] as HTMLElement[]).filter((v) => v.style.display !== 'none').map((v) => v.dataset.planView).join();
+  const home = () => findFiber(root, (f) => typeof f.memoizedProps?.onOpenAgendaItem === 'function').memoizedProps;
+  const from = async (go: () => void) => { await click(navButton(root, 'Home')!); await settle(20); await act(async () => { go(); }); await settle(20); return view(); };
+  const open = (id: string) => root.querySelector(`[data-plan-row="${id}"] button[aria-expanded="true"]`);
+  check('N1 a plan tapped on Home opens My plans at that plan', (await from(() => home().onOpenAgendaItem({ type: 'PLAN', target: { type: 'PLAN', id: 'n1' } }))) === 'plans' && !!open('n1'), view());
+  check('N1 ...and an ordinary visit afterwards opens Find a time', (await from(() => navButton(root, 'Plan')!.click())) === 'find', view());
+  check('N1 a plan reminder opens My plans at that plan', (await from(() => home().onOpenReminder({ scheduledItemType: 'PLANNED_ACTIVITY', scheduledItemId: 'n1', startAt: soon.plannedStartAt, reminderAt: soon.plannedStartAt, target: { type: 'PLAN', planId: 'n1' } }))) === 'plans' && !!open('n1'), view());
+  check('N1 a Moment update opens My plans, where Moments are', (await from(() => home().onViewMomentUpdate('tok'))) === 'plans', view());
+  const input = () => (root.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement).value;
+  check('N1 an activity handed over after those opens Find a time, filled in', (await from(() => home().onPlanClick('Study'))) === 'find' && input() === 'Study', view());
+  check('N1 "Plan tomorrow" opens Find a time too', (await from(() => home().onPlanTomorrow())) === 'find' && (root.querySelector('select[aria-label="When"]') as HTMLSelectElement).value === 'TOMORROW', view());
+  await h.unmount();
+}
+
 async function lifecycle() {
   // L1 -- AUTH 40717 rule (F6): a confirmed Plan write made on the Plan tab refreshes NO Home data while Home is
   // inactive; returning to Home loads it ONCE (compared with a no-write control); a later return loads nothing more.
@@ -349,7 +368,7 @@ async function lifecycle() {
     handlers.set('POST /api/plans/:id/log', () => { listed = []; return new Response(logBody('l1', fields), { status: 200, headers: { 'content-type': 'application/json' } }); });
     const mark = calls.length;
     if (write) {
-      await click(btn(root, 'Log activity')!);
+      await click([...root.querySelectorAll('[data-missed-plan] button')].find((b) => (b.textContent ?? '').trim() === 'Done')!);
       await settle(40);
     }
     const whileOnPlan = homeDataReads(mark);
@@ -394,6 +413,7 @@ async function sharedClassifiers() {
     await home();
     await askAura();
     await lifecycle();
+    await planViews();
   } catch (err) {
     console.log('FAIL EXCEPTION', err);
     failures++;

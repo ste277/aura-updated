@@ -1,6 +1,6 @@
 'use client';
 import { useSessionFetch, useSessionOperation, useSessionState, writeOutcomeMessage } from '../lib/sessionOperation';
-import { acceptLoggedPlan, acceptMovedPlan, acceptRemovedPlan, acceptSkippedPlan, newPlanRequestId, PLAN_CONFIRMED_NOT_SHOWN, PLAN_LIST_LOAD_FAILED, planRemovalUrl, planRequestRefusalMessage, PlanSaveIdentities, planWriteMessage, PlanWriteOutcomeError, readPlanList, sendPlanSave, sendPlanWrite, type PlanWriteResult } from '../lib/planWriteOutcome';
+import { acceptLoggedPlan, acceptMovedPlan, acceptRemovedPlan, acceptRestoredPlan, acceptSkippedPlan, newPlanRequestId, PLAN_CONFIRMED_NOT_SHOWN, PLAN_LIST_LOAD_FAILED, planRemovalUrl, planRequestRefusalMessage, PlanSaveIdentities, planWriteMessage, PlanWriteOutcomeError, readPlanList, sendPlanSave, sendPlanWrite, type PlanWriteResult } from '../lib/planWriteOutcome';
 import { ambientApiFetch, isNotDispatchedError } from '../lib/apiTransport';
 
 import { describeFindATimePreferenceHint } from '../lib/preferenceLinks';
@@ -10,12 +10,15 @@ import { buildGoogleCalendarUrl } from '../../../packages/recommendation/src/dai
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
 import { getActivityDefinition } from '../../../packages/recommendation/src/activityDefinitions';
 import type { EverydaySharedCandidate } from '../../../packages/recommendation/src/everydayTimingFit';
-import { RELATIONSHIP_ICON, SavedPersonRow, PersonForm } from './PeopleView';
+import { SavedPersonRow, PersonForm } from './PeopleView';
 import { isMyPeopleClientEffective, isMyPeoplePresentationEnabled, MY_PEOPLE_CAPABILITY_HEADER } from '../lib/myPeopleGate';
 import { SharedMomentsView } from './SharedMomentsView';
-import * as theme from './theme';
-import { colors, spacing, typography } from './theme';
-import { PageHeader, SegmentedControl, SecondaryButton, EmptyState, TextButton } from './ui';
+import { rem, spacing, tokens, typography } from './theme';
+import { PageHeader, SectionHeader, SegmentedControl, PrimaryButton, SecondaryButton, StatusBadge, SurfaceCard, EmptyState, TextButton, type StatusTone } from './ui';
+import { Icon } from './Icon';
+import { planChangeSaid, planRestoredSaid, planUndoRefusal, parseUndoOtherPlan, type PlanUndoIssue, type PlanUndoOutcome } from '../lib/planUndoMessages';
+import { moveFailureMessage } from '../lib/homeMove';
+import { groupPlansByDay, planDayOf, planStartTime } from '../lib/planDayGroups';
 import type { TimingCandidate, TimingCandidateLabel, TimingSearchDateRange, TimingSearchMode, TimingTimePreference } from '../../../packages/recommendation/src/timingSearch';
 import { rahuYamaStartNote, topPickNote } from '../../../packages/recommendation/src/timingRecommendationOrder';
 import { formatCautionOverlapList } from '../../../packages/panchang/src/windowOverlap';
@@ -27,7 +30,7 @@ import { useCurrentMinuteOfDay } from '../lib/useCurrentMinuteOfDay';
 import { triggerHaptic } from '../lib/haptics';
 import { DEFAULT_FIND_TIME_PREFERENCE, activityDefaultTimePreference, describeTodayOnlySearch, findATimeClock, resolveAutomaticTimePreference, searchIsTodayOnly, type TodayOnlySearchDescription } from '../lib/findATimeDefaults';
 import { trackEvent } from '../lib/trackEvent';
-import { isKnownSchedulingEligibilityCode, presentSchedulingEligibilityError, type SchedulingEligibilityPresentation, isPlanOverlapResponse, parsePlanOverlapConflict, presentProposedPlanOverlap, presentFindATimeEmptyReason, type FindATimeEmptyContext, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
+import { formatPlanOverlapTime, isKnownSchedulingEligibilityCode, presentSchedulingEligibilityError, type SchedulingEligibilityPresentation, isPlanOverlapResponse, parsePlanOverlapConflict, presentProposedPlanOverlap, presentFindATimeEmptyReason, type FindATimeEmptyContext, type PlanOverlapConflictView } from '../lib/schedulingEligibilityPresentation';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { FindTimeError, FIND_TIME_ERROR_COPY, assertFindTimeCandidates, classifyFindTimeError, withFindTimeTimeout, type FindTimeErrorKind } from '../lib/findTimeErrors';
 // Event Location Plan Persistence V1 closeout: pure plan display/formatting
@@ -74,7 +77,6 @@ interface TaskSuggestion {
   title: string;
   icon: string;
   keywords: string[];
-  accent: string;
   defaultDurationMinutes?: number;
 }
 
@@ -169,27 +171,18 @@ interface PlanWithAuraViewProps {
 // Titles are exact FULL_ACTIVITY_CATALOG matches so resolveActivitySelection
 // sends a real activityId, not a free-text fallback.
 const TASKS: TaskSuggestion[] = [
-  { title: 'Date Night', icon: '❤️', keywords: ['date', 'romantic', 'relationship', 'partner'], accent: '#ff5f95' },
-  { title: 'Dinner Date', icon: '🍽️', keywords: ['dinner', 'romantic dinner'], accent: '#ff5f95' },
-  { title: 'Coffee / Tea', icon: '☕', keywords: ['coffee', 'tea'], accent: '#fb923c' },
-  { title: 'Movie Night', icon: '🎬', keywords: ['movie', 'film'], accent: '#a78bfa' },
-  { title: 'Workout', icon: '🏋️', keywords: ['workout', 'exercise', 'gym', 'training', 'fitness'], accent: '#ff5f95' },
-  { title: 'Deep work', icon: '🧠', keywords: ['deep work', 'focus', 'coding', 'research', 'writing'], accent: '#38bdf8' },
-  { title: 'Study', icon: '📖', keywords: ['study', 'learn', 'course', 'exam', 'reading'], accent: '#4ade80' },
-  { title: 'Journey', icon: '🚗', keywords: ['journey', 'travel', 'trip', 'flight', 'train'], accent: '#facc15' },
-  { title: 'Party', icon: '🎉', keywords: ['party', 'social', 'celebration', 'night out'], accent: '#a78bfa' },
-  { title: 'Meditation', icon: '🧘', keywords: ['meditation', 'mindful', 'breath', 'prayer'], accent: '#4ade80' },
+  { title: 'Date Night', icon: '❤️', keywords: ['date', 'romantic', 'relationship', 'partner'] },
+  { title: 'Dinner Date', icon: '🍽️', keywords: ['dinner', 'romantic dinner'] },
+  { title: 'Coffee / Tea', icon: '☕', keywords: ['coffee', 'tea'] },
+  { title: 'Movie Night', icon: '🎬', keywords: ['movie', 'film'] },
+  { title: 'Workout', icon: '🏋️', keywords: ['workout', 'exercise', 'gym', 'training', 'fitness'] },
+  { title: 'Deep work', icon: '🧠', keywords: ['deep work', 'focus', 'coding', 'research', 'writing'] },
+  { title: 'Study', icon: '📖', keywords: ['study', 'learn', 'course', 'exam', 'reading'] },
+  { title: 'Journey', icon: '🚗', keywords: ['journey', 'travel', 'trip', 'flight', 'train'] },
+  { title: 'Party', icon: '🎉', keywords: ['party', 'social', 'celebration', 'night out'] },
+  { title: 'Meditation', icon: '🧘', keywords: ['meditation', 'mindful', 'breath', 'prayer'] },
 ];
 
-function accentForActivity(category: string, title: string): string {
-  const lower = title.toLowerCase();
-  if (/date|relationship|romantic|workout|exercise|gym/.test(lower)) return '#ff5f95';
-  if (/study|learn|meditat|breath|spiritual/.test(lower)) return '#4ade80';
-  if (/journey|travel|trip|financial|decision|new beginning|launch/.test(lower)) return '#facc15';
-  if (category === 'SOCIAL') return '#a78bfa';
-  if (category === 'REST' || category === 'MICRO_BREAK') return '#7dd3fc';
-  return '#38bdf8';
-}
 
 const ALL_TASKS: TaskSuggestion[] = [
   ...TASKS,
@@ -197,7 +190,6 @@ const ALL_TASKS: TaskSuggestion[] = [
     title: activity.title,
     icon: activity.icon,
     keywords: activity.aliases,
-    accent: accentForActivity(activity.category, activity.title),
     defaultDurationMinutes: activity.defaultDurationMinutes,
   })),
 ].filter((task, index, list) => list.findIndex((item) => item.title.toLowerCase() === task.title.toLowerCase()) === index);
@@ -232,23 +224,16 @@ export function durationSelectOptions(minutes: number): Array<{ value: number; l
   return DURATIONS.some((option) => option.value === minutes) ? DURATIONS : [...DURATIONS, { value: minutes, label: durationLabel(minutes) }];
 }
 
-const TIME_PREFERENCES: Array<{ value: TimePreference; label: string; icon: string; accent: string }> = [
-  { value: 'ANYTIME', label: 'Anytime', icon: '∞', accent: '#a855f7' },
-  { value: 'MORNING', label: 'Morning', icon: '☀️', accent: '#facc15' },
-  { value: 'AFTERNOON', label: 'Afternoon', icon: '☀', accent: '#fb923c' },
-  { value: 'EVENING', label: 'Evening', icon: '🌅', accent: '#ff5f95' },
+const TIME_PREFERENCES: Array<{ value: TimePreference; label: string; icon: string }> = [
+  { value: 'ANYTIME', label: 'Anytime', icon: '∞' },
+  { value: 'MORNING', label: 'Morning', icon: '☀️' },
+  { value: 'AFTERNOON', label: 'Afternoon', icon: '☀' },
+  { value: 'EVENING', label: 'Evening', icon: '🌅' },
   // Existing product semantics: Night runs 21:00-05:00 (wraps past midnight),
   // not 21:00-24:00 -- deliberately not stating an exact range here so the
   // wording can't imply the shorter window (see timingSearch.ts's
   // mapTimingTimePreference doc comment for where this is preserved).
-  { value: 'NIGHT', label: 'Night', icon: '🌙', accent: '#38bdf8' },
-];
-
-/** Timing Search's mode-switcher tabs (section 3 of the brief) -- human labels only. */
-const PLAN_MODES: Array<{ value: TimingSearchMode; label: string; helper: string }> = [
-  { value: 'FIND', label: 'Find a Time', helper: 'When should I do this?' },
-  { value: 'CHECK', label: 'Check a Time', helper: 'Is this specific time good?' },
-  { value: 'COMPARE', label: 'Compare', helper: 'Which option is better?' },
+  { value: 'NIGHT', label: 'Night', icon: '🌙' },
 ];
 
 // DR4-F2B -- while rescheduling, the mode switcher offers exactly these two
@@ -257,9 +242,7 @@ const PLAN_MODES: Array<{ value: TimingSearchMode; label: string; helper: string
 // stays out of scope for this ticket (AURA_DR4_F2_TIMING_CHOICE_UX_AUDIT.md
 // section 9 / the DR4-F2B brief section 3) and is simply never offered as
 // an option here, rather than left reachable-but-stale as it briefly was
-// before DR4-F2A's own fix. Same underlying TimingSearchMode values as
-// PLAN_MODES -- only the presented label set (and the exclusion of
-// COMPARE) differs.
+// before DR4-F2A's own fix. Same underlying TimingSearchMode values.
 export const RESCHEDULE_MODES: Array<{ value: 'FIND' | 'CHECK'; label: string; helper: string }> = [
   { value: 'FIND', label: 'Find a Better Time', helper: 'Choose from Aura’s recommended timings.' },
   { value: 'CHECK', label: 'Choose My Own Time', helper: 'Pick your own date and time and see Aura’s assessment.' },
@@ -268,12 +251,12 @@ export const RESCHEDULE_MODES: Array<{ value: 'FIND' | 'CHECK'; label: string; h
 /** TimingCandidateLabel -> friendly copy (section 11). Do not invent a second
  * fit classification -- this is purely a display mapping of the engine's own
  * label values. */
-const RESULT_LABEL_COLOR: Record<TimingCandidateLabel, string> = {
-  EXCELLENT: '#4ade80',
-  VERY_GOOD: '#4ade80',
-  GOOD: '#38bdf8',
-  USABLE: '#facc15',
-  CAUTION: '#fb7185',
+const RESULT_LABEL_TONE: Record<TimingCandidateLabel, StatusTone> = {
+  EXCELLENT: 'positive',
+  VERY_GOOD: 'positive',
+  GOOD: 'info',
+  USABLE: 'caution',
+  CAUTION: 'danger',
 };
 
 const REASON_FACTOR_LABEL: Record<MuhurtaReason['factor'], string> = {
@@ -347,6 +330,12 @@ type SpeechRecognitionConstructor = new () => {
 // (reuses the existing skipPlannedActivity workflow, same busy-state
 // convention as LOGGING/CANCELLING -- no new mutation, no new status).
 type PlanActionState = 'LOGGING' | 'CANCELLING' | 'SKIPPING';
+
+type PlanUndoEntry = { planId: string; title: string; outcome: PlanUndoOutcome; successorId?: string; links?: unknown; said: string; issue?: PlanUndoIssue };
+
+/** Rows shown before "View all" / "Show more". */
+const FIRST_UPCOMING = 6;
+const FIRST_COMPLETED = 5;
 
 function recommendedPreference(taskTitle: string): TimePreference {
   const title = taskTitle.toLowerCase();
@@ -496,6 +485,9 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // I2-R9: this component's requests and effects are bound to its originating session operation.
   const apiFetch = useSessionFetch();
   const sessionOp = useSessionOperation();
+  // AURA-UX-02 Plan -- two views of one tab. Both stay mounted (only one is displayed), so a search, its
+  // results and an open plan survive switching between them.
+  const [planView, setPlanView] = useSessionState<'FIND' | 'PLANS'>('FIND');
   const [planMode, setPlanMode] = useSessionState<TimingSearchMode>('FIND');
   const [taskTitle, setTaskTitle] = useSessionState('');
   const [, setIsCustomTask] = useSessionState(false);
@@ -608,6 +600,15 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // overloading showAllPlans -- "View all upcoming" and "View all missed"
   // must work independently (collapsing one never affects the other).
   const [showAllMissed, setShowAllMissed] = useSessionState(false);
+  const [completedShown, setCompletedShown] = useSessionState(FIRST_COMPLETED);
+  // The last Done, Skip or Move made here, with its Undo (the same server Undo Home offers).
+  const [planUndo, setPlanUndo] = useSessionState<PlanUndoEntry | null>(null);
+  const [undoingPlanId, setUndoingPlanId] = useSessionState<string | null>(null);
+  const undoingPlanRef = useRef<string | null>(null);
+  const planUndoRef = useRef<PlanUndoEntry | null>(null);
+  planUndoRef.current = planUndo;
+  const [planUndoSaid, setPlanUndoSaid] = useSessionState<string | null>(null);
+  const plansNoticeRef = useRef<HTMLDivElement | null>(null);
   // Insights V1 PR7 (finding F-4) -- when an Insights suggestion's
   // subject is more than one unconfirmed plan, the CTA pre-filters this
   // list to that criterion instead of pointing at an invented single
@@ -622,6 +623,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   const [plansLoad, setPlansLoad] = useSessionState<'loading' | 'loaded' | 'failed'>('loading');
   /** The latest plans load: an older (or abandoned, e.g. StrictMode-replayed) load never applies. */
   const plansLoadSeq = useRef(0);
+  const movedPlansRef = useRef<Map<string, string>>(new Map());
   const saveIdentities = useRef(new PlanSaveIdentities('plan-tab'));
   const [expandedPlanId, setExpandedPlanId] = useSessionState<string | null>(null);
   const [reschedulingPlanId, setReschedulingPlanId] = useSessionState<string | null>(null);
@@ -678,6 +680,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // which may not have arrived yet on a fresh mount (the GET /api/plans
   // fetch is async) -- these two refs let the resolution effect below wait
   // for data instead of guessing from a stale/empty missedPlans.
+  const completedRef = useRef<HTMLDetailsElement | null>(null);
   const pendingFocusRef = useRef<{ planId: string | null; isAwaitingConfirmation: boolean } | null>(null);
   const plansLoadedRef = useRef(false);
   // AURA-UX-P0 -- Find a Time's time-of-day default. An explicit tile pick
@@ -725,7 +728,10 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     // initialHorizon (e.g. Tomorrow Preview's TOMORROW handoff) must apply
     // even when no specific activity was preselected -- the generic "Plan
     // tomorrow" link carries a horizon but no activity.
-    if (initialHorizon) setHorizon(initialHorizon);
+    if (initialHorizon) {
+      setHorizon(initialHorizon);
+      setPlanView('FIND');
+    }
     // AURA-PANCHANG-EXPLORE-01 PX-1 -- a date-only CUSTOM hand-off (Panchang
     // Selected Day -> Find a Time) carries its dates without a person; the
     // MP-3 person effect below still applies them for person hand-offs.
@@ -740,6 +746,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     // HPG1 -- see resolvePrefillActivity's own doc comment: activityId is
     // trusted directly when it resolves, never inferred from title text.
     const resolved = resolvePrefillActivity(nextActivity, initialActivityId);
+    setPlanView('FIND');
+    setPlanMode('FIND');
     setTaskTitle(resolved.taskTitle);
     setIsCustomTask(resolved.isCustomTask);
     setPrefillActivityId(resolved.activityId);
@@ -791,6 +799,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     const read = await readPlanList(apiFetch);
     if (seq !== plansLoadSeq.current) return false;
     if (read.kind === 'loaded') {
+      // The list leaves moved plans out; the plan each move made names the one it replaced.
+      movedPlansRef.current = new Map((read.rows as Array<{ title?: unknown; rescheduledFromPlanId?: unknown }>).flatMap((row) => (typeof row.rescheduledFromPlanId === 'string' ? [[row.rescheduledFromPlanId, String(row.title)] as [string, string]] : [])));
       setSavedPlans(read.rows.map((row) => mapPlanRow(row as PlanApiRow, timezone)));
       setPlansLoad('loaded');
     } else {
@@ -941,8 +951,12 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
 
   useEffect(() => {
     if (!focusMomentsKey) return;
+    setPlanView('PLANS');
+    // Two frames: My plans must be showing before it can be scrolled (as in the plans jump below).
     requestAnimationFrame(() => {
-      momentsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      requestAnimationFrame(() => {
+        momentsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     });
   }, [focusMomentsKey]);
 
@@ -962,6 +976,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // looking it up in savedPlans, which has not necessarily loaded yet.
   useEffect(() => {
     if (!focusPlansKey) return;
+    setPlanView('PLANS');
     setPlansFilter(focusPlansFilter ?? null);
     setExpandedPlanId(focusPlanId ?? null);
     pendingFocusRef.current = { planId: focusPlanId ?? null, isAwaitingConfirmation: focusPlansFilter === 'AWAITING_CONFIRMATION' };
@@ -969,7 +984,6 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   }, [focusPlansKey]);
 
   const selectedHorizon = HORIZONS.find((item) => item.value === horizon) ?? HORIZONS[0];
-  const selectedDuration = DURATIONS.find((item) => item.value === durationMinutes) ?? DURATIONS[2];
   const horizonHelper = useMemo(() => getHorizonHelper(horizon, timezone), [horizon, timezone]);
   // DR4-E1 (Time-Aware Upcoming Plans) -- the DR4-E audit's Defect 1: status
   // alone (the old isActionableUpcomingPlan-only filter) never excluded a
@@ -982,13 +996,6 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // Defect 2 and is deliberately left untouched server-side -- GET /api/plans
   // has other consumers, see DR4-E1's own PR notes -- so this view must not
   // depend on it beyond "contains the right rows").
-  const upcomingOrCurrentPlans = useMemo(
-    () =>
-      savedPlans
-        .filter((plan) => isUpcomingOrCurrentPlan(plan))
-        .sort((a, b) => new Date(a.plannedStartAt).getTime() - new Date(b.plannedStartAt).getTime()),
-    [savedPlans]
-  );
   // HPG4-3 -- the same per-user, 30s-ticking clock Home already drives its
   // own MISSED/eligibility recomputation from (useCurrentMinuteOfDay), so
   // missedPlans below stays fresh when an activity becomes MISSED purely
@@ -996,6 +1003,13 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // not reimplemented -- no second clock mechanism, no polling tighter than
   // what Home already uses.
   const currentMinuteOfDay = useCurrentMinuteOfDay(timezone || 'UTC');
+  const upcomingOrCurrentPlans = useMemo(
+    () =>
+      savedPlans
+        .filter((plan) => isUpcomingOrCurrentPlan(plan))
+        .sort((a, b) => new Date(a.plannedStartAt).getTime() - new Date(b.plannedStartAt).getTime()),
+    [savedPlans, currentMinuteOfDay]
+  );
   // DR4-E1 -- persisted UPCOMING whose scheduled end has elapsed. No longer
   // part of the default "Upcoming Plans" view or its 3-slot limit (that's
   // the fix), but still reachable via "View all" below, most-recently-missed
@@ -1034,9 +1048,15 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     const isAwaitingConfirmation = pending.isAwaitingConfirmation || (pending.planId ? missedPlans.some((p) => p.id === pending.planId) : false);
     setShowAllPlans(!isAwaitingConfirmation);
     setShowAllMissed(isAwaitingConfirmation);
+    // Already done since: it is in Completed, so open that.
+    const completedAt = savedPlans.filter(isCompletedPlan).findIndex((plan) => plan.id === pending.planId);
+    if (completedAt >= 0) {
+      setCompletedShown((count) => Math.max(count, completedAt + 1));
+      if (completedRef.current) completedRef.current.open = true;
+    }
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        (isAwaitingConfirmation ? missedSectionRef : plansSectionRef).current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        (completedAt >= 0 ? completedRef : isAwaitingConfirmation ? missedSectionRef : plansSectionRef).current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     });
   }, [focusPlansKey, missedPlans]);
@@ -1045,7 +1065,9 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // plans have their own section below and no longer pass through this
   // one at all, filtered or not) -- the 3-slot default limit applies only
   // to genuinely upcoming/current plans, unconditionally.
-  const visibleUpcomingPlans = showAllPlans ? upcomingOrCurrentPlans : upcomingOrCurrentPlans.slice(0, 3);
+  // AURA-UX-02 Plan -- My plans is its own view now, so it opens on the next few days rather than three rows.
+  const visibleUpcomingPlans = showAllPlans ? upcomingOrCurrentPlans : upcomingOrCurrentPlans.slice(0, FIRST_UPCOMING);
+  const upcomingByDay = groupPlansByDay(visibleUpcomingPlans, timezone || 'UTC', new Date());
   // DR4-E2 (Missed Activity Presentation) -- its own independent 2-item
   // default / "View all missed activities" expansion, entirely separate
   // from Upcoming's own showAllPlans (section 6: "avoid adding a third
@@ -1056,7 +1078,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // full list open, same as showAllMissed, so the Insights deep link still
   // shows everything it promised.
   const visibleMissedPlans = showAllMissed || plansFilter === 'AWAITING_CONFIRMATION' ? missedPlans : missedPlans.slice(0, 2);
-  const visibleCompletedPlans = showAllPlans ? completedPlans.slice(0, 5) : [];
+  const visibleCompletedPlans = completedPlans.slice(0, completedShown);
   const canSubmit = Boolean(taskTitle.trim()) && (horizon !== 'CUSTOM' || Boolean(customStartDate && customEndDate && customEndDate >= customStartDate));
 
   // DR4-F1 -- rescheduling an EXISTING plan now goes through the same
@@ -1089,7 +1111,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (outcome.kind === 'rejected') {
       // HPG3-A3b -- Move's own route returns `{error, code}`; 3 of its codes are the scheduling-eligibility
       // codes, carried as a PlanActionError. AURA-PLAN-WRITE-01 -- only for an ATTESTED rejection.
-      throw new PlanActionError(outcome.error || 'Unable to reschedule this activity.', outcome.code ?? undefined);
+      // The same words Home uses for a time that has just passed (the server's own text names the field).
+      throw new PlanActionError(outcome.code === 'INVALID_DESTINATION' ? moveFailureMessage('INVALID_DESTINATION') : outcome.error || 'Unable to reschedule this activity.', outcome.code ?? undefined);
     }
     if (outcome.kind !== 'success') throw new PlanWriteOutcomeError(outcome.kind, planWriteMessage(outcome.kind, 'rescheduled', '') ?? '');
     const saved = mapPlanRow(outcome.value.plan as PlanApiRow, timezone);
@@ -1097,10 +1120,12 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       saved,
       ...plans.filter((item) => item.id !== saved.id && item.id !== replacedPlanId),
     ]);
-    setExpandedPlanId(saved.id);
+    setExpandedPlanId(null);
     setReschedulingPlanId(null);
     bumpRequestGeneration();
     setShowAllPlans(true);
+    setPlanView('PLANS');
+    offerPlanUndo({ planId: replacedPlanId, title: saved.title, outcome: 'MOVED', successorId: saved.id }, `${saved.title} moved to ${planDayOf(saved, timezone || 'UTC', new Date())}, ${planStartTime(saved, timezone || 'UTC')}.`);
     onPlanLogged?.();
     triggerHaptic('success');
     sessionOp.track('PLAN_RESULT_SELECTED', { metadata: { mode: planMode } });
@@ -1202,6 +1227,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       const row = outcome.value;
       saveIdentities.current.settle(saveAction, 'success');
       setError(''); // a confirmed save supersedes an earlier "couldn't confirm" for it
+      setSchedulingConflict(null); // ...and an earlier refusal
       setPlanOverlap(null);
       const saved = mapPlanRow(row as PlanApiRow, timezone);
       setSavedPlans((plans) => [saved, ...plans.filter((item) => item.id !== saved.id)]);
@@ -1266,6 +1292,12 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     // before DR4-F2B; the reschedule-scoped mode switcher rendered below
     // now also offers CHECK ("Choose My Own Time"), prefilled the same way.
     setPlanMode('FIND');
+    setPlanView('FIND');
+    // Moving is for the plan's own times: a person picked for an earlier search would send this one to
+    // the shared search, whose results cannot move a plan.
+    setSelectedPersonId('');
+    setSharedFindResult(null);
+    setQuickAddOpen(false);
     setTaskTitle(plan.title);
     setIsCustomTask(true);
     // HPG1 -- Move always inherits the ORIGINAL plan's own activityId
@@ -1333,6 +1365,91 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (outcome.kind === 'unconfirmed') void reconcilePlans();
   };
 
+  const offerPlanUndo = (entry: Omit<PlanUndoEntry, 'said'>, said = planChangeSaid(entry.outcome, entry.title)) => {
+    setError(''); // an earlier refusal is answered now
+    setSchedulingConflict(null);
+    setPlanUndoSaid(null);
+    setPlanUndo({ ...entry, said });
+  };
+  // The row that had focus has gone: continue at the notice that says what happened.
+  useEffect(() => {
+    if ((planUndo || planUndoSaid) && (!document.activeElement || document.activeElement === document.body)) plansNoticeRef.current?.focus();
+  }, [planUndo, planUndoSaid]);
+  // POST /api/plans/:id/undo, unchanged: the server reverses what that change wrote, or refuses and says why.
+  // Never optimistic and never retried; the plan list is re-read afterwards, so it shows what the server has.
+  const handleUndoPlan = async (allowOverlap = false) => {
+    const entry = planUndo;
+    if (!entry || undoingPlanRef.current) return;
+    undoingPlanRef.current = entry.planId; // same-tick double taps send one
+    setUndoingPlanId(entry.planId);
+    const body = { outcome: entry.outcome, ...(entry.links ? { links: entry.links } : {}), ...(entry.successorId ? { successorId: entry.successorId } : {}), ...(allowOverlap ? { allowOverlap: true } : {}) };
+    let outcome: PlanWriteResult<unknown>;
+    try {
+      outcome = await sendPlanWrite(apiFetch, `/api/plans/${entry.planId}/undo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, acceptRestoredPlan(entry.planId));
+    } catch {
+      outcome = { kind: 'unconfirmed' } as PlanWriteResult<unknown>;
+    }
+    undoingPlanRef.current = null;
+    setUndoingPlanId(null);
+    if (outcome.kind === 'stale') return;
+    if (outcome.kind === 'success') {
+      // Another plan may have been changed meanwhile: its own Undo stays.
+      setPlanUndo((current) => (current && current.planId !== entry.planId ? current : null));
+      setPlanUndoSaid(planRestoredSaid(entry.title));
+      triggerHaptic('success');
+    } else {
+      const issue = outcome.kind === 'rejected'
+        ? planUndoRefusal(entry.title, outcome.code ?? null, parseUndoOtherPlan((outcome.body as { other?: unknown } | null)?.other), timezone || 'UTC')
+        : { text: planWriteMessage(outcome.kind, 'undone', '') ?? '' };
+      if (planUndoRef.current?.planId === entry.planId) setPlanUndo({ ...entry, issue });
+      // Another plan's Undo is showing by now: say this one beside it rather than not at all.
+      else setPlanUndoSaid(issue.text);
+      triggerHaptic('warning');
+    }
+    plansNoticeRef.current?.focus();
+    void reconcilePlans();
+    onPlanLogged?.();
+  };
+  // The plan being moved was finished, skipped or cancelled in My plans instead: there is nothing left to move.
+  useEffect(() => {
+    if (!reschedulingPlanId || plansLoad !== 'loaded' || savedPlans.some((plan) => plan.id === reschedulingPlanId && plan.status === 'UPCOMING')) return;
+    setReschedulingPlanId(null);
+    setFindResult(null);
+    setCheckResult(null);
+    bumpRequestGeneration();
+    // Settled while the user was still choosing (in either view): usually a move whose answer was lost but which
+    // did happen. Its title must not stay behind as a new search, which would plan the activity a second time.
+    const movedTitle = movedPlansRef.current.get(reschedulingPlanId);
+    setTaskTitle('');
+    setCheckTaskTitle('');
+    if (planView === 'FIND') setPlanView('PLANS');
+    if (movedTitle !== undefined) {
+      setError('');
+      setPlanUndo(null);
+      setPlanUndoSaid(planChangeSaid('MOVED', movedTitle));
+    }
+    // Otherwise it was done, skipped or cancelled: any message (the move's "couldn't confirm", or another
+    // plan's) stays as it is, since only the move's own successor proves what happened to the move.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedPlans, plansLoad, reschedulingPlanId]);
+  // The search button is disabled while it runs, which drops keyboard focus: continue at the answer.
+  const checkAnswerRef = useRef<HTMLDivElement | null>(null);
+  const compareAnswerRef = useRef<HTMLDivElement | null>(null);
+  const focusAnswer = (ref: React.MutableRefObject<HTMLDivElement | null>) => {
+    if (!document.activeElement || document.activeElement === document.body) ref.current?.focus();
+  };
+  useEffect(() => { if (findResult) focusAnswer(findResultsHeadingRef); }, [findResult]);
+  useEffect(() => { if (checkResult) focusAnswer(checkAnswerRef); }, [checkResult]);
+  useEffect(() => { if (compareResult) focusAnswer(compareAnswerRef); }, [compareResult]);
+  const stopRescheduling = () => {
+    setReschedulingPlanId(null);
+    bumpRequestGeneration();
+    setFindResult(null);
+    setCheckResult(null);
+    setPlanMode('FIND');
+    handleMyPlansClick();
+  };
+
   const handleLogPlan = async (plan: UpcomingPlan) => {
     if (planActionStates[plan.id] || plan.status === 'LOGGED' || plan.status === 'CANCELLED' || plan.status === 'SKIPPED' || plan.status === 'MOVED') return;
     setPlanActionStates((states) => ({ ...states, [plan.id]: 'LOGGING' }));
@@ -1346,7 +1463,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       const updated = mapPlanRow(outcome.value as PlanApiRow, timezone);
       setError('');
       setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
-      setExpandedPlanId(plan.id);
+      setExpandedPlanId(null);
+      offerPlanUndo({ planId: plan.id, title: plan.title, outcome: 'DONE' });
       onPlanLogged?.();
       triggerHaptic('success');
     } catch {
@@ -1396,6 +1514,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       setSavedPlans((plans) => plans.filter((item) => item.id !== plan.id));
       setExpandedPlanId(null);
       setConfirmingRemovePlanId(null);
+      setPlanUndo(null);
+      setPlanUndoSaid(`${plan.title} ${intent === 'remove' ? 'removed' : 'cancelled'}.`);
       onPlanLogged?.();
       triggerHaptic('success');
     } catch (err) {
@@ -1422,13 +1542,21 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (planActionStates[plan.id]) return;
     setPlanActionStates((states) => ({ ...states, [plan.id]: 'SKIPPING' }));
     try {
-      const outcome = await sendPlanWrite(apiFetch, `/api/plans/${plan.id}/skip`, { method: 'POST' }, acceptSkippedPlan(plan.id));
+      let links: unknown;
+      const outcome = await sendPlanWrite(apiFetch, `/api/plans/${plan.id}/skip`, { method: 'POST' }, (body, status) => {
+        const skipped = acceptSkippedPlan(plan.id)(body, status);
+        // What the plan was linked to: its Undo sends it back, so the server can tell if that changed.
+        if (skipped) links = (body as { links?: unknown }).links;
+        return skipped;
+      });
       if (outcome.kind !== 'success') {
         reportPlanWrite(outcome, 'skipped', 'Unable to skip this activity.');
         return;
       }
       const updated = mapPlanRow(outcome.value as PlanApiRow, timezone);
       setSavedPlans((plans) => plans.map((item) => item.id === plan.id ? updated : item));
+      setExpandedPlanId(null);
+      if (links) offerPlanUndo({ planId: plan.id, title: plan.title, outcome: 'SKIPPED', links });
       onPlanLogged?.();
       triggerHaptic('success');
     } catch {
@@ -1662,6 +1790,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (!checkTaskTitle.trim() || !checkDate || !checkStartTime) return;
     setIsChecking(true);
     setCheckError('');
+    setSchedulingConflict(null);
     // DR4-F2B blocking-fix -- same generation guard as handleFindTime (see
     // its own comment). The ORIGINAL DR4-F2B guard here only compared
     // reschedulingPlanId, which missed the actual reported defect: editing
@@ -1699,6 +1828,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     if (!compareTaskTitle.trim() || !compareADate || !compareAStartTime || !compareBDate || !compareBStartTime) return;
     setIsComparing(true);
     setCompareError('');
+    setSchedulingConflict(null);
     try {
       const selection = resolveActivitySelection(compareTaskTitle);
       const candidateStarts = [
@@ -1769,6 +1899,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   };
 
   const handleMyPlansClick = () => {
+    setPlanView('PLANS');
     setShowAllPlans(true);
     // A manual "My Plans" click always shows the real, full list -- a
     // filter left over from an earlier Insights CTA jump must not
@@ -1918,63 +2049,125 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       />
     ) : null;
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 17, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
-      <PageHeader
-        title={<>Plan with Aura ✨</>}
-        subtitle={<>Tell Aura what you want to do.<br />We&apos;ll find your best moments.</>}
-        rightAction={
-          <SecondaryButton onClick={handleMyPlansClick} style={{ minHeight: 40 }}>
-            <span style={{ fontSize: 15 }}>☷</span> My Plans
-          </SecondaryButton>
-        }
-      />
+  // Said on the option itself, before saving. Presentation only: what a save may overlap is still decided when
+  // it is sent (and the plan being moved is not in its own way).
+  const overlapNote = (candidate: TimingCandidate): string | undefined => {
+    const key = findCandidateKey(candidate);
+    const savedHere = plannedOpportunityKeys.has(key) ? plannedActivityIdByKey[key] : undefined;
+    const from = new Date(candidate.start).getTime();
+    const to = new Date(candidate.end).getTime();
+    const others = upcomingOrCurrentPlans.filter((plan) => plan.id !== reschedulingPlanId && plan.id !== savedHere && new Date(plan.plannedStartAt).getTime() < to && new Date(plan.plannedEndAt).getTime() > from);
+    if (others.length === 0) return undefined;
+    return `Overlaps your plan “${others[0].title}” (${formatPlanOverlapTime(others[0], timezone || 'UTC')})${others.length > 1 ? ` and ${others.length - 1} more` : ''}`;
+  };
 
-      {/* DR4-F2A found switching to Check a Time/Compare mid-reschedule left
-       * the user on an unrelated, stale result from an earlier search (the
-       * composer's own title/duration locking only ever covered FIND), and
-       * fixed it by locking the mode switcher to FIND alone for the
-       * duration of a reschedule. DR4-F2B gives CHECK its own
-       * reschedule-aware prefill (handleReschedulePlan, above) and Move
-       * never cared what's typed in CHECK's own fields either way (it only
-       * ever reads the locked duration and the ORIGINAL plan id) -- so the
-       * switcher can now safely offer CHECK as a second, genuine choice.
-       * COMPARE stays excluded (AURA_DR4_F2_TIMING_CHOICE_UX_AUDIT.md
-       * section 9 / DR4-F2B brief section 3: "COMPARE does not need to
-       * become reschedule-aware in this PR") -- simply never one of the
-       * two options offered here, not merely left disabled. */}
+  const pickHorizon = (value: string | number) => { setHorizon(value as PlanningHorizon); bumpRequestGeneration(); };
+  const pickDuration = (value: string | number) => { setDurationMinutes(Number(value)); bumpRequestGeneration(); };
+  const pickTimePreference = (value: string | number) => { timePreferenceChosenRef.current = true; setTimePreference(value as TimePreference); bumpRequestGeneration(); };
+  const chooseMode = (mode: TimingSearchMode) => {
+    // DR4-F2B blocking-fix -- a mode change invalidates any
+    // in-flight FIND/CHECK request: its response, whichever mode it
+    // belonged to, must not land once the user has moved elsewhere.
+    bumpRequestGeneration();
+    setPlanMode(mode);
+  };
+  // Suggestions help until an activity is chosen; then they would only push the times further down.
+  const activityChosen = ALL_TASKS.some((task) => task.title.toLowerCase() === taskTitle.trim().toLowerCase());
+  const showSuggestions = !reschedulingPlanId && filteredTasks.length > 0 && (!activityChosen || showMoreActivities);
+  const moreGlance = [selectedGoalActivityTitle ? `Goal: ${selectedGoalActivityTitle}` : null, showPersonPicker ? (selectedPersonId ? `With ${savedPeople?.find((p) => p.id === selectedPersonId)?.name ?? 'someone'}` : 'Just me') : null].filter(Boolean).join(' · ');
+
+  const noticeShown = planView === 'PLANS' && Boolean(error || planUndo || planUndoSaid);
+  // Shown once, in whichever view the user is on.
+  const errorNotice = error ? <div role="alert" style={noticeStyle('danger')}>{error}</div> : null;
+  const movingTitle = savedPlans.find((plan) => plan.id === reschedulingPlanId)?.title;
+  const conflictNotice = schedulingConflict ? (
+    <div role="alert" style={noticeStyle('danger')}>
+      <div style={typography.bodyStrong}>{schedulingConflict.headline}</div>
+      <div style={{ ...typography.meta, color: tokens.textSecondary, marginTop: 4 }}>{schedulingConflict.detail}</div>
+      {schedulingConflict.severity === 'conflict' && (
+        <div style={{ marginTop: spacing.sm }}>
+          <SecondaryButton onClick={handleMyPlansClick} style={{ minHeight: 44 }}>View your plans</SecondaryButton>
+        </div>
+      )}
+    </div>
+  ) : null;
+  const rescheduleNotice = (text: string) => reschedulingPlanId ? (
+    <div style={{ ...typography.meta, color: tokens.textSecondary }}>
+      {text}{' '}
+      <TextButton onClick={stopRescheduling} style={{ minHeight: 44 }}>Keep the original time</TextButton>
+    </div>
+  ) : null;
+  const savedNote = (key: string) => plannedOpportunityKeys.has(key) ? <TextButton onClick={handleMyPlansClick} style={{ minHeight: 44 }}>See it in My plans</TextButton> : null;
+
+  const foundCard = (candidate: TimingCandidate, best: boolean) => {
+    const key = findCandidateKey(candidate);
+    return (
+      <Fragment key={key}>
+        <TimingResultCard
+          kicker={best ? 'Best match' : undefined}
+          overlapNote={overlapNote(candidate)}
+                  candidate={candidate}
+          activityTitle={resolveCandidatePlanTitle(candidate, taskTitle)}
+          durationMinutes={durationMinutes}
+          timezone={timezone || 'UTC'}
+          isSaving={savingOpportunityKey === key}
+          isPlanned={plannedOpportunityKeys.has(key)}
+          onPlan={() => handleUseFoundCandidate(candidate)}
+          onMakeMoment={resolvedActivityDefinition?.experience.momentEligible ? () => handleMakeMoment(key, { activityId: resolvedActivityDefinition.id, start: candidate.start, end: candidate.end, ratingLabel: candidate.label }) : undefined}
+          isMomentSaving={momentSavingKey === key}
+          isMomentSaved={momentSavedKeys.has(key)}
+          onShareMoment={resolvedActivityDefinition ? () => handleShareSavedMoment(key, 'PERSONAL', resolvedActivityDefinition.id) : undefined}
+          isSharingMoment={sharingMomentKey === key}
+          shareFeedback={momentShareFeedback?.key === key ? momentShareFeedback.text : null}
+          dailyRhythmNote={findResult?.dailyRhythmNotes?.[candidate.start]}
+          rankingNote={best && findResult ? [candidate.label !== 'CAUTION' ? topPickNote(findResult.candidates) : undefined, rahuYamaStartNote(candidate)].filter(Boolean).join(' ') || undefined : undefined}
+          afterSave={savedNote(key)}
+        />
+        {renderPlanOverlapPanel(key)}
+      </Fragment>
+    );
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg, paddingBottom: spacing.xxl, fontFamily: 'var(--as-font-body, sans-serif)', color: tokens.textPrimary }}>
+      <style>{PLAN_CSS}</style>
+      <PageHeader title="Plan" />
       <SegmentedControl
-        options={reschedulingPlanId ? RESCHEDULE_MODES.map((mode) => ({ value: mode.value, label: mode.label })) : PLAN_MODES.map((mode) => ({ value: mode.value, label: mode.label }))}
-        value={planMode}
-        onChange={(mode) => {
-          // DR4-F2B blocking-fix -- a mode change invalidates any
-          // in-flight FIND/CHECK request: its response, whichever mode it
-          // belonged to, must not land once the user has moved elsewhere.
-          bumpRequestGeneration();
-          setPlanMode(mode);
+        ariaLabel="Plan"
+        options={[{ value: 'FIND' as const, label: 'Find a time' }, { value: 'PLANS' as const, label: 'My plans' }]}
+        value={planView}
+        onChange={(view) => {
+          setPlanUndoSaid(null);
+          if (view === 'PLANS') handleMyPlansClick();
+          else setPlanView('FIND');
         }}
       />
-      <div style={{ ...typography.meta, marginTop: -8 }}>
-        {reschedulingPlanId ? RESCHEDULE_MODES.find((mode) => mode.value === planMode)?.helper : PLAN_MODES.find((mode) => mode.value === planMode)?.helper}
-      </div>
+
+      <div data-plan-view="find" style={{ ...viewStyle, display: planView === 'FIND' ? 'flex' : 'none' }}>
+      {/* DR4-F2B -- while rescheduling, exactly the two Move-backed choices (COMPARE is never offered there). */}
+      {reschedulingPlanId ? (
+        <SegmentedControl
+          ariaLabel="Choose a new time"
+          options={RESCHEDULE_MODES.map((mode) => ({ value: mode.value, label: mode.label }))}
+          value={planMode === 'CHECK' ? 'CHECK' : 'FIND'}
+          onChange={chooseMode}
+        />
+      ) : planMode !== 'FIND' ? (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+          <h2 style={typography.sectionTitle}>{planMode === 'CHECK' ? 'Check a time' : 'Compare two times'}</h2>
+          <TextButton onClick={() => chooseMode('FIND')} style={{ minHeight: 44 }}>Find a time instead</TextButton>
+        </div>
+      ) : null}
 
       {planMode === 'FIND' && (
       <>
-      <section style={panelStyle}>
-        <SectionTitle number={1} label="What do you want to do?" />
-        {reschedulingPlanId && (
-          <div style={rescheduleNoticeStyle}>
-            {/* DR4-F1 -- now accurate: choosing a time below moves this
-             * plan (via the same Move Home already uses) rather than
-             * replacing it with an unrelated new one. Its title and any
-             * goal link are kept. */}
-            Rescheduling this plan. Choosing a time below will move it there — its title and any goal link stay the same.
-          </div>
-        )}
+      <section aria-label="Find a time" style={viewStyle}>
+        {/* DR4-F1 -- choosing a time below moves this plan (the same Move Home uses), never replaces it. */}
+        {rescheduleNotice(`Moving “${movingTitle ?? taskTitle}”. Its title, length and any goal link stay the same.`)}
         <div style={inputShellStyle}>
-          <span style={{ fontSize: 21, color: '#7dd3fc' }}>✦</span>
           <input
             value={taskTitle}
+            aria-label="What do you want to do?"
             onChange={(event) => {
               setTaskTitle(event.target.value);
               setIsCustomTask(true);
@@ -1990,413 +2183,282 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
             type="button"
             onClick={handleVoiceInput}
             aria-label={isListening ? 'Listening for activity' : 'Voice input'}
-            style={{
-              ...voiceButtonStyle,
-              borderColor: isListening ? 'rgba(74, 222, 128, 0.55)' : voiceButtonStyle.borderColor,
-              color: isListening ? '#4ade80' : voiceButtonStyle.color,
-            }}
+            style={{ ...voiceButtonStyle, color: isListening ? tokens.positive : tokens.textMuted }}
           >
-            {isListening ? '●' : '🎙'}
+            <MicIcon />
           </button>
         </div>
-        <div style={{ marginTop: 17, color: '#aab7d2', fontSize: 13 }}>Popular</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9, marginTop: 12 }}>
-          {filteredTasks.map((task) => (
-            <ActivityChip
-              key={task.title}
-              task={task}
-              active={taskTitle.toLowerCase() === task.title.toLowerCase()}
-              onClick={() => {
-                setTaskTitle(task.title);
-                setIsCustomTask(false);
-                // HPG1 -- chips carry no id of their own (TaskSuggestion has
-                // none); resolveActivitySelection's own exact-title match
-                // against FULL_ACTIVITY_CATALOG already resolves these
-                // correctly today (titles are deliberately kept identical),
-                // so this just defers to that existing, unchanged path.
-                setPrefillActivityId(undefined);
-                clearGoalActivitySelection(); // HPG2 -- a chip pick is not an explicit Goal selection
-                if (task.defaultDurationMinutes) setDurationMinutes(task.defaultDurationMinutes);
-                suggestTimePreference(task.title, { durationMinutes: task.defaultDurationMinutes || undefined });
-                setFindResult(null);
-                bumpRequestGeneration();
-              }}
-            />
-          ))}
-          <button
-            type="button"
-            onClick={() => setShowMoreActivities((value) => !value)}
-            style={{
-              ...moreChipStyle,
-              borderColor: showMoreActivities ? 'rgba(74, 222, 128, 0.45)' : 'rgba(148, 163, 184, 0.28)',
-              color: showMoreActivities ? '#4ade80' : moreChipStyle.color,
-            }}
-          >
-            {showMoreActivities ? 'Show less' : '••• More'}
-          </button>
-        </div>
-      </section>
 
-      {/* HPG2 -- explicit Goal-activity linkage. Selection only, never
-          inferred from taskTitle's text (see selectGoalActivity's own doc
-          comment). Reuses the EXISTING GET /api/goals and
-          GET /api/goals/:goalId endpoints unmodified; the actual link is
-          persisted server-side, inside POST /api/plans's own transaction,
-          by the SAME linkGoalActivityToPlannedActivity Day Constructor
-          acceptance already relies on. */}
-      <section style={panelStyle}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 9 }}>
-          <div style={{ color: '#aab7d2', fontSize: 13 }}>Goal</div>
-          {selectedGoalActivityId ? (
-            <button
-              type="button"
-              onClick={() => {
-                clearGoalActivitySelection();
-                setSelectedGoalId('');
-              }}
-              style={{ ...moreChipStyle, borderColor: 'rgba(248, 113, 113, 0.4)', color: '#f87171' }}
-            >
-              Unlink
-            </button>
-          ) : (
-            !showGoalLinker && (
-              <button type="button" onClick={() => setShowGoalLinker(true)} style={moreChipStyle}>
-                + Link to a Goal
-              </button>
-            )
-          )}
-        </div>
-
-        {selectedGoalActivityId && selectedGoalActivityTitle && (
-          <p style={{ fontSize: 12, color: '#4ade80', marginTop: 10, lineHeight: 1.5 }}>
-            Linked to &ldquo;{selectedGoalActivityTitle}&rdquo; -- completing this plan will count toward that goal.
-          </p>
-        )}
-
-        {showGoalLinker && !selectedGoalActivityId && (
-          <>
-            {loadingGoals && <span style={{ fontSize: 12, color: '#94a3b8' }}>Loading your goals…</span>}
-            {goalOptions && goalOptions.length === 0 && (
-              <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 10, lineHeight: 1.5 }}>You don&apos;t have any active goals yet.</p>
-            )}
-            {goalOptions && goalOptions.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9, marginTop: 12 }}>
-                {goalOptions.map((goal) => (
-                  <PersonPickerChip key={goal.id} label={goal.title} active={selectedGoalId === goal.id} onClick={() => setSelectedGoalId(goal.id)} />
-                ))}
-              </div>
-            )}
-            {selectedGoalId && (
-              <div style={{ marginTop: 12 }}>
-                {loadingGoalActivities && <span style={{ fontSize: 12, color: '#94a3b8' }}>Loading activities…</span>}
-                {goalActivityOptions && goalActivityOptions.length === 0 && (
-                  <p style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>No activities under this goal are available to link right now.</p>
-                )}
-                {goalActivityOptions && goalActivityOptions.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9 }}>
-                    {goalActivityOptions.map((activity) => (
-                      <PersonPickerChip key={activity.id} label={activity.title} active={false} onClick={() => selectGoalActivity(activity)} />
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      {showPersonPicker && (
-        <section style={panelStyle}>
-          <div style={{ color: '#aab7d2', fontSize: 13 }}>Who&apos;s this with?</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9, marginTop: 12 }}>
-            <PersonPickerChip label="Just me" active={!selectedPersonId} onClick={() => { setSelectedPersonId(''); setFindResult(null); setSharedFindResult(null); bumpRequestGeneration(); }} />
-            {loadingPeople && savedPeople === null && <span style={{ fontSize: 12, color: '#94a3b8', alignSelf: 'center' }}>Loading…</span>}
-            {savedPeople?.map((person) => (
-              <PersonPickerChip
-                key={person.id}
-                label={`${RELATIONSHIP_ICON[person.relationshipType]} ${person.name}`}
-                active={selectedPersonId === person.id}
-                onClick={() => { setSelectedPersonId(person.id); setFindResult(null); setSharedFindResult(null); bumpRequestGeneration(); }}
+        {showSuggestions && (
+          <div style={chipRowStyle}>
+            {filteredTasks.map((task) => (
+              <ActivityChip
+                key={task.title}
+                task={task}
+                active={taskTitle.toLowerCase() === task.title.toLowerCase()}
+                onClick={() => {
+                  setTaskTitle(task.title);
+                  setIsCustomTask(false);
+                  // HPG1 -- chips carry no id of their own (TaskSuggestion has
+                  // none); resolveActivitySelection's own exact-title match
+                  // against FULL_ACTIVITY_CATALOG already resolves these
+                  // correctly today (titles are deliberately kept identical),
+                  // so this just defers to that existing, unchanged path.
+                  setPrefillActivityId(undefined);
+                  clearGoalActivitySelection(); // HPG2 -- a chip pick is not an explicit Goal selection
+                  setShowMoreActivities(false);
+                  if (task.defaultDurationMinutes) setDurationMinutes(task.defaultDurationMinutes);
+                  suggestTimePreference(task.title, { durationMinutes: task.defaultDurationMinutes || undefined });
+                  setFindResult(null);
+                  bumpRequestGeneration();
+                }}
               />
             ))}
-            {peopleEffective ? (
-              // AURA-MP-3 -- quick-add reuses the My People form in place, so the
-              // activity, dates and preferences on this screen are kept.
-              <button type="button" onClick={() => setQuickAddOpen(true)} style={moreChipStyle} aria-expanded={quickAddOpen}>
-                + Add someone
-              </button>
-            ) : (
-              <button type="button" onClick={onOpenPeople} style={moreChipStyle}>
-                + Choose someone
-              </button>
-            )}
+            <TextButton aria-expanded={showMoreActivities} onClick={() => setShowMoreActivities((value) => !value)} style={{ minHeight: 44, padding: '0 8px' }}>
+              {showMoreActivities ? 'Show less' : 'More'}
+            </TextButton>
           </div>
-          {peopleEffective && quickAddOpen && (
-            <div data-testid="plan-quick-add" style={{ marginTop: 12 }}>
-              <PersonForm
-                mode="ADD"
-                myPeopleEffective
-                serverEnabled
-                onSaved={(createdId?: string) => {
-                  setQuickAddOpen(false);
-                  setSavedPeople(null); // re-fetch, then select the new person
-                  if (createdId) { setSelectedPersonId(createdId); setFindResult(null); setSharedFindResult(null); bumpRequestGeneration(); }
-                }}
-                onCancel={() => setQuickAddOpen(false)}
-              />
-            </div>
-          )}
-          {linkedPerson && (
-            <p data-testid="plan-with-person-note" style={{ fontSize: 12, color: '#94a3b8', marginTop: 10, lineHeight: 1.5 }}>
-              Planning with {linkedPerson.name}. Aura suggests times from your own calendar, rhythm and Panchang. Check that it works for {linkedPerson.name} too.
-            </p>
-          )}
-          {savedPeople && savedPeople.length === 0 && (
-            <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 10, lineHeight: 1.5 }}>
-              Add someone to find timings that work well for both of you.
-            </p>
-          )}
-        </section>
-      )}
+        )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-        <SelectPanel
-          number={2}
-          icon="🗓"
-          label="When?"
-          value={selectedHorizon.label}
-          helper={horizonHelper}
-          options={HORIZONS}
-          selectedValue={horizon}
-          onChange={(value) => { setHorizon(value as PlanningHorizon); bumpRequestGeneration(); }}
-        />
-        <SelectPanel
-          number={3}
-          icon="🕒"
-          label="How long?"
-          value={selectedDuration.label}
-          // DR4-F1 -- while rescheduling an existing plan, duration is
-          // locked to the original's own (Move always inherits
-          // durationMinutes from the plan being moved, never from this
-          // search -- see handleReschedulePlanViaMove's own doc comment).
-          // Locking the selector keeps what's shown here honest about
-          // what will actually be saved, rather than letting the user
-          // pick a duration Move would silently ignore.
-          helper={reschedulingPlanId ? 'Kept from the original plan while rescheduling' : selectedDuration.helper}
-          options={durationSelectOptions(durationMinutes)}
-          selectedValue={durationMinutes}
-          onChange={(value) => { setDurationMinutes(Number(value)); bumpRequestGeneration(); }}
-          disabled={Boolean(reschedulingPlanId)}
-        />
-      </div>
-
-      {horizon === 'CUSTOM' && (
-        <div style={{ ...panelStyle, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-          <label style={dateLabelStyle}>
-            Start
-            <input type="date" value={customStartDate} onChange={(event) => { setCustomStartDate(event.target.value); bumpRequestGeneration(); }} style={dateInputStyle} />
-          </label>
-          <label style={dateLabelStyle}>
-            End
-            <input type="date" value={customEndDate} min={customStartDate || undefined} onChange={(event) => { setCustomEndDate(event.target.value); bumpRequestGeneration(); }} style={dateInputStyle} />
-          </label>
+        <div style={chipRowStyle}>
+          <ControlPill label="When" value={selectedHorizon.label} options={HORIZONS} selectedValue={horizon} onChange={pickHorizon} />
+          {/* DR4-F1 -- locked while rescheduling: Move always keeps the plan's own duration. */}
+          <ControlPill label="Duration" value={durationLabel(durationMinutes)} options={durationSelectOptions(durationMinutes)} selectedValue={durationMinutes} onChange={pickDuration} disabled={Boolean(reschedulingPlanId)} />
+          <ControlPill label="Preferred time" value={TIME_PREFERENCES.find((item) => item.value === timePreference)?.label ?? 'Anytime'} options={TIME_PREFERENCES} selectedValue={timePreference} onChange={pickTimePreference} />
         </div>
-      )}
-
-      <section style={panelStyle}>
-        <SectionTitle number={4} icon="🕒" label="Preferred time" />
-        <div style={{ fontSize: 13, color: '#b6c2d1', marginTop: 10 }}>When would you like to do this?</div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 8, marginTop: 14 }}>
-          {TIME_PREFERENCES.map((item) => (
-            <TimeTile key={item.value} item={item} active={timePreference === item.value} onClick={() => { timePreferenceChosenRef.current = true; setTimePreference(item.value); bumpRequestGeneration(); }} />
-          ))}
-        </div>
+        {horizon === 'CUSTOM' ? (
+          <div style={fieldRowStyle}>
+            <label style={dateLabelStyle}>
+              Start
+              <input type="date" value={customStartDate} onChange={(event) => { setCustomStartDate(event.target.value); bumpRequestGeneration(); }} style={dateInputStyle} />
+            </label>
+            <label style={dateLabelStyle}>
+              End
+              <input type="date" value={customEndDate} min={customStartDate || undefined} onChange={(event) => { setCustomEndDate(event.target.value); bumpRequestGeneration(); }} style={dateInputStyle} />
+            </label>
+          </div>
+        ) : horizon !== 'TODAY' && horizon !== 'TOMORROW' ? (
+          <p style={quietLineStyle}>{horizonHelper}</p>
+        ) : null}
         {/* AURA-UX-P0 -- Anytime with a catalog activity window: the engine
             still searches that window, so say so instead of implying all day. */}
         {timePreference === 'ANYTIME' && activityTimeOfDay && activityTimeOfDay !== 'ANYTIME' && (
-          <p data-testid="activity-window-note" style={{ margin: '8px 0 0', fontSize: 12, color: colors.textSecondary, lineHeight: 1.5 }}>
+          <p data-testid="activity-window-note" style={quietLineStyle}>
             Aura plans this activity for the {activityTimeOfDay.toLowerCase()}, so Anytime still searches the {activityTimeOfDay.toLowerCase()}.
           </p>
         )}
-        <button type="button" disabled={!canSubmit || isLoading} onClick={handleFindTime} style={{ ...ctaStyle, opacity: canSubmit ? 1 : 0.55 }}>
-          {isLoading ? 'Finding...' : '✦ Find My Best Time'}
-        </button>
-        <div style={{ color: '#dbe7f4', fontSize: 12, textAlign: 'center', marginTop: 13 }}>
-          🛡 Aura finds options using today&apos;s Panchang + your patterns
-        </div>
-        {error && <div role="alert" style={{ color: '#fb6b6b', fontSize: 12, marginTop: 10, lineHeight: 1.35 }}>{error}</div>}
+
+        {/* HPG2 -- explicit Goal-activity linkage. Selection only, never
+            inferred from taskTitle's text (see selectGoalActivity's own doc
+            comment). The link is persisted server-side, inside POST
+            /api/plans's own transaction. A reschedule keeps its own link. */}
+        {!reschedulingPlanId && (
+        <details data-plan-more style={{ borderTop: `1px solid ${tokens.borderSubtle}`, borderBottom: `1px solid ${tokens.borderSubtle}` }}>
+          <summary style={summaryStyle}>
+            <span style={{ ...typography.bodyStrong, flex: 1, minWidth: 0 }}>
+              More options
+              {moreGlance && <span style={{ fontWeight: 400, color: tokens.textMuted }}> · {moreGlance}</span>}
+            </span>
+            <span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={18} /></span>
+          </summary>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg, paddingBottom: spacing.lg }}>
+          {showPersonPicker && (
+            <div>
+              <h3 style={typography.sectionEyebrow}>Who&apos;s this with?</h3>
+              <div style={{ ...chipRowStyle, marginTop: spacing.sm }}>
+                <PersonPickerChip label="Just me" active={!selectedPersonId} onClick={() => { setSelectedPersonId(''); setFindResult(null); setSharedFindResult(null); bumpRequestGeneration(); }} />
+                {loadingPeople && savedPeople === null && <span style={quietLineStyle}>Loading…</span>}
+                {savedPeople?.map((person) => (
+                  <PersonPickerChip
+                    key={person.id}
+                    label={person.name}
+                    active={selectedPersonId === person.id}
+                    onClick={() => { setSelectedPersonId(person.id); setFindResult(null); setSharedFindResult(null); bumpRequestGeneration(); }}
+                  />
+                ))}
+                {peopleEffective ? (
+                  // AURA-MP-3 -- quick-add reuses the My People form in place, so the
+                  // activity, dates and preferences on this screen are kept.
+                  <TextButton onClick={() => setQuickAddOpen(true)} aria-expanded={quickAddOpen} style={{ minHeight: 44, padding: '0 8px' }}>+ Add someone</TextButton>
+                ) : (
+                  <TextButton onClick={onOpenPeople} style={{ minHeight: 44, padding: '0 8px' }}>+ Choose someone</TextButton>
+                )}
+              </div>
+              {peopleEffective && quickAddOpen && (
+                <div data-testid="plan-quick-add" style={{ marginTop: spacing.md }}>
+                  <PersonForm
+                    mode="ADD"
+                    myPeopleEffective
+                    serverEnabled
+                    onSaved={(createdId?: string) => {
+                      setQuickAddOpen(false);
+                      setSavedPeople(null); // re-fetch, then select the new person
+                      if (createdId) { setSelectedPersonId(createdId); setFindResult(null); setSharedFindResult(null); bumpRequestGeneration(); }
+                    }}
+                    onCancel={() => setQuickAddOpen(false)}
+                  />
+                </div>
+              )}
+              {savedPeople && savedPeople.length === 0 && <p style={{ ...quietLineStyle, marginTop: spacing.sm }}>Add someone to find timings that work well for both of you.</p>}
+            </div>
+          )}
+
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+              <h3 style={typography.sectionEyebrow}>Goal</h3>
+              {selectedGoalActivityId ? (
+                <TextButton onClick={() => { clearGoalActivitySelection(); setSelectedGoalId(''); }} style={{ minHeight: 44 }}>Unlink</TextButton>
+              ) : (
+                !showGoalLinker && <TextButton onClick={() => setShowGoalLinker(true)} style={{ minHeight: 44 }}>+ Link to a Goal</TextButton>
+              )}
+            </div>
+            {selectedGoalActivityId && selectedGoalActivityTitle && (
+              <p style={quietLineStyle}>Linked to &ldquo;{selectedGoalActivityTitle}&rdquo; -- completing this plan will count toward that goal.</p>
+            )}
+            {showGoalLinker && !selectedGoalActivityId && (
+              <>
+                {loadingGoals && <span style={quietLineStyle}>Loading your goals…</span>}
+                {goalOptions && goalOptions.length === 0 && <p style={quietLineStyle}>You don&apos;t have any active goals yet.</p>}
+                {goalOptions && goalOptions.length > 0 && (
+                  <div style={chipRowStyle}>
+                    {goalOptions.map((goal) => (
+                      <PersonPickerChip key={goal.id} label={goal.title} active={selectedGoalId === goal.id} onClick={() => setSelectedGoalId(goal.id)} />
+                    ))}
+                  </div>
+                )}
+                {selectedGoalId && (
+                  <div style={{ marginTop: spacing.md }}>
+                    {loadingGoalActivities && <span style={quietLineStyle}>Loading activities…</span>}
+                    {goalActivityOptions && goalActivityOptions.length === 0 && <p style={quietLineStyle}>No activities under this goal are available to link right now.</p>}
+                    {goalActivityOptions && goalActivityOptions.length > 0 && (
+                      <div style={chipRowStyle}>
+                        {goalActivityOptions.map((activity) => (
+                          <PersonPickerChip key={activity.id} label={activity.title} active={false} onClick={() => selectGoalActivity(activity)} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          </div>
+        </details>
+        )}
+        {linkedPerson && (
+          <p data-testid="plan-with-person-note" style={quietLineStyle}>
+            Planning with {linkedPerson.name}. Aura suggests times from your own calendar, rhythm and Panchang. Check that it works for {linkedPerson.name} too.
+          </p>
+        )}
+
+        <PrimaryButton disabled={!canSubmit || isLoading} onClick={handleFindTime} style={{ width: '100%' }}>
+          {isLoading ? 'Finding...' : 'Find My Best Time'}
+        </PrimaryButton>
+        {!reschedulingPlanId && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', columnGap: spacing.lg, marginTop: -spacing.sm }}>
+            <span style={quietLineStyle}>Have a time in mind?</span>
+            <TextButton onClick={() => chooseMode('CHECK')} style={{ minHeight: 44 }}>Check a Time</TextButton>
+            <TextButton onClick={() => chooseMode('COMPARE')} style={{ minHeight: 44 }}>Compare</TextButton>
+          </div>
+        )}
+
+        {planView === 'FIND' && errorNotice}
         {findError && (
-          <div role="alert" data-find-error={findError} style={{ marginTop: 10, padding: 12, borderRadius: 10, border: '1px solid rgba(251,107,107,0.35)', background: 'rgba(251,107,107,0.08)' }}>
-            <div style={{ color: '#fb6b6b', fontSize: 13, fontWeight: 700 }}>{FIND_TIME_ERROR_COPY[findError].title}</div>
-            <div style={{ color: '#dbe7f4', fontSize: 12, marginTop: 4, lineHeight: 1.4 }}>{FIND_TIME_ERROR_COPY[findError].message}</div>
-            <div style={{ marginTop: 10 }}>
+          <div role="alert" data-find-error={findError} style={noticeStyle('danger')}>
+            <div style={typography.bodyStrong}>{FIND_TIME_ERROR_COPY[findError].title}</div>
+            <div style={{ ...typography.meta, color: tokens.textSecondary, marginTop: 4 }}>{FIND_TIME_ERROR_COPY[findError].message}</div>
+            <div style={{ marginTop: spacing.sm }}>
               <SecondaryButton onClick={handleFindTime} disabled={isLoading || !canSubmit} style={{ minHeight: 44 }}>
                 {isLoading ? 'Trying again…' : 'Try again'}
               </SecondaryButton>
             </div>
           </div>
         )}
-        {/* HPG3-A3b -- the dedicated scheduling-eligibility banner (never
-            rendered at the same time as the generic `error` div above --
-            see the `schedulingConflict`/`error` state's own doc comment
-            for why they're mutually exclusive). "View your plans" is
-            offered ONLY for a genuine conflict (severity === 'conflict':
-            CAPACITY_EXCEEDED/DAILY_CAPACITY_EXCEEDED/DAILY_ATTRIBUTION_UNRESOLVED)
-            -- never for the two 'blocked' codes, which have no "existing
-            session" concept at all. It reuses `handleMyPlansClick`
-            UNCHANGED (the same real, already-wired action the "My Plans"
-            tab button already calls) rather than fabricating any new
-            navigation or claiming to jump to the specific conflicting
-            session, which no existing route can safely resolve (see this
-            ticket's delivery report). */}
-        {schedulingConflict && (
-          <div role="alert" style={{ marginTop: 10, padding: 12, borderRadius: 10, border: '1px solid rgba(251,107,107,0.35)', background: 'rgba(251,107,107,0.08)' }}>
-            <div style={{ color: '#fb6b6b', fontSize: 13, fontWeight: 700 }}>{schedulingConflict.headline}</div>
-            <div style={{ color: '#dbe7f4', fontSize: 12, marginTop: 4, lineHeight: 1.4 }}>{schedulingConflict.detail}</div>
-            {schedulingConflict.severity === 'conflict' && (
-              <div style={{ marginTop: 10 }}>
-                <SecondaryButton onClick={handleMyPlansClick} style={{ minHeight: 36 }}>
-                  View your plans
-                </SecondaryButton>
-              </div>
-            )}
-          </div>
-        )}
+        {/* HPG3-A3b -- the dedicated scheduling-eligibility banner, never shown with the generic error (mutually
+            exclusive by construction). "View your plans" only for a genuine conflict, never for the 'blocked' codes. */}
+        {conflictNotice}
       </section>
 
       {findResult && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <section style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
           <div ref={findResultsHeadingRef} tabIndex={-1} style={{ outline: 'none' }}>
-            <SectionHeader label="Aura's Best Moments" actionLabel={onViewDay ? 'View my day' : undefined} onAction={onViewDay} />
+            <SectionHeader label="Aura's Best Moments" right={onViewDay ? <TextButton onClick={onViewDay} style={{ minHeight: 44 }}>View my day</TextButton> : undefined} />
+            {findResult.candidates[0] && <p style={{ ...quietLineStyle, marginTop: -spacing.sm }}>{resolveCandidatePlanTitle(findResult.candidates[0], taskTitle)} · {durationLabel(durationMinutes)}</p>}
           </div>
           {findResult.candidates.length > 0 && (() => {
             // AURA-PREF-01: one optional line when a preference that would
             // tailor these times isn't set (signed-in Find a Time only).
             const hint = describeFindATimePreferenceHint((findResult as { constraintsApplied?: Parameters<typeof describeFindATimePreferenceHint>[0] }).constraintsApplied);
             return hint ? (
-              <p data-testid="find-preference-hint" style={{ margin: 0, fontSize: 12, color: colors.textSecondary, lineHeight: 1.5 }}>
+              <p data-testid="find-preference-hint" style={quietLineStyle}>
                 {hint.text}{' '}
-                <a href={hint.href} style={{ color: colors.accent, fontWeight: 700 }}>{hint.linkLabel}</a>
+                <a href={hint.href} style={{ color: tokens.accent, fontWeight: 600 }}>{hint.linkLabel}</a>
               </p>
             ) : null;
           })()}
           {findResult.candidates.length === 0 && (
-            <div style={emptyPlansStyle}>{presentFindATimeEmptyReason((findResult as { emptyReason?: unknown }).emptyReason, { constraints: (findResult as { constraintsApplied?: FindATimeEmptyContext['constraints'] }).constraintsApplied, ...lastFindTimeOfDay }) ?? 'Aura could not find a usable time for this request. Try a shorter duration, a wider date range, or a different preferred time.'}</div>
+            <p role="status" style={typography.body}>{presentFindATimeEmptyReason((findResult as { emptyReason?: unknown }).emptyReason, { constraints: (findResult as { constraintsApplied?: FindATimeEmptyContext['constraints'] }).constraintsApplied, ...lastFindTimeOfDay }) ?? 'Aura could not find a usable time for this request. Try a shorter duration, a wider date range, or a different preferred time.'}</p>
           )}
-          {findResult.candidates[0] && (
-            <TimingResultCard
-              kicker="BEST MATCH"
-              candidate={findResult.candidates[0]}
-              activityTitle={resolveCandidatePlanTitle(findResult.candidates[0], taskTitle)}
-              durationMinutes={durationMinutes}
-              timezone={timezone || 'UTC'}
-              isSaving={savingOpportunityKey === findCandidateKey(findResult.candidates[0])}
-              isPlanned={plannedOpportunityKeys.has(findCandidateKey(findResult.candidates[0]))}
-              onPlan={() => handleUseFoundCandidate(findResult.candidates[0])}
-              onMakeMoment={resolvedActivityDefinition?.experience.momentEligible ? () => handleMakeMoment(findCandidateKey(findResult.candidates[0]), { activityId: resolvedActivityDefinition.id, start: findResult.candidates[0].start, end: findResult.candidates[0].end, ratingLabel: findResult.candidates[0].label }) : undefined}
-              isMomentSaving={momentSavingKey === findCandidateKey(findResult.candidates[0])}
-              isMomentSaved={momentSavedKeys.has(findCandidateKey(findResult.candidates[0]))}
-              onShareMoment={resolvedActivityDefinition ? () => handleShareSavedMoment(findCandidateKey(findResult.candidates[0]), 'PERSONAL', resolvedActivityDefinition.id) : undefined}
-              isSharingMoment={sharingMomentKey === findCandidateKey(findResult.candidates[0])}
-              shareFeedback={momentShareFeedback?.key === findCandidateKey(findResult.candidates[0]) ? momentShareFeedback.text : null}
-              dailyRhythmNote={findResult.dailyRhythmNotes?.[findResult.candidates[0].start]}
-              rankingNote={[findResult.candidates[0].label !== 'CAUTION' ? topPickNote(findResult.candidates) : undefined, rahuYamaStartNote(findResult.candidates[0])].filter(Boolean).join(' ') || undefined}
-            />
-          )}
-          {findResult.candidates[0] && renderPlanOverlapPanel(findCandidateKey(findResult.candidates[0]))}
-          {findResult.candidates.length > 1 && (
-            <>
-              <SectionHeader label="Other Good Options" />
-              {findResult.candidates.slice(1).map((candidate) => (
-                <Fragment key={findCandidateKey(candidate)}>
-                <TimingResultCard
-                  kicker="OTHER OPTION"
-                  candidate={candidate}
-                  activityTitle={resolveCandidatePlanTitle(candidate, taskTitle)}
-                  durationMinutes={durationMinutes}
-                  timezone={timezone || 'UTC'}
-                  isSaving={savingOpportunityKey === findCandidateKey(candidate)}
-                  isPlanned={plannedOpportunityKeys.has(findCandidateKey(candidate))}
-                  onPlan={() => handleUseFoundCandidate(candidate)}
-                  onMakeMoment={resolvedActivityDefinition?.experience.momentEligible ? () => handleMakeMoment(findCandidateKey(candidate), { activityId: resolvedActivityDefinition.id, start: candidate.start, end: candidate.end, ratingLabel: candidate.label }) : undefined}
-                  isMomentSaving={momentSavingKey === findCandidateKey(candidate)}
-                  isMomentSaved={momentSavedKeys.has(findCandidateKey(candidate))}
-                  onShareMoment={resolvedActivityDefinition ? () => handleShareSavedMoment(findCandidateKey(candidate), 'PERSONAL', resolvedActivityDefinition.id) : undefined}
-                  isSharingMoment={sharingMomentKey === findCandidateKey(candidate)}
-                  shareFeedback={momentShareFeedback?.key === findCandidateKey(candidate) ? momentShareFeedback.text : null}
-                  dailyRhythmNote={findResult.dailyRhythmNotes?.[candidate.start]}
-                />
-                {renderPlanOverlapPanel(findCandidateKey(candidate))}
-                </Fragment>
-              ))}
-            </>
+          {findResult.candidates.length > 0 && (
+            <SurfaceCard padding={0} style={{ padding: `0 ${spacing.lg}px` }}>
+              {findResult.candidates.map((candidate, index) => foundCard(candidate, index === 0))}
+            </SurfaceCard>
           )}
         </section>
       )}
 
       {sharedFindResult && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <section style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
           <SectionHeader label="Best For You Two" />
           {sharedFindResult.length === 0 && (
-            <div style={emptyPlansStyle}>Aura could not find a shared time for this request. Try a shorter duration or a wider date range.</div>
+            <p role="status" style={typography.body}>Aura could not find a shared time for this request. Try a shorter duration or a wider date range.</p>
           )}
-          {sharedFindResult.map((candidate, index) => {
-            const key = `${candidate.start}-${candidate.end}`;
-            return (
-              <EverydaySharedResultCard
-                key={key}
-                kicker={index === 0 ? 'BEST FOR YOU TWO' : 'OTHER OPTION'}
-                activityTitle={resolvedActivityDefinition ? FULL_ACTIVITY_CATALOG.find((a) => a.id === resolvedActivityDefinition.id)?.title ?? taskTitle : taskTitle}
-                candidate={candidate}
-                durationMinutes={durationMinutes}
-                timezone={timezone || 'UTC'}
-                isMomentSaving={momentSavingKey === key}
-                isMomentSaved={momentSavedKeys.has(key)}
-                onMakeMoment={() => resolvedActivityDefinition && handleMakeMoment(key, { activityId: resolvedActivityDefinition.id, start: candidate.start, end: candidate.end, ratingLabel: candidate.rating, savedPersonId: selectedPersonId })}
-                onShareMoment={resolvedActivityDefinition ? () => handleShareSavedMoment(key, 'SHARED', resolvedActivityDefinition.id) : undefined}
-                isSharingMoment={sharingMomentKey === key}
-                shareFeedback={momentShareFeedback?.key === key ? momentShareFeedback.text : null}
-              />
-            );
-          })}
+          {sharedFindResult.length > 0 && (
+            <SurfaceCard padding={0} style={{ padding: `0 ${spacing.lg}px` }}>
+              {sharedFindResult.map((candidate, index) => {
+                const key = `${candidate.start}-${candidate.end}`;
+                return (
+                  <EverydaySharedResultCard
+                    key={key}
+                    kicker={index === 0 ? 'Best for you two' : undefined}
+                    activityTitle={resolvedActivityDefinition ? FULL_ACTIVITY_CATALOG.find((a) => a.id === resolvedActivityDefinition.id)?.title ?? taskTitle : taskTitle}
+                    candidate={candidate}
+                    durationMinutes={durationMinutes}
+                    timezone={timezone || 'UTC'}
+                    isMomentSaving={momentSavingKey === key}
+                    isMomentSaved={momentSavedKeys.has(key)}
+                    onMakeMoment={() => resolvedActivityDefinition && handleMakeMoment(key, { activityId: resolvedActivityDefinition.id, start: candidate.start, end: candidate.end, ratingLabel: candidate.rating, savedPersonId: selectedPersonId })}
+                    onShareMoment={resolvedActivityDefinition ? () => handleShareSavedMoment(key, 'SHARED', resolvedActivityDefinition.id) : undefined}
+                    isSharingMoment={sharingMomentKey === key}
+                    shareFeedback={momentShareFeedback?.key === key ? momentShareFeedback.text : null}
+                  />
+                );
+              })}
+            </SurfaceCard>
+          )}
         </section>
       )}
       </>
       )}
 
       {planMode === 'CHECK' && (
-        <>
-          <section style={panelStyle}>
-            <SectionTitle number={1} label="Activity" />
-            {reschedulingPlanId && (
-              <div style={rescheduleNoticeStyle}>
-                {/* DR4-F2B -- the date/time below are prefilled from the
-                 * original plan (handleReschedulePlan); saving moves it
-                 * there via the same Move FIND's own "Use this time"
-                 * already uses. Its title and any goal link stay the same
-                 * regardless of what's typed above. */}
-                Rescheduling this plan. Date and time are prefilled from the original — saving will move it there. Its title and any goal link stay the same.
-              </div>
-            )}
-            <div style={inputShellStyle}>
-              <span style={{ fontSize: 21, color: '#7dd3fc' }}>✦</span>
-              <input
-                value={checkTaskTitle}
-                onChange={(event) => { setCheckTaskTitle(event.target.value); setCheckResult(null); bumpRequestGeneration(); }}
-                placeholder="e.g. Important meeting"
-                style={inputStyle}
-              />
-            </div>
-          </section>
-
-          <div style={{ ...panelStyle, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        <section aria-label="Check a time" style={viewStyle}>
+          {/* DR4-F2B -- prefilled from the original plan; saving moves it there. */}
+          {rescheduleNotice(`Moving “${movingTitle ?? checkTaskTitle}”. Choose a date and time; its title, length and any goal link stay the same.`)}
+          <div style={inputShellStyle}>
+            <input
+              value={checkTaskTitle}
+              aria-label="Activity"
+              onChange={(event) => { setCheckTaskTitle(event.target.value); setCheckResult(null); bumpRequestGeneration(); }}
+              placeholder="e.g. Important meeting"
+              style={inputStyle}
+            />
+          </div>
+          <div style={fieldRowStyle}>
             <label style={dateLabelStyle}>
               Date
-              {/* DR4-F2B blocking-fix -- setCheckResult(null) alone only
-               * hides a stale card; it does NOT stop an already-in-flight
-               * request for the OLD date from later reapplying itself.
-               * bumpRequestGeneration() is what actually invalidates it
-               * (see handleCheckTime's own guard). */}
+              {/* DR4-F2B blocking-fix -- bumpRequestGeneration() is what invalidates an
+               * in-flight request for the OLD date (see handleCheckTime's own guard). */}
               <input type="date" value={checkDate} onChange={(event) => { setCheckDate(event.target.value); setCheckResult(null); bumpRequestGeneration(); }} style={dateInputStyle} />
             </label>
             <label style={dateLabelStyle}>
@@ -2404,37 +2466,23 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
               <input type="time" value={checkStartTime} onChange={(event) => { setCheckStartTime(event.target.value); setCheckResult(null); bumpRequestGeneration(); }} style={dateInputStyle} />
             </label>
           </div>
-
-          <SelectPanel
-            number={2}
-            icon="🕒"
-            label="How long?"
-            value={DURATIONS.find((item) => item.value === checkDurationMinutes)?.label ?? `${checkDurationMinutes} min`}
-            helper={reschedulingPlanId ? 'Kept from the original plan while rescheduling' : 'Duration to check'}
-            options={durationSelectOptions(checkDurationMinutes)}
-            selectedValue={checkDurationMinutes}
-            onChange={(value) => { setCheckDurationMinutes(Number(value)); setCheckResult(null); bumpRequestGeneration(); }}
-            disabled={Boolean(reschedulingPlanId)}
-          />
-
-          <section style={panelStyle}>
-            <button
-              type="button"
-              disabled={!checkTaskTitle.trim() || !checkDate || !checkStartTime || isChecking}
-              onClick={handleCheckTime}
-              style={{ ...ctaStyle, marginTop: 0, opacity: checkTaskTitle.trim() && checkDate && checkStartTime ? 1 : 0.55 }}
-            >
-              {isChecking ? 'Checking...' : '✦ Check This Time'}
-            </button>
-            {checkError && <div style={{ color: '#fb6b6b', fontSize: 12, marginTop: 10, lineHeight: 1.35 }}>{checkError}</div>}
-          </section>
+          <div style={chipRowStyle}>
+            <ControlPill label="Duration" value={durationLabel(checkDurationMinutes)} options={durationSelectOptions(checkDurationMinutes)} selectedValue={checkDurationMinutes} onChange={(value) => { setCheckDurationMinutes(Number(value)); setCheckResult(null); bumpRequestGeneration(); }} disabled={Boolean(reschedulingPlanId)} />
+          </div>
+          <PrimaryButton disabled={!checkTaskTitle.trim() || !checkDate || !checkStartTime || isChecking} onClick={handleCheckTime} style={{ width: '100%' }}>
+            {isChecking ? 'Checking...' : 'Check This Time'}
+          </PrimaryButton>
+          {checkError && <div role="alert" style={noticeStyle('danger')}>{checkError}</div>}
+          {planView === 'FIND' && errorNotice}
+          {conflictNotice}
 
           {checkResult?.requestedCandidate && (
-            <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <SectionHeader label="Your Requested Time" />
+            <div ref={checkAnswerRef} tabIndex={-1} role="group" aria-label="How this time looks" style={{ outline: 'none' }}>
+            <SurfaceCard padding={0} style={{ padding: `0 ${spacing.lg}px` }}>
               <TimingResultCard
-                kicker="REQUESTED TIME"
-                candidate={checkResult.requestedCandidate}
+                kicker="Your time"
+                overlapNote={overlapNote(checkResult.requestedCandidate)}
+                  candidate={checkResult.requestedCandidate}
                 activityTitle={resolveCandidatePlanTitle(checkResult.requestedCandidate, checkTaskTitle)}
                 durationMinutes={checkDurationMinutes}
                 timezone={timezone || 'UTC'}
@@ -2442,58 +2490,46 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 isPlanned={plannedOpportunityKeys.has(findCandidateKey(checkResult.requestedCandidate))}
                 onPlan={handleUseCheckedRequestedTime}
                 dailyRhythmNote={checkResult.dailyRhythmNotes?.[checkResult.requestedCandidate.start]}
+                afterSave={savedNote(findCandidateKey(checkResult.requestedCandidate))}
               />
               {checkResult.betterNearby && (
-                <>
-                  <SectionHeader label="Better Nearby" />
-                  <TimingResultCard
-                    kicker="BETTER NEARBY"
-                    candidate={checkResult.betterNearby}
-                    activityTitle={resolveCandidatePlanTitle(checkResult.betterNearby, checkTaskTitle)}
-                    durationMinutes={checkDurationMinutes}
-                    timezone={timezone || 'UTC'}
-                    planCtaLabel="Use better time"
-                    isSaving={savingOpportunityKey === findCandidateKey(checkResult.betterNearby)}
-                    isPlanned={plannedOpportunityKeys.has(findCandidateKey(checkResult.betterNearby))}
-                    onPlan={() => saveOpportunity(findCandidateKey(checkResult.betterNearby!), planPayloadFromCandidate(checkResult.betterNearby!, checkDurationMinutes, undefined, undefined, checkTaskTitle), resolveActivitySelection(checkTaskTitle).activityId)}
-                  />
-                </>
+                <TimingResultCard
+                  kicker="Better nearby"
+                  overlapNote={overlapNote(checkResult.betterNearby)}
+                  candidate={checkResult.betterNearby}
+                  activityTitle={resolveCandidatePlanTitle(checkResult.betterNearby, checkTaskTitle)}
+                  durationMinutes={checkDurationMinutes}
+                  timezone={timezone || 'UTC'}
+                  planCtaLabel="Use better time"
+                  isSaving={savingOpportunityKey === findCandidateKey(checkResult.betterNearby)}
+                  isPlanned={plannedOpportunityKeys.has(findCandidateKey(checkResult.betterNearby))}
+                  onPlan={() => saveOpportunity(findCandidateKey(checkResult.betterNearby!), planPayloadFromCandidate(checkResult.betterNearby!, checkDurationMinutes, undefined, undefined, checkTaskTitle), resolveActivitySelection(checkTaskTitle).activityId)}
+                  afterSave={savedNote(findCandidateKey(checkResult.betterNearby))}
+                />
               )}
-            </section>
+            </SurfaceCard>
+            </div>
           )}
-        </>
+        </section>
       )}
 
       {planMode === 'COMPARE' && (
-        <>
-          <section style={panelStyle}>
-            <SectionTitle number={1} label="Activity" />
-            <div style={inputShellStyle}>
-              <span style={{ fontSize: 21, color: '#7dd3fc' }}>✦</span>
-              <input
-                value={compareTaskTitle}
-                onChange={(event) => { setCompareTaskTitle(event.target.value); setCompareResult(null); }}
-                placeholder="e.g. Dinner date"
-                style={inputStyle}
-              />
-            </div>
-          </section>
-
-          <SelectPanel
-            number={2}
-            icon="🕒"
-            label="How long?"
-            value={DURATIONS.find((item) => item.value === compareDurationMinutes)?.label ?? `${compareDurationMinutes} min`}
-            helper={reschedulingPlanId ? 'Kept from the original plan while rescheduling' : 'Duration for both options'}
-            options={durationSelectOptions(compareDurationMinutes)}
-            selectedValue={compareDurationMinutes}
-            onChange={(value) => { setCompareDurationMinutes(Number(value)); setCompareResult(null); }}
-            disabled={Boolean(reschedulingPlanId)}
-          />
-
-          <section style={panelStyle}>
-            <SectionTitle number={3} label="Option A" />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 12 }}>
+        <section aria-label="Compare two times" style={viewStyle}>
+          <div style={inputShellStyle}>
+            <input
+              value={compareTaskTitle}
+              aria-label="Activity"
+              onChange={(event) => { setCompareTaskTitle(event.target.value); setCompareResult(null); }}
+              placeholder="e.g. Dinner date"
+              style={inputStyle}
+            />
+          </div>
+          <div style={chipRowStyle}>
+            <ControlPill label="Duration" value={durationLabel(compareDurationMinutes)} options={durationSelectOptions(compareDurationMinutes)} selectedValue={compareDurationMinutes} onChange={(value) => { setCompareDurationMinutes(Number(value)); setCompareResult(null); }} disabled={Boolean(reschedulingPlanId)} />
+          </div>
+          <fieldset style={fieldsetStyle}>
+            <legend style={typography.sectionEyebrow}>First time</legend>
+            <div style={fieldRowStyle}>
               <label style={dateLabelStyle}>
                 Date
                 <input type="date" value={compareADate} onChange={(event) => { setCompareADate(event.target.value); setCompareResult(null); }} style={dateInputStyle} />
@@ -2503,11 +2539,10 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 <input type="time" value={compareAStartTime} onChange={(event) => { setCompareAStartTime(event.target.value); setCompareResult(null); }} style={dateInputStyle} />
               </label>
             </div>
-          </section>
-
-          <section style={panelStyle}>
-            <SectionTitle number={4} label="Option B" />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 12 }}>
+          </fieldset>
+          <fieldset style={fieldsetStyle}>
+            <legend style={typography.sectionEyebrow}>Second time</legend>
+            <div style={fieldRowStyle}>
               <label style={dateLabelStyle}>
                 Date
                 <input type="date" value={compareBDate} onChange={(event) => { setCompareBDate(event.target.value); setCompareResult(null); }} style={dateInputStyle} />
@@ -2517,40 +2552,22 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 <input type="time" value={compareBStartTime} onChange={(event) => { setCompareBStartTime(event.target.value); setCompareResult(null); }} style={dateInputStyle} />
               </label>
             </div>
-          </section>
-
-          <section style={panelStyle}>
-            <button
-              type="button"
-              disabled={!compareTaskTitle.trim() || !compareADate || !compareAStartTime || !compareBDate || !compareBStartTime || isComparing}
-              onClick={handleCompareTimes}
-              style={{ ...ctaStyle, marginTop: 0, opacity: compareTaskTitle.trim() && compareADate && compareAStartTime && compareBDate && compareBStartTime ? 1 : 0.55 }}
-            >
-              {isComparing ? 'Comparing...' : '✦ Compare Times'}
-            </button>
-            {compareError && <div style={{ color: '#fb6b6b', fontSize: 12, marginTop: 10, lineHeight: 1.35 }}>{compareError}</div>}
-          </section>
+          </fieldset>
+          <PrimaryButton disabled={!compareTaskTitle.trim() || !compareADate || !compareAStartTime || !compareBDate || !compareBStartTime || isComparing} onClick={handleCompareTimes} style={{ width: '100%' }}>
+            {isComparing ? 'Comparing...' : 'Compare Times'}
+          </PrimaryButton>
+          {compareError && <div role="alert" style={noticeStyle('danger')}>{compareError}</div>}
+          {planView === 'FIND' && errorNotice}
+          {conflictNotice}
 
           {compareResult && compareResult.candidates.length >= 2 && (
-            <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <SectionHeader label="Recommended" />
-              <TimingResultCard
-                kicker="RECOMMENDED"
-                candidate={compareResult.candidates[0]}
-                activityTitle={resolveCandidatePlanTitle(compareResult.candidates[0], compareTaskTitle)}
-                durationMinutes={compareDurationMinutes}
-                timezone={timezone || 'UTC'}
-                isSaving={savingOpportunityKey === findCandidateKey(compareResult.candidates[0])}
-                isPlanned={plannedOpportunityKeys.has(findCandidateKey(compareResult.candidates[0]))}
-                onPlan={() => saveOpportunity(findCandidateKey(compareResult.candidates[0]), planPayloadFromCandidate(compareResult.candidates[0], compareDurationMinutes, undefined, undefined, compareTaskTitle), resolveActivitySelection(compareTaskTitle).activityId)}
-                dailyRhythmNote={compareResult.dailyRhythmNotes?.[compareResult.candidates[0].start]}
-                rankingNote={[compareResult.candidates[0].label !== 'CAUTION' ? topPickNote(compareResult.candidates) : undefined, rahuYamaStartNote(compareResult.candidates[0])].filter(Boolean).join(' ') || undefined}
-              />
-              <SectionHeader label="Compared With" />
-              {compareResult.candidates.slice(1).map((candidate) => (
+            <div ref={compareAnswerRef} tabIndex={-1} role="group" aria-label="How these times compare" style={{ outline: 'none' }}>
+            <SurfaceCard padding={0} style={{ padding: `0 ${spacing.lg}px` }}>
+              {compareResult.candidates.map((candidate, index) => (
                 <TimingResultCard
                   key={findCandidateKey(candidate)}
-                  kicker="COMPARED WITH"
+                  kicker={index === 0 ? 'Recommended' : undefined}
+                  overlapNote={overlapNote(candidate)}
                   candidate={candidate}
                   activityTitle={resolveCandidatePlanTitle(candidate, compareTaskTitle)}
                   durationMinutes={compareDurationMinutes}
@@ -2559,190 +2576,230 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                   isPlanned={plannedOpportunityKeys.has(findCandidateKey(candidate))}
                   onPlan={() => saveOpportunity(findCandidateKey(candidate), planPayloadFromCandidate(candidate, compareDurationMinutes, undefined, undefined, compareTaskTitle), resolveActivitySelection(compareTaskTitle).activityId)}
                   dailyRhythmNote={compareResult.dailyRhythmNotes?.[candidate.start]}
+                  rankingNote={index === 0 ? [compareResult.candidates[0].label !== 'CAUTION' ? topPickNote(compareResult.candidates) : undefined, rahuYamaStartNote(compareResult.candidates[0])].filter(Boolean).join(' ') || undefined : undefined}
+                  afterSave={savedNote(findCandidateKey(candidate))}
                 />
               ))}
-            </section>
+            </SurfaceCard>
+            </div>
           )}
-        </>
+        </section>
       )}
+      </div>
 
-      <section ref={plansSectionRef} style={{ display: 'flex', flexDirection: 'column', gap: 10, scrollMarginTop: 18 }}>
-        <SectionHeader
-          label="Upcoming Plans"
-          actionLabel={showAllPlans ? 'Show less' : 'View all'}
-          onAction={() => setShowAllPlans((value) => !value)}
-        />
-        {visibleUpcomingPlans.length > 0 ? visibleUpcomingPlans.map((plan) => (
-          <UpcomingPlan
-            key={plan.id}
-            plan={plan}
-            expanded={expandedPlanId === plan.id}
-            actionState={planActionStates[plan.id]}
-            onToggle={() => setExpandedPlanId((id) => id === plan.id ? null : plan.id)}
-            onReschedule={() => handleReschedulePlan(plan)}
-            onLog={() => handleLogPlan(plan)}
-            confirmingRemove={confirmingRemovePlanId === plan.id}
-            onRequestRemove={() => setConfirmingRemovePlanId(plan.id)}
-            onCancelRemove={() => setConfirmingRemovePlanId(null)}
-            onConfirmRemove={() => handleCancelPlan(plan)}
-          />
-        )) : plansLoad === 'loaded' ? (
+      <div data-plan-view="plans" style={{ ...viewStyle, gap: spacing.xxl, display: planView === 'PLANS' ? 'flex' : 'none' }}>
+      {/* What the last action here did. It follows the reader down a long list. */}
+      <div ref={plansNoticeRef} tabIndex={-1} data-plans-notice style={{ position: 'sticky', top: spacing.sm, zIndex: 1, outline: 'none', display: noticeShown ? 'flex' : 'none', flexDirection: 'column', gap: spacing.sm }}>
+        {planView === 'PLANS' && errorNotice}
+        {planUndo ? (
+          <div role="status" data-plan-undo style={{ ...noticeStyle('neutral'), display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.md }}>
+            <span style={{ ...typography.body, color: tokens.textPrimary, flex: '1 1 180px' }}>{planUndo.issue ? planUndo.issue.text : planUndo.said}</span>
+            <span style={{ display: 'inline-flex', gap: spacing.lg }}>
+              {!planUndo.issue?.final && (
+                <TextButton onClick={() => void handleUndoPlan(Boolean(planUndo.issue?.overlap))} disabled={undoingPlanId !== null} ariaLabel={`Undo: ${planUndo.said}`} style={{ minHeight: 44 }}>
+                  {undoingPlanId === planUndo.planId ? 'Undoing…' : planUndo.issue?.overlap ? 'Undo anyway' : planUndo.issue ? 'Try undo again' : 'Undo'}
+                </TextButton>
+              )}
+              <TextButton onClick={() => setPlanUndo(null)} ariaLabel="Dismiss this message" style={{ minHeight: 44 }}>Dismiss</TextButton>
+            </span>
+          </div>
+        ) : null}
+        {planUndoSaid && (
+          <div role="status" style={{ ...noticeStyle('neutral'), display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md }}>
+            <span>{planUndoSaid}</span>
+            <TextButton onClick={() => setPlanUndoSaid(null)} ariaLabel="Dismiss this message" style={{ minHeight: 44 }}>Dismiss</TextButton>
+          </div>
+        )}
+      </div>
+
+      <section ref={plansSectionRef} aria-label="Upcoming plans" style={{ ...viewStyle, scrollMarginTop: noticeShown ? 90 : 18 }}>
+        {upcomingByDay.map((day) => (
+          <div key={day.date}>
+            <h2 style={dayHeadingStyle}>{day.label}</h2>
+            <SurfaceCard padding={0} style={{ padding: `0 ${spacing.lg}px` }}>
+              {day.plans.map((plan) => (
+                <UpcomingPlan
+                  key={plan.id}
+                  plan={plan}
+                  timezone={timezone || 'UTC'}
+                  expanded={expandedPlanId === plan.id}
+                  actionState={planActionStates[plan.id]}
+                  onToggle={() => setExpandedPlanId((id) => id === plan.id ? null : plan.id)}
+                  onReschedule={() => handleReschedulePlan(plan)}
+                  onLog={() => handleLogPlan(plan)}
+                  onSkip={() => handleSkipPlan(plan)}
+                  confirmingRemove={confirmingRemovePlanId === plan.id}
+                  onRequestRemove={() => setConfirmingRemovePlanId(plan.id)}
+                  onCancelRemove={() => setConfirmingRemovePlanId(null)}
+                  onConfirmRemove={() => handleCancelPlan(plan)}
+                />
+              ))}
+            </SurfaceCard>
+          </div>
+        ))}
+        {upcomingOrCurrentPlans.length > FIRST_UPCOMING && (
+          <TextButton onClick={() => setShowAllPlans((value) => !value)} aria-expanded={showAllPlans} style={{ minHeight: 44, alignSelf: 'flex-start' }}>
+            {showAllPlans ? 'Show less' : `View all ${upcomingOrCurrentPlans.length} plans`}
+          </TextButton>
+        )}
+        {visibleUpcomingPlans.length === 0 && (plansLoad === 'loaded' ? (
           <EmptyState
             title="Nothing planned yet."
-            description="Choose an activity above and tap Find My Best Time to create one."
-            action={
-              <SecondaryButton onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Find a time</SecondaryButton>
-            }
+            description="Choose an activity and Aura will find a good time for it."
+            action={<SecondaryButton onClick={() => setPlanView('FIND')} style={{ minHeight: 44 }}>Find a time</SecondaryButton>}
           />
         ) : plansLoad === 'loading' ? (
-          <div data-testid="plans-loading" style={{ color: '#94a3b8', fontSize: 12 }}>Loading your plans…</div>
-        ) : null}
+          <div data-testid="plans-loading" role="status" style={quietLineStyle}>Loading your plans…</div>
+        ) : null)}
         {plansLoad === 'failed' && (
-          <div data-testid="plans-load-failed" role="alert" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', color: '#fbbf24', fontSize: 12 }}>
+          <div data-testid="plans-load-failed" role="alert" style={{ ...noticeStyle('caution'), display: 'flex', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap' }}>
             <span>{PLAN_LIST_LOAD_FAILED}</span>
-            <SecondaryButton onClick={() => { setPlansLoad('loading'); void loadPlanList(); }}>Try again</SecondaryButton>
+            <SecondaryButton onClick={() => { setPlansLoad('loading'); void loadPlanList(); }} style={{ minHeight: 44 }}>Try again</SecondaryButton>
           </div>
         )}
       </section>
 
-      {/* DR4-E2 (Missed Activity Presentation) -- a compact, clearly-labeled
-       * group immediately after Upcoming Plans for persisted-UPCOMING plans
-       * whose scheduled end has elapsed (the missedPlans collection DR4-E1
-       * already derives and sorts most-recently-missed-first). Section 2:
-       * no section at all when there are none -- never a redundant empty
-       * card -- except while an Insights "awaiting confirmation" deep link
-       * is active, which keeps its own existing empty state/escape hatch. */}
+      {/* DR4-E2 -- persisted-UPCOMING plans whose end has passed. No section
+       * when there are none, except while an Insights "awaiting confirmation"
+       * deep link is active, which keeps its own empty state. */}
       {(missedPlans.length > 0 || plansFilter === 'AWAITING_CONFIRMATION') && (
-        <section ref={missedSectionRef} style={{ display: 'flex', flexDirection: 'column', gap: 10, scrollMarginTop: 18 }}>
+        <section ref={missedSectionRef} style={{ scrollMarginTop: noticeShown ? 90 : 18 }}>
           <SectionHeader
-            label="Missed Activities"
-            actionLabel={missedPlans.length > 2 ? (showAllMissed ? 'Show less' : 'View all missed activities') : undefined}
-            onAction={() => setShowAllMissed((value) => !value)}
-          />
-          {missedPlans.length >= 2 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
-              <TextButton
-                onClick={() => void handleSkipAllMissed()}
-                disabled={skipAllMissedBusy}
-                ariaLabel="Skip all missed activities"
-                color={colors.textSecondary}
-                style={{ minHeight: 44, padding: '0 8px' }}
-              >
+            label="Missed"
+            right={missedPlans.length >= 2 ? (
+              <TextButton onClick={() => void handleSkipAllMissed()} disabled={skipAllMissedBusy} ariaLabel="Skip all missed activities" style={{ minHeight: 44 }}>
                 {skipAllMissedBusy ? 'Skipping…' : 'Skip all missed'}
               </TextButton>
-              {skipAllMissedNotice && (
-                // HPG4-3 -- role="alert" only for the genuine all-failed
-                // outcome (zero successes, matching DayPlanPreview.tsx's
-                // own alert-vs-status convention); success and
-                // partial-success stay role="status", unchanged.
-                <span role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...typography.meta, color: colors.textMuted }}>
-                  {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
-                    ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
-                    : skipAllMissedNotice.succeeded === 0
-                      ? "Couldn't skip those. Try again."
-                      : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
-                </span>
-              )}
-            </div>
+            ) : undefined}
+          />
+          {skipAllMissedNotice && (
+            // HPG4-3 -- role="alert" only for the genuine all-failed
+            // outcome (zero successes); success and partial success stay
+            // role="status".
+            <p role={skipAllMissedNotice.succeeded === 0 ? 'alert' : 'status'} style={{ ...quietLineStyle, marginBottom: spacing.sm }}>
+              {skipAllUnresolvedText(skipAllMissedNotice) ?? (skipAllMissedNotice.failed === 0
+                ? `Skipped ${skipAllMissedNotice.succeeded} missed ${skipAllMissedNotice.succeeded === 1 ? 'activity' : 'activities'}.`
+                : skipAllMissedNotice.succeeded === 0
+                  ? "Couldn't skip those. Try again."
+                  : `Skipped ${skipAllMissedNotice.succeeded} of ${skipAllMissedNotice.succeeded + skipAllMissedNotice.failed}.`)}
+            </p>
           )}
-          {/* Insights V1 PR7 (finding F-4) -- unchanged banner, now scoped to
-           * the Missed section it actually describes. */}
           {plansFilter === 'AWAITING_CONFIRMATION' && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, ...typography.meta }}>
               <span>Showing missed activities</span>
-              <TextButton onClick={() => setPlansFilter(null)} color={colors.textSecondary}>Show all</TextButton>
+              <TextButton onClick={() => setPlansFilter(null)} style={{ minHeight: 44 }}>Show all</TextButton>
             </div>
           )}
-          {visibleMissedPlans.length > 0 ? visibleMissedPlans.map((plan) => (
-            <MissedActivityCard
-              key={plan.id}
-              plan={plan}
-              actionState={planActionStates[plan.id]}
-              onLog={() => handleLogPlan(plan)}
-              onReschedule={() => handleReschedulePlan(plan)}
-              onSkip={() => handleSkipPlan(plan)}
-            />
-          )) : (
+          {visibleMissedPlans.length > 0 ? (
+            <SurfaceCard padding={0} style={{ padding: `0 ${spacing.lg}px` }}>
+              {visibleMissedPlans.map((plan) => (
+                <MissedActivityCard
+                  key={plan.id}
+                  plan={plan}
+                  day={planDayOf(plan, timezone || 'UTC', new Date())}
+                  actionState={planActionStates[plan.id]}
+                  onLog={() => handleLogPlan(plan)}
+                  onReschedule={() => handleReschedulePlan(plan)}
+                  onSkip={() => handleSkipPlan(plan)}
+                />
+              ))}
+            </SurfaceCard>
+          ) : (
             <EmptyState
               title="No missed activities."
               description="The one this suggestion pointed at has been dealt with since."
-              action={<SecondaryButton onClick={() => setPlansFilter(null)}>Show all plans</SecondaryButton>}
+              action={<SecondaryButton onClick={() => setPlansFilter(null)} style={{ minHeight: 44 }}>Show all plans</SecondaryButton>}
             />
+          )}
+          {missedPlans.length > 2 && plansFilter !== 'AWAITING_CONFIRMATION' && (
+            <TextButton onClick={() => setShowAllMissed((value) => !value)} aria-expanded={showAllMissed} style={{ minHeight: 44 }}>
+              {showAllMissed ? 'Show less' : `View all ${missedPlans.length} missed`}
+            </TextButton>
           )}
         </section>
       )}
 
-      {showAllPlans && visibleCompletedPlans.length > 0 && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <SectionHeader label="Recently Completed" />
-          {visibleCompletedPlans.map((plan) => (
-            <UpcomingPlan
-              key={plan.id}
-              plan={plan}
-              expanded={expandedPlanId === plan.id}
-              actionState={planActionStates[plan.id]}
-              onToggle={() => setExpandedPlanId((id) => id === plan.id ? null : plan.id)}
-              onReschedule={() => handleReschedulePlan(plan)}
-              onLog={() => handleLogPlan(plan)}
-              confirmingRemove={confirmingRemovePlanId === plan.id}
-              onRequestRemove={() => setConfirmingRemovePlanId(plan.id)}
-              onCancelRemove={() => setConfirmingRemovePlanId(null)}
-              onConfirmRemove={() => handleCancelPlan(plan)}
-            />
-          ))}
-        </section>
+      {completedPlans.length > 0 && (
+        <details ref={completedRef} data-plans-completed style={{ borderTop: `1px solid ${tokens.borderSubtle}` }}>
+          <summary style={summaryStyle}>
+            <span style={{ ...typography.bodyStrong, flex: 1 }}>Completed<span style={{ fontWeight: 400, color: tokens.textMuted }}> · {completedPlans.length}</span></span>
+            <span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={18} /></span>
+          </summary>
+          <SurfaceCard padding={0} style={{ padding: `0 ${spacing.lg}px` }}>
+            {visibleCompletedPlans.map((plan) => (
+              <UpcomingPlan
+                key={plan.id}
+                plan={plan}
+                day={planDayOf(plan, timezone || 'UTC', new Date())}
+                timezone={timezone || 'UTC'}
+                expanded={expandedPlanId === plan.id}
+                actionState={planActionStates[plan.id]}
+                onToggle={() => setExpandedPlanId((id) => id === plan.id ? null : plan.id)}
+                onReschedule={() => handleReschedulePlan(plan)}
+                onLog={() => handleLogPlan(plan)}
+                confirmingRemove={confirmingRemovePlanId === plan.id}
+                onRequestRemove={() => setConfirmingRemovePlanId(plan.id)}
+                onCancelRemove={() => setConfirmingRemovePlanId(null)}
+                onConfirmRemove={() => handleCancelPlan(plan)}
+              />
+            ))}
+          </SurfaceCard>
+          {completedPlans.length > visibleCompletedPlans.length && (
+            <TextButton onClick={() => setCompletedShown((count) => count + 10)} style={{ minHeight: 44 }}>Show more</TextButton>
+          )}
+        </details>
       )}
 
-      {/* Product Structure V2 (brief section 19): "Your Moments" becomes a
-       * primary Plan surface. Reuses SharedMomentsView as-is (embedded
-       * mode), never a second implementation. */}
-      <div ref={momentsSectionRef} style={{ scrollMarginTop: 18 }}>
+      {/* Product Structure V2 (brief section 19): Moments belong to Plan.
+       * SharedMomentsView as-is (embedded), never a second implementation. */}
+      <div ref={momentsSectionRef} style={{ scrollMarginTop: noticeShown ? 90 : 18 }}>
         <SharedMomentsView embedded onSeen={onMomentSeen} focusMomentToken={focusMomentToken} />
+      </div>
       </div>
     </div>
   );
 }
 
-function SectionTitle({ number, label, icon }: { number: number; label: string; icon?: string }) {
+/** A compact control: the current choice as a pill over a native select, so the platform's own picker,
+ * keyboard behaviour and screen-reader semantics are kept. */
+function ControlPill({ label, value, options, selectedValue, onChange, disabled }: {
+  label: string;
+  value: string;
+  options: ReadonlyArray<{ value: string | number; label: string }>;
+  selectedValue: string | number;
+  onChange: (value: string | number) => void;
+  disabled?: boolean;
+}) {
   return (
-    <div style={{ color: '#4ade80', fontSize: 12, fontFamily: 'var(--as-font-mono)', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-      {icon ? `${icon} ` : ''}{number}. {label}
-    </div>
+    <span className="as-plan-pill" data-plan-control={label} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44, padding: '0 12px 0 14px', boxSizing: 'border-box', borderRadius: 999, border: `1px solid ${tokens.borderDefault}`, background: tokens.controlBg, color: disabled ? tokens.textMuted : tokens.textPrimary, fontSize: rem(14), fontWeight: 600 }}>
+      <span aria-hidden="true">{value}</span>
+      {!disabled && <Icon name="chevronDown" size={16} style={{ color: tokens.textMuted }} />}
+      <select
+        aria-label={label}
+        value={selectedValue}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+        style={{ position: 'absolute', inset: -1, width: 'calc(100% + 2px)', height: 'calc(100% + 2px)', opacity: 0, cursor: disabled ? 'default' : 'pointer', fontSize: 16 }}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+    </span>
   );
 }
 
-function SectionHeader({ label, actionLabel, onAction }: { label: string; actionLabel?: string; onAction?: () => void }) {
+function MicIcon() {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-      <h2 style={{ margin: 0, color: '#aab7d2', fontFamily: 'var(--as-font-mono)', fontSize: 14, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-        {label}
-      </h2>
-      {actionLabel && (
-        <button type="button" onClick={onAction} style={{ border: 'none', background: 'transparent', color: '#4ade80', fontSize: 14, fontWeight: 850, cursor: onAction ? 'pointer' : 'default' }}>
-          {actionLabel}
-        </button>
-      )}
-    </div>
+    <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 14.5a3 3 0 0 0 3-3v-5a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zM6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6" />
+    </svg>
   );
 }
 
 function PersonPickerChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      style={{
-        border: `1px solid ${active ? '#4ade80' : 'rgba(148, 163, 184, 0.28)'}`,
-        background: active ? 'rgba(74, 222, 128, 0.16)' : 'rgba(2, 6, 23, 0.35)',
-        color: active ? '#4ade80' : '#dbe7f4',
-        borderRadius: 999,
-        padding: '9px 14px',
-        fontSize: 12,
-        fontWeight: 850,
-        cursor: 'pointer',
-        whiteSpace: 'nowrap',
-      }}
-    >
+    <button type="button" aria-pressed={active} onClick={onClick} style={chipStyle(active)}>
       {label}
     </button>
   );
@@ -2750,128 +2807,41 @@ function PersonPickerChip({ label, active, onClick }: { label: string; active: b
 
 function ActivityChip({ task, active, onClick }: { task: TaskSuggestion; active: boolean; onClick: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      style={{
-        border: `1px solid ${active ? task.accent : `${task.accent}55`}`,
-        background: active ? `${task.accent}22` : 'rgba(2, 6, 23, 0.35)',
-        color: active ? '#f8fafc' : '#dbe7f4',
-        borderRadius: 999,
-        padding: '9px 12px',
-        fontSize: 12,
-        fontWeight: 850,
-        cursor: 'pointer',
-        whiteSpace: 'nowrap',
-      }}
-    >
-      <span style={{ color: task.accent, marginRight: 5 }}>{task.icon}</span>{task.title}
+    <button type="button" onClick={onClick} style={chipStyle(active)}>
+      {task.title}
     </button>
   );
 }
 
-function SelectPanel({
-  number,
-  icon,
-  label,
-  value,
-  helper,
-  options,
-  selectedValue,
-  onChange,
-  disabled,
-}: {
-  number: number;
-  icon: string;
-  label: string;
-  value: string;
-  helper: string;
-  options: Array<{ value: string | number; label: string }>;
-  selectedValue: string | number;
-  onChange: (value: string | number) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <section style={{ ...panelStyle, padding: 14, minWidth: 0 }}>
-      <SectionTitle number={number} icon={icon} label={label} />
-      <div style={{ position: 'relative', marginTop: 13 }}>
-        <select
-          value={selectedValue}
-          onChange={(event) => onChange(event.target.value)}
-          disabled={disabled}
-          style={{
-            width: '100%',
-            minHeight: 51,
-            appearance: 'none',
-            border: '1px solid rgba(96, 165, 250, 0.25)',
-            borderRadius: 10,
-            background: 'rgba(2, 6, 23, 0.62)',
-            color: disabled ? '#7a8699' : '#f8fafc',
-            fontSize: 17,
-            fontWeight: 850,
-            padding: '0 36px 0 13px',
-            outline: 'none',
-            opacity: disabled ? 0.7 : 1,
-            cursor: disabled ? 'default' : undefined,
-          }}
-        >
-          {options.map((option) => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
-        </select>
-        <span style={{ position: 'absolute', right: 14, top: 15, color: '#7dd3fc', pointerEvents: 'none', fontSize: 17 }}>⌄</span>
-      </div>
-      <div style={{ color: '#aab7d2', fontSize: 13, marginTop: 10 }}>{helper}</div>
-    </section>
-  );
-}
-
-function TimeTile({ item, active, onClick }: { item: typeof TIME_PREFERENCES[number]; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      style={{
-        minHeight: 76,
-        minWidth: 0,
-        border: `1px solid ${active ? '#4ade80' : 'rgba(148, 163, 184, 0.22)'}`,
-        borderRadius: 14,
-        background: active ? 'rgba(74, 222, 128, 0.1)' : 'rgba(2, 6, 23, 0.35)',
-        color: active ? '#4ade80' : '#f8fafc',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 7,
-        cursor: 'pointer',
-        padding: 6,
-      }}
-    >
-      <span style={{ color: item.accent, fontSize: 25, lineHeight: 1 }}>{item.icon}</span>
-      <span style={{ fontSize: 12, fontWeight: 850, lineHeight: 1.1 }}>{item.label}</span>
-    </button>
-  );
-}
-
+/**
+ * One plan as a row: when it starts, what it is, how long. Opening it shows the rest and what can be done with it.
+ * Before it starts the first action is Move; once it has started, Done (the order Home uses).
+ */
 function UpcomingPlan({
   plan,
+  day,
+  timezone,
   expanded,
   actionState,
   onToggle,
   onReschedule,
   onLog,
+  onSkip,
   confirmingRemove,
   onRequestRemove,
   onCancelRemove,
   onConfirmRemove,
 }: {
   plan: UpcomingPlan;
+  /** Where no day heading precedes the row. */
+  day?: string;
+  timezone: string;
   expanded: boolean;
   actionState?: PlanActionState;
   onToggle: () => void;
   onReschedule: () => void;
   onLog: () => void;
+  onSkip?: () => void;
   confirmingRemove: boolean;
   onRequestRemove: () => void;
   onCancelRemove: () => void;
@@ -2879,115 +2849,50 @@ function UpcomingPlan({
 }) {
   const isLogged = plan.status === 'LOGGED';
   const isBusy = Boolean(actionState);
-  const logButtonLabel = isLogged ? 'Logged' : actionState === 'LOGGING' ? 'Logging...' : 'Log activity';
+  const started = new Date(plan.plannedStartAt).getTime() <= Date.now();
+  // The question replaces the button that asked it, so keyboard focus goes to the question.
+  const confirmRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { if (confirmingRemove) confirmRef.current?.focus(); }, [confirmingRemove]);
+  const actions = [
+    <SecondaryButton key="done" onClick={onLog} disabled={isLogged || isBusy} style={rowActionStyle} ariaLabel={`Mark ${plan.title} done`}>{actionState === 'LOGGING' ? 'Saving…' : 'Done'}</SecondaryButton>,
+    <SecondaryButton key="move" onClick={onReschedule} disabled={isBusy} style={rowActionStyle} ariaLabel={`Move ${plan.title}`}>Move</SecondaryButton>,
+  ];
   return (
-    <article style={{ ...panelStyle, padding: 0, overflow: 'hidden', borderColor: isLogged ? 'rgba(74, 222, 128, 0.38)' : expanded ? 'rgba(56, 189, 248, 0.38)' : undefined }}>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-        style={{
-          width: '100%',
-          border: 'none',
-          background: 'transparent',
-          display: 'flex',
-          alignItems: 'flex-start',
-          gap: 14,
-          padding: 16,
-          textAlign: 'left',
-          cursor: 'pointer',
-          boxSizing: 'border-box',
-        }}
-      >
-        <div style={{ width: 52, height: 52, flexShrink: 0, borderRadius: 26, background: `${plan.accent}18`, border: `1px solid ${plan.accent}44`, color: plan.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24 }}>
-          <PlanGlyph type={plan.icon} color={plan.accent} />
-        </div>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ color: '#f8fafc', fontSize: 16, fontWeight: 900, lineHeight: 1.25 }}>
-                {plan.title}
-                {/* DR4-E3 -- the checkmark is a COMPLETION indicator and
-                 * must never fire on recommendation quality alone (the
-                 * DR4-E audit's own finding: a Best Match rating used to
-                 * draw this checkmark on an activity nobody had done yet).
-                 * isLogged only. */}
-                {isLogged && <span style={{ color: '#4ade80', fontSize: 13, marginLeft: 6 }}>✓</span>}
-              </div>
-              <div style={{ color: isLogged ? '#a7f3d0' : '#4ade80', fontSize: 14, fontWeight: 850, marginTop: 4 }}>{plan.time}</div>
-              {/* Event Location Plan Persistence V1 (brief section 19):
-                  only rendered when this plan actually snapshotted a
-                  custom Event Location -- NULL means the Timing Location
-                  was used, and must never show a fabricated location
-                  label (brief section 20). */}
-              {plan.eventLocationName && (
-                <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 2 }}>📍 {plan.eventLocationName}</div>
-              )}
-            </div>
-          </div>
-
-          {plan.details && (
-            <p
-              style={{
-                margin: '9px 0 0',
-                color: '#94a3b8',
-                fontSize: 13,
-                lineHeight: 1.42,
-                display: '-webkit-box',
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: 'vertical',
-                overflow: 'hidden',
-              }}
-            >
-              {plan.details}
-            </p>
-          )}
-
-          <div style={{ color: '#aab7d2', fontSize: 12.5, marginTop: 8 }}>{plan.when} · {plan.duration} · {plan.window}</div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 9 }}>
-            {/* DR4-E3 -- a match badge is recommendation quality, Logged is
-             * completion; the two are never the same indicator, and a plan
-             * with no genuine matchLabel (plan.match undefined) shows
-             * neither badge, never a fabricated one. */}
-            {isLogged ? (
-              <span style={planMatchBadgeStyle}>Logged{plan.loggedAt ? ` ${plan.loggedAt}` : ''}</span>
-            ) : plan.match === 'Best Match' ? (
-              <span style={planMatchBadgeStyle}>{plan.match}</span>
-            ) : plan.match === 'Good Match' ? (
-              <span style={{ color: '#76e7a5', fontSize: 12, fontWeight: 800 }}>{plan.match}</span>
-            ) : null}
-            <span style={{ marginLeft: 'auto', color: '#aab7d2', fontSize: 22, lineHeight: 1, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 140ms ease' }}>›</span>
-          </div>
-        </div>
+    <article data-plan-row={plan.id} style={rowStyle}>
+      <button type="button" onClick={onToggle} aria-expanded={expanded} style={rowButtonStyle}>
+        {/* With enlarged text the title goes under the time instead of being squeezed beside it. */}
+        <span style={{ minWidth: 0, flex: 1, display: 'flex', flexWrap: 'wrap', columnGap: spacing.md }}>
+        <span style={{ ...typography.meta, color: tokens.textSecondary, width: rem(64), flexShrink: 0, paddingTop: 2 }}>{planStartTime(plan, timezone)}</span>
+        <span style={{ minWidth: 0, flex: `1 1 ${rem(112)}` }}>
+          <span style={{ ...typography.bodyStrong, display: 'block', overflowWrap: 'anywhere', color: isLogged ? tokens.textSecondary : tokens.textPrimary }}>{plan.title}</span>
+          <span style={{ ...typography.meta, display: 'block', marginTop: 2 }}>{[day, plan.duration, plan.eventLocationName].filter(Boolean).join(' · ')}</span>
+        </span>
+        </span>
+        {/* DR4-E3 -- "Done" is completion and "Now" is the clock; a match rating is neither and stays in the details. */}
+        {isLogged ? <StatusBadge label="Done" tone="positive" /> : started ? <StatusBadge label="Now" tone="positive" /> : null}
+        <span aria-hidden="true" style={{ color: tokens.textMuted, display: 'inline-flex', transform: expanded ? 'rotate(180deg)' : 'none', transition: 'transform 160ms ease', paddingTop: 2 }}><Icon name="chevronDown" size={18} /></span>
       </button>
       {expanded && (
-        <div style={{ borderTop: '1px solid rgba(96, 165, 250, 0.16)', padding: '14px 16px 16px 82px' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {plan.googleCalendarUrl && (
-              <a href={plan.googleCalendarUrl} target="_blank" rel="noreferrer" style={planActionStyle}>
-                Add calendar
-              </a>
-            )}
-            <button type="button" onClick={onReschedule} disabled={isBusy} style={{ ...planSecondaryActionStyle, opacity: isBusy ? 0.55 : 1, cursor: isBusy ? 'default' : 'pointer' }}>Reschedule</button>
-            <button type="button" onClick={onLog} disabled={isLogged || isBusy} style={{ ...planSecondaryActionStyle, opacity: isLogged || isBusy ? 0.55 : 1, cursor: isLogged || isBusy ? 'default' : 'pointer' }}>
-              {logButtonLabel}
-            </button>
-            {confirmingRemove ? (
-              <>
-                <button type="button" onClick={onConfirmRemove} disabled={isBusy} style={{ ...planDangerActionStyle, opacity: isBusy ? 0.55 : 1, cursor: isBusy ? 'default' : 'pointer' }}>
-                  {isBusy ? 'Removing...' : isLogged ? 'Confirm remove' : 'Confirm cancel'}
-                </button>
-                <button type="button" onClick={onCancelRemove} disabled={isBusy} style={{ ...planSecondaryActionStyle, opacity: isBusy ? 0.55 : 1, cursor: isBusy ? 'default' : 'pointer' }}>
-                  Keep it
-                </button>
-              </>
-            ) : (
-              <button type="button" onClick={onRequestRemove} disabled={isBusy} style={{ ...planDangerActionStyle, opacity: isBusy ? 0.55 : 1, cursor: isBusy ? 'default' : 'pointer' }}>
-                {isLogged ? 'Remove' : 'Cancel'}
-              </button>
-            )}
-          </div>
+        <div style={{ paddingBottom: spacing.lg }}>
+          <p style={typography.meta}>{[plan.time, plan.window, isLogged ? (plan.loggedAt ? `Done at ${plan.loggedAt}` : null) : plan.match].filter(Boolean).join(' · ')}</p>
+          {plan.details && <p style={{ ...typography.body, marginTop: spacing.xs }}>{plan.details}</p>}
+          {confirmingRemove ? (
+            <div ref={confirmRef} tabIndex={-1} role="group" aria-label={isLogged ? `Remove ${plan.title}?` : `Cancel ${plan.title}?`} style={{ ...actionRowStyle, alignItems: 'center', outline: 'none' }}>
+              <span style={typography.meta}>{isLogged ? 'Remove this from your history?' : 'Cancel this plan?'}</span>
+              <SecondaryButton onClick={onConfirmRemove} disabled={isBusy} style={{ ...rowActionStyle, background: tokens.dangerSoft, color: tokens.danger, borderColor: 'var(--as-danger-border)' }}>
+                {isBusy ? 'Removing...' : isLogged ? 'Confirm remove' : 'Confirm cancel'}
+              </SecondaryButton>
+              <TextButton onClick={onCancelRemove} disabled={isBusy} style={{ minHeight: 44 }}>Keep it</TextButton>
+            </div>
+          ) : (
+            <div style={actionRowStyle}>
+              {isLogged ? null : started ? actions : [...actions].reverse()}
+              {onSkip && !isLogged && <SecondaryButton onClick={onSkip} disabled={isBusy} style={rowActionStyle} ariaLabel={`Skip ${plan.title}`}>{actionState === 'SKIPPING' ? 'Skipping...' : 'Skip'}</SecondaryButton>}
+              {isLogged && <TextButton onClick={onReschedule} disabled={isBusy} style={{ minHeight: 44 }}>Plan again</TextButton>}
+              {plan.googleCalendarUrl && !isLogged && <a href={plan.googleCalendarUrl} target="_blank" rel="noreferrer" style={rowLinkStyle}>Add to calendar</a>}
+              <TextButton onClick={onRequestRemove} disabled={isBusy} color={tokens.danger} style={{ minHeight: 44 }}>{isLogged ? 'Remove' : 'Cancel plan'}</TextButton>
+            </div>
+          )}
         </div>
       )}
     </article>
@@ -2995,34 +2900,21 @@ function UpcomingPlan({
 }
 
 /**
- * DR4-E2 (Missed Activity Presentation) -- the Missed Activities card.
- * Deliberately a separate, smaller component rather than a conditional
- * branch bolted onto UpcomingPlan: the content and action set are different
- * enough (no expand/collapse -- actions are always visible, matching
- * "compact group" / "keep actions discoverable without overcrowding") that
- * reusing the same component would mean threading a `variant` flag through
- * most of its branches. Still built from the exact same style constants
- * (panelStyle / planSecondaryActionStyle / PlanGlyph) for visual consistency
- * -- "reuse Aura's existing card design, spacing, typography" (brief
- * section 4), never a new visual language.
- *
- * No checkmark, no match-quality badge, no generic "Aura saved this..."
- * reassurance caption -- all would either imply completion/upcoming-ness or
- * obscure the Missed state (brief sections 4/5). The Missed label uses
- * colors.caution, the SAME neutral "needs attention" amber HomeTimeline.tsx
- * already uses for its own WAITING status -- not a new color vocabulary.
- * plan.when/plan.time are read verbatim from mapPlanRow's existing,
- * already-timezone-correct formatting (brief section 7: no new lifecycle
- * calculation, no new date math here).
+ * DR4-E2 (Missed Activity Presentation) -- a missed plan. Its actions are
+ * always visible: something missed is waiting for an answer. No completion or
+ * match badge -- either would suggest it happened or is still ahead. Done
+ * comes first, as in Home's missed review.
  */
 function MissedActivityCard({
   plan,
+  day,
   actionState,
   onLog,
   onReschedule,
   onSkip,
 }: {
   plan: UpcomingPlan;
+  day: string;
   actionState?: PlanActionState;
   onLog: () => void;
   onReschedule: () => void;
@@ -3030,101 +2922,24 @@ function MissedActivityCard({
 }) {
   const isBusy = Boolean(actionState);
   return (
-    <article style={{ ...panelStyle, padding: 16 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
-        <div style={{ width: 52, height: 52, flexShrink: 0, borderRadius: 26, background: `${plan.accent}18`, border: `1px solid ${plan.accent}44`, color: plan.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, opacity: 0.72 }}>
-          <PlanGlyph type={plan.icon} color={plan.accent} />
-        </div>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ color: '#f8fafc', fontSize: 16, fontWeight: 900, lineHeight: 1.25 }}>{plan.title}</div>
-          {/* The Missed label leads and is the ONLY lifecycle/quality badge
-           * on this card -- more prominent than recommendation quality by
-           * simply never showing a match badge here at all (brief section 5). */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 5, flexWrap: 'wrap' }}>
-            <span style={missedBadgeStyle}>Missed</span>
-            <span style={{ color: '#aab7d2', fontSize: 13, fontWeight: 700 }}>{plan.when} · {plan.time}</span>
-          </div>
-          {plan.eventLocationName && (
-            <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 4 }}>📍 {plan.eventLocationName}</div>
-          )}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 11 }}>
-            <button type="button" onClick={onLog} disabled={isBusy} style={{ ...planSecondaryActionStyle, opacity: isBusy ? 0.55 : 1, cursor: isBusy ? 'default' : 'pointer' }}>
-              {actionState === 'LOGGING' ? 'Logging...' : 'Log activity'}
-            </button>
-            <button type="button" onClick={onReschedule} disabled={isBusy} style={{ ...planSecondaryActionStyle, opacity: isBusy ? 0.55 : 1, cursor: isBusy ? 'default' : 'pointer' }}>
-              Reschedule
-            </button>
-            <button type="button" onClick={onSkip} disabled={isBusy} style={{ ...planSecondaryActionStyle, opacity: isBusy ? 0.55 : 1, cursor: isBusy ? 'default' : 'pointer' }}>
-              {actionState === 'SKIPPING' ? 'Skipping...' : 'Skip'}
-            </button>
-          </div>
-        </div>
+    <article data-missed-plan={plan.id} style={{ ...rowStyle, padding: `${spacing.md}px 0` }}>
+      <div style={{ ...typography.bodyStrong, overflowWrap: 'anywhere' }}>{plan.title}</div>
+      <p style={{ ...typography.meta, marginTop: 2 }}>{[day, plan.time, plan.eventLocationName].filter(Boolean).join(' · ')}</p>
+      <div role="group" aria-label={`What happened with “${plan.title}”?`} style={actionRowStyle}>
+        <SecondaryButton onClick={onLog} disabled={isBusy} style={rowActionStyle}>{actionState === 'LOGGING' ? 'Saving…' : 'Done'}</SecondaryButton>
+        <SecondaryButton onClick={onReschedule} disabled={isBusy} style={rowActionStyle}>Move</SecondaryButton>
+        <SecondaryButton onClick={onSkip} disabled={isBusy} style={rowActionStyle}>{actionState === 'SKIPPING' ? 'Skipping...' : 'Skip'}</SecondaryButton>
       </div>
     </article>
   );
 }
 
-function PlanGlyph({ type, color }: { type: PlanIcon; color: string }) {
-  const common = {
-    fill: 'none',
-    stroke: color,
-    strokeWidth: 2,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-  };
-  return (
-    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
-      {type === 'workout' && (
-        <>
-          <path {...common} d="M6 13v6M10 10v12M22 10v12M26 13v6M10 16h12" />
-        </>
-      )}
-      {type === 'focus' && (
-        <>
-          <path {...common} d="M16 6a6 6 0 0 0-6 6v1.5A4.5 4.5 0 0 0 10 22" />
-          <path {...common} d="M16 6a6 6 0 0 1 6 6v1.5A4.5 4.5 0 0 1 22 22" />
-          <path {...common} d="M10 17h12M12 25c2.5-2 5.5-2 8 0" />
-        </>
-      )}
-      {type === 'heart' && (
-        <path {...common} d="M16 25s-9-5.4-9-12a4.8 4.8 0 0 1 8.6-2.9A4.8 4.8 0 0 1 25 13c0 6.6-9 12-9 12Z" />
-      )}
-      {type === 'study' && (
-        <>
-          <path {...common} d="M6 9.5h8a3 3 0 0 1 3 3V25a3 3 0 0 0-3-3H6Z" />
-          <path {...common} d="M26 9.5h-8a3 3 0 0 0-3 3V25a3 3 0 0 1 3-3h8Z" />
-        </>
-      )}
-      {type === 'meditate' && (
-        <>
-          <circle {...common} cx="16" cy="8" r="2.5" />
-          <path {...common} d="M16 12v6M11 16l5 3 5-3M8 24c3.5-4 12.5-4 16 0" />
-        </>
-      )}
-      {type === 'meeting' && (
-        <>
-          <rect {...common} x="7" y="8" width="18" height="16" rx="3" />
-          <path {...common} d="M11 14h10M11 18h7M12 5v5M20 5v5" />
-        </>
-      )}
-      {type === 'journey' && (
-        <>
-          <path {...common} d="M8 23c3-9 13-5 16-14" />
-          <path {...common} d="M9 9h6v6M22 17h2v6h-6" />
-        </>
-      )}
-    </svg>
-  );
-}
-
 /**
- * Shared result card for FIND/CHECK/COMPARE (Timing Search). Renders the
- * engine's own TimingCandidateLabel via RESULT_LABEL_TEXT (never a second
- * fit classification) and its structured MuhurtaReason[] via the existing
- * English formatter (formatMuhurtaReason) -- no new free-form copy is
- * generated here, per the brief. "Why this works" shows the 2-3 leading
- * reasons inline; "Why this time?" progressively discloses the full
- * structured breakdown grouped by factor.
+ * One timing option for FIND/CHECK/COMPARE: when, how suitable, one line of
+ * why, and anything to be careful about. The engine's own label
+ * (RESULT_LABEL_TEXT) and reasons (formatMuhurtaReason) -- no second
+ * classification and no new copy. The Aura Fit number and every reason are
+ * under "Why this time?".
  */
 export function TimingResultCard({
   kicker,
@@ -3144,22 +2959,15 @@ export function TimingResultCard({
   shareFeedback,
   dailyRhythmNote,
   rankingNote,
+  afterSave,
+  overlapNote,
 }: {
-  kicker: string;
+  /** Only where it tells this option apart ("Best match"). */
+  kicker?: string;
   candidate: TimingCandidate;
   activityTitle: string;
   durationMinutes: number;
-  /** DR4-B.1 -- the real IANA timezone the candidate's own `start`/`end`
-   * instants should be DISPLAYED in. Every caller already resolves this
-   * from PlanWithAuraView's own `timezone` prop (the authenticated user's
-   * real timezone, apps/web/app/page.tsx's `timezone={user.timezone}`)
-   * via the same `timezone || 'UTC'` fallback this file already uses
-   * elsewhere (e.g. `localDateTimeToUTC(checkDate, checkStartTime,
-   * timezone || 'UTC')`) -- never a second, different fallback
-   * convention. Previously this card formatted with no `timeZone` at
-   * all, so `toLocaleTimeString` silently used the BROWSER's own local
-   * timezone -- correct only by coincidence when it happened to match
-   * the user's configured one. */
+  /** DR4-B.1 -- the user's real IANA timezone; never the browser's. */
   timezone: string;
   planCtaLabel?: string;
   isSaving?: boolean;
@@ -3175,138 +2983,92 @@ export function TimingResultCard({
   isSharingMoment?: boolean;
   shareFeedback?: string | null;
   /** Daily Rhythm V1 PR DR4-B -- the response's own `dailyRhythmNotes[candidate.start]`,
-   * looked up by the caller. Absent whenever Daily Rhythm has nothing to
-   * say about this specific candidate (unconfigured, non-workday, a WORK
-   * activity, etc.) -- never invented here. */
+   * looked up by the caller. Never invented here. */
   dailyRhythmNote?: string;
   /** AURA-O4-I1 -- why this option is listed first, when that is its
    * stronger start rather than its whole-duration score. */
   rankingNote?: string;
+  /** Where to go once it is planned. */
+  afterSave?: React.ReactNode;
+  /** The user's own plan this time would overlap. */
+  overlapNote?: string;
 }) {
-  const [showAllReasons, setShowAllReasons] = useSessionState(false);
   const start = new Date(candidate.start);
   const end = new Date(candidate.end);
   const timeOpts: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', timeZone: timezone };
   const timeRange = `${start.toLocaleTimeString('en-US', timeOpts)} - ${end.toLocaleTimeString('en-US', timeOpts)}`;
-  const topReasons = candidate.reasons.slice(0, 3);
-  const hasMoreReasons = candidate.reasons.length > topReasons.length;
-  const labelColor = RESULT_LABEL_COLOR[candidate.label];
+  const leadingReasons = candidate.reasons.slice(0, 2).map((reason) => formatMuhurtaReason(reason)).join('; ');
+  const PlanButton = kicker ? PrimaryButton : SecondaryButton;
 
   return (
-    <article style={{ ...panelStyle, padding: 15 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12, alignItems: 'start' }}>
-        <div>
-          <div style={{ color: '#4ade80', fontFamily: 'var(--as-font-mono)', fontSize: 11, fontWeight: 900, textTransform: 'uppercase' }}>{kicker}</div>
-          <h2 style={{ margin: '7px 0 0', color: '#f8fafc', fontSize: 18 }}>{activityTitle}</h2>
-          <div style={{ color: '#dbe7f4', fontSize: 14, marginTop: 5 }}>{candidate.metadata.dateLabel} · {timeRange}</div>
-          <div style={{ color: labelColor, fontSize: 12, marginTop: 7, fontWeight: 800 }}>{RESULT_LABEL_TEXT[candidate.label]} · {durationLabel(durationMinutes)}</div>
-          {/* Daily Rhythm V1 PR DR4-B -- its own line, bold, the same
-              brighter-than-caption text color and ✦ glyph DR4-A already
-              established for this exact "personal-fit guidance, kept
-              separate from timing-quality labels" distinction in Plan My
-              Day -- never the labelColor above (that's the astrological
-              timing-quality signal) and never folded into "Why this
-              works" (that list is astrological reasons only). */}
-          {dailyRhythmNote && (
-            <div style={{ color: '#dbe7f4', fontSize: 12, marginTop: 7, fontWeight: 800 }}>
-              <span aria-hidden="true">✦ </span>
-              {dailyRhythmNote}
-            </div>
-          )}
-          {rankingNote && (
-            <div data-timing-ranking-note style={{ color: '#aab7d2', fontSize: 12, marginTop: 7, lineHeight: 1.4 }}>
-              {rankingNote}
-            </div>
-          )}
-        </div>
-        <div style={{ width: 58, height: 58, borderRadius: 29, border: `1px solid ${labelColor}99`, background: `${labelColor}14`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column' }}>
-          <span style={{ color: '#f8fafc', fontSize: 19, fontWeight: 900 }}>{candidate.score.toFixed(1)}</span>
-          <span style={{ color: '#94a3b8', fontSize: 9 }}>Aura Fit</span>
-        </div>
+    <article data-timing-option style={{ ...rowStyle, padding: `${spacing.lg}px 0` }}>
+      {kicker && <div style={{ ...typography.meta, color: tokens.accent, fontWeight: 600, marginBottom: 2 }}>{kicker}</div>}
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md }}>
+        <h3 style={{ ...typography.bodyStrong, fontSize: rem(16), minWidth: 0 }}>{candidate.metadata.dateLabel} · <span style={{ whiteSpace: 'nowrap' }}>{timeRange}</span></h3>
+        <StatusBadge label={RESULT_LABEL_TEXT[candidate.label]} tone={RESULT_LABEL_TONE[candidate.label]} />
       </div>
-
-      {topReasons.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <div style={{ color: '#aab7d2', fontSize: 11, fontWeight: 850, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Why this works</div>
-          <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: '#dbe7f4', fontSize: 12, lineHeight: 1.5 }}>
-            {topReasons.map((reason, index) => (
-              <li key={index}>{formatMuhurtaReason(reason)}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
+      {leadingReasons && <p style={{ ...typography.body, marginTop: spacing.xs }}>{leadingReasons}.</p>}
+      {/* Daily Rhythm V1 PR DR4-B -- personal fit, kept apart from the
+          astrological timing label and reasons above. */}
+      {dailyRhythmNote && <p style={{ ...typography.body, color: tokens.textSecondary, marginTop: spacing.xs }}>{dailyRhythmNote}</p>}
+      {rankingNote && <p data-timing-ranking-note style={{ ...typography.body, marginTop: spacing.xs }}>{rankingNote}</p>}
       {candidate.conflicts && candidate.conflicts.length > 0 && (
-        <div style={{ marginTop: 10, color: '#fb7185', fontSize: 12, lineHeight: 1.4 }}>
+        <div style={{ ...typography.body, color: tokens.danger, marginTop: spacing.xs }}>
           {candidate.conflicts.map((conflict, index) => <div key={index}>⚠ {conflict.message}</div>)}
         </div>
       )}
+      {overlapNote && <div data-timing-plan-overlap style={{ ...typography.body, color: tokens.caution, marginTop: spacing.xs }}>⚠ {overlapNote}</div>}
       {/* AURA-HOME-FIX-02 (D3) -- every caution window this time overlaps
        * (shared helper wording), whether or not it affected the label. */}
       {candidate.cautionOverlaps && candidate.cautionOverlaps.length > 0 && (
-        <div data-timing-caution-overlap style={{ marginTop: 6, color: '#facc15', fontSize: 12, lineHeight: 1.4 }}>
+        <div data-timing-caution-overlap style={{ ...typography.body, color: tokens.caution, marginTop: spacing.xs }}>
           ⚠ Overlaps {formatCautionOverlapList(candidate.cautionOverlaps.map((o) => ({ label: o.label, coverage: o.coverage, minutes: o.overlapMinutes })))}
         </div>
       )}
 
-      {hasMoreReasons && (
-        <button
-          type="button"
-          onClick={() => setShowAllReasons((value) => !value)}
-          style={{ border: 'none', background: 'transparent', color: '#7dd3fc', fontSize: 12, fontWeight: 800, padding: 0, marginTop: 9, cursor: 'pointer' }}
-        >
-          {showAllReasons ? 'Hide details ⌃' : 'Why this time? ⌄'}
-        </button>
-      )}
-      {showAllReasons && (
-        <ul style={{ margin: '8px 0 0', paddingLeft: 18, color: '#aab7d2', fontSize: 12, lineHeight: 1.55 }}>
-          {candidate.reasons.map((reason, index) => (
-            <li key={index}><strong style={{ color: '#dbe7f4' }}>{REASON_FACTOR_LABEL[reason.factor]}:</strong> {formatMuhurtaReason(reason)}</li>
-          ))}
-        </ul>
-      )}
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 }}>
-        <button
-          type="button"
+      <div style={{ ...actionRowStyle, alignItems: 'center' }}>
+        <PlanButton
           onClick={onPlan}
           disabled={isSaving || isPlanned}
-          style={{ border: 'none', background: 'transparent', color: isPlanned ? '#4ade80' : '#38bdf8', fontWeight: 850, fontSize: 12, padding: 0, cursor: isSaving || isPlanned ? 'default' : 'pointer', opacity: isSaving ? 0.65 : 1 }}
+          ariaLabel={isSaving || isPlanned ? undefined : `${planCtaLabel}: ${activityTitle}, ${candidate.metadata.dateLabel}, ${timeRange}`}
+          style={{ minHeight: 44 }}
         >
           {isSaving ? 'Saving...' : isPlanned ? 'Planned' : planCtaLabel}
-        </button>
+        </PlanButton>
+        {isPlanned && afterSave}
         {onMakeMoment && (
-          <button
-            type="button"
-            onClick={onMakeMoment}
-            disabled={isMomentSaving || isMomentSaved}
-            style={{ border: 'none', background: 'transparent', color: isMomentSaved ? '#4ade80' : '#fb7185', fontWeight: 850, fontSize: 12, padding: 0, cursor: isMomentSaving || isMomentSaved ? 'default' : 'pointer', opacity: isMomentSaving ? 0.65 : 1 }}
-          >
+          <TextButton onClick={onMakeMoment} disabled={isMomentSaving || isMomentSaved} style={{ minHeight: 44 }}>
             {isMomentSaving ? 'Saving…' : isMomentSaved ? '✓ Moment saved' : 'Make this a Moment'}
-          </button>
+          </TextButton>
         )}
         {isMomentSaved && onShareMoment && (
-          <button
-            type="button"
-            onClick={onShareMoment}
-            disabled={isSharingMoment}
-            style={{ border: 'none', background: 'transparent', color: shareFeedback ? '#4ade80' : '#38bdf8', fontWeight: 850, fontSize: 12, padding: 0, cursor: isSharingMoment ? 'default' : 'pointer', opacity: isSharingMoment ? 0.65 : 1 }}
-          >
+          <TextButton onClick={onShareMoment} disabled={isSharingMoment} style={{ minHeight: 44 }}>
             {shareFeedback ?? (isSharingMoment ? 'Sharing…' : 'Share this moment')}
-          </button>
+          </TextButton>
         )}
       </div>
+
+      {candidate.reasons.length > 0 && (
+        <details>
+          <summary style={{ ...typography.meta, minHeight: 44, display: 'inline-flex', alignItems: 'center', gap: 4, color: tokens.info, fontWeight: 600, cursor: 'pointer', listStyle: 'none' }}>
+            Why this time?
+            <span data-disclosure-chevron aria-hidden="true"><Icon name="chevronDown" size={16} /></span>
+          </summary>
+          <p style={typography.meta}>Aura Fit {candidate.score.toFixed(1)} out of 10 · {durationLabel(durationMinutes)}</p>
+          <ul style={{ ...typography.meta, margin: '6px 0 0', paddingLeft: 18, lineHeight: 1.55 }}>
+            {candidate.reasons.map((reason, index) => (
+              <li key={index}><strong style={{ color: tokens.textSecondary }}>{REASON_FACTOR_LABEL[reason.factor]}:</strong> {formatMuhurtaReason(reason)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </article>
   );
 }
 
 /** Section 14's everyday shared result experience: "Strong shared fit / Good
  * social window / Supportive for you / Supportive for Anna" -- never
- * "Muhurtham"/"auspicious" language (that's Explore's ceremonial framing).
- * Deliberately a lighter, separate card from TimingResultCard/its Aura Fit
- * gauge and reasons list -- EverydaySharedCandidate carries the general
- * candidate's own reasons but this card focuses on the "for both of you"
- * framing the brief's mockup shows. */
+ * "Muhurtham"/"auspicious" language (that's Explore's ceremonial framing). */
 export const EVERYDAY_SHARED_RATING_TEXT: Record<string, string> = {
   STRONG_TOGETHER_FIT: 'Strong shared fit',
   GOOD_TOGETHER_FIT: 'Good shared fit',
@@ -3326,13 +3088,11 @@ function EverydaySharedResultCard({
   isSharingMoment,
   shareFeedback,
 }: {
-  kicker: string;
+  kicker?: string;
   activityTitle: string;
   candidate: EverydaySharedCandidate;
   durationMinutes: number;
-  /** DR4-B.1 -- see TimingResultCard's own `timezone` doc comment above;
-   * same real-IANA-timezone contract, same `timezone || 'UTC'` fallback
-   * at the call site. */
+  /** DR4-B.1 -- see TimingResultCard's own `timezone`. */
   timezone: string;
   onMakeMoment: () => void;
   isMomentSaving?: boolean;
@@ -3349,190 +3109,107 @@ function EverydaySharedResultCard({
   const dateLabel = start.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: timezone });
 
   return (
-    <article style={{ ...panelStyle, padding: 15 }}>
-      <div style={{ color: '#4ade80', fontFamily: 'var(--as-font-mono)', fontSize: 11, fontWeight: 900, textTransform: 'uppercase' }}>{kicker}</div>
-      <h2 style={{ margin: '7px 0 0', color: '#f8fafc', fontSize: 18 }}>{activityTitle}</h2>
-      <div style={{ color: '#dbe7f4', fontSize: 14, marginTop: 5 }}>{dateLabel} · {timeRange}</div>
-      <div style={{ color: '#fb7185', fontSize: 12, marginTop: 7, fontWeight: 800 }}>{EVERYDAY_SHARED_RATING_TEXT[candidate.rating]} · {durationLabel(durationMinutes)}</div>
-      <div style={{ marginTop: 10, fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>
-        Supportive for you{candidate.partnerScore >= candidate.generalCandidate.score ? ' and them' : ''}.
+    <article style={{ ...rowStyle, padding: `${spacing.lg}px 0` }}>
+      {kicker && <div style={{ ...typography.meta, color: tokens.accent, fontWeight: 600, marginBottom: 2 }}>{kicker}</div>}
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md }}>
+        <h3 style={{ ...typography.bodyStrong, fontSize: rem(16), minWidth: 0 }}>{dateLabel} · <span style={{ whiteSpace: 'nowrap' }}>{timeRange}</span></h3>
+        <StatusBadge label={EVERYDAY_SHARED_RATING_TEXT[candidate.rating]} tone="relationship" />
       </div>
-      <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
-        <button
-          type="button"
-          onClick={onMakeMoment}
-          disabled={isMomentSaving || isMomentSaved}
-          style={{ border: 'none', background: 'transparent', color: isMomentSaved ? '#4ade80' : '#fb7185', fontWeight: 850, fontSize: 12, padding: 0, cursor: isMomentSaving || isMomentSaved ? 'default' : 'pointer', opacity: isMomentSaving ? 0.65 : 1 }}
-        >
+      <p style={{ ...typography.body, marginTop: spacing.xs }}>
+        {activityTitle} · {durationLabel(durationMinutes)}. Supportive for you{candidate.partnerScore >= candidate.generalCandidate.score ? ' and them' : ''}.
+      </p>
+      <div style={{ ...actionRowStyle, alignItems: 'center' }}>
+        <SecondaryButton onClick={onMakeMoment} disabled={isMomentSaving || isMomentSaved} style={{ minHeight: 44 }}>
           {isMomentSaving ? 'Saving…' : isMomentSaved ? '✓ Moment saved' : 'Make this a Moment'}
-        </button>
+        </SecondaryButton>
         {isMomentSaved && onShareMoment && (
-          <button
-            type="button"
-            onClick={onShareMoment}
-            disabled={isSharingMoment}
-            style={{ border: 'none', background: 'transparent', color: shareFeedback ? '#4ade80' : '#38bdf8', fontWeight: 850, fontSize: 12, padding: 0, cursor: isSharingMoment ? 'default' : 'pointer', opacity: isSharingMoment ? 0.65 : 1 }}
-          >
+          <TextButton onClick={onShareMoment} disabled={isSharingMoment} style={{ minHeight: 44 }}>
             {shareFeedback ?? (isSharingMoment ? 'Sharing…' : 'Share this moment')}
-          </button>
+          </TextButton>
         )}
       </div>
     </article>
   );
 }
 
-const panelStyle: React.CSSProperties = theme.panelStyle;
+/** Rows are divided, not boxed; the pill shows the focus of the select it covers. */
+const PLAN_CSS = `
+[data-plan-row] + [data-plan-row], [data-missed-plan] + [data-missed-plan], [data-timing-option] ~ [data-timing-option] { border-top: 1px solid var(--as-border-subtle); }
+.as-plan-pill:focus-within { outline: 2px solid var(--as-border-focus); outline-offset: 2px; }
+`;
+
+const viewStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: spacing.lg };
+const quietLineStyle: React.CSSProperties = { ...typography.meta, lineHeight: 1.5 };
+const chipRowStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: spacing.sm };
+const fieldRowStyle: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(140px, 100%), 1fr))', gap: spacing.md };
+const fieldsetStyle: React.CSSProperties = { border: 'none', margin: 0, padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: spacing.sm };
+const summaryStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: spacing.md, minHeight: 52, cursor: 'pointer', listStyle: 'none' };
+const dayHeadingStyle: React.CSSProperties = { ...typography.bodyStrong, margin: `0 0 ${spacing.sm}px` };
+const rowStyle: React.CSSProperties = { minWidth: 0 };
+const rowButtonStyle: React.CSSProperties = { width: '100%', display: 'flex', alignItems: 'flex-start', gap: spacing.md, minHeight: 56, padding: `${spacing.md}px 0`, border: 'none', background: 'transparent', color: tokens.textPrimary, textAlign: 'left', cursor: 'pointer' };
+const actionRowStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: spacing.sm, columnGap: spacing.md, marginTop: spacing.md };
+const rowActionStyle: React.CSSProperties = { minHeight: 44, padding: '0 16px' };
+const rowLinkStyle: React.CSSProperties = { minHeight: 44, display: 'inline-flex', alignItems: 'center', color: tokens.info, fontSize: rem(13), fontWeight: 600, textDecoration: 'none' };
+
+const noticeStyle = (tone: 'danger' | 'caution' | 'neutral'): React.CSSProperties => ({
+  ...typography.body,
+  padding: `${spacing.sm}px ${spacing.md}px`,
+  borderRadius: 12,
+  border: `1px solid ${tone === 'neutral' ? tokens.borderDefault : `var(--as-${tone}-border)`}`,
+  // Opaque: the notice in My plans stays in place over the list.
+  background: 'var(--as-surface-raised)',
+  color: tone === 'danger' ? tokens.danger : tone === 'caution' ? tokens.caution : tokens.textPrimary,
+});
+
+const chipStyle = (active: boolean): React.CSSProperties => ({
+  minHeight: 44,
+  maxWidth: '100%',
+  border: `1px solid ${active ? tokens.accent : tokens.borderDefault}`,
+  background: active ? tokens.surfaceSelected : tokens.controlBg,
+  color: tokens.textPrimary,
+  borderRadius: 999,
+  padding: '0 16px',
+  fontSize: rem(13),
+  fontWeight: 600,
+  cursor: 'pointer',
+});
 
 const inputShellStyle: React.CSSProperties = {
-  minHeight: 62,
-  marginTop: 14,
-  border: '1px solid #2f95ff',
-  borderRadius: 12,
-  background: 'rgba(2, 6, 23, 0.52)',
-  display: 'grid',
-  gridTemplateColumns: '34px 1fr 44px',
+  minHeight: 52,
+  display: 'flex',
   alignItems: 'center',
-  gap: 7,
-  padding: '0 10px 0 13px',
-};
-
-const rescheduleNoticeStyle: React.CSSProperties = {
-  marginTop: 12,
-  border: '1px solid rgba(56, 189, 248, 0.28)',
-  borderRadius: 10,
-  background: 'rgba(56, 189, 248, 0.1)',
-  color: '#dbe7f4',
-  fontSize: 12,
-  lineHeight: 1.4,
-  padding: '9px 11px',
+  gap: spacing.sm,
+  border: `1px solid ${tokens.borderDefault}`,
+  borderRadius: 14,
+  background: tokens.controlBg,
+  padding: '0 6px 0 16px',
 };
 
 const inputStyle: React.CSSProperties = {
-  width: '100%',
+  flex: 1,
   minWidth: 0,
+  minHeight: 48,
   border: 'none',
-  background: 'transparent',
-  color: '#f8fafc',
-  fontSize: 16,
   outline: 'none',
+  background: 'transparent',
+  color: tokens.textPrimary,
+  // 16px or more: iOS zooms the page into a smaller focused field.
+  fontSize: rem(16),
 };
 
-const voiceButtonStyle: React.CSSProperties = {
-  width: 42,
-  height: 42,
-  borderRadius: 21,
-  border: '1px solid rgba(148, 163, 184, 0.2)',
-  background: 'rgba(148, 163, 184, 0.16)',
-  color: '#f8fafc',
-  fontSize: 18,
-  cursor: 'pointer',
-};
+const voiceButtonStyle: React.CSSProperties = { width: 44, height: 44, flexShrink: 0, border: 'none', borderRadius: 22, background: 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' };
 
-const moreChipStyle: React.CSSProperties = {
-  border: '1px solid rgba(148, 163, 184, 0.28)',
-  background: 'rgba(2, 6, 23, 0.35)',
-  color: '#f8fafc',
-  borderRadius: 999,
-  padding: '9px 13px',
-  fontSize: 12,
-  fontWeight: 850,
-  cursor: 'pointer',
-};
-
-const ctaStyle: React.CSSProperties = {
-  width: '100%',
-  minHeight: 54,
-  border: 'none',
-  borderRadius: 12,
-  background: 'linear-gradient(90deg, #4ade80 0%, #22d3ee 52%, #2f95ff 100%)',
-  color: '#020617',
-  fontSize: 17,
-  fontWeight: 950,
-  marginTop: 22,
-  cursor: 'pointer',
-};
-
-const dateLabelStyle: React.CSSProperties = {
-  color: '#94a3b8',
-  fontSize: 11,
-  fontWeight: 900,
-  textTransform: 'uppercase',
-};
+const dateLabelStyle: React.CSSProperties = { ...typography.meta, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 };
 
 const dateInputStyle: React.CSSProperties = {
-  display: 'block',
   width: '100%',
+  minWidth: 0,
   boxSizing: 'border-box',
-  marginTop: 6,
-  background: '#020617',
-  border: '1px solid #334155',
-  borderRadius: 9,
-  color: '#cbd5e1',
-  fontSize: 12,
-  padding: '9px 10px',
-};
-
-const emptyPlansStyle: React.CSSProperties = {
-  ...panelStyle,
-  color: '#aab7d2',
-  fontSize: 13,
-  lineHeight: 1.4,
-  textAlign: 'center',
-};
-
-const planActionStyle: React.CSSProperties = {
-  minHeight: 32,
-  border: '1px solid rgba(56, 189, 248, 0.55)',
-  borderRadius: 8,
-  background: 'rgba(14, 165, 233, 0.14)',
-  color: '#7dd3fc',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
+  minHeight: 48,
+  border: `1px solid ${tokens.borderDefault}`,
+  borderRadius: 12,
+  background: tokens.controlBg,
+  color: tokens.textPrimary,
+  fontSize: rem(16),
   padding: '0 12px',
-  textDecoration: 'none',
-  fontSize: 12,
-  fontWeight: 850,
-};
-
-const planMatchBadgeStyle: React.CSSProperties = {
-  display: 'inline-block',
-  color: '#4ade80',
-  border: '1px solid rgba(74, 222, 128, 0.3)',
-  background: 'rgba(74, 222, 128, 0.1)',
-  borderRadius: 7,
-  padding: '3px 8px',
-  fontSize: 11,
-  fontWeight: 850,
-};
-
-// DR4-E2 -- same chip shape as planMatchBadgeStyle (reused dimensions/
-// radius/weight, never a new badge language), colors.caution instead of
-// the completion green -- the same neutral "needs attention" amber
-// HomeTimeline.tsx's own WAITING status already uses.
-const missedBadgeStyle: React.CSSProperties = {
-  display: 'inline-block',
-  color: colors.caution,
-  border: `1px solid ${colors.caution}4d`,
-  background: `${colors.caution}1a`,
-  borderRadius: 7,
-  padding: '3px 8px',
-  fontSize: 11,
-  fontWeight: 850,
-};
-
-const planSecondaryActionStyle: React.CSSProperties = {
-  ...planActionStyle,
-  border: '1px solid rgba(148, 163, 184, 0.24)',
-  background: 'rgba(148, 163, 184, 0.12)',
-  color: '#dbe7f4',
-  cursor: 'pointer',
-};
-
-const planDangerActionStyle: React.CSSProperties = {
-  ...planActionStyle,
-  border: '1px solid rgba(251, 113, 133, 0.35)',
-  background: 'rgba(251, 113, 133, 0.1)',
-  color: '#fb7185',
-  cursor: 'pointer',
 };

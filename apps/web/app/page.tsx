@@ -479,6 +479,14 @@ function HomeApp() {
   // Plan and focuses this token instead.
   const [momentsFocusToken, setMomentsFocusToken] = useSessionState<string | undefined>(undefined);
   const [momentsFocusKey, setMomentsFocusKey] = useSessionState(0);
+  // "Open my own plan(s)": My plans, with that plan open when it is known.
+  const openMyPlans = useCallback((planId?: string | null) => {
+    setPlanFocusId(planId ?? null);
+    setPlanFocusFilter(null);
+    setPlanFocusKey((key) => key + 1);
+    setActiveTab('plan');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Cross-tab timeline handoff -- Ask Aura's TODAY_GUIDANCE "See all
   // activities" and Plan with Aura's "View my day" both navigate to Home
   // and bump this key so HomeDashboard scrolls/focuses its real timeline
@@ -1250,7 +1258,7 @@ function HomeApp() {
       if (target.type === 'MOMENT') {
         sessionOp.openWindow(`${window.location.origin}/moment/${target.momentToken}`, '_blank', 'noopener,noreferrer');
       } else {
-        setActiveTab('plan');
+        openMyPlans(target.planId);
       }
       loadAuraUpdates();
     };
@@ -1295,6 +1303,7 @@ function HomeApp() {
   // reachable via the separate, explicit handleViewMomentInvitation below.
   const handleViewMomentUpdate = useCallback((momentToken: string) => {
     requestLeave(() => {
+      setMomentsFocusKey(Date.now());
       setActiveTab('plan');
       // E2E Journey Coverage V1.1 stabilization -- this previously called
       // loadAuraUpdates() unchained, racing the seen POST instead of waiting
@@ -1346,7 +1355,7 @@ function HomeApp() {
       if (reminder.target.type === 'MOMENT') {
         sessionOp.openWindow(`${window.location.origin}/moment/${reminder.target.momentToken}`, '_blank', 'noopener,noreferrer');
       } else {
-        setActiveTab('plan');
+        openMyPlans(reminder.target.planId);
       }
       authFetch('/api/reminders/seen', {
         method: 'POST',
@@ -1385,7 +1394,7 @@ function HomeApp() {
       if (item.target.type === 'MOMENT') {
         sessionOp.openWindow(`${window.location.origin}/moment/${item.target.id}`, '_blank', 'noopener,noreferrer');
       } else {
-        setActiveTab('plan');
+        openMyPlans(item.target.type === 'PLAN' ? item.target.id : null);
         showSectionFromTop();
       }
     };
@@ -1393,6 +1402,16 @@ function HomeApp() {
     if (item.target.type === 'MOMENT') open();
     else requestLeave(open);
   }, [myDay]);
+
+  // AURA-UX-02 Plan -- a focus request chooses Plan's view (My plans), and Plan remounts on every visit, so each
+  // request is good for one visit: otherwise a later hand-off or plain visit would open My plans again.
+  useEffect(() => {
+    if (activeTab === 'plan') return;
+    setPlanFocusKey(0);
+    setPlanFocusId(null);
+    setPlanFocusFilter(null);
+    setMomentsFocusKey(0);
+  }, [activeTab]);
 
   // The focus token is only meant for ONE visit to Your Moments -- clear it
   // as soon as the tab changes away, so a later, unrelated visit to Plan

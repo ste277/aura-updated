@@ -33,9 +33,10 @@ import { LoggedEntryItem } from './CalendarViewSection';
 import { findAttachableOperation, UNVERIFIED_ACTIVITY_MESSAGE, recoveryOperationOf, type ActivityLogResult, type ActivityOperationRequest, type ActivityOperations, type CheckActivity } from '../lib/pendingReplayReconciliation';
 import { DayBuilderCard } from './DayBuilderCard';
 import { PersonalizationPromptCard } from './PersonalizationPromptCard';
+import { planUndoRefusal } from '../lib/planUndoMessages';
 import { saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
-import { presentProposedPlanOverlap, type PlanOverlapConflictView, formatPlanOverlapTime, presentMoveOverlap } from '../lib/schedulingEligibilityPresentation';
+import { presentProposedPlanOverlap, type PlanOverlapConflictView, presentMoveOverlap } from '../lib/schedulingEligibilityPresentation';
 import type { DailyIntentionGroupId } from '../lib/dailyIntentions';
 import { HomeTimeline } from './HomeTimeline';
 import { buildHomeTimeline } from '../lib/homeTimelineComposer';
@@ -1232,25 +1233,8 @@ export function HomeDashboard({
     setUndoSaid(null);
     setUndos((current) => [...current.map((entry) => ({ ...entry, plans: entry.plans.filter((plan) => !again.has(plan.planId)) })).filter((entry) => entry.plans.length > 0), { id, outcome, plans, said }]);
   };
-  const undoRefusal = (title: string, code: string | null, other: UndoOtherPlan | null): NonNullable<UndoEntry['issue']> => {
-    const at = other ? `“${other.title}” (${formatPlanOverlapTime(other, effectiveTimezone)})` : 'another plan';
-    switch (code) {
-      case 'SLOT_TAKEN':
-        return { text: `${title}'s time now overlaps ${at}. Other plans may overlap it too: undoing anyway accepts all of them.`, overlap: true, ...(other ? { other } : {}) };
-      case 'REPLANNED':
-        return { text: `${title} has been planned again since: ${at}. Bringing this one back would plan it twice, so it stays as it is.`, final: true, ...(other ? { other } : {}) };
-      case 'GOAL_WEEK_FULL':
-        return { text: `This week's sessions for ${title} are all planned already. Skip or move one, then undo this.` };
-      case 'GOAL_DAY_FULL':
-        return { text: `${title} is planned once a day, and that day has another one now. Skip or move it, then undo this.` };
-      case 'GOAL_UNCLEAR':
-        return { text: `Aura can't confirm that ${title} still fits its goal, so it stays as it is.`, final: true };
-      case 'TOO_OLD':
-        return { text: `${title} was changed too long ago to undo.`, final: true };
-      default:
-        return { text: `Aura can't undo this now: ${title}, or what it was for, has changed since. It stays as it is.` };
-    }
-  };
+  // The wording is shared with Plan's own Undo (lib/planUndoMessages.ts).
+  const undoRefusal = (title: string, code: string | null, other: UndoOtherPlan | null): NonNullable<UndoEntry['issue']> => planUndoRefusal(title, code, other, effectiveTimezone);
   // Undo is its own server write (POST /api/plans/[id]/undo): never optimistic, never retried. The server reverses
   // everything that change wrote together, or refuses and says why; Home's refresh then shows the result.
   const handleUndo = async (entry: UndoEntry, allowOverlap = false) => {

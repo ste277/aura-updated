@@ -1278,7 +1278,7 @@ export function PersonForm({ mode, personId, onSaved, onCancel, onSavingChange, 
 function PanchangaMiniCell({ label, value }: { label: string; value: string }) {
   return (
     <div style={panchangaCellStyle}>
-      <div style={{ fontSize: 9, color: '#94a3b8', fontFamily: 'var(--as-font-mono)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{label}</div>
+      <div style={{ fontSize: 9, color: 'var(--as-text-subtle)', fontFamily: 'var(--as-font-mono)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{label}</div>
       <div style={{ fontSize: 12, fontWeight: 800, marginTop: 2 }}>{value}</div>
     </div>
   );
