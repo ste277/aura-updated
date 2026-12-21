@@ -76,7 +76,7 @@ const FROM_RESEARCH: Readonly<Record<string, Note>> = {
     // Telang 1882, p. 71: the speakers' headings as printed ("Arguna" is his spelling of Arjuna).
     speakers: ['Arguna said:', 'The Deity said:'],
     meaning: 'Arjuna says the mind is restless, and as hard to hold as the wind. Krishna agrees, and names two means. The first is abhyāsa, practice: the same effort returned to again and again. The second is vairāgya, which Telang translates as indifference to worldly objects and others as dispassion: no longer being pulled by the things the mind runs after.',
-    context: 'From the chapter on meditation. The two verses are a short exchange: Arjuna objects, and Krishna grants the point before he answers. Telang spells the name Arguna. Practice and dispassion are also paired at the start of Patañjali’s Yoga Sūtras.' },
+    context: 'From the chapter on meditation. The two verses are a short exchange: Arjuna objects, and Krishna grants the point before he answers. Telang spells the name Arguna and calls Krishna “the Deity”. Practice and dispassion are also paired early in Patañjali’s Yoga Sūtras.' },
   G02: { theme: 'Patience and steadiness', title: 'What comes and goes',
     meaning: 'Heat and cold, pleasure and pain: the verse puts them side by side as things that arrive and leave. It points to their passing. It does not say that they are small.',
     context: 'An early step in the teaching, which goes on to speak of what does not pass. “Bear them” speaks of the changing senses; it is not a reason to accept being harmed by someone.' },
