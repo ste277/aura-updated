@@ -290,6 +290,39 @@ async function main() {
     await h.unmount();
   }
   {
+    // The same, with the user already on My plans when the lost answer arrives.
+    const { h, root, setRows } = await open([A, B]);
+    await click(tab(root, 'My plans'));
+    await act1(root, 'p-a', 'Move');
+    await click(byIncl(root, 'button', 'Find My Best Time')[0]);
+    await settle();
+    const moved = planRecord('p-a4', 'UPCOMING', { title: 'Evening walk', activityType: 'Evening walk', plannedStartAt: at(DAY), plannedEndAt: at(DAY + 1800000), durationMinutes: 30, rescheduledFromPlanId: 'p-a' });
+    let answer: (r: Reply) => void = () => {};
+    routes['POST /api/plans/p-a/move'] = () => new Promise<Reply>((resolve) => { answer = resolve; });
+    await click(byText(root, 'button', 'Use this time')[0]);
+    await click(tab(root, 'My plans'));
+    setRows([moved, B]);
+    await act(async () => { answer({ status: 504, body: '<html/>', raw: true }); });
+    await settle();
+    check('U3 ...also when My plans is already showing', view(root) === 'plans' && /^Evening walk moved\./.test(notice(root)) && alerts(root).length === 0, { n: notice(root), a: alerts(root) });
+    await click(tab(root, 'Find a time'));
+    check('U3 ...and Find a time is left empty, not set up to plan it again', (root.querySelector('input[placeholder^="e.g. Workout"]') as HTMLInputElement).value === '' && !tab(root, 'Find a Better Time'));
+    await h.unmount();
+  }
+  {
+    // Cancelled elsewhere while a move's answer was lost: said, and never called a move.
+    const { h, root, setRows } = await open([A, B]);
+    await click(tab(root, 'My plans'));
+    await act1(root, 'p-a', 'Move');
+    await click(byIncl(root, 'button', 'Find My Best Time')[0]);
+    await settle();
+    routes['POST /api/plans/p-a/move'] = () => { setRows([B]); return { status: 504, body: '<html/>', raw: true }; };
+    await click(byText(root, 'button', 'Use this time')[0]);
+    await settle();
+    check('U3 a plan that went elsewhere is said to be no longer upcoming, never "moved"', view(root) === 'plans' && /Evening walk is no longer upcoming\. It was not moved\./.test(notice(root)) && !/moved\./.test(notice(root).replace('not moved.', '')) && alerts(root).length === 0, { n: notice(root), a: alerts(root) });
+    await h.unmount();
+  }
+  {
     // Undo of A is refused after B was marked done: both are said.
     const { h, root, setRows } = await open([A, B]);
     await click(tab(root, 'My plans'));

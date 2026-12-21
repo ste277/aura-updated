@@ -1417,18 +1417,21 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     setFindResult(null);
     setCheckResult(null);
     bumpRequestGeneration();
-    if (planView === 'FIND') {
-      // Settled while the user was still choosing: usually a move whose answer was lost but which did happen.
-      // Its title must not stay behind as a new search, which would plan the activity a second time.
-      const movedTitle = movedPlansRef.current.get(reschedulingPlanId);
-      setTaskTitle('');
-      setCheckTaskTitle('');
-      setPlanView('PLANS');
-      if (movedTitle !== undefined) {
-        setError('');
-        setPlanUndo(null);
-        setPlanUndoSaid(planChangeSaid('MOVED', movedTitle));
-      }
+    // Settled while the user was still choosing (in either view): usually a move whose answer was lost but which
+    // did happen. Its title must not stay behind as a new search, which would plan the activity a second time.
+    const movedTitle = movedPlansRef.current.get(reschedulingPlanId);
+    const settledTitle = movedTitle ?? taskTitle;
+    setTaskTitle('');
+    setCheckTaskTitle('');
+    if (planView === 'FIND') setPlanView('PLANS');
+    if (movedTitle !== undefined) {
+      setError('');
+      setPlanUndo(null);
+      setPlanUndoSaid(planChangeSaid('MOVED', movedTitle));
+    } else if (error) {
+      // An earlier "couldn't confirm" is answered by the list: it was not moved, and is no longer upcoming.
+      setError('');
+      setPlanUndoSaid(`${settledTitle} is no longer upcoming. It was not moved.`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedPlans, plansLoad, reschedulingPlanId]);
