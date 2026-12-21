@@ -48,9 +48,9 @@ function main() {
   // ============================================================
   const src = read('../apps/web/components/PlanWithAuraView.tsx');
   const stripped = strip(src);
-  const upcomingCardBlock = stripped.slice(stripped.indexOf('function UpcomingPlan('), stripped.indexOf('function PlanGlyph'));
-  const checkmarkLine = upcomingCardBlock.slice(upcomingCardBlock.indexOf('isLogged && <span'));
-  check('6/7/8/9. The checkmark condition is isLogged alone -- never plan.match, regardless of Best Match, Good Match, no rating, or in-progress (persisted status is UPCOMING in all these cases; only LOGGED sets isLogged)', /^isLogged && <span/.test(checkmarkLine.slice(0, 20)) && !/plan\.match === 'Best Match' \|\| isLogged/.test(stripped));
+  const upcomingCardBlock = stripped.slice(stripped.indexOf('function UpcomingPlan('), stripped.indexOf('export function TimingResultCard'));
+  const checkmarkLine = upcomingCardBlock.slice(upcomingCardBlock.indexOf('isLogged ? <StatusBadge label="Done"'));
+  check('6/7/8/9. The checkmark condition is isLogged alone -- never plan.match, regardless of Best Match, Good Match, no rating, or in-progress (persisted status is UPCOMING in all these cases; only LOGGED sets isLogged)', /^isLogged \? <StatusBadge label="Done"/.test(checkmarkLine) && !/plan\.match === 'Best Match' \|\| isLogged/.test(stripped));
   const upcomingBest = mapPlanRow({ ...baseRow, matchLabel: 'Best Match' });
   const upcomingGood = mapPlanRow({ ...baseRow, matchLabel: 'Good Match' });
   const upcomingNoRating = mapPlanRow({ ...baseRow, matchLabel: null });
@@ -59,7 +59,7 @@ function main() {
   check('7. Upcoming, Good Match, not logged: isLogged is false', upcomingGood.status !== 'LOGGED');
   check('8. Upcoming with no match rating at all: isLogged is false, and match is undefined (no fabricated badge either)', upcomingNoRating.status !== 'LOGGED' && upcomingNoRating.match === undefined);
   check('9. "In-progress" is a DR4-E1 derived lifecycle over an UPCOMING persisted status -- mapPlanRow/UpcomingPlan see only UPCOMING here too, so isLogged is false and no checkmark renders the same way', upcomingInProgress.status !== 'LOGGED');
-  check('10. Missed activities never render a completion checkmark (MissedActivityCard, unchanged from DR4-E2) -- re-verified, not just assumed', (() => { const block = stripped.slice(stripped.indexOf('function MissedActivityCard'), stripped.indexOf('function PlanGlyph')); return !/✓/.test(block); })());
+  check('10. Missed activities never render a completion checkmark (MissedActivityCard, unchanged from DR4-E2) -- re-verified, not just assumed', (() => { const block = stripped.slice(stripped.indexOf('function MissedActivityCard'), stripped.indexOf('export function TimingResultCard')); return !/✓/.test(block); })());
   const logged = mapPlanRow({ ...baseRow, status: 'LOGGED', matchLabel: 'Best Match', loggedAt: '2026-10-20T10:30:00.000Z' });
   check('11. A logged/completed activity: isLogged is true (the checkmark DOES render) regardless of its match rating', logged.status === 'LOGGED');
   check('11. Best Match alone (not logged) must never produce a completion checkmark -- the two scenarios differ ONLY in status, proving match plays no role', upcomingBest.match === logged.match && upcomingBest.status !== logged.status);
@@ -77,15 +77,15 @@ function main() {
   const absentRecommendation = mapPlanRow({ ...baseRow });
   check('13. Missing recommendation text (field entirely absent): details is undefined', absentRecommendation.details === undefined);
   check('14. The generic fallback caption is gone from mapPlanRow -- the function body never assigns it as a details value', !/details:\s*row\.recommendation \|\| 'Aura saved this/.test(stripped) && !strip(read('../apps/web/lib/planFormatting.ts')).includes("details: row.recommendation || 'Aura saved this as one of your planned moments.'"));
-  check('14. The card already omits the <p> entirely when details is falsy (no new JSX needed -- the existing conditional now does the right thing with a genuinely-undefined details)', /\{plan\.details && \(/.test(upcomingCardBlock));
+  check('14. The card already omits the <p> entirely when details is falsy (no new JSX needed -- the existing conditional now does the right thing with a genuinely-undefined details)', /\{plan\.details && <p/.test(upcomingCardBlock));
   const sharedDescription = mapPlanRow({ ...baseRow, recommendation: '❤️ Planned with Priya. Conditions are supportive for this.' });
   check('15. A meaningful, specific description (e.g. the Shared Muhurtham social-context prefix) is preserved verbatim, never replaced by generic filler', sharedDescription.details === '❤️ Planned with Priya. Conditions are supportive for this.');
 
   // ============================================================
   // 16. Missed badge presentation remains exactly as DR4-E2 shipped it.
   // ============================================================
-  const missedBlock = stripped.slice(stripped.indexOf('function MissedActivityCard'), stripped.indexOf('function PlanGlyph'));
-  check('16. MissedActivityCard still renders its own dedicated Missed badge, still shows no match-quality badge, still shows no checkmark', /<span style={missedBadgeStyle}>Missed<\/span>/.test(missedBlock) && !/planMatchBadgeStyle|plan\.match/.test(missedBlock) && !/✓/.test(missedBlock));
+  const missedBlock = stripped.slice(stripped.indexOf('function MissedActivityCard'), stripped.indexOf('export function TimingResultCard'));
+  check('16. "Missed" is the section heading (AURA-UX-02), and MissedActivityCard still shows no match-quality badge, still shows no checkmark', /<SectionHeader\s+label="Missed"/.test(stripped) && !/StatusBadge|plan\.match/.test(missedBlock) && !/✓/.test(missedBlock));
 
   // ============================================================
   // 17/18. DR4-E1 classification and DR4-E2 section-split/expansion

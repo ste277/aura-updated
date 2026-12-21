@@ -58,7 +58,7 @@ const viewSource = fs.readFileSync(path.join(__dirname, '../apps/web/components/
 check('Find a Time save passes taskTitle', viewSource.includes('planPayloadFromCandidate(candidate, durationMinutes, undefined, undefined, taskTitle)'));
 check('Check a Time save passes checkTaskTitle', viewSource.includes('planPayloadFromCandidate(candidate, checkDurationMinutes, undefined, undefined, checkTaskTitle)'));
 check('Check a Time "better nearby" save passes checkTaskTitle', viewSource.includes('planPayloadFromCandidate(checkResult.betterNearby!, checkDurationMinutes, undefined, undefined, checkTaskTitle)'));
-check('Compare save passes compareTaskTitle', viewSource.includes('planPayloadFromCandidate(compareResult.candidates[0], compareDurationMinutes, undefined, undefined, compareTaskTitle)'));
+check('Compare save passes compareTaskTitle', viewSource.includes('planPayloadFromCandidate(candidate, compareDurationMinutes, undefined, undefined, compareTaskTitle)'));
 check('no result card renders the raw inferred activityType as its title', !/activityTitle=\{[^}]*metadata\.activityType\}/.test(viewSource));
 check('no Plan with Aura save path omits the user title', !/planPayloadFromCandidate\([^)]*Minutes\)\s*,/.test(viewSource));
 

@@ -133,7 +133,7 @@ async function planTab() {
   // The Best Match card = the sibling (of the panel) holding the FIRST "Use this time".
   let bestCard: HTMLElement | null = useButtons()[0];
   while (bestCard && bestCard.parentElement !== panel()!.parentElement) bestCard = bestCard.parentElement;
-  check('R1-04 panel is NOT inside or directly after the Best Match card', !!bestCard && (bestCard.textContent ?? '').includes('BEST MATCH') && !bestCard.contains(panel()) && bestCard.nextElementSibling !== panel());
+  check('R1-04 panel is NOT inside or directly after the Best Match card', !!bestCard && (bestCard.textContent ?? '').includes('Best match') && !bestCard.contains(panel()) && bestCard.nextElementSibling !== panel());
 
   // a11y
   check('R1-04 panel is role=alert, labelled and described', panel()?.getAttribute('role') === 'alert' && panel()?.getAttribute('aria-labelledby') === 'plan-overlap-heading' && panel()?.getAttribute('aria-describedby') === 'plan-overlap-detail');

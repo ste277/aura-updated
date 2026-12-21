@@ -49,9 +49,9 @@ check('COMPARE is never one of the reschedule choices -- not merely disabled, ge
 
 const source = fs.readFileSync(require.resolve('../apps/web/components/PlanWithAuraView.tsx'), 'utf8');
 const stripped = source.replace(/\/\/.*$/gm, '').replace(/\s+/g, ' ');
-check('10a. the mode switcher uses RESCHEDULE_MODES ONLY while reschedulingPlanId is set, and falls back to the full, unrestricted PLAN_MODES (3 options) otherwise -- standalone Check a Time/Compare are completely unaffected', /options=\{reschedulingPlanId \? RESCHEDULE_MODES\.map/.test(stripped) && /: PLAN_MODES\.map\(\(mode\) => \(\{ value: mode\.value, label: mode\.label \}\)\)\}/.test(stripped));
-check('10b. the mode switcher itself is never passed a `disabled` prop anymore -- DR4-F2A\'s full lock is superseded by offering a genuinely usable 2-choice set instead of disabling everything', !/<SegmentedControl options=\{reschedulingPlanId[\s\S]{0,250}disabled=/.test(stripped));
-check('10c. the helper text under the switcher reflects RESCHEDULE_MODES while rescheduling and PLAN_MODES otherwise -- no leftover "Switch modes after finishing this reschedule" lock message', /reschedulingPlanId \? RESCHEDULE_MODES\.find/.test(stripped) && !/Switch modes after finishing this reschedule/.test(stripped));
+check('10a. while reschedulingPlanId is set the switcher offers RESCHEDULE_MODES only; otherwise Check a Time and Compare stay reachable from Find a time (AURA-UX-02: quiet actions, not a three-way switch)', /\{reschedulingPlanId \? \( <SegmentedControl ariaLabel="Choose a new time" options=\{RESCHEDULE_MODES\.map/.test(stripped) && /\{!reschedulingPlanId && \( <div[^>]*> <span[^>]*>Have a time in mind\?<\/span> <TextButton onClick=\{\(\) => chooseMode\('CHECK'\)\}[^>]*>Check a Time<\/TextButton> <TextButton onClick=\{\(\) => chooseMode\('COMPARE'\)\}[^>]*>Compare<\/TextButton>/.test(stripped));
+check('10b. the reschedule switcher is never passed a `disabled` prop -- it is a genuinely usable 2-choice set', !/<SegmentedControl ariaLabel="Choose a new time"[\s\S]{0,250}disabled=/.test(stripped));
+check('10c. no leftover "Switch modes after finishing this reschedule" lock message', !/Switch modes after finishing this reschedule/.test(stripped));
 
 // ============================================================
 // 1/3. Manual-time prefill correctness -- the exact timezone-conversion
@@ -111,7 +111,7 @@ check('the request-generation counter is a single ref bumped by every relevant i
 // must never land once the user has switched away from it.
 // ============================================================
 
-check('5. the mode switcher\'s onChange still calls setPlanMode (and ONLY also bumps the request-generation counter) -- switching between Find a Better Time and Choose My Own Time cannot touch reschedulingPlanId, title or duration', /onChange=\{\(mode\) => \{ bumpRequestGeneration\(\); setPlanMode\(mode\); \}\}/.test(stripped));
+check('5. the mode switcher only bumps the request generation and calls setPlanMode -- switching between Find a Better Time and Choose My Own Time cannot touch reschedulingPlanId, title or duration', /const chooseMode = \(mode: TimingSearchMode\) => \{\s*bumpRequestGeneration\(\); setPlanMode\(mode\); \};/.test(stripped) && /ariaLabel="Choose a new time"[\s\S]{0,260}onChange=\{chooseMode\}/.test(stripped));
 
 // ============================================================
 // The CHECK block now shows its own reschedule banner (FIND already had
@@ -120,7 +120,7 @@ check('5. the mode switcher\'s onChange still calls setPlanMode (and ONLY also b
 
 const checkBlockStart = source.indexOf("{planMode === 'CHECK' && (");
 const checkBlockBannerRegion = source.slice(checkBlockStart, checkBlockStart + 1200);
-check('the CHECK block now renders its own "Rescheduling this plan" banner when reschedulingPlanId is set, matching FIND\'s own', /reschedulingPlanId && \(/.test(checkBlockBannerRegion) && /rescheduleNoticeStyle/.test(checkBlockBannerRegion));
+check('the CHECK block says which plan is being moved, as FIND does', /\{rescheduleNotice\(`Moving “\$\{movingTitle \?\? checkTaskTitle\}”/.test(checkBlockBannerRegion) && /const rescheduleNotice = \(text: string\) => reschedulingPlanId \? \(/.test(stripped));
 
 // ============================================================
 // DB-backed: manual-time Move through the exact route the client calls,
