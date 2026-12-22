@@ -124,6 +124,10 @@ async function main() {
       const picker = p.getByRole('button', { name: 'Start now for 30 minutes', exact: true }).first();
       await picker.waitFor({ timeout: 5000 });
       check('UX Right Now: Start now is behind the personal suggestion and reachable by hand with the keyboard', hiddenAtFirst && foldedBehind && (await picker.isVisible()));
+      // A later briefing request (Home refreshes it) can still be inside the route handler when the check is done:
+      // stop routing first, so closing the context never fails that handler's fetch (TargetClosedError, CI debt
+      // AURA_CI_DEBT_REL04_R16_ROUTE_DISPOSED_LOG.md). The checks above are unchanged.
+      await p.unrouteAll({ behavior: 'ignoreErrors' });
       await ctx.close();
       await s.ctx.close();
     }

@@ -233,7 +233,7 @@ const NOW = 9 * 60 + 45; // a steady stretch between Yama Gandam and Gulika Kala
   await e.unmount();
 
   const web = path.join(__dirname, '../apps/web/');
-  const legacy = ['Dial', 'Timeline', 'ExploreView', 'PanchangCalendarView', 'MuhurthamFinderView', 'ForwardPlannerView', 'NumerologyView', 'NumerologyReading', 'PalmistryView', 'LocationTrustBanner', 'MuhurthamTradition'].flatMap((name) => {
+  const legacy = ['Dial', 'Timeline', 'ExploreView', 'PanchangCalendarView', 'MuhurthamFinderView', 'NumerologyView', 'NumerologyReading', 'PalmistryView', 'LocationTrustBanner', 'MuhurthamTradition'].flatMap((name) => {
     const src = fs.readFileSync(`${web}components/${name}.tsx`, 'utf8').replace(/var\([^()]*(\([^()]*\))?[^()]*\)/g, '');
     return [...src.matchAll(/'#[0-9a-fA-F]{3,8}'|rgba\([^)]*\)|theme\.colors\./g)].map((m) => `${name}: ${m[0]}`);
   });

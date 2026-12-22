@@ -57,7 +57,7 @@ interface AskAuraAction {
   momentPayload?: { activityId: string; startAt: string; endAt: string; savedPersonId?: string };
   // Ask Aura FORWARD_PLAN V1 -- see askAuraOrchestrator.ts's own
   // AskAuraAction.forwardPlanPayload doc comment: runAction below re-runs
-  // the EXACT SAME CHECK-before-save sequence ForwardPlannerView.tsx's own
+  // the EXACT SAME CHECK-before-save sequence the retired Plan Ahead screen's
   // handleSchedule already established, never a direct/stale save.
   forwardPlanPayload?: { activityId: string; durationMinutes: number; candidateStart: string };
   activityId?: string;
@@ -391,7 +391,7 @@ export function AskAuraView({
         if (!res.ok) throw new Error('Unable to create Moment.');
       } else if (action.type === 'SCHEDULE_FORWARD_PLAN' && action.forwardPlanPayload) {
         // Ask Aura FORWARD_PLAN V1 -- the EXACT SAME CHECK-before-save
-        // sequence ForwardPlannerView.tsx's own handleSchedule already
+        // sequence the retired Plan Ahead screen's handleSchedule
         // established: re-resolve a fresh, exact-instant TimingCandidate
         // via CHECK immediately before saving, never a stale/direct save
         // of the ForwardPlannerOption computed earlier in the conversation.

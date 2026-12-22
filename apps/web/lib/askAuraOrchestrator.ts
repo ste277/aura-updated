@@ -126,7 +126,7 @@ export interface AskAuraAction {
    * Deliberately NOT a `planPayload` (never the unprotected direct-save
    * PLAN_THIS path -- see handleForwardPlan's own doc comment): the client
    * (AskAuraView.tsx's runAction) uses this to re-run the EXACT SAME
-   * CHECK-before-save sequence ForwardPlannerView.tsx's own handleSchedule
+   * CHECK-before-save sequence the retired Plan Ahead screen's handleSchedule
    * already established (POST /api/timing-search mode:CHECK for this exact
    * candidateStart, then saveUpcomingPlanFromCandidate) -- never a stale
    * candidate saved directly. */
@@ -1516,7 +1516,7 @@ function buildForwardPlanWhyLines(option: ForwardPlannerOption): string[] {
  * forwards a raw taskTitle into #108 (brief: "never raw taskTitle passed to
  * #108").
  *
- * SCHEDULE ACTION: mirrors ForwardPlannerView.tsx's own established
+ * SCHEDULE ACTION: mirrors the retired Plan Ahead screen's
  * CHECK-before-save pattern exactly -- rather than a `planPayload` (the old,
  * unprotected direct-save PLAN_THIS path), the top option becomes a
  * `forwardPlanPayload`; AskAuraView.tsx's runAction re-resolves a fresh,

@@ -60,7 +60,7 @@ export function presentCapacityState(state: CapacityState): CapacityPresentation
 // ============================================================
 // Target date label (this ticket's own section 7: "Target date").
 // Reproduces -- never imports, since it is a private, unexported helper
-// -- `ForwardPlannerView.tsx`'s own `formatLocalDateLabel` formula
+// -- the retired Plan Ahead screen's `formatLocalDateLabel` formula
 // verbatim: a `targetDate` dateStr (YYYY-MM-DD) is a local CALENDAR date,
 // never an instant, so it is parsed as UTC noon-anchored to avoid any
 // timezone-shift-induced off-by-one day.

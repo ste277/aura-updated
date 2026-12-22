@@ -32,7 +32,6 @@ const SECTION_OF_TAB: Record<string, NavSection> = {
   timeline: 'explore',
   panchang: 'explore',
   muhurtham: 'explore',
-  planner: 'explore',
   palmistry: 'explore',
   numerology: 'explore',
   wisdom: 'explore',

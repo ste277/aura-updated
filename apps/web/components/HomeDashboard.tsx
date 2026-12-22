@@ -34,6 +34,7 @@ import { findAttachableOperation, UNVERIFIED_ACTIVITY_MESSAGE, recoveryOperation
 import { DayBuilderCard } from './DayBuilderCard';
 import { PersonalizationPromptCard } from './PersonalizationPromptCard';
 import { planUndoRefusal } from '../lib/planUndoMessages';
+import { boundedTimerDelay } from '../lib/timerDelay';
 import { saveUpcomingPlanFromCandidate, PlanOverlapSaveError } from './PlanWithAuraView';
 import { PlanOverlapConflictPanel } from './PlanOverlapConflictPanel';
 import { presentProposedPlanOverlap, type PlanOverlapConflictView, presentMoveOverlap } from '../lib/schedulingEligibilityPresentation';
@@ -1180,13 +1181,15 @@ export function HomeDashboard({
     // backgrounded tab's JS timers are commonly throttled/suspended by the
     // browser, so resuming the tab re-checks immediately against the real
     // clock rather than waiting for a possibly-delayed timer to fire.
-    const timer = setTimeout(checkNow, greenLightExpiryMs - Date.now());
+    // Beyond what a timer can wait (a device clock weeks behind): no timer; the visibility check still applies.
+    const delay = boundedTimerDelay(greenLightExpiryMs, Date.now());
+    const timer = delay === null ? undefined : setTimeout(checkNow, delay);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') checkNow();
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [greenLightExpiryMs]);

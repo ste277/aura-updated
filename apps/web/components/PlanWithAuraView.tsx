@@ -471,6 +471,8 @@ type PlanSaveOptions = {
 
 type PendingPlanOverlap = {
   key: string;
+  /** Which of Find, Check or Compare the refused option was shown in. */
+  mode: TimingSearchMode;
   /** The exact refused payload (title + instants); re-sent verbatim. */
   plan: UpcomingPlan;
   activityId?: string | null;
@@ -1207,9 +1209,9 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
           // only). The server owner-validates it (404) and ignores it while
           // My People is disabled.
           ...(linkedPerson ? { savedPersonId: linkedPerson.id } : {}),
-          // AURA-HPG5-V2-I1 -- only Find a Time's "Use this time" opts in to
-          // REJECT_ACTIVE_OVERLAP; "Save anyway" sends ALLOW. Every other
-          // save omits the field (manual-overlap contract unchanged).
+          // AURA-HPG5-V2-I1 -- "Use this time" in Find a Time, Check a Time and
+          // Compare (AURA-UX-02 Plan follow-up) opts in to REJECT_ACTIVE_OVERLAP;
+          // "Save anyway" sends ALLOW. Every other save omits the field.
           ...(options?.overlapPolicy ? { overlapPolicy: options.overlapPolicy } : {}),
           clientRequestId: saveIdentities.current.keyFor(saveAction),
         }),
@@ -1791,6 +1793,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     setIsChecking(true);
     setCheckError('');
     setSchedulingConflict(null);
+    setPlanOverlap(null); // a new check answers afresh, as a new Find a time search does
     // DR4-F2B blocking-fix -- same generation guard as handleFindTime (see
     // its own comment). The ORIGINAL DR4-F2B guard here only compared
     // reschedulingPlanId, which missed the actual reported defect: editing
@@ -1829,6 +1832,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
     setIsComparing(true);
     setCompareError('');
     setSchedulingConflict(null);
+    setPlanOverlap(null);
     try {
       const selection = resolveActivitySelection(compareTaskTitle);
       const candidateStarts = [
@@ -1928,7 +1932,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       // AURA-HPG5-V2-I1 -- except an overlap refusal, which becomes the
       // explicit choice below (same plan payload and goal link preserved).
       if (err instanceof PlanOverlapActionError) {
-        setPlanOverlap({ key, plan, activityId, goalActivityId: err.sentGoalActivityId, conflict: err.conflict, binding: err.binding });
+        setPlanOverlap({ key, mode: planMode, plan, activityId, goalActivityId: err.sentGoalActivityId, conflict: err.conflict, binding: err.binding });
       }
     } finally {
       savingOpportunityRef.current = false;
@@ -1961,7 +1965,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
       setCheckError('This assessment no longer matches the selected date and time. Check this time again before saving.');
       return;
     }
-    void saveOpportunity(findCandidateKey(candidate), planPayloadFromCandidate(candidate, checkDurationMinutes, undefined, undefined, checkTaskTitle), resolveActivitySelection(checkTaskTitle).activityId);
+    setPlanOverlap(null);
+    void saveOpportunity(findCandidateKey(candidate), planPayloadFromCandidate(candidate, checkDurationMinutes, undefined, undefined, checkTaskTitle), resolveActivitySelection(checkTaskTitle).activityId, { overlapPolicy: 'REJECT_ACTIVE_OVERLAP' });
   };
 
   // DR4-F2B blocking-fix -- FIND's equivalent save-boundary guard (section
@@ -1995,10 +2000,16 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   };
 
   // AURA-HPG5-V2-I1 -- the two explicit choices after a PLAN_OVERLAP refusal.
-  const visiblePlanOverlap = planOverlap && findResult?.candidates.some((candidate) => findCandidateKey(candidate) === planOverlap.key) ? planOverlap : null;
+  // AURA-UX-02 Plan follow-up -- Check a Time and Compare ask before overlapping a plan, as Find a time does.
+  const shownCandidates = (mode: TimingSearchMode): TimingCandidate[] =>
+    mode === 'FIND' ? findResult?.candidates ?? []
+      : mode === 'CHECK' ? [checkResult?.requestedCandidate, checkResult?.betterNearby].filter((c): c is TimingCandidate => Boolean(c))
+        : compareResult?.candidates ?? [];
+  const overlapStillShown = (pending: PendingPlanOverlap) => pending.mode === planMode && shownCandidates(pending.mode).some((candidate) => findCandidateKey(candidate) === pending.key);
+  const visiblePlanOverlap = planOverlap && overlapStillShown(planOverlap) ? planOverlap : null;
   const handleChooseAnotherTime = () => {
     setPlanOverlap(null);
-    requestAnimationFrame(() => findResultsHeadingRef.current?.focus());
+    requestAnimationFrame(() => (planMode === 'CHECK' ? checkAnswerRef : planMode === 'COMPARE' ? compareAnswerRef : findResultsHeadingRef).current?.focus());
   };
   const handleSaveAnyway = () => {
     // Only for a refusal whose candidate is still part of the CURRENT result
@@ -2033,8 +2044,9 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
   // change that nulls the result, or a different result set. A later result
   // that happens to contain the same slot can never resurrect it.
   useEffect(() => {
-    if (planOverlap && !findResult?.candidates.some((candidate) => findCandidateKey(candidate) === planOverlap.key)) setPlanOverlap(null);
-  }, [findResult, planOverlap]);
+    if (planOverlap && !overlapStillShown(planOverlap)) setPlanOverlap(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findResult, checkResult, compareResult, planMode, planOverlap]);
   // Rendered directly under the refused card (never above a different one).
   const renderPlanOverlapPanel = (candidateKey: string) =>
     visiblePlanOverlap && planOverlapPresentation && visiblePlanOverlap.key === candidateKey ? (
@@ -2492,6 +2504,7 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                 dailyRhythmNote={checkResult.dailyRhythmNotes?.[checkResult.requestedCandidate.start]}
                 afterSave={savedNote(findCandidateKey(checkResult.requestedCandidate))}
               />
+              {renderPlanOverlapPanel(findCandidateKey(checkResult.requestedCandidate))}
               {checkResult.betterNearby && (
                 <TimingResultCard
                   kicker="Better nearby"
@@ -2503,10 +2516,11 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                   planCtaLabel="Use better time"
                   isSaving={savingOpportunityKey === findCandidateKey(checkResult.betterNearby)}
                   isPlanned={plannedOpportunityKeys.has(findCandidateKey(checkResult.betterNearby))}
-                  onPlan={() => saveOpportunity(findCandidateKey(checkResult.betterNearby!), planPayloadFromCandidate(checkResult.betterNearby!, checkDurationMinutes, undefined, undefined, checkTaskTitle), resolveActivitySelection(checkTaskTitle).activityId)}
+                  onPlan={() => { setPlanOverlap(null); void saveOpportunity(findCandidateKey(checkResult.betterNearby!), planPayloadFromCandidate(checkResult.betterNearby!, checkDurationMinutes, undefined, undefined, checkTaskTitle), resolveActivitySelection(checkTaskTitle).activityId, { overlapPolicy: 'REJECT_ACTIVE_OVERLAP' }); }}
                   afterSave={savedNote(findCandidateKey(checkResult.betterNearby))}
                 />
               )}
+              {checkResult.betterNearby && renderPlanOverlapPanel(findCandidateKey(checkResult.betterNearby))}
             </SurfaceCard>
             </div>
           )}
@@ -2564,8 +2578,8 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
             <div ref={compareAnswerRef} tabIndex={-1} role="group" aria-label="How these times compare" style={{ outline: 'none' }}>
             <SurfaceCard padding={0} style={{ padding: `0 ${spacing.lg}px` }}>
               {compareResult.candidates.map((candidate, index) => (
+                <Fragment key={findCandidateKey(candidate)}>
                 <TimingResultCard
-                  key={findCandidateKey(candidate)}
                   kicker={index === 0 ? 'Recommended' : undefined}
                   overlapNote={overlapNote(candidate)}
                   candidate={candidate}
@@ -2574,11 +2588,13 @@ export function PlanWithAuraView({ onTimingSearch, onViewDay, onPlanLogged, time
                   timezone={timezone || 'UTC'}
                   isSaving={savingOpportunityKey === findCandidateKey(candidate)}
                   isPlanned={plannedOpportunityKeys.has(findCandidateKey(candidate))}
-                  onPlan={() => saveOpportunity(findCandidateKey(candidate), planPayloadFromCandidate(candidate, compareDurationMinutes, undefined, undefined, compareTaskTitle), resolveActivitySelection(compareTaskTitle).activityId)}
+                  onPlan={() => { setPlanOverlap(null); void saveOpportunity(findCandidateKey(candidate), planPayloadFromCandidate(candidate, compareDurationMinutes, undefined, undefined, compareTaskTitle), resolveActivitySelection(compareTaskTitle).activityId, { overlapPolicy: 'REJECT_ACTIVE_OVERLAP' }); }}
                   dailyRhythmNote={compareResult.dailyRhythmNotes?.[candidate.start]}
                   rankingNote={index === 0 ? [compareResult.candidates[0].label !== 'CAUTION' ? topPickNote(compareResult.candidates) : undefined, rahuYamaStartNote(compareResult.candidates[0])].filter(Boolean).join(' ') || undefined : undefined}
                   afterSave={savedNote(findCandidateKey(candidate))}
                 />
+                {renderPlanOverlapPanel(findCandidateKey(candidate))}
+                </Fragment>
               ))}
             </SurfaceCard>
             </div>
