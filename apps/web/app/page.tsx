@@ -73,7 +73,6 @@ import { ExploreView } from '../components/ExploreView';
 import { PalmistryView, isPalmistryAvailable, PALMISTRY_EXPLORE_CARD } from '../components/PalmistryView';
 import { NumerologyView, isNumerologyAvailable, NUMEROLOGY_EXPLORE_CARD } from '../components/NumerologyView';
 import { UpdatesView } from '../components/UpdatesView';
-import { ForwardPlannerView } from '../components/ForwardPlannerView';
 
 import { BirthChartSection } from '../components/BirthChartSection';
 import { LoginScreen } from '../components/LoginScreen';
@@ -502,7 +501,7 @@ function HomeApp() {
   const [activityReturnTo, setActivityReturnTo] = useSessionState<'you' | 'insights'>('you');
   const [rhythmReturnTo, setRhythmReturnTo] = useSessionState<'you' | 'insights'>('you');
 
-  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'rhythm' | 'reflections' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'planner' | 'palmistry' | 'numerology';
+  type AppTab = 'home' | 'timeline' | 'ask' | 'plan' | 'insights' | 'rhythm' | 'reflections' | 'you' | 'chart' | 'activity' | 'explore' | 'panchang' | 'muhurtham' | 'people' | 'updates' | 'palmistry' | 'numerology';
   // AURA-PALM-01-I1 launch gate: in a production build the Palmistry tab is
   // only reachable once its content has qualified human approval (see
   // isPalmistryAvailable in components/PalmistryView.tsx). AURA-PALM-01-P1:
@@ -512,7 +511,7 @@ function HomeApp() {
   // AURA-NUM-03-I1: same launch-gate shape -- the numerology tab is refused in
   // a production build until packages/numerology/src/review-status.json is APPROVED.
   const numerologyAvailable = isNumerologyAvailable();
-  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'reflections', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'planner', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
+  const VALID_TABS: AppTab[] = (['home', 'timeline', 'ask', 'plan', 'insights', 'rhythm', 'reflections', 'you', 'chart', 'activity', 'explore', 'panchang', 'muhurtham', 'people', 'updates', 'palmistry'] as AppTab[]).filter((tab) => tab !== 'palmistry' || palmistryAvailable).concat(numerologyAvailable ? (['numerology'] as AppTab[]) : []);
   // Recipient Conversion V1 (brief section 16/33) -- an already-signed-in
   // visitor who lands on /find (e.g. via "Find your own moment" on a Moment
   // they received) is redirected to `/?tab=plan` rather than the guest
@@ -520,7 +519,9 @@ function HomeApp() {
   // tab; every other entry to '/' keeps defaulting to Home, unaffected.
   const [activeTab, setActiveTabState] = useSessionState<AppTab>(() => {
     if (typeof window === 'undefined') return 'home';
-    const requested = new URLSearchParams(window.location.search).get('tab');
+    const asked = new URLSearchParams(window.location.search).get('tab');
+    // AURA-UX-02 Plan -- the Plan Ahead screen is retired: an old ?tab=planner link opens Plan's Find a time.
+    const requested = asked === 'planner' ? 'plan' : asked;
     return (VALID_TABS as string[]).includes(requested ?? '') ? (requested as AppTab) : 'home';
   });
   // I2-R5/R6 (39271): authenticated navigation happens only while the session is verified ('active').
@@ -2769,9 +2770,6 @@ function HomeApp() {
 
         {activeTab === 'numerology' && numerologyAvailable && <NumerologyView timezone={user.timezone} userId={user.id} onBack={() => setActiveTab('explore')} />}
 
-        {activeTab === 'planner' && (
-          <ForwardPlannerView timezone={user.timezone} onBack={() => setActiveTab('explore')} onOpenBirthProfile={() => setActiveTab('chart')} />
-        )}
 
         {activeTab === 'panchang' && (
           <PanchangCalendarView

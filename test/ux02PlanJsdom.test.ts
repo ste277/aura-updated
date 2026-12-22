@@ -15,6 +15,8 @@
  *   U5  an unconfirmed undo is never claimed either way, and is not retried by itself
  *   E1  a failed action is reported in My plans, beside the list, whatever mode Find a time is in
  *   C1  history opens with five, "Show more" reaches the rest
+ *   F1  Check a Time and Compare ask before overlapping a plan, as Find a time does: Choose another time saves
+ *       nothing; Save anyway re-sends the same plan with an explicit overlap allowance
  *   H1  one h1; every control has a name; the hidden view is not reachable
  */
 import { React, mount, click, flush, act, typeInto } from './jsdomReactHarness';
@@ -30,7 +32,7 @@ import { planUndoRefusal } from '../apps/web/lib/planUndoMessages';
 const { PlanWithAuraView } = require('../apps/web/components/PlanWithAuraView');
 verifyClientSessionForTests();
 
-const I = guardSuite('ux02PlanJsdom', ['G1', 'V1', 'V2', 'V3', 'O1', 'R1', 'D1', 'U1', 'U2', 'U3', 'U4', 'U5', 'E1', 'C1', 'H1', 'ALL'], { timeoutMs: 300_000 });
+const I = guardSuite('ux02PlanJsdom', ['G1', 'V1', 'V2', 'V3', 'O1', 'R1', 'D1', 'U1', 'U2', 'U3', 'U4', 'U5', 'E1', 'C1', 'H1', 'F1', 'ALL'], { timeoutMs: 300_000 });
 let passed = 0;
 let failed = 0;
 function check(label: string, ok: boolean, detail?: unknown) {
@@ -392,6 +394,64 @@ async function main() {
     const unnamed = Array.from(root.querySelectorAll('button, select, input')).filter((c) => !(c.textContent ?? '').trim() && !c.getAttribute('aria-label') && !c.closest('label'));
     check('H1 every control has a name', unnamed.length === 0, unnamed.map((u) => u.outerHTML.slice(0, 120)));
     check('H1 the other view is display:none, so it is out of the tab order', (root.querySelector('[data-plan-view="plans"]') as HTMLElement).style.display === 'none');
+    await h.unmount();
+  }
+  for (const mode of ['Check a Time', 'Compare'] as const) {
+    const { h, root } = await open([A]);
+    await click(button(root, mode));
+    const day = at(2 * DAY).slice(0, 10);
+    const section = root.querySelector(mode === 'Compare' ? 'section[aria-label="Compare two times"]' : 'section[aria-label="Check a time"]') as HTMLElement;
+    const inputs = Array.from(section.querySelectorAll('input')) as HTMLInputElement[];
+    for (const [i, v] of (mode === 'Compare' ? ['Study', day, '10:00', day, '15:00'] : ['Study', day, '10:00']).entries()) await typeInto(inputs[i], v);
+    await click(button(root, mode === 'Compare' ? 'Compare Times' : 'Check This Time'));
+    await settle();
+    const conflict = { error: 'That time overlaps another plan.', code: 'PLAN_OVERLAP', conflict: { title: 'Team call', plannedStartAt: at(2 * DAY), plannedEndAt: at(2 * DAY + 1800000) } };
+    routes['POST /api/plans'] = (b) => (b.overlapPolicy === 'ALLOW'
+      ? { status: 200, body: planRecord('p-ok', 'UPCOMING', { title: b.title, activityType: b.title, plannedStartAt: b.plannedStartAt, plannedEndAt: b.plannedEndAt, durationMinutes: b.durationMinutes }) }
+      : { status: 409, refused: true, body: conflict });
+    const panel = () => root.querySelector('[role="alert"][aria-labelledby="plan-overlap-heading"]') as HTMLElement | null;
+    const plansPosts = () => calls.filter((c) => c.method === 'POST' && c.url === '/api/plans');
+    await click(byText(root, 'button', 'Use this time')[0]);
+    await settle();
+    const first = plansPosts()[0]?.body;
+    check(`F1 ${mode}: a save that would overlap is refused first and asks`, first?.overlapPolicy === 'REJECT_ACTIVE_OVERLAP' && !!panel() && /Team call/.test(panel()!.textContent ?? '') && byText(root, 'button', 'Planned').length === 0, first);
+    const card = panel()?.previousElementSibling as HTMLElement | null;
+    check(`F1 ${mode}: the question sits directly under the option it is about`, !!card && card.hasAttribute('data-timing-option') && byText(card, 'button', 'Use this time').length === 1);
+    const before = calls.length;
+    await click(byText(panel()!, 'button', 'Choose another time')[0]);
+    await settle();
+    check(`F1 ${mode}: Choose another time closes it and writes nothing`, !panel() && calls.slice(before).every((c) => c.method === 'GET') && plansPosts().length === 1 && byText(root, 'button', 'Planned').length === 0);
+    await click(byText(root, 'button', 'Use this time')[0]);
+    await settle();
+    await click(byIncl(panel()!, 'button', 'Save anyway')[0]);
+    await settle();
+    const posts = plansPosts();
+    const { overlapPolicy: p2, ...again } = posts[2]?.body ?? {};
+    const { overlapPolicy: p1, ...refused } = posts[1]?.body ?? {};
+    check(`F1 ${mode}: Save anyway sends that same plan once more, explicitly allowing the overlap, and it is Planned`, posts.length === 3 && p1 === 'REJECT_ACTIVE_OVERLAP' && p2 === 'ALLOW' && JSON.stringify(again) === JSON.stringify(refused) && !panel() && byText(root, 'button', 'Planned').length === 1, posts.map((c) => c.body?.overlapPolicy));
+    // The other option (Better nearby, or Compare's second time) asks the same way, under itself.
+    if (mode === 'Compare') {
+      const second = () => byText(root, 'button', 'Use this time')[0];
+      await click(second());
+      await settle();
+      const under = panel()?.previousElementSibling as HTMLElement | null;
+      check(`F1 ${mode}: the second option asks under itself`, !!panel() && !!under && byText(under, 'button', 'Use this time').length === 1 && plansPosts().length === 4 && plansPosts()[3].body.overlapPolicy === 'REJECT_ACTIVE_OVERLAP');
+      await click(tab(root, 'My plans'));
+      await click(tab(root, 'Find a time'));
+      await click(button(root, 'Compare Times'));
+      await settle();
+      check(`F1 ${mode}: a new comparison clears the question`, !panel());
+    } else {
+      const nearby = byText(root, 'button', 'Use better time')[0];
+      if (nearby) {
+        await click(nearby);
+        await settle();
+        const under = panel()?.previousElementSibling as HTMLElement | null;
+        check(`F1 ${mode}: Better nearby asks under itself`, !!panel() && !!under && byText(under, 'button', 'Use better time').length === 1 && plansPosts()[3]?.body.overlapPolicy === 'REJECT_ACTIVE_OVERLAP');
+        await click(button(root, 'Find a time instead'));
+        check(`F1 ${mode}: leaving Check a Time clears the question`, !panel());
+      } else check(`F1 ${mode}: (no better nearby time for this slot)`, true);
+    }
     await h.unmount();
   }
   check('ALL no unhandled rejection or window error', unhandled.length === 0 && windowErrors.length === 0, { unhandled: unhandled.map(String), windowErrors: windowErrors.map(String) });
