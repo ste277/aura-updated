@@ -61,6 +61,7 @@ import { WindowShiftToast } from '../components/WindowShiftToast';
 import { UnsavedChangesDialog } from '../components/UnsavedChangesDialog';
 import { LocationTrustBanner } from '../components/LocationTrustBanner';
 import { OnboardingJourney } from '../components/OnboardingJourney';
+import { boundedTimerDelay } from '../lib/timerDelay';
 import { PlanWithAuraView } from '../components/PlanWithAuraView';
 import { YouView } from '../components/YouView';
 import { MyReflectionsView } from '../components/MyReflectionsView';
@@ -941,7 +942,10 @@ function HomeApp() {
     const now = Date.now();
     const futureTimestamps = candidateTimestamps.filter((t) => Number.isFinite(t) && t > now);
     if (futureTimestamps.length === 0) return undefined;
-    const delayMs = Math.min(...futureTimestamps) - now;
+    // A transition further away than a timer can wait (a device clock weeks behind the server) gets no timer:
+    // an over-long delay fires at once, and this refresh would then reschedule itself in a loop.
+    const delayMs = boundedTimerDelay(Math.min(...futureTimestamps), now);
+    if (delayMs === null) return undefined;
     briefingRefreshTimerRef.current = setTimeout(() => {
       briefingRefreshTimerRef.current = null;
       loadAssistantSignals();
