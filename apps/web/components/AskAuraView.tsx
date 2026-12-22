@@ -3,11 +3,13 @@ import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/se
 
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { colors, spacing, typography, radius } from './theme';
-import { PageHeader, TextButton, SecondaryButton, StatusBadge } from './ui';
+import { rem, spacing, tokens, typography, radius } from './theme';
+import { PageHeader, TextButton, PrimaryButton, SecondaryButton, StatusBadge, SurfaceCard } from './ui';
+import { Icon } from './Icon';
+import { getMinuteOfDayInTimezone } from '../lib/timezone';
 import { trackEvent } from '../lib/trackEvent';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
-import { saveUpcomingPlanFromCandidate } from './PlanWithAuraView';
+import { saveUpcomingPlanFromCandidate, RESULT_LABEL_TONE } from './PlanWithAuraView';
 import { planSaveErrorMessage, PlanSaveIdentities, PlanWriteOutcomeError, sendPlanSave } from '../lib/planWriteOutcome';
 import { RESULT_LABEL_TEXT } from '../lib/planFormatting';
 import type { TimingCandidateLabel, TimingSearchResponse } from '../../../packages/recommendation/src/timingSearch';
@@ -182,7 +184,10 @@ export function AskAuraView({
   // state, so a rerender (or React 18 strict-mode double-invoke of the
   // effect below) can never cause a second consumption of the same key.
   const lastConsumedHandoffKeyRef = useRef<number | null>(null);
-  const [greeting] = useSessionState(`Hi ${userName} — I can help you decide what to do now, when to plan something, or what your day looks like.`);
+  // AURA-UX-02 Ask Aura -- the welcome follows the user's time of day (their own zone, not the device's).
+  const minuteNow = useMemo(() => getMinuteOfDayInTimezone(timezone || 'UTC', new Date()), [timezone]);
+  const daypart = dayPartAt(minuteNow);
+  const greeting = `Good ${daypart}, ${userName}.`;
   const [showAllPrompts, setShowAllPrompts] = useSessionState(false);
   const [isInputFocused, setIsInputFocused] = useSessionState(false);
   // Brief section 45: the conversation becomes primary the moment the user
@@ -191,25 +196,14 @@ export function AskAuraView({
   const hasConversationStarted = messages.length > 0;
   const carriedWrites = carriedWriteCount(conversation);
 
+  // Conversation starters: questions Ask Aura already answers (askAuraUx02Jsdom checks each one is understood),
+  // chosen for the current Panchang window and the time of day.
   const promptChips = useMemo(() => {
     const windowName = activeWindow.replace(/_/g, ' ').toLowerCase();
-    if (windowName.includes('rahu') || windowName.includes('yama')) {
-      return [
-        'What should I do with the rest of my time?',
-        'Should I avoid anything right now?',
-        'When is my next good window?',
-        'What can I do to prepare?',
-      ];
-    }
-    return [
-      'What should I do right now?',
-      'Is this a good time to work out?',
-      'Can I start an important task now?',
-      'When is the best time for deep work?',
-      'Should I avoid anything right now?',
-      "What's my best window today?",
-    ];
-  }, [activeWindow]);
+    if (windowName.includes('rahu') || windowName.includes('yama')) return CAUTION_STARTERS;
+    // After midnight "tomorrow" means the next calendar day, so the late-night starters are about today.
+    return STARTERS_BY_DAYPART[minuteNow < 4 * 60 ? 'morning' : daypart];
+  }, [activeWindow, daypart, minuteNow]);
 
   const recentQuestions = messages
     .filter((m): m is AskMessage & { sender: 'user' } => m.sender === 'user')
@@ -434,75 +428,121 @@ export function AskAuraView({
     }
   };
 
+  const hasNotices = carriedWrites > 0 || Boolean(conversation.carriedNotice);
+  const windowLabel = titleCaseWindow(activeWindow);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24, fontFamily: 'sans-serif', color: '#f8fafc' }}>
-      <PageHeader title="Ask Aura ✨" subtitle="Your personal timing guide" />
-      {(hasConversationStarted || carriedWrites > 0 || Boolean(conversation.carriedNotice)) && (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg, paddingBottom: spacing.xxl, fontFamily: 'var(--as-font-body, sans-serif)', color: tokens.textPrimary }}>
+      <PageHeader
+        title="Ask Aura"
+        subtitle={hasConversationStarted ? undefined : 'Ask about timing, plans or your day.'}
+        rightAction={hasConversationStarted ? (
+          <TextButton onClick={startNewConversation} style={{ minHeight: 44 }}>
+            New conversation
+          </TextButton>
+        ) : undefined}
+      />
+      {hasConversationStarted && (
+        <p data-ask-now style={{ ...typography.meta, margin: 0 }}>Now: {windowLabel} window{cityName ? ` · ${cityName}` : ''}</p>
+      )}
+      {hasNotices && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
-          {hasConversationStarted && (
-            <TextButton onClick={startNewConversation} color={colors.textMuted} style={{ alignSelf: 'flex-start', minHeight: 44 }}>
-              New conversation
-            </TextButton>
-          )}
           {carriedWrites > 0 && (
-            <div role="status" style={{ fontSize: 12, color: colors.textMuted }}>
+            <div role="status" style={typography.meta}>
               {CARRIED_SAVE_PENDING}
             </div>
           )}
           {carriedWrites === 0 && conversation.carriedNotice && (
-            <div role="status" style={{ fontSize: 12, color: colors.textMuted }}>
+            <div role="status" style={typography.meta}>
               {conversation.carriedNotice}
             </div>
           )}
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' }}>
-        <span style={typography.sectionEyebrow}>Now</span>
-        <strong style={{ fontSize: 13, color: colors.textSecondary }}>{activeWindow.replace(/_/g, ' ')}</strong>
-        {!hasConversationStarted && <span style={{ fontSize: 12, color: colors.textMuted }}>· Current Panchang window in {cityName}</span>}
-      </div>
+      {!hasConversationStarted && (
+        <section aria-label="Welcome" style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
+          <div>
+            <h2 style={{ ...typography.sectionTitle, margin: 0 }}>{greeting}</h2>
+            <p style={{ ...typography.body, color: tokens.textSecondary, marginTop: spacing.xs }}>
+              I can help you decide what to do now, find a good time for something, or look at your day.
+            </p>
+          </div>
+          <p data-ask-now style={{ ...typography.meta, margin: 0 }}>
+            Now: {windowLabel} window{cityName ? ` · ${cityName}` : ''}
+          </p>
+          <div role="group" aria-label="Conversation starters" style={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
+            {(showAllPrompts ? [...promptChips, ...MORE_STARTERS.filter((q) => !promptChips.includes(q))] : promptChips).map((chip) => (
+              <button
+                type="button"
+                key={chip}
+                disabled={loading}
+                onClick={() => {
+                  if (onQuickPromptClick) onQuickPromptClick(chip);
+                  handleSend(chip);
+                }}
+                style={chipStyle(loading)}
+              >
+                {chip}
+              </button>
+            ))}
+            {!showAllPrompts && (
+              <TextButton onClick={() => setShowAllPrompts(true)} style={{ minHeight: 44, padding: '0 8px' }}>
+                More ideas
+              </TextButton>
+            )}
+          </div>
+          {recentQuestions.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <h3 style={typography.sectionEyebrow}>Recent</h3>
+              {recentQuestions.map((question, index) => (
+                <button key={`${question.text}-${index}`} type="button" disabled={loading} onClick={() => handleSend(question.text)} style={recentStyle(loading)}>
+                  {question.text}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <div
         ref={transcriptRef}
         data-ask-transcript=""
+        role={hasConversationStarted ? 'region' : undefined}
+        aria-label={hasConversationStarted ? 'Conversation' : undefined}
         className={hasConversationStarted ? 'as-ask-transcript' : undefined}
         style={
           hasConversationStarted
             ? {
-                background: colors.surfaceSubtle, border: `1px solid ${colors.borderSubtle}`, borderRadius: radius.lg, padding: spacing.lg, overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: spacing.md,
+                // No box of its own: the page is the surface. On wide screens the class bounds it (tokens.css).
+                overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: spacing.lg, padding: `${spacing.xs}px 2px`,
                 // AURA-ASK-FIX-02 (review N8) -- with the keyboard open the composer sits just above it, so a
                 // scrolled-in entry must clear the keyboard plus the composer (tokens.css scroll-margin-bottom).
                 ...(keyboardInset > 0 ? ({ '--ask-bottom-clear': `${keyboardInset + 8 + 76}px` } as React.CSSProperties) : {}),
               }
-            : { display: 'flex', flexDirection: 'column', gap: spacing.md }
+            : { display: 'contents' }
         }
       >
-        {!hasConversationStarted && (
-          <div style={bubbleStyle('aura')}>
-            <div style={{ whiteSpace: 'pre-line' }}>{greeting}</div>
-          </div>
-        )}
         {messages.map((msg, index) =>
           msg.sender === 'user' ? (
-            <div key={index} style={bubbleStyle('user')}>
+            <div key={index} data-ask-message="user" style={userBubbleStyle}>
               {msg.text}
             </div>
           ) : (
-            <div key={index} style={bubbleStyle('aura')}>
+            <article key={index} data-ask-message="aura" aria-label="Aura" style={auraMessageStyle}>
               <div style={{ whiteSpace: 'pre-line' }} role={msg.failure ? 'status' : undefined}>{msg.response.message}</div>
               {msg.failure && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
+                <div style={actionRowStyle}>
                   {/* UX-P1-A -- asking again is offered only for a QUESTION (read-only), never for a save. */}
                   {msg.retryText && index === messages.length - 1 && (
-                    <button type="button" disabled={loading} onClick={() => handleSend(msg.retryText, index)} style={actionButtonStyle(undefined)}>
+                    <SecondaryButton disabled={loading} onClick={() => handleSend(msg.retryText, index)} style={actionButtonStyle}>
                       Try again
-                    </button>
+                    </SecondaryButton>
                   )}
                   {msg.failure === 'signed_out' && onSignIn && (
-                    <button type="button" onClick={() => onSignIn()} style={actionButtonStyle(undefined)}>
+                    <SecondaryButton onClick={() => onSignIn()} style={actionButtonStyle}>
                       Sign in
-                    </button>
+                    </SecondaryButton>
                   )}
                 </div>
               )}
@@ -518,90 +558,39 @@ export function AskAuraView({
               ))}
               {msg.response.actions?.map((_, actionIndex) => {
                 const notice = actionNotice[`${index}-${actionIndex}`];
-                return notice ? <div key={`notice-${actionIndex}`} role="status" style={{ fontSize: 12, color: colors.textMuted, marginTop: 6 }}>{notice}</div> : null;
+                return notice ? <div key={`notice-${actionIndex}`} role="status" style={{ ...typography.meta, marginTop: spacing.sm }}>{notice}</div> : null;
               })}
               {msg.response.actions && msg.response.actions.length > 0 && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
+                <div style={actionRowStyle}>
                   {(msg.response.actions as AskAuraAction[]).map((action, actionIndex) => {
                     const key = `${index}-${actionIndex}`;
                     const state = actionState[key];
+                    // The first action is the answer's main step; the rest are alternatives. When the answer asks a
+                    // question, its choices come first and no action outranks them.
+                    const asks = msg.response.cards?.some((c) => (c as AskAuraCard).type === 'CLARIFICATION');
+                    const Button = actionIndex === 0 && !asks && state !== 'done' ? PrimaryButton : SecondaryButton;
                     return (
-                      <button
+                      <Button
                         key={key}
-                        type="button"
                         disabled={state === 'saving' || state === 'done'}
                         onClick={() => runAction(action, key)}
-                        style={actionButtonStyle(state)}
+                        style={actionButtonStyle}
                       >
                         {state === 'saving' ? 'Saving…' : state === 'done' ? 'Done ✓' : action.label}
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>
               )}
-            </div>
+            </article>
           )
         )}
         {loading && (
-          <div style={{ alignSelf: 'flex-start', fontSize: 11, color: colors.textMuted, fontFamily: 'var(--as-font-mono)' }}>
-            Aura is thinking...
+          <div role="status" aria-live="polite" data-ask-thinking style={{ ...typography.meta, alignSelf: 'flex-start' }}>
+            Aura is thinking…
           </div>
         )}
       </div>
-
-      {!hasConversationStarted && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
-          <span style={typography.sectionEyebrow}>What would you like help with?</span>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
-            {(showAllPrompts ? promptChips : promptChips.slice(0, 4)).map((chip) => (
-              <button
-                type="button"
-                key={chip}
-                disabled={loading}
-                onClick={() => {
-                  if (onQuickPromptClick) onQuickPromptClick(chip);
-                  handleSend(chip);
-                }}
-                style={{
-                  background: colors.surfaceSubtle,
-                  border: `1px solid ${colors.borderSubtle}`,
-                  borderRadius: radius.md,
-                  padding: '12px 14px',
-                  textAlign: 'left',
-                  color: colors.textSecondary,
-                  fontSize: 13,
-                  fontWeight: 650,
-                  fontFamily: 'sans-serif',
-                  cursor: loading ? 'default' : 'pointer',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  opacity: loading ? 0.6 : 1,
-                }}
-              >
-                <span>{chip}</span>
-                <span style={{ color: colors.textMuted, fontSize: 14 }}>›</span>
-              </button>
-            ))}
-          </div>
-          {!showAllPrompts && promptChips.length > 4 && (
-            <TextButton onClick={() => setShowAllPrompts(true)} color={colors.textMuted} style={{ alignSelf: 'flex-start' }}>
-              Show more →
-            </TextButton>
-          )}
-        </div>
-      )}
-
-      {!hasConversationStarted && recentQuestions.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
-          <span style={typography.sectionEyebrow}>Recent</span>
-          {recentQuestions.map((question, index) => (
-            <button key={`${question.text}-${index}`} type="button" disabled={loading} onClick={() => handleSend(question.text)} style={{ background: 'transparent', border: 'none', color: colors.textFaint, fontSize: 12, textAlign: 'left', padding: '2px 0', cursor: loading ? 'default' : 'pointer' }}>
-              {question.text}
-            </button>
-          ))}
-        </div>
-      )}
 
       {/* AURA-ASK-FIX-01 -- the composer stays on screen on mobile: sticky
         * above the fixed navigation dock (and its safe-area inset), or above
@@ -612,16 +601,16 @@ export function AskAuraView({
           position: 'sticky',
           bottom: keyboardInset > 0 ? keyboardInset + 8 : 'calc(76px + env(safe-area-inset-bottom, 0px))',
           zIndex: 2,
-          boxShadow: '0 0 0 8px var(--as-bg, #0b0f2e)',
+          boxShadow: '0 0 0 8px var(--as-bg)',
           display: 'flex',
           alignItems: 'center',
-          minHeight: 52,
-          // Opaque: the same subtle tint over the page background, so the
-          // transcript never shows through the sticky composer.
-          background: `linear-gradient(${colors.surfaceSubtle}, ${colors.surfaceSubtle}), var(--as-bg, #0b0f2e)`,
-          border: `1px solid ${isInputFocused ? colors.borderFocus : colors.borderSubtle}`,
+          gap: spacing.sm,
+          minHeight: 56,
+          // Opaque, so the conversation never shows through the sticky composer.
+          background: 'var(--as-surface-raised)',
+          border: `1px solid ${isInputFocused ? tokens.borderFocus : tokens.borderDefault}`,
           borderRadius: radius.pill,
-          padding: '6px 6px 6px 16px',
+          padding: '6px 6px 6px 18px',
           marginTop: spacing.xs,
           boxSizing: 'border-box',
         }}
@@ -638,10 +627,10 @@ export function AskAuraView({
               bottom: 'calc(100% + 12px)',
               padding: '8px 12px',
               borderRadius: radius.md,
-              background: `linear-gradient(${colors.surfaceSubtle}, ${colors.surfaceSubtle}), var(--as-bg, #0b0f2e)`,
-              border: `1px solid ${colors.borderSubtle}`,
-              color: colors.textPrimary,
-              fontSize: 13,
+              background: 'var(--as-surface-raised)',
+              border: '1px solid var(--as-danger-border)',
+              color: tokens.textPrimary,
+              fontSize: rem(13),
               lineHeight: 1.4,
             }}
           >
@@ -650,7 +639,7 @@ export function AskAuraView({
         )}
         <input
           type="text"
-          placeholder="Ask Aura anything..."
+          placeholder={hasConversationStarted ? 'Ask a follow-up…' : 'Ask Aura anything…'}
           value={input}
           disabled={loading}
           onFocus={() => setIsInputFocused(true)}
@@ -668,7 +657,7 @@ export function AskAuraView({
           aria-invalid={inputError ? true : undefined}
           aria-describedby={inputError ? 'ask-input-error' : undefined}
           // 16px: iOS Safari/Chrome zoom the page on focus for smaller inputs.
-          style={{ background: 'none', border: 'none', color: colors.textPrimary, fontSize: 16, fontFamily: 'sans-serif', outline: 'none', flex: 1, minWidth: 0 }}
+          style={{ background: 'none', border: 'none', color: tokens.textPrimary, fontSize: 16, fontFamily: 'inherit', outline: 'none', flex: 1, minWidth: 0, minHeight: 44 }}
         />
         <button
           type="button"
@@ -676,23 +665,20 @@ export function AskAuraView({
           disabled={!canSendInput}
           aria-label="Send message"
           style={{
-            background: colors.positive,
+            background: canSendInput ? tokens.accent : 'var(--as-control-bg)',
             border: 'none',
             borderRadius: radius.pill,
-            width: 38,
-            height: 38,
+            width: 44,
+            height: 44,
             flexShrink: 0,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             cursor: canSendInput ? 'pointer' : 'default',
-            color: colors.textInverse,
-            fontWeight: 700,
-            fontSize: 16,
-            opacity: canSendInput ? 1 : 0.5,
+            color: canSendInput ? tokens.onAccent : tokens.textMuted,
           }}
         >
-          ↑
+          <Icon name="arrowRight" size={20} style={{ transform: 'rotate(-90deg)' }} />
         </button>
       </div>
     </div>
@@ -730,51 +716,118 @@ function useKeyboardInset(): number {
   return inset;
 }
 
-function bubbleStyle(sender: 'user' | 'aura'): React.CSSProperties {
-  return {
-    alignSelf: sender === 'user' ? 'flex-end' : 'flex-start',
-    background: sender === 'user' ? colors.positive : 'rgba(30, 41, 59, 0.7)',
-    color: sender === 'user' ? colors.textInverse : colors.textPrimary,
-    padding: '10px 14px',
-    borderRadius: 12,
-    fontSize: 13,
-    maxWidth: '90%',
-    lineHeight: 1.4,
-    fontWeight: sender === 'user' ? 650 : 400,
-    border: sender === 'aura' ? '1px solid rgba(255, 255, 255, 0.05)' : 'none',
-  };
+type DayPart = 'morning' | 'afternoon' | 'evening';
+function dayPartAt(minuteOfDay: number): DayPart {
+  return minuteOfDay < 12 * 60 && minuteOfDay >= 4 * 60 ? 'morning' : minuteOfDay < 17 * 60 && minuteOfDay >= 12 * 60 ? 'afternoon' : 'evening';
 }
 
-type AskAuraActionState = AskActionState;
+/** "RAHU_KALAM" -> "Rahu Kalam". */
+function titleCaseWindow(window: string): string {
+  return window.toLowerCase().split('_').filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+}
 
-function actionButtonStyle(state: AskAuraActionState | undefined): React.CSSProperties {
-  return {
-    border: `1px solid ${state === 'done' ? 'rgba(74, 222, 128, 0.4)' : 'rgba(56, 189, 248, 0.3)'}`,
-    borderRadius: radius.pill,
-    background: state === 'done' ? colors.positiveSoft : 'transparent',
-    color: state === 'done' ? colors.positive : colors.info,
-    fontSize: 11,
-    fontWeight: 800,
-    padding: '5px 10px',
-    cursor: state === 'saving' || state === 'done' ? 'default' : 'pointer',
-    opacity: state === 'saving' ? 0.65 : 1,
-  };
+/** During Rahu Kalam or Yamagandam: what to do instead, and when the next good window is. */
+export const CAUTION_STARTERS: readonly string[] = [
+  'What should I do with the rest of my time?',
+  'Should I avoid anything right now?',
+  'When is my next good window?',
+  'What can I do to prepare?',
+];
+export const STARTERS_BY_DAYPART: Record<DayPart, readonly string[]> = {
+  morning: ['What should I do right now?', 'When is the best time for deep work?', 'When should I work out today?', "What's my best window today?"],
+  afternoon: ['What should I do right now?', 'Can I start an important task now?', 'When should I work out today?', "What's my best window today?"],
+  evening: ['What should I do right now?', 'Is this a good time to work out?', 'When should I work out tomorrow?', 'When should I meditate tomorrow?'],
+};
+/** "More ideas": the remaining starters, then a few that reach Panchang and planning. */
+export const MORE_STARTERS: readonly string[] = [
+  'What should I do right now?',
+  'Is this a good time to work out?',
+  'Can I start an important task now?',
+  'When is the best time for deep work?',
+  'Should I avoid anything right now?',
+  "What's my best window today?",
+  'When is Rahu Kalam today?',
+  'When should I work out tomorrow?',
+];
+
+const userBubbleStyle: React.CSSProperties = {
+  alignSelf: 'flex-end',
+  maxWidth: '85%',
+  background: 'var(--as-surface-selected)',
+  padding: '10px 14px',
+  borderRadius: '18px 18px 4px 18px',
+  ...typography.body,
+  color: tokens.textPrimary,
+  overflowWrap: 'anywhere',
+};
+
+// Aura's answers are text on the page, like a reply in a conversation; result details sit in one card under them.
+const auraMessageStyle: React.CSSProperties = {
+  alignSelf: 'stretch',
+  ...typography.body,
+  color: tokens.textPrimary,
+  lineHeight: 1.5,
+  overflowWrap: 'anywhere',
+};
+
+const actionRowStyle: React.CSSProperties = { display: 'flex', gap: spacing.sm, flexWrap: 'wrap', marginTop: spacing.md };
+const actionButtonStyle: React.CSSProperties = { minHeight: 44, padding: '0 16px' };
+
+const chipStyle = (disabled: boolean): React.CSSProperties => ({
+  minHeight: 44,
+  maxWidth: '100%',
+  padding: '0 16px',
+  borderRadius: 999,
+  border: `1px solid ${tokens.borderDefault}`,
+  background: tokens.controlBg,
+  color: tokens.textPrimary,
+  fontSize: rem(14),
+  fontWeight: 600,
+  fontFamily: 'inherit',
+  textAlign: 'left',
+  cursor: disabled ? 'default' : 'pointer',
+  opacity: disabled ? 0.6 : 1,
+});
+
+const recentStyle = (disabled: boolean): React.CSSProperties => ({
+  minHeight: 44,
+  background: 'transparent',
+  border: 'none',
+  borderBottom: `1px solid ${tokens.borderSubtle}`,
+  color: tokens.textSecondary,
+  fontSize: rem(14),
+  fontFamily: 'inherit',
+  textAlign: 'left',
+  padding: '0',
+  cursor: disabled ? 'default' : 'pointer',
+});
+
+const cardTextStyle: React.CSSProperties = { ...typography.meta, color: tokens.textSecondary, marginTop: spacing.xs };
+
+/** A raw engine label ("VERY_GOOD") is never shown as is. */
+function labelBadge(label: string) {
+  const known = label as TimingCandidateLabel;
+  return <StatusBadge label={RESULT_LABEL_TEXT[known] ?? label} tone={RESULT_LABEL_TONE[known] ?? 'neutral'} />;
 }
 
 // ============================================================
 // Card renderers -- one small function per AskAuraCardType (brief section
-// 17). Restrained styling matching the existing bubble aesthetic; no new
-// visual language introduced.
+// 17). Each answer's details are one card under its text (never a card in a card).
 // ============================================================
+
+/** One detail card under an answer. Defined once, so a card keeps its DOM (and a reader's place) across renders. */
+function Card({ children }: { children: React.ReactNode }) {
+  return <SurfaceCard padding={0} style={{ padding: `${spacing.md}px ${spacing.lg}px`, marginTop: spacing.md }}>{children}</SurfaceCard>;
+}
 
 function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQuickReply?: (text: string) => void; basis?: { cityName?: string; timezone?: string } }) {
   if (card.type === 'ACTIVITY_OPTIONS') {
     const options = (card.options as Array<{ id: string; icon?: string; title: string; description?: string }>) ?? [];
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 9 }}>
-        {options.map((opt) => (
-          <div key={opt.id}>
-            <div style={{ fontSize: 12, color: colors.textSecondary }}>
+      <Card>
+        {options.map((opt, i) => (
+          <div key={opt.id} style={{ padding: `${spacing.sm}px 0`, borderTop: i ? `1px solid ${tokens.borderSubtle}` : 'none' }}>
+            <div style={typography.bodyStrong}>
               {opt.icon ? `${opt.icon} ` : ''}{opt.title}
             </div>
             {/* Ask Aura GOOD_RIGHT_NOW Personalized Hybrid V1 -- the
@@ -784,12 +837,10 @@ function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQ
               * actionCards.ts). Rendered exactly as the server already
               * generates it; never a fabricated explanation, never
               * fitScore/internal scoring details. */}
-            {opt.description && (
-              <div style={{ marginTop: 2, fontSize: 11, color: colors.textFaint }}>{opt.description}</div>
-            )}
+            {opt.description && <div style={cardTextStyle}>{opt.description}</div>}
           </div>
         ))}
-      </div>
+      </Card>
     );
   }
 
@@ -802,30 +853,26 @@ function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQ
     // UX-P1-A -- what this answer is based on, from data already in the card and the view (no API change).
     const basisLine = timingBasisLine(basis?.cityName, (primary as { start?: unknown } | undefined)?.start, basis?.timezone);
     return (
-      <div style={{ marginTop: 9, fontSize: 12, color: colors.textSecondary }}>
-        {basisLine && <div data-testid="timing-basis" style={{ marginBottom: 4, fontSize: 11, color: colors.textFaint }}>{basisLine}</div>}
+      <Card>
+        {basisLine && <div data-testid="timing-basis" style={{ ...typography.meta, marginBottom: spacing.xs }}>{basisLine}</div>}
         {primary && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <strong style={{ color: colors.textPrimary }}>{primary.startLabel} – {primary.endLabel}</strong>
-            <StatusBadge label={RESULT_LABEL_TEXT[primary.label as TimingCandidateLabel] ?? primary.label} tone={primary.label === 'CAUTION' ? 'caution' : 'positive'} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
+            <strong style={{ ...typography.bodyStrong, fontSize: rem(17) }}>{primary.startLabel} – {primary.endLabel}</strong>
+            {labelBadge(primary.label)}
           </div>
         )}
-        {primary?.reasons?.[0] && <div style={{ marginTop: 4, fontSize: 11, color: colors.textFaint }}>{primary.reasons[0]}</div>}
+        {primary?.reasons?.[0] && <div style={cardTextStyle}>{primary.reasons[0]}</div>}
         {/* AURA-HOME-FIX-02 (D3) -- the same overlap wording as Find a Time and Home. */}
-        {primary?.overlapNote && <div data-ask-aura-overlap style={{ marginTop: 4, fontSize: 11, color: colors.caution }}>⚠ {primary.overlapNote}</div>}
-        {betterNearby && (
-          <div style={{ marginTop: 6, fontSize: 11, color: colors.textFaint }}>
-            Better nearby: {betterNearby.startLabel}
-          </div>
-        )}
+        {primary?.overlapNote && <div data-ask-aura-overlap style={{ ...cardTextStyle, color: tokens.caution }}>⚠ {primary.overlapNote}</div>}
+        {betterNearby && <div style={cardTextStyle}>Better nearby: {betterNearby.startLabel}</div>}
         {results && results.length > 1 && (
-          <div style={{ marginTop: 6, fontSize: 11, color: colors.textFaint }}>
+          <div style={cardTextStyle}>
             {results.slice(1).map((r, i) => (
               <div key={i}>{r.startLabel} – {r.endLabel}</div>
             ))}
           </div>
         )}
-      </div>
+      </Card>
     );
   }
 
@@ -833,47 +880,51 @@ function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQ
     const best = card.best as { localDate: string; dateLabel: string; startLabel: string; endLabel: string; timingLabel: string } | undefined;
     const others = (card.others as Array<{ dateLabel: string; startLabel: string; endLabel: string; timingLabel: string }>) ?? [];
     return (
-      <div style={{ marginTop: 9, fontSize: 12, color: colors.textSecondary }}>
+      <Card>
         {best && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <strong style={{ color: colors.textPrimary }}>{best.dateLabel}, {best.startLabel} – {best.endLabel}</strong>
-            <StatusBadge label={best.timingLabel} tone={best.timingLabel === 'CAUTION' ? 'caution' : 'positive'} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' }}>
+            <strong style={{ ...typography.bodyStrong, fontSize: rem(17) }}>{best.dateLabel}, {best.startLabel} – {best.endLabel}</strong>
+            {labelBadge(best.timingLabel)}
           </div>
         )}
         {others.length > 0 && (
-          <div style={{ marginTop: 6, fontSize: 11, color: colors.textFaint }}>
+          <div style={cardTextStyle}>
             {others.map((o, i) => (
-              <div key={i}>{o.dateLabel}, {o.startLabel} – {o.endLabel} · {o.timingLabel}</div>
+              <div key={i}>{o.dateLabel}, {o.startLabel} – {o.endLabel} · {RESULT_LABEL_TEXT[o.timingLabel as TimingCandidateLabel] ?? o.timingLabel}</div>
             ))}
           </div>
         )}
-      </div>
+      </Card>
     );
   }
 
   if (card.type === 'PANCHANG_SUMMARY') {
     const panchanga = card.panchanga as { vara: string; tithi: { name: string }; nakshatra: { name: string }; yoga: { name: string }; karana: { name: string } };
+    const rows: Array<[string, string]> = [['Vara', panchanga.vara], ['Tithi', panchanga.tithi.name], ['Nakshatra', panchanga.nakshatra.name], ['Yoga', panchanga.yoga.name], ['Karana', panchanga.karana.name]];
     return (
-      <div style={{ marginTop: 9, fontSize: 12, color: colors.textSecondary, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 12px' }}>
-        <div>Vara: {panchanga.vara}</div>
-        <div>Tithi: {panchanga.tithi.name}</div>
-        <div>Nakshatra: {panchanga.nakshatra.name}</div>
-        <div>Yoga: {panchanga.yoga.name}</div>
-        <div>Karana: {panchanga.karana.name}</div>
-      </div>
+      <Card>
+        <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: `${spacing.xs}px ${spacing.md}px` }}>
+          {rows.map(([term, value]) => (
+            <React.Fragment key={term}>
+              <dt style={typography.meta}>{term}</dt>
+              <dd style={{ ...typography.body, margin: 0 }}>{value}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      </Card>
     );
   }
 
   if (card.type === 'MUHURTHAM_RESULTS') {
     const dates = (card.dates as Array<{ date: string; rating: string; startLabel: string; endLabel: string }>) ?? [];
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 9 }}>
+      <Card>
         {dates.map((d, i) => (
-          <div key={i} style={{ fontSize: 12, color: colors.textSecondary }}>
-            <strong style={{ color: colors.textPrimary }}>{d.date}</strong> · {d.startLabel}–{d.endLabel} · {d.rating}
+          <div key={i} style={{ padding: `${spacing.xs}px 0`, borderTop: i ? `1px solid ${tokens.borderSubtle}` : 'none', ...typography.body }}>
+            <strong>{d.date}</strong> · {d.startLabel}–{d.endLabel} · {d.rating}
           </div>
         ))}
-      </div>
+      </Card>
     );
   }
 
@@ -882,21 +933,22 @@ function AskAuraCardView({ card, onQuickReply, basis }: { card: AskAuraCard; onQ
     const guidance = card.guidance as StyleGuidance | undefined;
     if (!guidance) return null;
     return (
-      <div style={{ marginTop: 9 }}>
+      <div style={{ marginTop: spacing.md }}>
         <StyleGuidanceBlocks guidance={guidance} />
       </div>
     );
   }
 
+  // A clarification's choices are answers the user can tap, one tap each.
   if (card.type === 'CLARIFICATION') {
     const options = (card.options as string[]) ?? [];
     if (options.length === 0) return null;
     return (
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
+      <div role="group" aria-label="Choose an answer" style={actionRowStyle}>
         {options.map((opt, i) => (
-          <SecondaryButton key={`${i}-${opt}`} disabled={!onQuickReply} onClick={() => onQuickReply?.(opt)} style={{ minHeight: 32, padding: '0 12px', fontSize: 11 }}>
+          <button key={`${i}-${opt}`} type="button" disabled={!onQuickReply} onClick={() => onQuickReply?.(opt)} style={chipStyle(!onQuickReply)}>
             {opt}
-          </SecondaryButton>
+          </button>
         ))}
       </div>
     );
