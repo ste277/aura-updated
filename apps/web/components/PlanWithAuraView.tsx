@@ -251,7 +251,7 @@ export const RESCHEDULE_MODES: Array<{ value: 'FIND' | 'CHECK'; label: string; h
 /** TimingCandidateLabel -> friendly copy (section 11). Do not invent a second
  * fit classification -- this is purely a display mapping of the engine's own
  * label values. */
-const RESULT_LABEL_TONE: Record<TimingCandidateLabel, StatusTone> = {
+export const RESULT_LABEL_TONE: Record<TimingCandidateLabel, StatusTone> = {
   EXCELLENT: 'positive',
   VERY_GOOD: 'positive',
   GOOD: 'info',
