@@ -306,7 +306,9 @@ check(
 );
 check(
   'H11. The expiry guard schedules a timer AND re-checks on visibilitychange (so a backgrounded tab\'s possibly-suspended timer is not the only path to catching expiry)',
-  /setTimeout\(checkNow, greenLightExpiryMs - Date\.now\(\)\)/.test(homeDashboardSrc)
+  // The delay is bounded to what a timer can hold (lib/timerDelay.ts): beyond it there is no timer, and the visibility
+  // re-check below is the path.
+  /const delay = boundedTimerDelay\(greenLightExpiryMs, Date\.now\(\)\);\s*\n\s*const timer = delay === null \? undefined : setTimeout\(checkNow, delay\);/.test(homeDashboardSrc)
   && /document\.visibilityState === 'visible'\) checkNow\(\)/.test(homeDashboardSrc)
 );
 check(

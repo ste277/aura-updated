@@ -1222,6 +1222,10 @@ jobs:
         run: bash test/runCompleteSuite.sh planWriteLifecyclePlanTabJsdom npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/planWriteLifecyclePlanTabJsdom.test.ts
       # AURA-UX-02 Plan -- Find a time / My plans: views and hand-offs, kept options, local days, overlap note,
       # Done / Skip / Move with Undo (and its refusals), errors beside the list, history.
+      # Home refresh timers never get a delay above what setTimeout can hold (a device clock weeks behind made the
+      # briefing refresh fire at once and loop).
+      - name: Run Home refresh timer bound test
+        run: npx ts-node test/timerDelayBound.test.ts
       - name: Run AURA-UX-02 Plan test (Find a time and My plans)
         timeout-minutes: 10
         run: bash test/runCompleteSuite.sh ux02PlanJsdom npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/ux02PlanJsdom.test.ts
