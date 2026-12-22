@@ -8,12 +8,14 @@
  *  - I3: You > My Reflections.
  *  - Insights (one page, replacing the four-tab dashboard).
  *  - Plan: Find a time, My plans and Moments.
+ *  - Ask Aura.
  *  - Explore: its landing screen, Today's Rhythm ('timeline') and every
  *    screen opened from it, including Birth Chart and Wisdom (development only).
  */
 export const CALM_THEME_TABS: ReadonlySet<string> = new Set([
   'home',
   'plan',
+  'ask',
   'rhythm',
   'reflections',
   'insights',
