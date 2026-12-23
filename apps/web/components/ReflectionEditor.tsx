@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef } from 'react';
 import { useSessionState } from '../lib/sessionOperation';
+import { useAfterNextCommit } from '../lib/useAfterNextCommit';
 import { JOURNAL_MAX_CHARACTERS, MOODS, MOOD_LABEL, journalLength, normalizeJournal, type Mood, type OutputLevel, type ReflectionRecord } from '../lib/reflectionRules';
 import { MOOD_ICON, reflectionDayName } from '../lib/dayPresentation';
 import type { ReflectionChange, ReflectionSaveResult } from '../lib/reflectionClient';
@@ -245,6 +246,7 @@ function Journal({ dayName, record, journal, onSave, showWords }: { showWords: b
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const focusSoon = useCallback((selector: string) => setTimeout(() => box.current?.querySelector<HTMLElement>(selector)?.focus(), 0), []);
+  const afterCommit = useAfterNextCommit();
   const conflict = draft?.conflict;
   useEffect(() => { if (conflict) focusSoon('[data-journal-conflict]'); }, [conflict, focusSoon]);
 
@@ -267,7 +269,7 @@ function Journal({ dayName, record, journal, onSave, showWords }: { showWords: b
     const result = await onSave({ notes, notesRevision });
     setSaving(false);
     setConfirmClear(false);
-    if (result.kind === 'saved') { if (settle(draft.id, null, done)) focusSoon('button'); }
+    if (result.kind === 'saved') { if (settle(draft.id, null, done)) afterCommit(() => box.current?.querySelector<HTMLElement>('button')?.focus()); }
     else if (result.kind === 'conflict') settle(draft.id, { ...draft, text: notes ?? '', conflict: { current: result.current } }, null);
     else if (result.kind === 'failed') setFailure(result.message);
   };
