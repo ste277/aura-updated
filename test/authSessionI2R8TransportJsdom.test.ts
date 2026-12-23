@@ -18,7 +18,7 @@
  * Mounted Home (state-changing effects):
  *   M1 live write vs confirmed logout in every settle order: no queue entry, no stale Home state,
  *      never "not logged" for a dispatched write;
- *   M2 an already-mounted child (You > Location & Time) with a held request: nothing reaches the
+ *   M2 an already-mounted child (You > Location & time) with a held request: nothing reaches the
  *      next tree; a pending debounce is cleared with its tree (no request after the sign-out);
  *   M3 account switch A -> B in the same page: A's delayed responses and pending callbacks never
  *      reach B's tree, state or requests;
@@ -439,7 +439,7 @@ async function mounted() {
     await settle();
     const cities = held();
     handlers.set('GET /api/cities/custom', cities.handler);
-    await click(btnHas(root, 'Location & Time')!);
+    await click(btnHas(root, 'Location & time')!);
     await until(() => cities.started());
     const input = root.querySelector('#location-picker-search') as HTMLInputElement;
     await typeInto(input, 'Kollam'); // debounce pending (400 ms)
@@ -469,7 +469,7 @@ async function mounted() {
     await until(() => plans.started() && myDay.started());
     await click(navButton(root, 'You')!);
     await settle();
-    await click(btnHas(root, 'Location & Time')!);
+    await click(btnHas(root, 'Location & time')!);
     await settle(5);
     await typeInto(root.querySelector('#location-picker-search') as HTMLInputElement, 'A-only query');
     await click(btn(root, 'Sign out')!);
