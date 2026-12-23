@@ -320,7 +320,7 @@ export function YouView({
       <section aria-labelledby="you-my-account">
         <SectionHeading id="you-my-account">My Account</SectionHeading>
         <div style={groupStyle}>
-          <YouRow first icon="download" title="Export your data" detail={downloading === 'export' ? 'Preparing your download…' : 'Your profile, plans, logs, reflections and people'} onClick={() => void runDownload('export')} />
+          <YouRow first icon="download" title="Export your data" detail={downloading === 'export' ? 'Preparing your download…' : 'Profile, plans, logs, reflections, people, groups and Moments'} onClick={() => void runDownload('export')} />
           {downloadNotice && (
             <div role="status" style={{ ...typography.meta, color: tokens.caution, padding: `${spacing.sm}px ${spacing.lg}px` }}>{downloadNotice}</div>
           )}
