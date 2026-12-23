@@ -16,12 +16,13 @@ import { PageHeader, SectionHeader, TextButton } from './ui';
  *   1. Today's Rhythm, the live Panchang dial (the primary entry);
  *   2. Panchang and Muhurtham: Panchang Calendar, Muhurtham Finder, and
  *      shortcuts into the finder with an occasion preselected;
- *   3. Know yourself: Birth Chart, Palmistry, Numerology.
+ *   3. Know yourself: Birth Chart, Palmistry, Numerology;
+ *   4. Reading: Wisdom (development only, AURA-WISDOM-05).
  *
- * Part 3 is gated by its callers: an entry exists only when page.tsx passes
+ * Parts 3 and 4 are gated by its callers: an entry exists only when page.tsx passes
  * both its handler and (for gated guides) its card copy, so a closed launch
  * gate leaves no trace here -- no "coming soon" text. A later tradition
- * (Wisdom, Kabala) joins by adding one gated ExploreRow to that list.
+ * (Kabala) joins by adding one gated ExploreRow to that list.
  *
  * Explore is for discovery and knowledge (Product decision, 2026-12-20):
  * finding a time for an everyday activity, planning it and logging it belong
@@ -60,13 +61,16 @@ interface ExploreViewProps {
    * passes undefined while the launch gate is closed (isNumerologyAvailable). */
   onOpenNumerology?: () => void;
   numerologyCard?: { kicker: string; actionLabel: string; description: string; footer: string } | null;
+  /** AURA-WISDOM-05 -- development only: production builds pass neither (WisdomView.unpublished). */
+  onOpenWisdom?: () => void;
+  wisdomCard?: { kicker: string; actionLabel: string; description: string } | null;
 }
 
 type ExploreCardCopy = { kicker: string; actionLabel: string; description: string; footer?: string };
 
 const FIRST_OCCASIONS = 4;
 
-export function ExploreView({ timezone, rhythm, onOpenRhythm, onOpenBirthChart, onOpenPanchang, onOpenMuhurtham, onOpenMuhurthamWithActivity, onOpenPalmistry, palmistryCard, onOpenNumerology, numerologyCard }: ExploreViewProps) {
+export function ExploreView({ timezone, rhythm, onOpenRhythm, onOpenBirthChart, onOpenPanchang, onOpenMuhurtham, onOpenMuhurthamWithActivity, onOpenPalmistry, palmistryCard, onOpenNumerology, numerologyCard, onOpenWisdom, wisdomCard }: ExploreViewProps) {
   const todayLabel = new Date().toLocaleDateString('en-US', { timeZone: timezone, weekday: 'long', month: 'long', day: 'numeric' });
   const [showAllOccasions, setShowAllOccasions] = React.useState(false);
 
@@ -133,6 +137,15 @@ export function ExploreView({ timezone, rhythm, onOpenRhythm, onOpenBirthChart, 
             )}
             {onOpenPalmistry && palmistryCard && <ExploreRow icon="leaf" copy={palmistryCard} onClick={onOpenPalmistry} first={!onOpenBirthChart} />}
             {onOpenNumerology && numerologyCard && <ExploreRow icon="insights" copy={numerologyCard} onClick={onOpenNumerology} first={!onOpenBirthChart && !(onOpenPalmistry && palmistryCard)} />}
+          </div>
+        </section>
+      )}
+
+      {onOpenWisdom && wisdomCard && (
+        <section>
+          <SectionHeader label="Reading" />
+          <div style={groupStyle}>
+            <ExploreRow icon="wisdom" copy={wisdomCard} onClick={onOpenWisdom} first />
           </div>
         </section>
       )}

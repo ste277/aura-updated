@@ -2,6 +2,7 @@ const { applyPalmistryExclusion } = require('./palmistry-build-exclusion');
 const { applyPalmImageInputExclusion } = require('./palm-image-input-build-exclusion');
 const { applyNumerologyExclusion } = require('./numerology-build-exclusion');
 const { applyStyleExclusion } = require('./style-build-exclusion');
+const { applyWisdomExclusion } = require('./wisdom-build-exclusion');
 const { mcpRemoteBuildFlag } = require('./mcpRemoteBuild');
 
 /** @type {import('next').NextConfig} */
@@ -34,7 +35,8 @@ const nextConfig = {
     // contains it; this also keeps the file tracer from copying its source
     // into server/standalone output.
     outputFileTracingExcludes: {
-      '*': ['./lib/mcpLocalOAuth.ts'],
+      // AURA-WISDOM-05: webpack swaps this module for its stand-in, but the tracer follows the original import.
+      '*': ['./lib/mcpLocalOAuth.ts', './lib/wisdomReading.ts'],
     },
   },
   // AURA-MCP-02-I2a: public OAuth paths -> the Pages API mount
@@ -58,7 +60,9 @@ const nextConfig = {
     // numerology review gate is not APPROVED (see numerology-build-exclusion.js). `next dev` is unaffected.
     // AURA-STYLE-BUNDLE-01: likewise for Personal Style content while its review gate is not APPROVED
     // (see style-build-exclusion.js).
-    return applyStyleExclusion(applyNumerologyExclusion(applyPalmImageInputExclusion(applyPalmistryExclusion(config, { dev, webpack }), { dev, webpack }), { dev, webpack }), { dev, webpack });
+    // AURA-WISDOM-05: no production build contains the development-only Wisdom reading (see wisdom-build-exclusion.js).
+    const gated = applyStyleExclusion(applyNumerologyExclusion(applyPalmImageInputExclusion(applyPalmistryExclusion(config, { dev, webpack }), { dev, webpack }), { dev, webpack }), { dev, webpack });
+    return applyWisdomExclusion(gated, { dev, webpack });
   },
 };
 

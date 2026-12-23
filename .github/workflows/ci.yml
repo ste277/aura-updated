@@ -395,6 +395,13 @@ jobs:
         env:
           TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
         run: npx ts-node --project tsconfig.jsdom-tests.json test/insightsPageJsdom.test.ts
+      # AURA-WISDOM-05 -- the development-only reading: quotations, restrictions, the gate, the build exclusion, privacy.
+      - name: Run WISDOM-05 reading library and exclusion test (development only)
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/wisdom05Reading.test.ts
+      - name: Run WISDOM-05 reading screen test (development only)
+        env:
+          TS_NODE_COMPILER_OPTIONS: '{"jsx":"react-jsx"}'
+        run: npx ts-node --project tsconfig.jsdom-tests.json test/wisdom05ReadingJsdom.test.ts
       - name: Run reflection date test (the owner's local day; in CI since AURA-UX-02-I3)
         run: npx ts-node --project tsconfig.jsdom-tests.json test/reflectionTimezone.test.ts
       - name: Run Home rhythm structure test (suggestion gate, markers, briefing expiry; in CI since AURA-UX-02-I2)
@@ -1864,6 +1871,7 @@ jobs:
         run: |
           node scripts/check-palm-e1-bundle.js
           node scripts/check-palmistry-bundle.js
+          node ../../packages/wisdom-engine/scripts/check-wisdom-bundle.js .
       # The authorization server compiled into /api/mcp must start (model-name guard), keep every oidc-provider
       # model class name, and accept a session-bound token issued by the node_modules copy (as /oauth issues
       # them) through one shared in-memory store. Synthetic keys/users/clients, loopback only.

@@ -65,6 +65,12 @@ next build
 echo "[vercel-build] verifying the personalised interpretation engine is excluded from the build..."
 node "$SCRIPT_DIR/check-palm-e1-bundle.js"
 
+# AURA-WISDOM-05 -- the development-only Wisdom reading and the wisdom engine's DRAFT content must never ship in any
+# Vercel build (Preview or Production). Unconditional, like the E1 guard above: non-zero on any sentinel or when no
+# build output exists, so the deployment is never promoted.
+echo "[vercel-build] verifying the wisdom engine and its content are excluded from the build..."
+node "$SCRIPT_DIR/../../../packages/wisdom-engine/scripts/check-wisdom-bundle.js" "$SCRIPT_DIR/.."
+
 # AURA-PALM-01-P4 -- Palmistry publication guard for EVERY Vercel build
 # (Preview and Production both run this script: Vercel's project has no custom
 # build command, so it runs this package's `vercel-build` script).

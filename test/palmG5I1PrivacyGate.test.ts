@@ -731,11 +731,11 @@ function dynamicLoadViolations(files: Src[]): string[] {
 const REFERENCE_TARGETS = [T_G6, T_E1, T_MANIFEST, T_V1R];
 /** B2j (SCAN-03, review 455 delta R2 P2-b): module resolution can also be rewired by CONFIGURATION, which B2i's
  *  specifier check does not see. So (a) webpack resolution hooks (resolve.alias / modules / fallback / roots / plugins,
- *  alias writes, NormalModuleReplacementPlugin) appear only in the four reviewed build-exclusion modules, which contain
+ *  alias writes, NormalModuleReplacementPlugin) appear only in the five reviewed build-exclusion modules, which contain
  *  no relative path leaving apps/ and packages/; (b) no package manifest anywhere in the repository declares a local or outward dependency
  *  (file:, link:, portal:, workspace:, a relative or absolute path) or an `imports` map. */
 const RESOLUTION_HOOK = /resolve\s*\.\s*(?:alias|modules|fallback|roots|plugins)\b|\.alias\s*=|\balias\s*\[|\bresolve\s*:\s*\{|NormalModuleReplacementPlugin|\bresolveAlias\b|turbopack/;
-const RESOLUTION_HOOK_FILES = ['apps/web/palm-image-input-build-exclusion.js', 'apps/web/palmistry-build-exclusion.js', 'apps/web/numerology-build-exclusion.js', 'apps/web/style-build-exclusion.js'];
+const RESOLUTION_HOOK_FILES = ['apps/web/palm-image-input-build-exclusion.js', 'apps/web/palmistry-build-exclusion.js', 'apps/web/numerology-build-exclusion.js', 'apps/web/style-build-exclusion.js', 'apps/web/wisdom-build-exclusion.js'];
 const stripComments = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 function configEscapes(files: Src[], manifests: Src[]): string[] {
   const out: string[] = [];
@@ -1019,7 +1019,7 @@ check(`R4-0b. the scanner covered the whole universe: ${realSources.length} file
   check('V1R-0b. each V1R bridge statement binds to exactly one parsed ImportDeclaration node in the bridge (raw bytes once, at that node)', !!bridgeFile && EX_V1R.every((ex) => bindException(scanOf(bridgeFile), ex).ok));
   check('B2e. no module in apps/ or packages/ outside E1 reaches into the E1 package except the bound exception nodes (EX-APP, EX-G6, EX-V1R-1..3)', e1BoundaryViolations(realSources).length === 0);
   if (e1BoundaryViolations(realSources).length) console.log('  B2e:', e1BoundaryViolations(realSources).slice(0, 8));
-  check('B2j. (SCAN-03) module resolution is not rewired by configuration: webpack resolution hooks only in the four reviewed build-exclusion modules (no path leaving the universe), no local/outward package dependency and no imports map in any package manifest', configEscapes(realSources, realManifests).length === 0);
+  check('B2j. (SCAN-03) module resolution is not rewired by configuration: webpack resolution hooks only in the five reviewed build-exclusion modules (no path leaving the universe), no local/outward package dependency and no imports map in any package manifest', configEscapes(realSources, realManifests).length === 0);
 if (configEscapes(realSources, realManifests).length) console.log('  B2j:', configEscapes(realSources, realManifests).slice(0, 6));
 check('B2i. (SCAN-03) no module in apps/ or packages/ loads code from outside apps/ and packages/ (test/, the repository root, absolute paths)', outsideUniverseLoads(realSources).length === 0);
 check('B2f. (SCAN-03) no module in apps/ or packages/ outside V1R reaches into V1R, except exactly one bound app consumer (EX-APP) and its two bound guard assertions (EX-G6, EX-E1G2)', v1rIsolationViolations(realSources).length === 0);

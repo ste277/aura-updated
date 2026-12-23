@@ -10,7 +10,7 @@
  *  - Plan: Find a time, My plans and Moments.
  *  - Ask Aura.
  *  - Explore: its landing screen, Today's Rhythm ('timeline') and every
- *    screen opened from it, including Birth Chart.
+ *    screen opened from it, including Birth Chart and Wisdom (development only).
  */
 export const CALM_THEME_TABS: ReadonlySet<string> = new Set([
   'home',
@@ -19,7 +19,7 @@ export const CALM_THEME_TABS: ReadonlySet<string> = new Set([
   'rhythm',
   'reflections',
   'insights',
-  'explore', 'timeline', 'panchang', 'muhurtham', 'palmistry', 'numerology', 'chart',
+  'explore', 'timeline', 'panchang', 'muhurtham', 'palmistry', 'numerology', 'chart', 'wisdom',
 ]);
 
 export function calmThemeForTab(tab: string): boolean {
