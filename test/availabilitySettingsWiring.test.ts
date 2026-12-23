@@ -33,7 +33,7 @@ function main() {
   // 49. Mounted in Settings.
   // ============================================================
   check('49. YouView imports AvailabilitySettings', youViewSource.includes("import { AvailabilitySettings } from './AvailabilitySettings';"));
-  check('49b. YouView renders <AvailabilitySettings /> under an "Availability" SectionHeader', /<SectionHeader label="Availability" \/>\s*<AvailabilitySettings \/>/.test(youViewSource));
+  check('49b. YouView renders <AvailabilitySettings /> under an "Availability" heading (re-baselined by AURA-UX-02 You)', /<PanelHeading>Availability<\/PanelHeading>\s*<AvailabilitySettings \/>/.test(youViewSource));
   check('49c. product language uses "Availability," never "Working Hours" (this ticket\'s own section 3)', !/Working Hours/i.test(componentSource) && !/Working Hours/i.test(youViewSource));
 
   // ============================================================

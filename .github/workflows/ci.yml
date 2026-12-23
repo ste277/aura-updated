@@ -1236,6 +1236,11 @@ jobs:
       - name: Run AURA-UX-02 Ask Aura test (welcome and conversation)
         timeout-minutes: 10
         run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/askAuraUx02Jsdom.test.ts
+      # AURA-UX-02 You -- My Life, My Preferences, My Account: groups and rows, panels opening in place
+      # (loaded once), deep links, switches, session lock, 44px targets, calm tokens, no reflection data.
+      - name: Run AURA-UX-02 You test (groups, preferences, account)
+        timeout-minutes: 10
+        run: npx ts-node --transpile-only --project tsconfig.jsdom-tests.json -O '{"jsx":"react-jsx"}' test/youUx02Jsdom.test.ts
       # AURA-UX-02 Plan -- Find a time / My plans: views and hand-offs, kept options, local days, overlap note,
       # Done / Skip / Move with Undo (and its refusals), errors beside the list, history.
       - name: Run AURA-UX-02 Plan test (Find a time and My plans)

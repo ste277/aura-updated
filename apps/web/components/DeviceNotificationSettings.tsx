@@ -4,6 +4,7 @@ import { useSessionFetch, useSessionOperation, useSessionState } from '../lib/se
 import React, { useEffect, useState } from 'react';
 import { getPushCapabilityState, PushCapabilityState, subscribeToPush, unsubscribeFromPush } from '../lib/webPushClient';
 import { trackEvent } from '../lib/trackEvent';
+import { themedColors as colors } from './theme';
 
 /**
  * Web Push V1 (brief section 6/7) -- lives inside ReminderSettings.tsx's
@@ -90,7 +91,7 @@ export function DeviceNotificationSettings() {
   const inAppFallback = 'Reminders still appear in Aura while it’s open.';
 
   return (
-    <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)' }} data-push-state={state}>
+    <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${colors.borderSubtle}` }} data-push-state={state}>
       <span style={kickerStyle}>Device Notifications</span>
 
       {state === 'UNSUPPORTED' && (
@@ -123,7 +124,7 @@ export function DeviceNotificationSettings() {
           <button type="button" onClick={handleEnable} disabled={busy} style={{ ...enableButtonStyle, opacity: busy ? 0.6 : 1 }}>
             {busy ? 'Enabling…' : state === 'SUBSCRIPTION_EXPIRED' ? 'Turn on again' : 'Enable notifications'}
           </button>
-          {error && <div style={{ color: '#fb7185', fontSize: 11, marginTop: 8, lineHeight: 1.4 }}>{error}</div>}
+          {error && <div style={{ color: colors.dangerAlt, fontSize: 11, marginTop: 8, lineHeight: 1.4 }}>{error}</div>}
         </>
       )}
 
@@ -132,13 +133,13 @@ export function DeviceNotificationSettings() {
           <div>
             {state === 'SUBSCRIBED' ? (
               <>
-                <div style={{ fontSize: 13, color: '#e2e8f0' }}>On</div>
-                <div style={{ fontSize: 11, color: '#64748b' }}>Aura will send reminders to this device, even when it&apos;s closed</div>
+                <div style={{ fontSize: 13, color: colors.textSecondary }}>On</div>
+                <div style={{ fontSize: 11, color: colors.textMuted }}>Aura will send reminders to this device, even when it&apos;s closed</div>
               </>
             ) : (
               <>
-                <div style={{ fontSize: 13, color: '#e2e8f0' }}>Not working yet</div>
-                <div style={{ fontSize: 11, color: '#64748b', lineHeight: 1.4 }}>
+                <div style={{ fontSize: 13, color: colors.textSecondary }}>Not working yet</div>
+                <div style={{ fontSize: 11, color: colors.textMuted, lineHeight: 1.4 }}>
                   This device is set up, but Aura can&apos;t send notifications while it&apos;s closed yet. {inAppFallback}
                 </div>
               </>
@@ -157,37 +158,37 @@ const kickerStyle: React.CSSProperties = {
   fontSize: 10,
   fontFamily: 'monospace',
   textTransform: 'uppercase',
-  color: '#94a3b8',
+  color: colors.textMuted,
   letterSpacing: '0.05em',
   fontWeight: 600,
 };
 
 const mutedTextStyle: React.CSSProperties = {
   fontSize: 12,
-  color: '#94a3b8',
+  color: colors.textMuted,
   margin: '6px 0 0',
   lineHeight: 1.4,
 };
 
 const enableButtonStyle: React.CSSProperties = {
-  minHeight: 36,
+  minHeight: 44,
   padding: '0 16px',
   borderRadius: 10,
-  border: '1px solid rgba(74, 222, 128, 0.32)',
-  background: 'rgba(74, 222, 128, 0.1)',
-  color: '#4ade80',
+  border: `1px solid ${colors.accentBorder}`,
+  background: colors.positiveSoft,
+  color: colors.positive,
   fontSize: 12,
   fontWeight: 850,
   cursor: 'pointer',
 };
 
 const turnOffButtonStyle: React.CSSProperties = {
-  minHeight: 32,
+  minHeight: 44,
   padding: '0 14px',
   borderRadius: 9,
-  border: '1px solid rgba(148, 163, 184, 0.22)',
+  border: `1px solid ${colors.borderDefault}`,
   background: 'transparent',
-  color: '#94a3b8',
+  color: colors.textMuted,
   fontSize: 12,
   fontWeight: 750,
   cursor: 'pointer',

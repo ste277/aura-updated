@@ -11,6 +11,8 @@
  *  - Ask Aura.
  *  - Explore: its landing screen, Today's Rhythm ('timeline') and every
  *    screen opened from it, including Birth Chart and Wisdom (development only).
+ *  - You: My Life, My Preferences and My Account, and every settings panel
+ *    opened in place there.
  */
 export const CALM_THEME_TABS: ReadonlySet<string> = new Set([
   'home',
@@ -20,6 +22,7 @@ export const CALM_THEME_TABS: ReadonlySet<string> = new Set([
   'reflections',
   'insights',
   'explore', 'timeline', 'panchang', 'muhurtham', 'palmistry', 'numerology', 'chart', 'wisdom',
+  'you',
 ]);
 
 export function calmThemeForTab(tab: string): boolean {

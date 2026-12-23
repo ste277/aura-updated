@@ -3,7 +3,7 @@ import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 
 import React, { useEffect, useState } from 'react';
-import { colors, spacing, typography } from './theme';
+import { themedColors as colors, spacing, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, TextButton, TextInput, FieldLabel, FieldError } from './ui';
 import { WEEKDAY_LABELS } from '../lib/availabilitySettings';
 import type { Weekday } from '../lib/availabilityContext';
@@ -197,10 +197,10 @@ export function DailyRhythmSettings() {
                     alignItems: 'center',
                     justifyContent: 'center',
                     padding: '6px 10px',
-                    minHeight: 36,
+                    minHeight: 44,
                     borderRadius: 999,
                     border: `1px solid ${selected ? colors.info : colors.borderSubtle}`,
-                    background: selected ? 'rgba(96, 165, 250, 0.12)' : 'transparent',
+                    background: selected ? colors.infoSoft : 'transparent',
                     color: selected ? colors.info : colors.textSecondary,
                     fontSize: 12,
                     fontWeight: 700,
@@ -227,7 +227,7 @@ export function DailyRhythmSettings() {
           {load.configured && (
             <div style={{ marginTop: spacing.xl, paddingTop: spacing.md, borderTop: `1px solid ${colors.borderSubtle}` }}>
               {!clearConfirming ? (
-                <TextButton onClick={() => setClearConfirming(true)} color={colors.textMuted}>
+                <TextButton onClick={() => setClearConfirming(true)} color={colors.textMuted} style={{ minHeight: 44 }}>
                   Clear work hours
                 </TextButton>
               ) : (
@@ -236,10 +236,10 @@ export function DailyRhythmSettings() {
                     Aura will forget your work hours and work days.
                   </p>
                   <div style={{ display: 'flex', gap: spacing.sm }}>
-                    <DestructiveButton onClick={handleClearConfirmed} disabled={clearing}>
+                    <DestructiveButton onClick={handleClearConfirmed} disabled={clearing} style={{ minHeight: 44 }}>
                       {clearing ? 'Clearing…' : 'Clear work hours'}
                     </DestructiveButton>
-                    <SecondaryButton onClick={() => setClearConfirming(false)} disabled={clearing}>
+                    <SecondaryButton onClick={() => setClearConfirming(false)} disabled={clearing} style={{ minHeight: 44 }}>
                       Cancel
                     </SecondaryButton>
                   </div>

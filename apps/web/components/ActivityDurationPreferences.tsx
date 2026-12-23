@@ -4,7 +4,7 @@ import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { FULL_ACTIVITY_CATALOG } from '../../../packages/recommendation/src/personalizedTasks';
-import { colors, spacing, typography } from './theme';
+import { themedColors as colors, spacing, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, EmptyState, FieldLabel, TextInput, DurationChip, FieldError } from './ui';
 
 /**
@@ -137,7 +137,7 @@ export function ActivityDurationPreferences() {
                 </div>
                 <div style={{ fontSize: 12, color: colors.textFaint, marginTop: 2 }}>Preferred duration: {pref.preferredDurationMinutes} min</div>
               </div>
-              <SecondaryButton onClick={() => setMode({ kind: 'EDIT', activityId: pref.activityId })} style={{ minHeight: 34, padding: '0 12px' }} ariaLabel={`Edit preferred duration for ${activityTitle(pref.activityId)}`}>
+              <SecondaryButton onClick={() => setMode({ kind: 'EDIT', activityId: pref.activityId })} style={{ minHeight: 44, padding: '0 12px' }} ariaLabel={`Edit preferred duration for ${activityTitle(pref.activityId)}`}>
                 Edit
               </SecondaryButton>
             </div>
@@ -246,6 +246,7 @@ function ActivityDurationForm({
                 style={{
                   textAlign: 'left',
                   padding: '8px 10px',
+                  minHeight: 44,
                   borderRadius: 8,
                   border: `1px solid ${activityId === a.id ? colors.accentBorder : 'transparent'}`,
                   background: activityId === a.id ? colors.positiveSoft : 'transparent',
@@ -311,11 +312,11 @@ function ActivityDurationForm({
           Save
         </PrimaryButton>
         {mode === 'EDIT' && onCleared && (
-          <SecondaryButton onClick={handleClear} disabled={saving || clearing} style={{ width: '100%' }}>
+          <SecondaryButton onClick={handleClear} disabled={saving || clearing} style={{ width: '100%', minHeight: 44 }}>
             {clearing ? 'Removing…' : 'Use Aura suggestion'}
           </SecondaryButton>
         )}
-        <SecondaryButton onClick={onCancel} disabled={saving || clearing} style={{ width: '100%' }}>
+        <SecondaryButton onClick={onCancel} disabled={saving || clearing} style={{ width: '100%', minHeight: 44 }}>
           Cancel
         </SecondaryButton>
       </div>

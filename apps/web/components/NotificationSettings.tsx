@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import type { SolarWindowType } from '../../../packages/panchang/src/windows';
 import type { NotificationPrefs, AlertPermission } from '../lib/windowNotifications';
-import { colors, spacing, typography, radius } from './theme';
+import { themedColors as colors, tokens, spacing, typography, radius } from './theme';
 
 const WINDOW_OPTIONS: { type: SolarWindowType; label: string; hint: string }[] = [
   { type: 'ABHIJIT', label: 'Abhijit Muhurtham', hint: 'Peak productivity window' },
@@ -50,12 +50,7 @@ export function NotificationSettings({
 
   return (
     <div
-      style={{
-        background: colors.surfaceSubtle,
-        border: `1px solid ${colors.borderSubtle}`,
-        borderRadius: radius.lg,
-        padding: spacing.lg,
-      }}
+      style={{ paddingTop: spacing.md, borderTop: `1px solid ${colors.borderSubtle}` }}
     >
       <button
         type="button"
@@ -71,7 +66,7 @@ export function NotificationSettings({
           padding: 0,
           cursor: 'pointer',
           textAlign: 'left',
-          minHeight: 32,
+          minHeight: 44,
         }}
       >
         <div>
@@ -127,6 +122,8 @@ export function NotificationSettings({
                 <button
                   type="button"
                   key={opt.type}
+                  role="switch"
+                  aria-checked={enabled}
                   onClick={() => onChange({ ...prefs, [opt.type]: !enabled })}
                   style={{
                     display: 'flex',
@@ -151,8 +148,8 @@ export function NotificationSettings({
                       height: 22,
                       borderRadius: radius.pill,
                       flexShrink: 0,
-                      background: enabled ? '#1f4d34' : 'rgba(255,255,255,0.08)',
-                      border: `1px solid ${enabled ? colors.positive : 'rgba(255,255,255,0.15)'}`,
+                      background: enabled ? colors.surfaceSelected : tokens.trackBg,
+                      border: `1px solid ${enabled ? colors.positive : colors.borderDefault}`,
                       position: 'relative',
                       transition: 'background 0.15s',
                     }}
