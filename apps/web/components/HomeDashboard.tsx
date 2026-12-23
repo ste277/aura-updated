@@ -48,6 +48,7 @@ import { reflectionDayName } from '../lib/dayPresentation';
 import { hasContent, type ReflectionChange, type ReflectionSaveResult } from '../lib/reflectionClient';
 import { MOOD_LABEL } from '../lib/reflectionRules';
 import type { ReflectionDay } from '../lib/useReflectionDay';
+import { useAfterNextCommit } from '../lib/useAfterNextCommit';
 import { getDatePartsInTimezone } from '../lib/timezone';
 import { hasWorkPriority, isWorkActivity, mayVolunteerWorkAt } from '../lib/volunteeredWork';
 import { LoadingBlock, Skeleton } from './Skeleton';
@@ -668,6 +669,7 @@ export function HomeDashboard({
   const journal = useJournalDraft(reflection?.keep);
   const settling = journal.draft === null && journal.notice !== null;
   const setJournalNotice = journal.setNotice;
+  const afterCommit = useAfterNextCommit();
   // "Saved" has been read after a while on screen, or once the user leaves the app having had time to see it. Then
   // Home and the card follow the time of day again.
   useEffect(() => {
@@ -677,7 +679,7 @@ export function HomeDashboard({
     const read = () => {
       const focusInside = Boolean(document.activeElement?.closest('[data-home-reflection]'));
       setJournalNotice(null);
-      if (focusInside) setTimeout(() => focusIfLost('[data-home-reflection] [data-reflection-question], [data-home-reflection] summary'), 0);
+      if (focusInside) afterCommit(() => focusIfLost('[data-home-reflection] [data-reflection-question], [data-home-reflection] summary'));
     };
     const follow = () => {
       clearTimeout(timer);
@@ -695,7 +697,7 @@ export function HomeDashboard({
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', follow);
     };
-  }, [settling, setJournalNotice]);
+  }, [settling, setJournalNotice, afterCommit]);
   const todayKey = getDatePartsInTimezone(effectiveTimezone, new Date()).dateStr;
   // A new day: the card follows, once nothing is being written for the day before.
   const reflectionStale = Boolean(reflection?.day && reflection.day.date !== todayKey && journal.draft === null && journal.notice === null);
