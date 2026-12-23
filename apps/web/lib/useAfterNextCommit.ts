@@ -9,16 +9,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * rendered in a task of its own, so a `setTimeout(..., 0)` may fire first, focus an element of the page as it was,
  * and see it removed a moment later, leaving focus nowhere. An effect runs only after the page has been updated.
  * (A tap needs none of this: React renders before the tap's own timers.)
+ *
+ * Each request waits for the render it asked for, not merely the next effect: an earlier render's effect may still
+ * be to come when the request is made.
  */
 export function useAfterNextCommit(): (run: () => void) => void {
-  const pending = useRef<Array<() => void>>([]);
-  const [, rendered] = useState(0);
+  const pending = useRef<Array<{ render: number; run: () => void }>>([]);
+  const requested = useRef(0);
+  const [rendered, setRendered] = useState(0);
   useEffect(() => {
-    const runs = pending.current.splice(0);
-    for (const run of runs) run();
+    const due = pending.current.filter((p) => p.render <= rendered);
+    pending.current = pending.current.filter((p) => p.render > rendered);
+    for (const p of due) p.run();
   });
   return useCallback((run: () => void) => {
-    pending.current.push(run);
-    rendered((n) => n + 1);
+    requested.current += 1;
+    pending.current.push({ render: requested.current, run });
+    setRendered(requested.current);
   }, []);
 }
