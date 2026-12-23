@@ -1,7 +1,7 @@
 'use client';
 
 import { useSessionOperation, useSessionState } from '../lib/sessionOperation';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { LocationPicker } from './LocationPicker';
 import { NotificationSettings } from './NotificationSettings';
 import { ReminderSettings } from './ReminderSettings';
@@ -141,10 +141,18 @@ export function YouView({
   // AURA-PREF-01: `/?tab=you&section=availability|work-hours` (from Find a
   // Time and Plan My Day) opens "Work hours & availability" and scrolls to
   // that settings card.
+  // Used once: the `section` parameter is then removed from the address, so a
+  // later visit to You (or the location banner's own panel) is not overridden.
+  // Read once per mount (a ref survives React's development double-run of effects).
+  const deepLinkId = useRef<string | null>(typeof window === 'undefined' ? null : preferenceSectionIdFromSearch(window.location.search));
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const id = preferenceSectionIdFromSearch(window.location.search);
+    const id = deepLinkId.current;
     if (!id) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('section');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    if (initialOpenPanel) return;
     setOpenSettingsPanel('hours');
     // Scroll once now and once after the settings cards have loaded
     // their data (their height changes as they render).
@@ -189,7 +197,14 @@ export function YouView({
   const toggleSettingsPanel = (panel: YouPanel) => {
     setOpenSettingsPanel((current) => (current === panel ? null : panel));
   };
-  const rowFor = (panel: YouPanel) => ({ expanded: openSettingsPanel === panel, controls: `you-panel-${panel}`, onClick: () => toggleSettingsPanel(panel) });
+  // Location, calendar, help and about mount only when open, so they are named in aria-controls only then.
+  const KEPT_MOUNTED: YouPanel[] = ['rhythm', 'hours', 'notifications'];
+  const rowFor = (panel: YouPanel) => ({
+    disclosure: true,
+    expanded: openSettingsPanel === panel,
+    controls: KEPT_MOUNTED.includes(panel) || openSettingsPanel === panel ? `you-panel-${panel}` : undefined,
+    onClick: () => toggleSettingsPanel(panel),
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xxl, paddingBottom: spacing.xxl, color: tokens.textPrimary }}>
@@ -305,7 +320,7 @@ export function YouView({
       <section aria-labelledby="you-my-account">
         <SectionHeading id="you-my-account">My Account</SectionHeading>
         <div style={groupStyle}>
-          <YouRow first icon="download" title="Export your data" detail={downloading === 'export' ? 'Preparing your download…' : 'Download everything Aura keeps for you'} onClick={() => void runDownload('export')} />
+          <YouRow first icon="download" title="Export your data" detail={downloading === 'export' ? 'Preparing your download…' : 'Your profile, plans, logs, reflections and people'} onClick={() => void runDownload('export')} />
           {downloadNotice && (
             <div role="status" style={{ ...typography.meta, color: tokens.caution, padding: `${spacing.sm}px ${spacing.lg}px` }}>{downloadNotice}</div>
           )}
@@ -469,6 +484,7 @@ function YouRow({
   onClick,
   expanded,
   controls,
+  disclosure = false,
   badgeCount,
   first = false,
 }: {
@@ -478,19 +494,20 @@ function YouRow({
   onClick: () => void;
   expanded?: boolean;
   controls?: string;
+  /** Opens in place (aria-expanded) rather than going to another screen. */
+  disclosure?: boolean;
   /** Aura Updates V1 -- a small unread-count pill next to the chevron.
    * Omitted or 0 renders nothing (brief section 9: subtle indicator only,
    * never a persistent zero). */
   badgeCount?: number;
   first?: boolean;
 }) {
-  const disclosure = controls !== undefined;
   return (
     <button
       type="button"
       onClick={onClick}
       aria-expanded={disclosure ? Boolean(expanded) : undefined}
-      aria-controls={disclosure ? controls : undefined}
+      aria-controls={controls}
       data-you-row={title}
       style={{ display: 'flex', alignItems: 'center', gap: spacing.md, width: '100%', boxSizing: 'border-box', minHeight: 60, padding: `${spacing.md}px ${spacing.lg}px`, border: 'none', borderTop: first ? 'none' : `1px solid ${tokens.borderSubtle}`, background: 'transparent', color: tokens.textPrimary, textAlign: 'left', cursor: 'pointer', font: 'inherit' }}
     >
@@ -502,8 +519,9 @@ function YouRow({
         <span style={{ ...typography.meta, display: 'block', marginTop: 2 }}>{detail}</span>
       </span>
       {Boolean(badgeCount) && (
-        <span aria-label={`${badgeCount} unread`} style={{ minWidth: 20, height: 20, borderRadius: 10, background: tokens.dangerAlt, color: tokens.textInverse, fontSize: rem(11), fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 6px', flexShrink: 0 }}>
+        <span data-you-badge style={{ minWidth: 20, height: 20, borderRadius: 10, background: tokens.dangerAlt, color: tokens.textInverse, fontSize: rem(11), fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 6px', flexShrink: 0 }}>
           {badgeCount! > 9 ? '9+' : badgeCount}
+          <span style={visuallyHidden}> unread</span>
         </span>
       )}
       <span aria-hidden="true" style={{ color: expanded ? tokens.accent : tokens.textMuted, display: 'flex', flexShrink: 0 }}>
@@ -512,6 +530,8 @@ function YouRow({
     </button>
   );
 }
+
+const visuallyHidden: React.CSSProperties = { position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 };
 
 function HelpItem({ question, answer }: { question: string; answer: string }) {
   return (

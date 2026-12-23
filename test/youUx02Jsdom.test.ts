@@ -9,12 +9,13 @@
  *   G4  My People keeps its presentation flag ("People" without it)
  *   P1  My Preferences rows open in place (aria-expanded / aria-controls), one at a time
  *   P2  the preference panels load once with the screen and are not asked again when opened or closed
- *   P3  `?section=work-hours` opens "Work hours & availability" and its anchor exists (AURA-PREF-01 deep links)
+ *   P3  `?section=work-hours` opens "Work hours & availability" and its anchor exists (AURA-PREF-01 deep links), once;
+ *       the location banner's panel wins
  *   P4  initialOpenPanel='location' opens Location & time; "Not yet confirmed" only when unconfirmed
  *   P5  on/off controls are switches (role="switch", aria-checked) and still call their handlers
  *   A1  My Account: export, calendar file, help, about; then Sign out, then Delete account (/account/delete)
  *   A2  session locked: the groups are inert, Sign out stays live
- *   X1  every control on You is at least 44 px tall
+ *   X1  every control on You, in every panel (Day Builder on, Window Alerts expanded), is at least 44 px tall
  *   X2  You and its settings panels are on the calm theme: no hard-coded colour, You's text sizes follow the text-size setting
  *   X3  You asks for no reflection, journal or mood data
  */
@@ -87,7 +88,8 @@ async function main() {
       await click(row(root, title)!);
     }
     check('G2b each My Life row opens its own existing screen exactly once', ['rhythm', 'people', 'reflections', 'insights', 'moments', 'activity', 'chart'].every((n) => calls[n] === 1), calls);
-    check('G2c "Your Moments" carries its unread count, announced', /3 unread/.test(row(root, 'Your Moments')!.innerHTML) && row(root, 'Your Moments')!.textContent!.includes('3'));
+    const badge = row(root, 'Your Moments')!.querySelector('[data-you-badge]');
+    check('G2c "Your Moments" carries its unread count, read out as "3 unread" (text, not a prohibited aria-label)', badge?.textContent === '3 unread' && !badge.hasAttribute('aria-label') && /3 unread/.test(row(root, 'Your Moments')!.textContent ?? ''), badge?.outerHTML);
     check('G2d My Life rows are links to screens, not disclosures', rows(section(root, 'you-my-life')!).every((b) => !b.hasAttribute('aria-expanded')));
 
     const prefs = titlesIn(section(root, 'you-my-preferences'));
@@ -131,13 +133,35 @@ async function main() {
     await click(row(root, 'Help & FAQ')!);
     check('A1c Help & FAQ opens in place with its answers', /How does Aura choose a moment\?/.test(panelOf(root, row(root, 'Help & FAQ'))?.textContent ?? ''));
 
-    // ---- X1 targets ------------------------------------------------------------------------------------------------
-    for (const b of rows(root)) if (b.getAttribute('aria-expanded') === 'false' && panelOf(root, b)?.hidden === true) await click(b); // open every kept-mounted panel
-    const small = (Array.from(root.querySelectorAll('button, a, [role="switch"]')) as HTMLElement[])
+    await h.unmount();
+  }
+
+  // ---- X1 targets: each panel opened on its own, with Day Builder on and Window Alerts expanded ----------------------
+  {
+    const h = await mount(React.createElement(YouView, props({ dayBuilderEnabled: true })));
+    await settle();
+    const root = h.container as HTMLElement;
+    const tooSmall = (scope: HTMLElement) => (Array.from(scope.querySelectorAll('button, a, [role="switch"]')) as HTMLElement[])
       .filter((el) => !el.closest('[hidden]'))
       .filter((el) => { const m = parseFloat(el.style.minHeight || el.style.height || '0'); return !(m >= 44); })
       .map((el) => (el.textContent ?? '').trim().slice(0, 40));
-    check('X1 every visible control on You is at least 44 px tall', small.length === 0, small);
+    const small: string[] = tooSmall(root).map((t) => `closed: ${t}`);
+    const seen: string[] = [];
+    for (const title of ['Daily rhythm', 'Work hours & availability', 'Location & time', 'Notifications', 'Calendar file', 'Help & FAQ', 'About Aura']) {
+      await click(row(root, title)!);
+      await settle();
+      const panel = panelOf(root, row(root, title));
+      if (title === 'Notifications') {
+        const alerts = Array.from(panel?.querySelectorAll('button[aria-expanded="false"]') ?? []).find((b) => /Window Alerts/.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+        if (alerts) await click(alerts);
+      }
+      if (panel && !panel.hidden) seen.push(title);
+      small.push(...(panel ? tooSmall(panel).map((t) => `${title}: ${t}`) : [`${title}: no panel`]));
+      await click(row(root, title)!);
+    }
+    const chips = root.querySelectorAll('#you-panel-rhythm button[aria-pressed]').length;
+    const windowSwitches = root.querySelectorAll('#you-panel-notifications [role="switch"]').length;
+    check('X1 every control on You, in every panel, is at least 44 px tall', small.length === 0 && seen.length === 7 && chips > 0 && windowSwitches > 1, { small, seen, chips, windowSwitches });
     await h.unmount();
   }
 
@@ -162,7 +186,17 @@ async function main() {
     const hours = row(root, 'Work hours & availability')!;
     const anchor = root.querySelector(`#${PREFERENCE_SECTION_IDS.workHours}`) as HTMLElement | null;
     check('P3 ?section=work-hours opens "Work hours & availability" with its anchor visible', hours.getAttribute('aria-expanded') === 'true' && !!anchor && !anchor.closest('[hidden]') && !!root.querySelector(`#${PREFERENCE_SECTION_IDS.availability}`));
+    check('P3b the deep link is used once: `section` is removed from the address, `tab` is kept', window.location.search === '?tab=you', window.location.search);
     await h.unmount();
+    const again = await mount(React.createElement(YouView, props()));
+    await settle();
+    check('P3c a later visit to You opens nothing by itself', row(again.container as HTMLElement, 'Work hours & availability')!.getAttribute('aria-expanded') === 'false');
+    await again.unmount();
+    window.history.replaceState(null, '', '/?tab=you&section=availability');
+    const banner = await mount(React.createElement(YouView, props({ initialOpenPanel: 'location' })));
+    await settle();
+    check('P3d the location banner wins over a leftover deep link', row(banner.container as HTMLElement, 'Location & time')!.getAttribute('aria-expanded') === 'true' && row(banner.container as HTMLElement, 'Work hours & availability')!.getAttribute('aria-expanded') === 'false' && window.location.search === '?tab=you');
+    await banner.unmount();
     window.history.replaceState(null, '', '/?tab=you');
   }
 
@@ -195,8 +229,9 @@ async function main() {
   // ---- X2 / X3 theme, text size, privacy ---------------------------------------------------------------------------------
   const WEB = path.join(__dirname, '../apps/web/components');
   const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  const files = ['YouView', 'DayBuilderSettings', 'ReminderSettings', 'DeviceNotificationSettings', 'NotificationSettings', 'DailyRhythmSettings', 'AvailabilitySettings', 'ActivityDurationPreferences'];
-  const literal = files.filter((n) => /#[0-9a-fA-F]{3,6}\b|rgba?\(/.test(strip(fs.readFileSync(path.join(WEB, `${n}.tsx`), 'utf8'))));
+  const files = ['YouView', 'AssistantSignOutNotice', 'LocationPicker', 'DayBuilderSettings', 'ReminderSettings', 'DeviceNotificationSettings', 'NotificationSettings', 'DailyRhythmSettings', 'AvailabilitySettings', 'ActivityDurationPreferences'];
+  // A literal is allowed only as the fallback inside var(--as-..., fallback), which follows the theme.
+  const literal = files.filter((n) => /#[0-9a-fA-F]{3,6}\b|rgba?\(/.test(strip(fs.readFileSync(path.join(WEB, `${n}.tsx`), 'utf8')).replace(/var\(--as-[a-z-]+,\s*(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))\)/g, '')));
   const legacyImport = files.filter((n) => /import \{ colors\b/.test(fs.readFileSync(path.join(WEB, `${n}.tsx`), 'utf8')));
   check('X2 You is on the calm theme and it and its settings panels use theme tokens only', calmThemeForTab('you') && literal.length === 0 && legacyImport.length === 0, { literal, legacyImport });
   const you = strip(fs.readFileSync(path.join(WEB, 'YouView.tsx'), 'utf8'));

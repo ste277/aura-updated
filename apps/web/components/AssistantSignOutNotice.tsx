@@ -23,7 +23,7 @@
  */
 import React, { useEffect } from 'react';
 import { useSessionOperation, useSessionState, type SessionOperation } from '../lib/sessionOperation';
-import { colors, radius, spacing } from './theme';
+import { themedColors as colors, radius, spacing } from './theme';
 
 export const ASSISTANT_SIGN_OUT_TITLE = 'Your assistants stay connected';
 export const ASSISTANT_SIGN_OUT_BODY = 'Signing out of Aura does not disconnect your connected assistants. You can manage or revoke their access in Connected assistants.';
