@@ -208,7 +208,7 @@ const starts = (list: readonly TimingCandidate[]) => list.map((c) => c.start).jo
   const availability = read('apps/web/components/AvailabilitySettings.tsx');
   const planDay = read('apps/web/app/plan-day/PlanDayClient.tsx');
   const findView = read('apps/web/components/PlanWithAuraView.tsx');
-  check('11h. You: cards have deep-link anchors; "Daily Rhythm" renamed "Work hours"', you.includes('id={PREFERENCE_SECTION_IDS.availability}') && you.includes('id={PREFERENCE_SECTION_IDS.workHours}') && you.includes('<SectionHeader label="Work hours" />') && !you.includes('label="Daily Rhythm"'));
+  check('11h. You: cards have deep-link anchors; "Daily Rhythm" renamed "Work hours"', you.includes('id={PREFERENCE_SECTION_IDS.availability}') && you.includes('id={PREFERENCE_SECTION_IDS.workHours}') && /<PanelHeading first>Work hours<\/PanelHeading>\s*<DailyRhythmSettings \/>/.test(you) && /<PanelHeading>Availability<\/PanelHeading>\s*<AvailabilitySettings \/>/.test(you) && !you.includes('label="Daily Rhythm"')); // re-baselined by AURA-UX-02 You: both open under "Work hours & availability"
   check('11i. Work-hours copy names every planning surface and says it is soft', /Find a Time, Plan My Day, Home and weekly planning/.test(rhythm) && /preference, not a hard limit/.test(rhythm) && !/when you use Plan My Day/.test(rhythm));
   check('11j. Availability copy explains its effect and that it is optional', /Optional\./.test(availability) && /Without them, Aura considers your whole day\./.test(availability));
   check('11j2. Unsaved availability reads "Not set", never "Not available" (empty means whole day considered)', /notSetYet=\{!load\.configured\}/.test(availability) && /notSetYet && periods\.length === 0 \? 'Not set'/.test(availability));

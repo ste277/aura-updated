@@ -3,7 +3,7 @@ import { useSessionFetch, useSessionState } from '../lib/sessionOperation';
 
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { colors, spacing, typography } from './theme';
+import { themedColors as colors, spacing, typography } from './theme';
 import { SurfaceCard, PrimaryButton, SecondaryButton, DestructiveButton, TextButton, IconButton, TextInput, FieldLabel, FieldError } from './ui';
 import {
   WEEKDAY_LABELS,
@@ -194,7 +194,7 @@ export function AvailabilitySettings() {
           {load.configured && (
             <div style={{ marginTop: spacing.xl, paddingTop: spacing.md, borderTop: `1px solid ${colors.borderSubtle}` }}>
               {!resetConfirming ? (
-                <TextButton onClick={() => setResetConfirming(true)} color={colors.textMuted}>
+                <TextButton onClick={() => setResetConfirming(true)} color={colors.textMuted} style={{ minHeight: 44 }}>
                   Reset availability
                 </TextButton>
               ) : (
@@ -203,10 +203,10 @@ export function AvailabilitySettings() {
                     Aura will stop using this weekly availability schedule and return to its default planning behavior.
                   </p>
                   <div style={{ display: 'flex', gap: spacing.sm }}>
-                    <DestructiveButton onClick={handleResetConfirmed} disabled={resetting}>
+                    <DestructiveButton onClick={handleResetConfirmed} disabled={resetting} style={{ minHeight: 44 }}>
                       {resetting ? 'Resetting…' : 'Reset availability'}
                     </DestructiveButton>
-                    <SecondaryButton onClick={() => setResetConfirming(false)} disabled={resetting}>
+                    <SecondaryButton onClick={() => setResetConfirming(false)} disabled={resetting} style={{ minHeight: 44 }}>
                       Cancel
                     </SecondaryButton>
                   </div>
@@ -261,7 +261,7 @@ function WeekdayRow({
           <div style={{ fontSize: 13, fontWeight: 800, color: colors.textPrimary }}>{label}</div>
           <div style={{ fontSize: 13, color: colors.textSecondary, marginTop: 2 }}>{notSetYet && periods.length === 0 ? 'Not set' : formatWeekdaySummary(periods)}</div>
         </div>
-        <SecondaryButton onClick={onToggleExpanded} disabled={disabled} ariaLabel={`Edit ${label} availability`}>
+        <SecondaryButton onClick={onToggleExpanded} disabled={disabled} ariaLabel={`Edit ${label} availability`} style={{ minHeight: 44 }}>
           Edit
         </SecondaryButton>
       </div>
@@ -291,7 +291,7 @@ function WeekdayRow({
                 <span aria-hidden="true" style={{ color: colors.textFaint }}>→</span>
                 <FieldLabel htmlFor={endId} visuallyHidden>{`${label} period ${index + 1} end time`}</FieldLabel>
                 <TextInput id={endId} type="time" value={period.endTime} onChange={(e) => onChangeTime(period.id, 'endTime', e.target.value)} disabled={disabled} style={{ width: 120 }} />
-                <IconButton ariaLabel={`Remove ${label} period ${index + 1}`} onClick={() => onRemove(period.id)} style={{ width: 36, height: 36 }}>
+                <IconButton ariaLabel={`Remove ${label} period ${index + 1}`} onClick={() => onRemove(period.id)} style={{ width: 44, height: 44 }}>
                   ✕
                 </IconButton>
               </div>
@@ -300,15 +300,15 @@ function WeekdayRow({
         </div>
       )}
       <div style={{ display: 'flex', gap: spacing.md, alignItems: 'center', flexWrap: 'wrap' }}>
-        <TextButton onClick={onAdd} color={colors.info} style={{ opacity: disabled ? 0.4 : 1, pointerEvents: disabled ? 'none' : 'auto' }}>
+        <TextButton onClick={onAdd} color={colors.info} style={{ minHeight: 44, opacity: disabled ? 0.4 : 1, pointerEvents: disabled ? 'none' : 'auto' }}>
           {periods.length === 0 ? '+ Add period' : '+ Add another period'}
         </TextButton>
         {showCopy && (
-          <TextButton onClick={onCopyToWeekdays} color={colors.textMuted} style={{ opacity: disabled ? 0.4 : 1, pointerEvents: disabled ? 'none' : 'auto' }}>
+          <TextButton onClick={onCopyToWeekdays} color={colors.textMuted} style={{ minHeight: 44, opacity: disabled ? 0.4 : 1, pointerEvents: disabled ? 'none' : 'auto' }}>
             Copy to weekdays
           </TextButton>
         )}
-        <SecondaryButton onClick={onToggleExpanded} disabled={disabled} ariaLabel={`Done editing ${label} availability`} style={{ marginLeft: 'auto' }}>
+        <SecondaryButton onClick={onToggleExpanded} disabled={disabled} ariaLabel={`Done editing ${label} availability`} style={{ marginLeft: 'auto', minHeight: 44 }}>
           Done
         </SecondaryButton>
       </div>

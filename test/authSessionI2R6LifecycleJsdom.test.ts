@@ -317,7 +317,7 @@ const navButton = (r: HTMLElement, label: string) => [...r.querySelectorAll('nav
 const buttonContaining = (root: HTMLElement, t: string) =>
   [...root.querySelectorAll('button')].find((b) => (b.textContent ?? '').includes(t)) as HTMLButtonElement | undefined;
 const signOutButton = (root: HTMLElement) => buttonByText(root, 'Sign out') ?? buttonByText(root, 'Signing out…');
-const onYou = (root: HTMLElement) => !!signOutButton(root) && text(root).includes('Your profile and Aura preferences.');
+const onYou = (root: HTMLElement) => !!signOutButton(root) && text(root).includes('Your life, your preferences and your account.'); // re-baselined by AURA-UX-02 You
 const SIGN_IN = 'Sign in with your email';
 const FAILED = "Couldn't sign out. Try again.";
 /** 39310: an inconclusive sign-out reconciliation (lib/signOut.ts SIGN_OUT_UNVERIFIED_MESSAGE). */
@@ -370,7 +370,7 @@ async function mountedPage() {
       await click(navButton(root, nav)!);
       await settle(5);
     }
-    // AURA-UX-02-I1 (review S4): Insights now opens from You's "Your journey" row -- inert while unverified.
+    // AURA-UX-02-I1 (review S4): Insights now opens from You's "My Life" row -- inert while unverified.
     const insightsRow = buttonContaining(root, 'Patterns from your journey');
     if (insightsRow) await click(insightsRow);
     await settle(5);

@@ -1110,7 +1110,7 @@ export function LocationPicker({ currentCity, currentLatitude, currentLongitude,
         aria-expanded={showAdvanced}
         style={{
           alignSelf: 'flex-start',
-          minHeight: 32,
+          minHeight: 44,
           padding: 0,
           border: 'none',
           background: 'transparent',

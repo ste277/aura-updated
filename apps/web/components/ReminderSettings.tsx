@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { DeviceNotificationSettings } from './DeviceNotificationSettings';
+import { themedColors as colors, tokens, typography } from './theme';
 
 /**
  * Aura Reminders V1 (brief section 14/15) -- the minimal reminder
@@ -22,32 +23,17 @@ export function ReminderSettings({
 }) {
   return (
     <div
-      style={{
-        background: 'rgba(30, 41, 59, 0.5)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        borderRadius: 14,
-        padding: 16,
-        marginBottom: 10,
-      }}
+      style={{ padding: '4px 0 12px' }}
     >
-      <span
-        style={{
-          fontSize: 10,
-          fontFamily: 'monospace',
-          textTransform: 'uppercase',
-          color: '#94a3b8',
-          letterSpacing: '0.05em',
-          fontWeight: 600,
-        }}
-      >
-        Reminders
-      </span>
-      <p style={{ fontSize: 12, color: '#94a3b8', margin: '6px 0 12px', lineHeight: 1.4 }}>
+      <h3 style={typography.sectionEyebrow}>Reminders</h3>
+      <p style={{ ...typography.meta, margin: '6px 0 12px' }}>
         Get a reminder 15 minutes before a planned activity or Aura Moment starts.
       </p>
 
       <button
         type="button"
+        role="switch"
+        aria-checked={enabled}
         onClick={() => onChange(!enabled)}
         style={{
           display: 'flex',
@@ -59,13 +45,13 @@ export function ReminderSettings({
           padding: 0,
           cursor: 'pointer',
           textAlign: 'left',
-          minHeight: 32,
+          minHeight: 44,
           width: '100%',
         }}
       >
         <div>
-          <div style={{ fontSize: 13, color: '#e2e8f0' }}>Upcoming reminders</div>
-          <div style={{ fontSize: 11, color: '#64748b' }}>15 minutes before start</div>
+          <div style={{ fontSize: 14, color: colors.textPrimary }}>Upcoming reminders</div>
+          <div style={{ fontSize: 12, color: colors.textMuted }}>15 minutes before start</div>
         </div>
         <div
           style={{
@@ -73,8 +59,8 @@ export function ReminderSettings({
             height: 22,
             borderRadius: 11,
             flexShrink: 0,
-            background: enabled ? '#1f4d34' : 'rgba(255,255,255,0.08)',
-            border: `1px solid ${enabled ? '#4ade80' : 'rgba(255,255,255,0.15)'}`,
+            background: enabled ? colors.surfaceSelected : tokens.trackBg,
+            border: `1px solid ${enabled ? colors.positive : colors.borderDefault}`,
             position: 'relative',
             transition: 'background 0.15s',
           }}
@@ -87,7 +73,7 @@ export function ReminderSettings({
               width: 16,
               height: 16,
               borderRadius: '50%',
-              background: enabled ? '#4ade80' : '#94a3b8',
+              background: enabled ? colors.positive : colors.textMuted,
               transition: 'left 0.15s',
             }}
           />
